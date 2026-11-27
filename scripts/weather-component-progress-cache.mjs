@@ -1041,16 +1041,20 @@ if (DIRECT_CALL && process.argv[2] === '--seal-terminal-stage') {
     const values = {};
     while (args.length) {
       const key = args.shift();
-      if (!['--root', '--base', '--report', '--protected-bundle-sha256', '--resume-original-target'].includes(key) || !args.length || values[key]) fail('ARGUMENT_INVALID');
+      if (!['--root', '--base', '--report', '--protected-bundle-sha256', '--resume-original-target', '--snapshot-version'].includes(key) || !args.length || values[key]) fail('ARGUMENT_INVALID');
       values[key] = args.shift();
     }
     if (!values['--base'] || !values['--report']) fail('ARGUMENT_INVALID');
     if (mode !== 'capture-base' && values['--protected-bundle-sha256']) fail('ARGUMENT_INVALID');
     if (Object.hasOwn(values, '--resume-original-target')
       && (mode !== 'restore' || !['true', 'false'].includes(values['--resume-original-target']))) fail('ARGUMENT_INVALID');
+    const requestedVersion = values['--snapshot-version'];
+    if (requestedVersion !== undefined
+      && (!['save', 'restore'].includes(mode) || !['2', '3'].includes(requestedVersion))) fail('ARGUMENT_INVALID');
+    const snapshotVersion = requestedVersion === '3' ? 3 : 2;
     const resumeOriginalTarget = values['--resume-original-target'] === 'true';
     const result = await weatherComponentProgressCache({ mode, repositoryRoot: values['--root'], basePath: values['--base'],
-      protectedBundleSha256: values['--protected-bundle-sha256'], resumeOriginalTarget });
+      protectedBundleSha256: values['--protected-bundle-sha256'], resumeOriginalTarget, snapshotVersion });
     await fs.writeFile(path.resolve(values['--report']), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
     console.log(JSON.stringify(result));
     // Ordinary misses never fail a deployment. A failed rollback requires

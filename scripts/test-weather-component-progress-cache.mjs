@@ -1036,7 +1036,11 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
   assert.equal((await restoreCompact()).code, 'SNAPSHOT_AUTHENTICATION_FAILED');
   await f.assertTargetOriginal();
   await seal();
-  const restored = await restoreCompact();
+  const reportPath = path.join(f.folder, 'compact-restore.json');
+  await execFileAsync(process.execPath, ['scripts/weather-component-progress-cache.mjs', 'restore',
+    '--root', f.target, '--base', f.targetBase, '--report', reportPath, '--snapshot-version', '3'],
+    { env: { ...process.env, GITHUB_REPOSITORY: repository, WEATHER_PROGRESS_ENCRYPTION_KEY: encryptionKey } });
+  const restored = JSON.parse(await fs.readFile(reportPath, 'utf8'));
   assert.equal(restored.restored, true, JSON.stringify(restored));
   assert.deepEqual(await fs.readFile(path.join(f.target, files.dmiCandidate)), candidate);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.target, files.fallbackCursor), 'utf8')),
