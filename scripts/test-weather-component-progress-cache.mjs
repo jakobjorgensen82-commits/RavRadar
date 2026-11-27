@@ -25,6 +25,7 @@ import { buildWaterSourceForecastIndex, packWaterSourceForecastContinuity,
 import { readDmiForecastFile, inspectDmiForecastFile, writeDmiForecastFileAtomic,
   DMI_FORECAST_FILE_MAX_BYTES } from './lib/dmi-forecast-file.mjs';
 import { constants as bufferConstants } from 'node:buffer';
+import { compareProtectedProgressMembers } from './read-published-raw-rotation-runtime.mjs';
 import { assertUsableDmiProgressRecovery } from './lib/verified-dmi-progress-inputs.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -1036,6 +1037,34 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
   assert.equal((await restoreCompact()).code, 'SNAPSHOT_AUTHENTICATION_FAILED');
   await f.assertTargetOriginal();
   await seal();
+  const cipherBytes = await fs.readFile(destination);
+  const inspected = await withAuthenticatedWeatherProgress({
+    repositoryRoot: f.target, basePath: f.targetBase, repository, encryptionKey, snapshotVersion: 3,
+  }, async ({ files: archiveFiles, capacity }) => {
+    assert.equal(capacity.encryptedBytes, cipherBytes.length);
+    assert.equal(capacity.cipherSha256, crypto.createHash('sha256').update(cipherBytes).digest('hex'));
+    const candidateEntry = archiveFiles.find(file => file.relativePath === files.dmiCandidate);
+    assert.deepEqual(await fs.readFile(candidateEntry.sourcePath), candidate);
+    const members = archiveFiles.map(({ relativePath, bytes, sha256 }) => ({ relativePath, bytes, sha256 }));
+    const membersByPath = new Map(members.map(entry => [entry.relativePath, entry]));
+    const protectedBytes = { bytes: candidate.length, sha256: candidateEntry.sha256 };
+    const retainedTop = new Map([[files.dmiCandidate, protectedBytes]]);
+    const retainedPack = new Map(membersByPath);
+    retainedPack.delete(files.dmiCandidate);
+    assert.deepEqual(compareProtectedProgressMembers(members, retainedTop, retainedPack),
+      { total: members.length, identical: members.length, different: 0, absent: 0 });
+    retainedTop.set(files.dmiCandidate, { ...protectedBytes, bytes: candidate.length - 1 });
+    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack).different, 1);
+    retainedPack.set(files.dmiCandidate, protectedBytes);
+    assert.throws(() => compareProtectedProgressMembers(members, retainedTop, retainedPack), /RETAINED_MEMBER_AMBIGUOUS/);
+    retainedTop.clear();
+    retainedPack.delete(files.dmiCandidate);
+    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack).absent, 1);
+    return candidateEntry.sha256;
+  });
+  assert.equal(inspected, crypto.createHash('sha256').update(candidate).digest('hex'));
+  await f.assertTargetOriginal();
+  await assert.rejects(fs.readFile(path.join(f.target, files.dmiCandidate)), { code: 'ENOENT' });
   const reportPath = path.join(f.folder, 'compact-restore.json');
   await execFileAsync(process.execPath, ['scripts/weather-component-progress-cache.mjs', 'restore',
     '--root', f.target, '--base', f.targetBase, '--report', reportPath, '--snapshot-version', '3'],

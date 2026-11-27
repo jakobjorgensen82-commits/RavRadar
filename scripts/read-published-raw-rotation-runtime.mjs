@@ -21,6 +21,7 @@ import {assertPrivateConditionsHourly} from './lib/private-conditions-hourly.mjs
 import {PRIVATE_CONDITIONS_MAX_BYTES} from './lib/bounded-json-writer.mjs';
 import {PRIVATE_WEATHER_COMPONENT_FILES, PRIVATE_WEATHER_COMPONENT_PACK_FILE, privateWeatherComponentMarker}
   from './lib/private-weather-component-inventory.mjs';
+import { PRIVATE_WEATHER_PROGRESS_ONLY_FILES } from './lib/private-weather-progress-files.mjs';
 import {readDmiBulkDocument} from './lib/dmi-bulk-storage.mjs';
 import {inspectDmiForecastFile} from './lib/dmi-forecast-file.mjs';
 import {readCurrentPrivateRuntimeCompanionInput, readAuthenticatedCurrentCompanions}
@@ -207,7 +208,7 @@ async function readExact(handle, bytes, position) {
 // The normal B reader has already checked the entire sealed pack. Its closing
 // verify() checks the file identity before returning the proof. This lookup
 // selects only the original file identities for the three fixed working roles.
-async function componentRoleBindings(verified, conditions) {
+async function readComponentPackInventory(verified, conditions) {
   const entry = verified.files.find(file => file.id === PRIVATE_WEATHER_COMPONENT_PACK_FILE.id);
   requireProof(entry?.relativePath === PRIVATE_WEATHER_COMPONENT_PACK_FILE.relativePath, 'PACK_REQUIRED');
   const file = path.join(verified.bundlePath, 'payload', entry.relativePath);
@@ -225,22 +226,55 @@ async function componentRoleBindings(verified, conditions) {
       && Array.isArray(manifest.files) && manifest.files.length <= 65536
       && isDeepStrictEqual(manifest.marker, privateWeatherComponentMarker(conditions)), 'PACK_HEADER');
     let total = prefix.length + bytes;
-    const seen = new Set();
+    const files = new Map();
     const selected = new Map();
     for (const row of manifest.files) {
-      requireProof(typeof row.relativePath === 'string' && !seen.has(row.relativePath)
+      requireProof(typeof row.relativePath === 'string' && !files.has(row.relativePath)
         && Number.isSafeInteger(row.bytes) && row.bytes > 0 && SHA256.test(row.sha256)
         && row.bytes <= entry.bytes - total, 'PACK_ENTRY');
-      seen.add(row.relativePath);
+      files.set(row.relativePath, row);
       total += row.bytes;
       if (ROLES.includes(row.relativePath)) selected.set(row.relativePath, row);
     }
     requireProof(total === entry.bytes && sameBoundFile(stat, await handle.stat({bigint: true}))
       && sameBoundFile(stat, await fs.lstat(file, {bigint: true})), 'PACK_CHANGED');
-    return selected;
+    return { files, roles: selected };
   } finally {
     await handle.close();
   }
+}
+
+const PROGRESS_MEMBER_PATHS = new Set([
+  ...Object.values(PRIVATE_WEATHER_COMPONENT_FILES), ...Object.values(PRIVATE_WEATHER_PROGRESS_ONLY_FILES),
+]);
+const CP_PROGRESS_PATH = /^\.cache\/copernicus-components\/(?:objects\/[0-9a-f]{64}\.nc|receipts\/[0-9a-f]{64}-[0-9a-f]{64}\.json|static\/[0-9a-f]{64}\.json)$/;
+
+function sameMemberBytes(left, right) {
+  return left.bytes === right.bytes && left.sha256 === right.sha256;
+}
+
+export function compareProtectedProgressMembers(members, topLevel, packed) {
+  requireProof(Array.isArray(members) && members.length > 0 && members.length <= 65_536, 'PROGRESS_INVENTORY');
+  const counts = { total: members.length, identical: 0, different: 0, absent: 0 };
+  const seen = new Set();
+  for (const member of members) {
+    requireProof(member && Object.getPrototypeOf(member) === Object.prototype
+      && Object.keys(member).sort().join(',') === 'bytes,relativePath,sha256', 'PROGRESS_INVENTORY');
+    const { relativePath, bytes, sha256 } = member;
+    requireProof(typeof relativePath === 'string' && !seen.has(relativePath)
+      && (PROGRESS_MEMBER_PATHS.has(relativePath) || CP_PROGRESS_PATH.test(relativePath))
+      && Number.isSafeInteger(bytes) && bytes > 0 && bytes <= 768 * 1024 * 1024
+      && typeof sha256 === 'string' && SHA256.test(sha256), 'PROGRESS_INVENTORY');
+    seen.add(relativePath);
+    const top = topLevel.get(relativePath);
+    const nested = packed.get(relativePath);
+    requireProof(!top || !nested || sameMemberBytes(top, nested), 'PROGRESS_RETAINED_MEMBER_AMBIGUOUS');
+    const retained = top ?? nested;
+    if (!retained) counts.absent += 1;
+    else if (sameMemberBytes(member, retained)) counts.identical += 1;
+    else counts.different += 1;
+  }
+  return Object.freeze(counts);
 }
 
 async function readStableJson(file, maximum) {
@@ -308,7 +342,8 @@ export async function readPublishedRawRotationInputs() {
     verified.files.find(file => file.relativePath === 'data/live/conditions.json'), PRIVATE_CONDITIONS_MAX_BYTES);
   const conditions = contents.data;
   assertPrivateConditionsHourly(conditions);
-  const roles = await componentRoleBindings(verified, conditions);
+  const { files: packedFiles, roles } = await readComponentPackInventory(verified, conditions);
+  const topLevel = new Map(verified.files.map(file => [file.relativePath, file]));
   const workingChecks = [contents.verify];
   for (const relative of ROLES) workingChecks.push(await verifyWorkingWeatherFile(relative, roles.get(relative)));
 
@@ -323,15 +358,22 @@ export async function readPublishedRawRotationInputs() {
   const active = dmi.get(PRIVATE_WEATHER_COMPONENT_FILES.dmiActive) ?? null;
   const conditionIdentity = {datasetId: conditions.datasetId, productionReferenceAt: conditions.productionReferenceAt,
     coastalParts: {parts: Object.fromEntries(Object.keys(conditions.coastalParts.parts).map(id => [id, null]))}};
+  let verifiedPublication = false;
   return Object.freeze({
     registry, conditions: conditionIdentity, checkpoint, boundary, published, protectedBulk, forecast, zones,
     progressCandidate: candidate ?? active, progressActive: active,
     // This scope has proven schema2 both before calculation and after publication.
     // The ordinary historical donor and the one-time schema1 transport preparation are absent.
     historicalBulk: null, protectedCompanionContexts: [...dmi.values()], transportCaptures: [],
+    compareProgressMembers: members => {
+      requireProof(verifiedPublication, 'PROGRESS_PUBLICATION_UNVERIFIED');
+      return compareProtectedProgressMembers(members, topLevel, packedFiles);
+    },
     verify: async () => {
+      verifiedPublication = false;
       await verify();
       for (const check of workingChecks) await check();
+      verifiedPublication = true;
     },
   });
 }

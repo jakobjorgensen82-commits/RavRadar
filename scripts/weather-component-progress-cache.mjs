@@ -274,26 +274,99 @@ async function readExactly(handle, length, position) {
   return buffer;
 }
 
-// The callback can inspect authenticated, allowlisted private inputs only for
-// its awaited lifetime. This boundary never merges, installs or saves them.
-// Audit-only entry point; the existing normal restore path is intentionally unchanged.
+async function readProgressFrame(file, { base, repository, snapshotVersion, maximumEncryptedBytes }) {
+  const magic = snapshotVersion === 3 ? COMPACT_MAGIC : MAGIC;
+  const handle = await fs.open(file, 'r');
+  try {
+    const stat = await handle.stat();
+    const encryptedBytes = stat.size;
+    if (!stat.isFile() || encryptedBytes > maximumEncryptedBytes) fail('FILE_INVALID');
+    if (!(await readExactly(handle, magic.length, 0)).equals(magic)) fail('SNAPSHOT_INVALID');
+    const length = await readExactly(handle, 4, magic.length);
+    const count = length.readUInt32BE();
+    if (count < 2 || count > 4096 || encryptedBytes <= magic.length + 4 + count + 12 + 16) fail('SNAPSHOT_INVALID');
+    const header = await readExactly(handle, count, magic.length + 4);
+    let parsed;
+    try { parsed = JSON.parse(header.toString('utf8')); } catch { fail('SNAPSHOT_INVALID'); }
+    const expectedKeys = snapshotVersion === 3
+      ? 'baselineSha256,candidateBytes,coreBytes,forecastBytes,kind,protectedBundleContentSha256,repository,schemaVersion'
+      : 'baselineSha256,kind,protectedBundleContentSha256,repository,schemaVersion';
+    if (Object.keys(parsed ?? {}).sort().join(',') !== expectedKeys || parsed.kind !== PURPOSE
+      || parsed.schemaVersion !== (snapshotVersion === 3 ? 2 : 1) || parsed.repository !== repository) fail('SNAPSHOT_SCOPE_MISMATCH');
+    if (parsed.baselineSha256 !== base.baselineSha256
+      || parsed.protectedBundleContentSha256 !== base.protectedBundleContentSha256) fail('BASELINE_MISMATCH');
+    const layout = snapshotVersion === 3 ? weatherProgressLayout(parsed) : null;
+    const aad = Buffer.concat([magic, length, header]);
+    const iv = await readExactly(handle, 12, aad.length);
+    const tag = await readExactly(handle, 16, encryptedBytes - 16);
+    return { aad, iv, tag, start: aad.length + 12, end: encryptedBytes - 17, encryptedBytes, layout };
+  } finally { await handle.close(); }
+}
+
+// Authenticate the whole ciphertext before opening any of its contents.
+async function authenticateProgressFrame(file, frame, key, folder, maximumEncryptedBytes) {
+  const { aad, iv, tag, start, end, layout } = frame;
+  const compressed = path.join(folder, 'authenticated-pack.gz');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
+  decipher.setAAD(aad);
+  decipher.setAuthTag(tag);
+  const digest = layout ? crypto.createHash('sha256').update(aad).update(iv) : null;
+  const streams = [createReadStream(file, { start, end }), boundedStream(maximumEncryptedBytes)];
+  if (digest) streams.push(new Transform({ transform(chunk, _encoding, callback) {
+    digest.update(chunk);
+    callback(null, chunk);
+  } }));
+  try {
+    await pipeline(...streams, decipher, boundedStream(maximumEncryptedBytes),
+      createWriteStream(compressed, { flags: 'wx', mode: 0o600 }));
+  } catch { fail('SNAPSHOT_AUTHENTICATION_FAILED'); }
+  return { compressed, cipherSha256: digest ? digest.update(tag).digest('hex') : null };
+}
+
+async function unpackAuthenticatedProgress({ compressed, frame, folder, maximumPackBytes, pythonExecutable, lifetime }) {
+  const { layout } = frame;
+  const packPath = path.join(folder, PRIVATE_WEATHER_COMPONENT_PACK_FILE.relativePath);
+  await fs.mkdir(path.dirname(packPath), { recursive: true, mode: 0o700 });
+  const verifiedRoot = path.join(folder, 'verified');
+  const unpackCore = () => {
+    lifetime.packInvocation = unpackPrivateWeatherComponentPack({ restoredRoot: folder, outputRoot: verifiedRoot,
+      conditions: {}, pythonExecutable, includeOperationalProgress: true });
+    return lifetime.packInvocation;
+  };
+  const payload = layout ? path.join(folder, 'authenticated-payload') : packPath;
+  const rawLimit = layout ? layout.coreBytes + layout.candidateBytes + layout.forecastBytes : maximumPackBytes;
+  if (rawLimit > maximumPackBytes) fail('SIZE_LIMIT');
+  await pipeline(createReadStream(compressed), createGunzip(), boundedStream(rawLimit),
+    createWriteStream(payload, { flags: 'wx', mode: 0o600 }));
+  const files = layout
+    ? await splitAuthenticatedWeatherProgress({ file: payload, layout, corePath: packPath, verifiedRoot, lifetime, unpackCore })
+    : await unpackCore();
+  return { files, verifiedRoot, rawPackBytes: (await fs.stat(payload)).size };
+}
+
+function progressReadsClosed(lifetime) {
+  return lifetime.closed && (lifetime.packInvocation === null || privateWeatherPackJsonReadsClosed(lifetime.packInvocation));
+}
+// Read-only consumers may inspect verified bytes for the lifetime of the awaited callback.
+// The default remains the legacy format. Only a scoped caller can choose compact.
 export async function withAuthenticatedWeatherProgress({
   repositoryRoot = process.cwd(), basePath,
   repository = process.env.GITHUB_REPOSITORY,
   encryptionKey = process.env.WEATHER_PROGRESS_ENCRYPTION_KEY,
   masterSecret = process.env.WEATHER_PROGRESS_MASTER_SECRET,
-  pythonExecutable,
-  // Optional callers may tighten the production limits, never widen them.
-  maximumEncryptedBytes = MAX_CIPHER_BYTES, maximumPackBytes = MAX_PACK_BYTES,
+  pythonExecutable, snapshotVersion = 2,
+  maximumEncryptedBytes = MAX_CIPHER_BYTES,
+  maximumPackBytes = snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES,
 } = {}, inspect) {
   let temporary = null;
-  let packInvocation = null;
+  const lifetime = { closed: true, packInvocation: null };
   try {
     if (typeof inspect !== 'function') fail('INSPECTION_CALLBACK_REQUIRED');
+    if (![2, 3].includes(snapshotVersion)) fail('ARGUMENT_INVALID');
+    const maximum = snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES;
     if (!Number.isSafeInteger(maximumEncryptedBytes) || maximumEncryptedBytes < 1024
-      || maximumEncryptedBytes > MAX_CIPHER_BYTES
-      || !Number.isSafeInteger(maximumPackBytes) || maximumPackBytes < 1024
-      || maximumPackBytes > MAX_PACK_BYTES) fail('SIZE_BUDGET_INVALID');
+      || maximumEncryptedBytes > MAX_CIPHER_BYTES || !Number.isSafeInteger(maximumPackBytes)
+      || maximumPackBytes < 1024 || maximumPackBytes > maximum) fail('SIZE_BUDGET_INVALID');
     repoIdentity(repository);
     const root = await rootPath(repositoryRoot);
     if (typeof basePath !== 'string' || !basePath) fail('BASE_INVALID');
@@ -305,66 +378,21 @@ export async function withAuthenticatedWeatherProgress({
     const checkedCipher = await checkedPath(root, WEATHER_PROGRESS_CIPHER_PATH,
       { optional: true, maximum: maximumEncryptedBytes });
     if (!checkedCipher) fail('SNAPSHOT_ABSENT');
-    const handle = await fs.open(checkedCipher, 'r');
-    let aad;
-    let iv;
-    let tag;
-    let start;
-    let end;
-    let encryptedBytes;
-    try {
-      const stat = await handle.stat();
-      const size = stat.size;
-      if (!stat.isFile() || size > maximumEncryptedBytes) fail('FILE_INVALID');
-      encryptedBytes = size;
-      if (!(await readExactly(handle, MAGIC.length, 0)).equals(MAGIC)) fail('SNAPSHOT_INVALID');
-      const length = await readExactly(handle, 4, MAGIC.length);
-      const count = length.readUInt32BE();
-      if (count < 2 || count > 4096 || size <= MAGIC.length + 4 + count + 12 + 16) fail('SNAPSHOT_INVALID');
-      const header = await readExactly(handle, count, MAGIC.length + 4);
-      let parsed;
-      try { parsed = JSON.parse(header.toString('utf8')); } catch { fail('SNAPSHOT_INVALID'); }
-      if (Object.keys(parsed ?? {}).sort().join(',') !== 'baselineSha256,kind,protectedBundleContentSha256,repository,schemaVersion'
-        || parsed.kind !== PURPOSE || parsed.schemaVersion !== 1 || parsed.repository !== repository) fail('SNAPSHOT_SCOPE_MISMATCH');
-      if (parsed.baselineSha256 !== base.baselineSha256
-        || parsed.protectedBundleContentSha256 !== base.protectedBundleContentSha256) fail('BASELINE_MISMATCH');
-      aad = Buffer.concat([MAGIC, length, header]);
-      iv = await readExactly(handle, 12, aad.length);
-      tag = await readExactly(handle, 16, size - 16);
-      start = aad.length + 12;
-      end = size - 17;
-    } finally { await handle.close(); }
+    const frame = await readProgressFrame(checkedCipher, { base, repository, snapshotVersion, maximumEncryptedBytes });
     temporary = await temporaryRoot();
-    const compressed = path.join(temporary.folder, 'authenticated-pack.gz');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
-    decipher.setAAD(aad);
-    decipher.setAuthTag(tag);
-    try {
-      // Do not gunzip, unpack or inspect emitted plaintext until final() has
-      // authenticated the WHOLE message at successful pipeline completion.
-      await pipeline(createReadStream(checkedCipher, { start, end }), boundedStream(maximumEncryptedBytes),
-        decipher, boundedStream(maximumEncryptedBytes), createWriteStream(compressed, { flags: 'wx', mode: 0o600 }));
-    } catch { fail('SNAPSHOT_AUTHENTICATION_FAILED'); }
-    const packPath = path.join(temporary.folder, PRIVATE_WEATHER_COMPONENT_PACK_FILE.relativePath);
-    await fs.mkdir(path.dirname(packPath), { recursive: true, mode: 0o700 });
-    await pipeline(createReadStream(compressed), createGunzip(), boundedStream(maximumPackBytes),
-      createWriteStream(packPath, { flags: 'wx', mode: 0o600 }));
-    const verifiedRoot = path.join(temporary.folder, 'verified');
-    packInvocation = unpackPrivateWeatherComponentPack({ restoredRoot: temporary.folder,
-      outputRoot: verifiedRoot, conditions: {}, pythonExecutable, includeOperationalProgress: true });
-    const files = await packInvocation;
-    // Reconfirm after the potentially slower CP-original validation and again
-    // after the consumer. Private paths/content must never enter a public log.
+    const { compressed, cipherSha256 } = await authenticateProgressFrame(checkedCipher, frame, key,
+      temporary.folder, maximumEncryptedBytes);
+    const { files, verifiedRoot, rawPackBytes } = await unpackAuthenticatedProgress({ compressed, frame,
+      folder: temporary.folder, maximumPackBytes, pythonExecutable, lifetime });
     if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
     const result = await inspect({ root, files, verifiedRoot, temporaryDirectory: temporary.folder,
-      baselineSha256: base.baselineSha256,
-      protectedBundleContentSha256: base.protectedBundleContentSha256,
-      capacity: Object.freeze({ encryptedBytes, compressedBytes: (await fs.stat(compressed)).size,
-        rawPackBytes: (await fs.stat(packPath)).size, fileCount: files.length }) });
+      baselineSha256: base.baselineSha256, protectedBundleContentSha256: base.protectedBundleContentSha256,
+      capacity: Object.freeze({ encryptedBytes: frame.encryptedBytes, compressedBytes: (await fs.stat(compressed)).size,
+        rawPackBytes, fileCount: files.length, ...(cipherSha256 ? { cipherSha256 } : {}) }) });
     if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
     return result;
   } finally {
-    if (temporary && (packInvocation === null || privateWeatherPackJsonReadsClosed(packInvocation))) {
+    if (temporary && progressReadsClosed(lifetime)) {
       try { await temporary.cleanup(); }
       catch { fail('TEMPORARY_CLEANUP_FAILED'); }
     }
@@ -711,7 +739,7 @@ async function runWeatherComponentProgressCache({
   let packInvocation = null;
   let unionInvocation = null;
   const coldLifetime = { closed: true };
-  const compactLifetime = { closed: true };
+  const compactLifetime = { closed: true, packInvocation: null };
   let coldPackInvocation = null;
   let cipherTemporary = null;
   let restoreInstalled = false;
@@ -853,64 +881,13 @@ async function runWeatherComponentProgressCache({
     if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
     const checkedCipher = await checkedPath(root, WEATHER_PROGRESS_CIPHER_PATH, { optional: true, maximum: MAX_CIPHER_BYTES });
     if (!checkedCipher) return status('CACHE_MISS', 'SNAPSHOT_ABSENT');
-    const handle = await fs.open(checkedCipher, 'r');
-    let aad;
-    let iv;
-    let tag;
-    let start;
-    let end;
-    let layout;
-    const magic = snapshotVersion === 3 ? COMPACT_MAGIC : MAGIC;
-    try {
-      const size = (await handle.stat()).size;
-      if (!(await readExactly(handle, magic.length, 0)).equals(magic)) fail('SNAPSHOT_INVALID');
-      const length = await readExactly(handle, 4, MAGIC.length);
-      const count = length.readUInt32BE();
-      if (count < 2 || count > 4096 || size <= MAGIC.length + 4 + count + 12 + 16) fail('SNAPSHOT_INVALID');
-      const header = await readExactly(handle, count, MAGIC.length + 4);
-      let parsed;
-      try { parsed = JSON.parse(header.toString('utf8')); } catch { fail('SNAPSHOT_INVALID'); }
-      const expectedKeys = snapshotVersion === 3
-        ? 'baselineSha256,candidateBytes,coreBytes,forecastBytes,kind,protectedBundleContentSha256,repository,schemaVersion'
-        : 'baselineSha256,kind,protectedBundleContentSha256,repository,schemaVersion';
-      if (Object.keys(parsed ?? {}).sort().join(',') !== expectedKeys || parsed.kind !== PURPOSE
-        || parsed.schemaVersion !== (snapshotVersion === 3 ? 2 : 1) || parsed.repository !== repository) fail('SNAPSHOT_SCOPE_MISMATCH');
-      if (parsed.baselineSha256 !== base.baselineSha256
-        || parsed.protectedBundleContentSha256 !== base.protectedBundleContentSha256) fail('BASELINE_MISMATCH');
-      if (snapshotVersion === 3) layout = weatherProgressLayout(parsed);
-      aad = Buffer.concat([magic, length, header]);
-      iv = await readExactly(handle, 12, aad.length);
-      tag = await readExactly(handle, 16, size - 16);
-      start = aad.length + 12;
-      end = size - 17;
-    } finally { await handle.close(); }
+    const frame = await readProgressFrame(checkedCipher, { base, repository, snapshotVersion,
+      maximumEncryptedBytes: MAX_CIPHER_BYTES });
     temporary = await temporaryRoot();
-    const compressed = path.join(temporary.folder, 'authenticated-pack.gz');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
-    decipher.setAAD(aad);
-    decipher.setAuthTag(tag);
-    try {
-      // Do not gunzip, unpack or inspect emitted plaintext until final() has
-      // authenticated the WHOLE message at successful pipeline completion.
-      await pipeline(createReadStream(checkedCipher, { start, end }), boundedStream(MAX_CIPHER_BYTES),
-        decipher, boundedStream(MAX_CIPHER_BYTES), createWriteStream(compressed, { flags: 'wx', mode: 0o600 }));
-    } catch { fail('SNAPSHOT_AUTHENTICATION_FAILED'); }
-    const packPath = path.join(temporary.folder, PRIVATE_WEATHER_COMPONENT_PACK_FILE.relativePath);
-    await fs.mkdir(path.dirname(packPath), { recursive: true, mode: 0o700 });
-    const verifiedRoot = path.join(temporary.folder, 'verified');
-    const unpackCore = () => {
-      packInvocation = unpackPrivateWeatherComponentPack({ restoredRoot: temporary.folder,
-        outputRoot: verifiedRoot, conditions: {}, pythonExecutable, includeOperationalProgress: true });
-      return packInvocation;
-    };
-    const payload = layout ? path.join(temporary.folder, 'authenticated-payload') : packPath;
-    const payloadLimit = layout ? layout.coreBytes + layout.candidateBytes + layout.forecastBytes : MAX_PACK_BYTES;
-    await pipeline(createReadStream(compressed), createGunzip(), boundedStream(payloadLimit),
-      createWriteStream(payload, { flags: 'wx', mode: 0o600 }));
-    const authenticatedFiles = layout
-      ? await splitAuthenticatedWeatherProgress({ file: payload, layout, corePath: packPath, verifiedRoot,
-        lifetime: compactLifetime, unpackCore })
-      : await unpackCore();
+    const { compressed } = await authenticateProgressFrame(checkedCipher, frame, key, temporary.folder, MAX_CIPHER_BYTES);
+    const { files: authenticatedFiles } = await unpackAuthenticatedProgress({ compressed, frame, folder: temporary.folder,
+      maximumPackBytes: snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES,
+      pythonExecutable, lifetime: compactLifetime });
     const files = stateEpochInputView === null ? authenticatedFiles : await epochProgressFiles({
       view: stateEpochInputView, root, productionReferenceAt, originalRoot: epochOriginalRoot, files: authenticatedFiles });
     // Reconfirm after the potentially slower CP-original validation.
@@ -1002,7 +979,7 @@ async function runWeatherComponentProgressCache({
     if (cipherTemporary) await fs.unlink(cipherTemporary).catch(() => {});
     // Preserve earlier primary errors, especially failed rollback/union,
     // even when their best-effort temporary cleanup also fails.
-    if (temporary && coldLifetime.closed && compactLifetime.closed
+    if (temporary && coldLifetime.closed && progressReadsClosed(compactLifetime)
       && (coldPackInvocation === null || privateWeatherPackJsonReadsClosed(coldPackInvocation))
       && (packInvocation === null || privateWeatherPackJsonReadsClosed(packInvocation))
       && (unionInvocation === null || protectedProgressPackJsonReadsClosed(unionInvocation))) {
