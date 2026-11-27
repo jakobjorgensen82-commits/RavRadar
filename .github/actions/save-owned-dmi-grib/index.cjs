@@ -169,10 +169,12 @@ function fixedCipherInputs() {
     throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
   }
   const stage = fixedTerminalCipherStage(env);
-  const version = stage?.snapshotVersion ?? 2;
+  const runKey = [env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT].join('-');
+  const compactKey = 'weather-private-progress-encrypted-v3-Linux-main-' + runKey;
+  const version = stage?.snapshotVersion ?? (env.INPUT_KEY === compactKey ? 3 : 2);
   const expectedKey = `weather-private-progress-encrypted-v${version}-Linux-main-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
   if (env.INPUT_KEY !== expectedKey) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
-  return { key: env.INPUT_KEY, path: CIPHER_PATH, stage };
+  return { key: env.INPUT_KEY, path: CIPHER_PATH, stage, version };
 }
 
 function requireManagedTerminalCipher() {
@@ -458,6 +460,11 @@ async function runCipherApiWorker() {
   let first = null;
   let receipt;
   try {
+    const magic = Buffer.from('RR-WEATHER-PRIVATE-PROGRESS-3\n');
+    const prefix = Buffer.alloc(magic.length);
+    const read = fs.readSync(fd, prefix, 0, prefix.length, 0);
+    const compact = read === magic.length && prefix.equals(magic);
+    if (compact !== (input.version === 3)) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
     const assertIdentity = () => {
       input.stage?.assertIdentity();
       for (const expected of parents) {
