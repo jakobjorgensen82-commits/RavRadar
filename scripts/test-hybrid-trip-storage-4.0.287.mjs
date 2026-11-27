@@ -2039,8 +2039,84 @@ assert.match(preparation, /GITHUB_OUTPUT/);
 assert.match(activationMarker, /insert into trip_storage_control/);
 assert.match(activationMarker, /d1_activation_attempted=true/);
 assert.doesNotMatch(activationMarker, /payload_json|weather_snapshot|owner_subject|user_id|anonymous_id/);
-assert.match(capacityAudit, /Number\(database\?\.file_size\)/);
 assert.doesNotMatch(capacityAudit, /file_size\s*\|\|\s*0/);
+const { spawnSync: runCapacityAuditProcess } = await import('node:child_process');
+function checkCapacityAudit({ pagination, size = 100_000, nextPage, stopBeforeDetails = false }) {
+  const fixtureDatabases = Array.from({ length: 10 }, (_, index) => ({
+    name: 'ravradar-trips-' + index, jurisdiction: 'eu',
+    uuid: '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'),
+  }));
+  const mock = `
+    const databases = ${JSON.stringify(fixtureDatabases)};
+    const nextPage = ${JSON.stringify(nextPage)};
+    let secondPageRead = false;
+    globalThis.fetch = async (input, options) => {
+      const url = new URL(input);
+      const prefix = '/client/v4/accounts/fixture/d1/database';
+      if (url.hostname !== 'api.cloudflare.com' || !url.pathname.startsWith(prefix)
+          || (options?.method ?? 'GET') !== 'GET') throw Error('Unexpected request in D1 monitor fixture');
+      if (url.pathname === prefix) {
+        if (url.searchParams.get('page') === '1') {
+          return Response.json({ success: true, result: databases, result_info: ${JSON.stringify(pagination)} });
+        }
+        if (url.searchParams.get('page') === '2' && !secondPageRead && nextPage !== undefined) {
+          secondPageRead = true;
+          return Response.json(nextPage.body, { status: nextPage.status ?? 200 });
+        }
+        throw Error('Unexpected inventory page in D1 monitor fixture');
+      }
+      if (${stopBeforeDetails} || (nextPage !== undefined && !secondPageRead)) {
+        throw Error('D1 monitor read details before proving the inventory');
+      }
+      if (!databases.some(row => url.pathname.startsWith(prefix + '/' + row.uuid))) {
+        throw Error('Unexpected database in D1 monitor fixture');
+      }
+      const result = url.pathname.endsWith('/time_travel/bookmark')
+        ? { bookmark: 'synthetic-recovery-point' } : { file_size: ${JSON.stringify(size)} };
+      return Response.json({ success: true, result });
+    };
+  `;
+  return runCapacityAuditProcess(process.execPath, [
+    '--import', 'data:text/javascript;base64,' + Buffer.from(mock).toString('base64'),
+    'scripts/audit-cloudflare-trip-storage.mjs',
+  ], {
+    encoding: 'utf8', timeout: 5_000,
+    env: { SystemRoot: process.env.SystemRoot, CLOUDFLARE_ACCOUNT_ID: 'fixture', CLOUDFLARE_AUDIT_API_TOKEN: 'fixture' },
+  });
+}
+const d1Audit = checkCapacityAudit({ pagination: { count: 10, page: 1, per_page: 100, total_count: 10 } });
+assert.equal(d1Audit.status, 0, d1Audit.stderr);
+const [capacityLine, recoveryLine] = d1Audit.stdout.trim().split(/\r?\n/);
+const actualD1Capacity = JSON.parse(capacityLine.slice('D1-kapacitet: '.length));
+assert.equal(actualD1Capacity.account_database_count, 10);
+assert.equal(actualD1Capacity.account_database_limit, 10);
+assert.equal(actualD1Capacity.total_megabytes, 1);
+assert.deepEqual(JSON.parse(recoveryLine.slice('D1-gendannelsespunkter: '.length)), { available: 10, unknown: 0 });
+const shortFirstPage = checkCapacityAudit({ pagination: { count: 10, page: 1, per_page: 100 } });
+assert.equal(shortFirstPage.status, 0, shortFirstPage.stderr);
+assert.equal(shortFirstPage.stdout, d1Audit.stdout);
+const confirmedLastPage = checkCapacityAudit({
+  nextPage: { body: { success: true, result: [], result_info: { count: 0, page: 2 } } },
+});
+assert.equal(confirmedLastPage.status, 0, confirmedLastPage.stderr);
+assert.equal(confirmedLastPage.stdout, d1Audit.stdout);
+const extraDatabase = { name: 'another-database', uuid: '00000000-0000-4000-8000-000000000011' };
+for (const [fixture, reason] of [
+  [{ pagination: { page: 1, per_page: 10, total_count: 11 }, stopBeforeDetails: true }, /over Free-grænsen/],
+  [{ pagination: { page: 1, count: 9, total_count: 10 }, stopBeforeDetails: true }, /listen er ugyldig/],
+  [{ nextPage: { status: 503, body: { success: false } }, stopBeforeDetails: true }, /dækker ikke hele kontoen/],
+  [{ nextPage: { body: { success: true, result: [], result_info: { page: 1 } } }, stopBeforeDetails: true }, /dækker ikke hele kontoen/],
+  [{ pagination: { page: 1, per_page: 10 }, stopBeforeDetails: true,
+    nextPage: { body: { success: true, result: [extraDatabase], result_info: { count: 1, page: 2 } } } }, /over Free-grænsen/],
+  [{ nextPage: { body: { success: true, result: [{ ...extraDatabase, uuid: '00000000-0000-4000-8000-000000000001' }],
+    result_info: { count: 1, page: 2, total_count: 11 } } }, stopBeforeDetails: true }, /dækker ikke hele kontoen/],
+  [{ pagination: { page: 1, per_page: 100, total_count: 10 }, size: null }, /ugyldig lagerstørrelse/],
+]) {
+  const rejected = checkCapacityAudit(fixture);
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, reason);
+  assert.doesNotMatch(rejected.stdout, /D1-kapacitet/);
+}
 assert.match(tripStore, /TRIP_STORAGE_MODE/);
 assert.match(tripStore, /value\.startsWith\("maintenance:"\)/);
 assert.match(tripStore, /TRIP_STORAGE_MAINTENANCE_MAX_LEASE_MS/);
