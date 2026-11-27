@@ -26,7 +26,7 @@ import { buildWaterSourceForecastIndex, packWaterSourceForecastContinuity,
 import { readDmiForecastFile, inspectDmiForecastFile, writeDmiForecastFileAtomic,
   DMI_FORECAST_FILE_MAX_BYTES } from './lib/dmi-forecast-file.mjs';
 import { constants as bufferConstants } from 'node:buffer';
-import { compareProtectedProgressMembers } from './read-published-raw-rotation-runtime.mjs';
+import { compareProtectedProgressMembers, readComponentPackInventory } from './read-published-raw-rotation-runtime.mjs';
 import { assertUsableDmiProgressRecovery } from './lib/verified-dmi-progress-inputs.mjs';
 import './test-build-operational-weather-progress-pack.mjs';
 
@@ -1008,6 +1008,16 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
     repositoryRoot: f.source, outputRoot, conditions: {}, includeOperationalProgress: true,
   });
   const coreBytes = await fs.readFile(core.sourcePath);
+  const previous = { files: [{ id: 'weather-component-inputs', relativePath: '.cache/weather-component-inputs.pack',
+    bytes: coreBytes.length, sha256: crypto.createHash('sha256').update(coreBytes).digest('hex') }] };
+  const inventory = await readComponentPackInventory(previous, null, await fs.realpath(outputRoot));
+  assert.ok(inventory.files.has(files.fallbackCursor));
+  const brokenRoot = path.join(f.folder, 'broken-prior-pack');
+  const broken = Buffer.from(coreBytes);
+  broken[broken.length - 1] ^= 1;
+  await write(brokenRoot, previous.files[0].relativePath, broken);
+  await assert.rejects(readComponentPackInventory(previous, null, await fs.realpath(brokenRoot)),
+    { message: 'RAW_ROTATION_PUBLISHED_PAIR_PREVIOUS_PACK_CHANGED' });
   const candidate = Buffer.from('{"kind":"DMI_CANDIDATE","value":2}\n');
   const snapshotKey = 'weather-private-progress-encrypted-v3-Linux-main-73-1';
   const base = JSON.parse(await fs.readFile(f.sourceBase, 'utf8'));
@@ -1061,6 +1071,8 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
       { total: members.length, identical: members.length, different: 0, absent: 0 });
     retainedTop.set(files.dmiCandidate, { ...protectedBytes, bytes: candidate.length - 1 });
     assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack).different, 1);
+    const previous = { topLevel: new Map([[files.dmiCandidate, protectedBytes]]), packed: new Map() };
+    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack, previous).identical, members.length);
     retainedPack.set(files.dmiCandidate, protectedBytes);
     assert.throws(() => compareProtectedProgressMembers(members, retainedTop, retainedPack), /RETAINED_MEMBER_AMBIGUOUS/);
     retainedTop.clear();

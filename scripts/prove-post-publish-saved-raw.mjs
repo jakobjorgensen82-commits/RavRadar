@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { collectPublishedRawCurrentCaptureUnion } from './lib/committed-raw-current-capture-union.mjs';
 import { rawRotationPairDigest } from './lib/raw-rotation-handoff.mjs';
 import { verifySavedRawCaptureCoverage } from './lib/verify-saved-raw-capture-coverage.mjs';
-import { readPublishedRawRotationInputs } from './read-published-raw-rotation-runtime.mjs';
+import { readPublishedRawRotationInputs, readPublishedProgressPreservationInputs } from './read-published-raw-rotation-runtime.mjs';
 import { compareAuthenticatedCompactProgress } from './weather-component-progress-cache.mjs';
 import { projectCompactProgressPreservation } from './lib/verified-compact-progress-rotation.mjs';
 
@@ -78,13 +78,11 @@ async function compareCompactProgress(env) {
     && path.isAbsolute(env.GITHUB_OUTPUT ?? ''));
   const plan = JSON.parse(rawPlan);
   requireProof(plan.status === 'READ_EXACT' && typeof plan.older?.key === 'string' && plan.keeper);
-  const view = await readPublishedRawRotationInputs();
-  await view.verify();
+  const view = await readPublishedProgressPreservationInputs();
   const comparison = await compareAuthenticatedCompactProgress({
     archiveRoot: path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive'), snapshotKey: plan.older.key,
     masterSecret: env.SUPABASE_SERVICE_ROLE_KEY,
   }, view.compareProgressMembers);
-  await view.verify();
   const scope = { runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
   const receipt = projectCompactProgressPreservation({ scope, plan, comparison,

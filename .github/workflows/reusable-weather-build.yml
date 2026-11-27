@@ -1829,7 +1829,16 @@ jobs:
             import path from "node:path";
             import { privateRuntimeBundleContentSha256 } from "./scripts/private-production-runtime-bundle.mjs";
             const manifest = JSON.parse(await fs.readFile(path.join(process.env.RAVRADAR_PRIVATE_RUNTIME_BUNDLE, "manifest.json"), "utf8"));
-            process.stdout.write(privateRuntimeBundleContentSha256(manifest));
+            const digest = privateRuntimeBundleContentSha256(manifest);
+            if (process.env.ORDINARY_PROGRESS === "true" && manifest.bundleContentSha256 === digest) {
+              try {
+                const root = process.env.RUNNER_TEMP;
+                if (!path.isAbsolute(root) || await fs.realpath(root) !== root) throw new Error("RUNNER_TEMP_INVALID");
+                await fs.writeFile(path.join(root, "compact-progress-predecessor-manifest.json"),
+                  JSON.stringify(manifest), { flag: "wx", mode: 0o600 });
+              } catch { console.warn("COMPACT_PREDECESSOR_INDEX_UNAVAILABLE"); }
+            }
+            process.stdout.write(digest);
           ')"
           node scripts/weather-component-progress-cache.mjs capture-base \
             --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
