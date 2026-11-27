@@ -1772,8 +1772,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .cache/weather-private-progress.encrypted
-          key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ inputs.quick_progress_source || format('{0}-{1}', github.run_id, github.run_attempt) }}
-          restore-keys: ${{ !inputs.quick_confirmation && inputs.quick_progress_source == '' && format('weather-private-progress-encrypted-v2-{0}-main-', runner.os) || '' }}
+          key: ${{ format('weather-private-progress-encrypted-v{0}-{1}-main-{2}', env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && 3 || 2, runner.os, inputs.quick_progress_source || format('{0}-{1}', github.run_id, github.run_attempt)) }}
+          restore-keys: |
+            ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && format('weather-private-progress-encrypted-v3-{0}-main-', runner.os) || '' }}
+            ${{ !inputs.quick_confirmation && inputs.quick_progress_source == '' && format('weather-private-progress-encrypted-v2-{0}-main-', runner.os) || '' }}
 
       - name: Bind optional progress to the exact protected baseline
         id: component-progress-restore
@@ -1787,6 +1789,8 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ inputs.weather_state_epoch_bootstrap && secrets.SUPABASE_SERVICE_ROLE_KEY || '' }}
           WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           QUICK_PROTECTED_BASELINE: ${{ inputs.quick_confirmation && inputs.quick_progress_source == 'protected-current' }}
+          MATCHED_PROGRESS_KEY: ${{ steps.component-progress-cache.outputs.cache-matched-key }}
+          ORDINARY_PROGRESS: ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
           CHECKPOINT_ONLY: ${{ inputs.checkpoint_only }}
         run: |
           set -euo pipefail
@@ -1839,6 +1843,10 @@ jobs:
             restore_arguments=()
             if test "$CHECKPOINT_ONLY" = true; then
               restore_arguments=(--resume-original-target true)
+            fi
+            if [[ "$MATCHED_PROGRESS_KEY" =~ ^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+              test "$ORDINARY_PROGRESS" = true
+              restore_arguments=(--snapshot-version 3)
             fi
             node scripts/weather-component-progress-cache.mjs restore \
               --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
@@ -3292,15 +3300,26 @@ jobs:
           operation: upload-encrypted-progress
           key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Measure room for the compact terminal weather checkpoint
+        id: terminal-progress-stock
+        if: ${{ always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion == 3 }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RAVRADAR_TERMINAL_CIPHER_HANDOFF: ${{ steps.component-progress-seal.outputs.terminal_cipher_handoff }}
+          RAVRADAR_EXPECTED_PROGRESS_SAVE_KEY: weather-private-progress-encrypted-v3-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/observe-github-raw-cache-stock.mjs --admit-progress-upload
+
       - name: Upload the physically closed terminal encrypted weather stage
-        if: inputs.completed_private_runtime != true && (always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '')
+        if: ${{ always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && (fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion != 3 || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
         continue-on-error: true
         uses: ./.github/actions/save-owned-dmi-grib
         env:
           RAVRADAR_TERMINAL_CIPHER_HANDOFF: ${{ steps.component-progress-seal.outputs.terminal_cipher_handoff }}
         with:
           operation: upload-encrypted-progress
-          key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
+          key: weather-private-progress-encrypted-v${{ fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion || 2 }}-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Refuse a point activation without a successful exact-point weather rebuild
         if: inputs.completed_private_runtime != true && (steps.preflight.outputs.should_run == 'true')

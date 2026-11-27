@@ -7,6 +7,8 @@ const MIN_RAW_ARCHIVE_BYTES = 1024;
 const RAW_ENTRY_LIMIT = 2;
 const RAW_PREFIX = 'dmi-grib-';
 const RAW_MAIN_REF = 'refs/heads/main';
+const COMPACT_PROGRESS_PREFIX = 'weather-private-progress-encrypted-v3-';
+const COMPACT_PROGRESS_KEY = /^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$/;
 const RAW_KEY = /^dmi-grib-v4-Linux-[0-9]{4}-W(?:0[1-9]|[1-4][0-9]|5[0-3])-[1-9][0-9]*-[1-9][0-9]*$/;
 
 export function isRawCacheKey(key) {
@@ -116,4 +118,20 @@ export function planRawCacheUpload(stock, key, concurrentSaveReserveBytes) {
   if (rawUploadBudgetBytes < MIN_RAW_ARCHIVE_BYTES) return hold('insufficient-cache-capacity');
 
   return {status: 'ADMIT', rawCopies: raw.length, ...usage, rawUploadBudgetBytes};
+}
+
+export function planCompactProgressUpload(stock, key, concurrentSaveReserveBytes) {
+  if (!COMPACT_PROGRESS_KEY.test(key)) throw new Error('PROGRESS_CACHE_UPLOAD_KEY');
+  const { accountedBytes } = calculateRawCacheUploadBudget(stock, concurrentSaveReserveBytes);
+  const copies = stock.inventory.actions_caches.filter(row => row.key.startsWith(COMPACT_PROGRESS_PREFIX));
+  const facts = { copies: copies.length, accountedBytes, concurrentSaveReserveBytes };
+  const hold = reason => ({ status: 'HOLD', reason, ...facts });
+  if (stock.reportedUsageCount > stock.inventory.total_count) return hold('stock-count-unconfirmed');
+  if (copies.some(row => row.ref !== RAW_MAIN_REF || !COMPACT_PROGRESS_KEY.test(row.key))
+      || new Set(copies.map(row => row.key)).size !== copies.length
+      || new Set(copies.map(row => row.version)).size > 1) return hold('progress-identity-unconfirmed');
+  if (copies.some(row => row.key === key)) return hold('requested-progress-copy-already-present');
+  if (copies.length >= 2) return hold('previous-progress-rotation-incomplete');
+  if (accountedBytes > MAX_CACHE_BYTES - concurrentSaveReserveBytes) return hold('insufficient-cache-capacity');
+  return { status: 'ADMIT', ...facts };
 }

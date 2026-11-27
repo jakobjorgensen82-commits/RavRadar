@@ -1022,11 +1022,13 @@ if (DIRECT_CALL && process.argv[2] === '--seal-terminal-stage') {
     const result = await sealTerminalWeatherProgressStage({
       repositoryRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
       basePath: path.join(runnerTemp, 'weather-progress-base.json'),
+      snapshotVersion: 3,
     });
     if (!result.staged) fail('TERMINAL_STAGE_UNAVAILABLE');
     const destination = await fs.open(output, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW);
     try {
-      await destination.writeFile(`terminal_stage_sha256=${result.sha256}\nterminal_stage_bytes=${result.encryptedBytes}\n`);
+      const version = result.snapshotVersion === 3 ? 'terminal_stage_version=3\n' : '';
+      await destination.writeFile(version + `terminal_stage_sha256=${result.sha256}\nterminal_stage_bytes=${result.encryptedBytes}\n`);
     } finally {
       await destination.close();
     }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {calculateRawCacheUploadBudget, planRawCacheUpload, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
+import {calculateRawCacheUploadBudget, planRawCacheUpload, planCompactProgressUpload, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
 
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
 
@@ -121,4 +121,18 @@ test('no allowance is emitted with mixed RAW, unknown counts, reused identity or
     assert.equal(plan.reason, reason);
     assert.equal(Object.hasOwn(plan, 'rawUploadBudgetBytes'), false);
   }
+});
+
+test('compact progress admission uses fresh repository stock and keeps at most two copies', async () => {
+  const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
+  const first = {...cache(1, 200_000_000), key: prefix + '140-1'};
+  const second = {...cache(2, 300_000_000), key: prefix + '141-1'};
+  const reserve = 1_000_000_000;
+  const key = prefix + '142-1';
+  assert.equal(planCompactProgressUpload(await stockForPlan([first], 8_900_000_000), key, reserve).status, 'ADMIT');
+  assert.equal(planCompactProgressUpload(await stockForPlan([first], 9_010_000_000), key, reserve).reason, 'insufficient-cache-capacity');
+  assert.equal(planCompactProgressUpload(await stockForPlan([first, second]), key, reserve).reason, 'previous-progress-rotation-incomplete');
+  assert.equal(planCompactProgressUpload(await stockForPlan([first]), first.key, reserve).reason, 'requested-progress-copy-already-present');
+  const foreign = {...first, ref: 'refs/heads/other'};
+  assert.equal(planCompactProgressUpload(await stockForPlan([foreign]), key, reserve).reason, 'progress-identity-unconfirmed');
 });

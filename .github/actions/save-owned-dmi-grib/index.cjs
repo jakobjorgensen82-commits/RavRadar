@@ -110,11 +110,13 @@ function fixedTerminalCipherStage(env) {
       || env.GITHUB_WORKSPACE !== ROOT) throw invalid();
   let handoff;
   try { handoff = JSON.parse(input); } catch { throw invalid(); }
+  const snapshotVersion = handoff?.snapshotVersion;
   const unsigned = /^(?:0|[1-9][0-9]{0,23})$/;
   const fields = ['device', 'inode', 'mtimeNs', 'ctimeNs', 'stageDevice',
     'stageInode', 'cacheDevice', 'cacheInode'];
   if (!handoff || typeof handoff !== 'object' || Array.isArray(handoff)
-      || Object.keys(handoff).length !== fields.length + 8
+      || (Object.hasOwn(handoff, "snapshotVersion") && snapshotVersion !== 3)
+      || Object.keys(handoff).length !== fields.length + 8 + Number(snapshotVersion === 3)
       || handoff.schemaVersion !== 1 || handoff.runId !== env.GITHUB_RUN_ID
       || handoff.runAttempt !== env.GITHUB_RUN_ATTEMPT
       || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(handoff.bootId ?? '')
@@ -153,7 +155,8 @@ function fixedTerminalCipherStage(env) {
   }
   requireTime(TERMINAL_CIPHER_STOP_RESERVE_MS);
   assertIdentity();
-  return { root, bytes: handoff.bytes, sha256: handoff.sha256, requireTime, assertIdentity };
+  return { root, bytes: handoff.bytes, sha256: handoff.sha256, requireTime, assertIdentity,
+    snapshotVersion: snapshotVersion ?? 2 };
 }
 
 function fixedCipherInputs() {
@@ -162,11 +165,14 @@ function fixedCipherInputs() {
   if (env.INPUT_OPERATION !== 'upload-encrypted-progress' || (env.INPUT_PATH || '') !== ''
       || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID || '')
       || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')
-      || env.INPUT_KEY !== `weather-private-progress-encrypted-v2-Linux-main-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`
       || !env.ACTIONS_CACHE_SERVICE_V2) {
     throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
   }
-  return { key: env.INPUT_KEY, path: CIPHER_PATH, stage: fixedTerminalCipherStage(env) };
+  const stage = fixedTerminalCipherStage(env);
+  const version = stage?.snapshotVersion ?? 2;
+  const expectedKey = `weather-private-progress-encrypted-v${version}-Linux-main-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
+  if (env.INPUT_KEY !== expectedKey) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
+  return { key: env.INPUT_KEY, path: CIPHER_PATH, stage };
 }
 
 function requireManagedTerminalCipher() {

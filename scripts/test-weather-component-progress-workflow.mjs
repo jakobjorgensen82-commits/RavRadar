@@ -328,7 +328,15 @@ assert.match(cipherProducer, /WEATHER_PROGRESS_MAX_CIPHER_BYTES = 384 \* 1024 \*
 assert.match(cipherAction, /MAX_CIPHER_BYTES = 384 \* 1024 \* 1024/);
 assert.match(cipherProducer, /boundedStream\(maximumEncryptedBytes - prefix\.length - 16\)/);
 assert.match(cipherProducer, /appendFile\(cipherTemporary, cipher\.getAuthTag\(\)\)[\s\S]*encryptedBytes > maximumEncryptedBytes/);
-assert.match(cipherAction, /env\.INPUT_KEY !== `weather-private-progress-encrypted-v2-Linux-main-\$\{env\.GITHUB_RUN_ID\}-\$\{env\.GITHUB_RUN_ATTEMPT\}`/);
+assert.match(cipherAction, /const version = stage\?\.snapshotVersion \?\? 2/);
+assert.match(cipherAction, /weather-private-progress-encrypted-v\$\{version\}-Linux-main-\$\{env\.GITHUB_RUN_ID\}-\$\{env\.GITHUB_RUN_ATTEMPT\}/);
+assert.match(cipherAction, /env\.INPUT_KEY !== expectedKey/);
+const compactStock = step('Measure room for the compact terminal weather checkpoint', currentBuildWorkflow);
+const compactUpload = step('Upload the physically closed terminal encrypted weather stage', currentBuildWorkflow);
+assert.match(compactStock, /terminal_cipher_handoff.*snapshotVersion == 3/s);
+assert.match(compactStock, /--admit-progress-upload/);
+assert.match(compactUpload, /snapshotVersion != 3 \|\| steps\.terminal-progress-stock\.outputs\.progress_upload_allowed == 'true'/);
+assert.match(step('Bind optional progress to the exact protected baseline', currentBuildWorkflow), /MATCHED_PROGRESS_KEY[\s\S]*--snapshot-version 3/);
 assert.match(cipherAction, /cache\.saveCache\(\[CIPHER_PATH\], input\.key, undefined, false\)/);
 assert.ok(cipherAction.indexOf('if (firstFailure !== null) throw firstFailure.value;')
   < cipherAction.indexOf("'uploaded=true\\n'"), 'Upload output follows closure and actual claim release');
