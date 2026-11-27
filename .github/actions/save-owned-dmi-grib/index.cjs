@@ -35,6 +35,7 @@ const REFUSAL_REASONS = new Set([
   'DMI_RAW_SAVE_RECEIPT_BOUND', 'DMI_RAW_SAVE_PIPE_FAILED', 'DMI_RAW_SAVE_PIPE_NOT_CLOSED',
   'DMI_RAW_SAVE_RECEIPT_INVALID', 'DMI_RAW_SAVE_API_FAILED', 'DMI_RAW_SAVE_NOT_FINALIZED',
   'WEATHER_CIPHER_UPLOAD_NOT_FINALIZED', 'DMI_RAW_DISTRIBUTION_NOT_READY',
+  'WEATHER_CIPHER_READ_SCOPE', 'WEATHER_CIPHER_READ_MISS', 'WEATHER_CIPHER_READ_OUTPUT',
   'WEATHER_CIPHER_TERMINAL_HANDOFF_REFUSED', 'WEATHER_CIPHER_TERMINAL_WINDOW_EXPIRED',
   'WEATHER_CIPHER_TERMINAL_OWNER_UNPROVED', 'WEATHER_CIPHER_TERMINAL_CONTROLLER_REFUSED',
   'EEXIST', 'EACCES', 'ENOENT',
@@ -465,6 +466,19 @@ async function runCipherApiWorker() {
     const read = fs.readSync(fd, prefix, 0, prefix.length, 0);
     const compact = read === magic.length && prefix.equals(magic);
     if (compact !== (input.version === 3)) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
+    if (compact) {
+      const readHeader = (bytes, at) => {
+        const chunk = Buffer.alloc(bytes);
+        if (fs.readSync(fd, chunk, 0, bytes, at) !== bytes) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
+        return chunk;
+      };
+      const size = readHeader(4, magic.length).readUInt32BE();
+      if (size < 2 || size > 4096) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
+      let header;
+      try { header = JSON.parse(readHeader(size, magic.length + 4).toString('utf8')); }
+      catch { throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED'); }
+      if (header?.cacheKey !== input.key) throw refused('WEATHER_CIPHER_UPLOAD_INPUT_REFUSED');
+    }
     const assertIdentity = () => {
       input.stage?.assertIdentity();
       for (const expected of parents) {
@@ -820,6 +834,44 @@ async function runOwnedCipherUpload() {
   }
 }
 
+// Read the one exact older key into a separate, owned directory. The cache
+// SDK needs the same relative path for the cache version as at SAVE.
+async function readOlderCompactProgress() {
+  fixedDistributionInputs();
+  const env = process.env;
+  const repository = 'jakobjorgensen82-commits/RavRadar';
+  const match = /^weather-private-progress-encrypted-v3-Linux-main-([1-9][0-9]{0,18})-([1-9][0-9]{0,9})$/.exec(env.INPUT_KEY ?? '');
+  if (!match || env.GITHUB_REPOSITORY !== repository
+      || env.GITHUB_WORKFLOW_REF !== repository + '/.github/workflows/run-current-weather-once.yml@refs/heads/main'
+      || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
+      || env.GITHUB_ACTOR !== 'github-actions[bot]' || env.GITHUB_TRIGGERING_ACTOR !== 'github-actions[bot]'
+      || !/^[1-9][0-9]{0,18}$/.test(env.GITHUB_RUN_ID ?? '') || BigInt(match[1]) >= BigInt(env.GITHUB_RUN_ID)
+      || env.GITHUB_WORKSPACE !== ROOT || !env.RUNNER_TEMP || !path.isAbsolute(env.RUNNER_TEMP)
+      || fs.realpathSync(env.RUNNER_TEMP) !== env.RUNNER_TEMP || !env.GITHUB_OUTPUT
+      || (env.INPUT_PATH || '') !== '' || !env.ACTIONS_CACHE_SERVICE_V2) throw refused('WEATHER_CIPHER_READ_SCOPE');
+  assertDistributionLock();
+  const packageFile = findPackageJSON('@actions/cache', pathToFileURL(__filename));
+  if (!packageFile || JSON.parse(fs.readFileSync(packageFile, 'utf8')).version !== API_VERSION) {
+    throw refused('DMI_RAW_SAVE_API_UNAVAILABLE');
+  }
+  const cache = await import('@actions/cache');
+  if (typeof cache.isFeatureAvailable !== 'function' || !cache.isFeatureAvailable()
+      || typeof cache.restoreCache !== 'function') throw refused('DMI_RAW_SAVE_API_UNAVAILABLE');
+  const scratch = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive');
+  fs.mkdirSync(scratch, { mode: 0o700 });
+  if (fs.realpathSync(scratch) !== scratch) throw refused('WEATHER_CIPHER_READ_SCOPE');
+  process.chdir(scratch);
+  env.GITHUB_WORKSPACE = scratch;
+  if (await cache.restoreCache([CIPHER_PATH], env.INPUT_KEY, [], undefined, false) !== env.INPUT_KEY) {
+    throw refused('WEATHER_CIPHER_READ_MISS');
+  }
+  const absolute = path.join(scratch, CIPHER_PATH);
+  const file = fs.lstatSync(absolute);
+  if (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1 || !(file.size > 0 && file.size <= MAX_CIPHER_BYTES)
+      || fs.realpathSync(absolute) !== absolute) throw refused('WEATHER_CIPHER_READ_OUTPUT');
+  fs.appendFileSync(env.GITHUB_OUTPUT, 'compact_readback=true\n');
+}
+
 async function runManagedTerminalCipherUpload() {
   if (!fixedCipherInputs().stage) throw refused('WEATHER_CIPHER_TERMINAL_HANDOFF_REFUSED');
   return runOwnedOperation('cipher');
@@ -827,7 +879,8 @@ async function runManagedTerminalCipherUpload() {
 module.exports = { rawInventorySha256, runApiWorker, runOwnedSave, runOwnedDistribution };
 if (require.main === module) {
   cliPhase = 'INPUT';
-  const selectedSave = process.env.INPUT_OPERATION === 'upload-encrypted-progress' ? runOwnedCipherUpload
+  const selectedSave = process.env.INPUT_OPERATION === 'restore-older-encrypted-progress' ? readOlderCompactProgress
+    : process.env.INPUT_OPERATION === 'upload-encrypted-progress' ? runOwnedCipherUpload
     : !process.env.INPUT_OPERATION || process.env.INPUT_OPERATION === 'save' ? runOwnedSave : null;
   const operation = process.argv.length === 2 ? selectedSave
     : process.argv.length === 3 && process.argv[2] === '--fixed-api-worker' ? runApiWorker

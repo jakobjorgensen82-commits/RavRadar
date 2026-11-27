@@ -7,7 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
-import { sealTerminalWeatherProgressStage, weatherComponentProgressCache, withAuthenticatedWeatherProgress,
+import { compareAuthenticatedCompactProgress, sealTerminalWeatherProgressStage, weatherComponentProgressCache,
+  withAuthenticatedWeatherProgress,
   WEATHER_PROGRESS_CIPHER_PATH, WEATHER_PROGRESS_MAX_CIPHER_BYTES } from './weather-component-progress-cache.mjs';
 import { buildPrivateWeatherComponentPack, assertPrivateWeatherPackSize, privateWeatherPackSizeFailure } from './lib/private-weather-component-pack.mjs';
 import { PRIVATE_WEATHER_COMPONENT_FILES as files } from './lib/private-weather-component-inventory.mjs';
@@ -27,6 +28,7 @@ import { readDmiForecastFile, inspectDmiForecastFile, writeDmiForecastFileAtomic
 import { constants as bufferConstants } from 'node:buffer';
 import { compareProtectedProgressMembers } from './read-published-raw-rotation-runtime.mjs';
 import { assertUsableDmiProgressRecovery } from './lib/verified-dmi-progress-inputs.mjs';
+import './test-build-operational-weather-progress-pack.mjs';
 
 const execFileAsync = promisify(execFile);
 const repository = 'owner/fixture';
@@ -1007,11 +1009,12 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
   });
   const coreBytes = await fs.readFile(core.sourcePath);
   const candidate = Buffer.from('{"kind":"DMI_CANDIDATE","value":2}\n');
+  const snapshotKey = 'weather-private-progress-encrypted-v3-Linux-main-73-1';
   const base = JSON.parse(await fs.readFile(f.sourceBase, 'utf8'));
   const { gzipSync } = await import('node:zlib');
   const destination = path.join(f.target, WEATHER_PROGRESS_CIPHER_PATH);
   async function seal(extra = {}, payload = Buffer.concat([coreBytes, candidate])) {
-    const header = Buffer.from(JSON.stringify({ ...base, schemaVersion: 2,
+    const header = Buffer.from(JSON.stringify({ ...base, schemaVersion: 2, cacheKey: snapshotKey,
       coreBytes: coreBytes.length, candidateBytes: candidate.length, forecastBytes: 0, ...extra,
     }));
     const length = Buffer.alloc(4);
@@ -1023,9 +1026,12 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
     await fs.writeFile(destination, Buffer.concat([aad, iv, cipher.update(gzipSync(payload)),
       cipher.final(), cipher.getAuthTag()]));
   }
-  const restoreCompact = () => f.call('restore', f.target, { snapshotVersion: 3 });
+  const restoreCompact = () => f.call('restore', f.target, { snapshotVersion: 3, snapshotKey });
   await seal();
   assert.equal((await f.call('restore', f.target)).code, 'SNAPSHOT_INVALID');
+  await f.assertTargetOriginal();
+  await seal({ cacheKey: snapshotKey.replace(/-1$/, '-2') });
+  assert.equal((await restoreCompact()).code, 'SNAPSHOT_KEY_MISMATCH');
   await f.assertTargetOriginal();
   await seal({ candidateBytes: candidate.length + 1 });
   assert.equal((await restoreCompact()).code, 'SNAPSHOT_COMPACT_LAYOUT_INVALID');
@@ -1039,7 +1045,7 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
   await seal();
   const cipherBytes = await fs.readFile(destination);
   const inspected = await withAuthenticatedWeatherProgress({
-    repositoryRoot: f.target, basePath: f.targetBase, repository, encryptionKey, snapshotVersion: 3,
+    repositoryRoot: f.target, basePath: f.targetBase, repository, encryptionKey, snapshotVersion: 3, snapshotKey,
   }, async ({ files: archiveFiles, capacity }) => {
     assert.equal(capacity.encryptedBytes, cipherBytes.length);
     assert.equal(capacity.cipherSha256, crypto.createHash('sha256').update(cipherBytes).digest('hex'));
@@ -1065,9 +1071,31 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
   assert.equal(inspected, crypto.createHash('sha256').update(candidate).digest('hex'));
   await f.assertTargetOriginal();
   await assert.rejects(fs.readFile(path.join(f.target, files.dmiCandidate)), { code: 'ENOENT' });
+  const archiveRoot = path.join(f.folder, 'older-checkpoint');
+  await write(archiveRoot, WEATHER_PROGRESS_CIPHER_PATH, cipherBytes);
+  const detached = { archiveRoot, snapshotKey, repository, encryptionKey };
+  let compared = 0;
+  const measure = async members => {
+    compared += 1;
+    const retained = new Map(members.map(entry => [entry.relativePath, entry]));
+    return compareProtectedProgressMembers(members, new Map(), retained);
+  };
+  const proof = await compareAuthenticatedCompactProgress(detached, measure);
+  assert.deepEqual(proof, { snapshotKey, originalBaselineBundle: protectedBundleSha256,
+    cipherBytes: cipherBytes.length, cipherSha256: crypto.createHash('sha256').update(cipherBytes).digest('hex'),
+    members: proof.members, identical: proof.members, different: 0, absent: 0 });
+  assert.equal(compared, 1);
+  await assert.rejects(compareAuthenticatedCompactProgress({ ...detached, snapshotKey: snapshotKey.replace(/-1$/, '-2') }, measure),
+    { message: 'SNAPSHOT_KEY_MISMATCH' });
+  await write(archiveRoot, WEATHER_PROGRESS_CIPHER_PATH, corrupted);
+  await assert.rejects(compareAuthenticatedCompactProgress(detached, measure),
+    { message: 'SNAPSHOT_AUTHENTICATION_FAILED' });
+  assert.equal(compared, 1, 'Wrong scope and corrupt bytes cannot reach comparison');
+  await assert.rejects(fs.access(path.join(archiveRoot, 'data/live/conditions.json')), { code: 'ENOENT' });
+  await f.assertTargetOriginal();
   const reportPath = path.join(f.folder, 'compact-restore.json');
   await execFileAsync(process.execPath, ['scripts/weather-component-progress-cache.mjs', 'restore',
-    '--root', f.target, '--base', f.targetBase, '--report', reportPath, '--snapshot-version', '3'],
+    '--root', f.target, '--base', f.targetBase, '--report', reportPath, '--snapshot-version', '3', '--snapshot-key', snapshotKey],
     { env: { ...process.env, GITHUB_REPOSITORY: repository, WEATHER_PROGRESS_ENCRYPTION_KEY: encryptionKey } });
   const restored = JSON.parse(await fs.readFile(reportPath, 'utf8'));
   assert.equal(restored.restored, true, JSON.stringify(restored));

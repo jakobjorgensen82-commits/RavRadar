@@ -133,6 +133,9 @@ on:
       raw_saved_coverage_uploaded:
         description: "A same-run DMI RAW coverage receipt was uploaded"
         value: ${{ jobs.build-and-prepare.outputs.raw_saved_coverage_uploaded }}
+      compact_retire_proof:
+        description: "Bound exact-state proof for the older compact weather cache"
+        value: ${{ jobs.build-and-prepare.outputs.compact_retire_proof }}
       should_deploy:
         description: "Forwarded build-and-prepare should_deploy contract"
         value: ${{ jobs.build-and-prepare.outputs.should_deploy }}
@@ -304,6 +307,7 @@ jobs:
       pages_artifact_seal_outcome: ${{ steps.current-grid-edge-route.outputs.required == 'true' && steps.current-grid-pages-artifact-seal.outcome || steps.pages-artifact-seal.outcome }}
       handoff_upload_outcome: ${{ steps.handoff-upload.outcome }}
       raw_saved_coverage_uploaded: ${{ steps.raw-saved-coverage-upload.outcome == 'success' }}
+      compact_retire_proof: ${{ steps.compact-retirement-readback.outputs.compact_retire_proof }}
       checkpoint_disposition: ${{ steps.checkpoint-disposition.outputs.disposition }}
       checkpoint_disposition_sha256: ${{ steps.checkpoint-disposition.outputs.disposition_sha256 }}
       checkpoint_dataset_id: ${{ steps.checkpoint-disposition.outputs.dataset_id }}
@@ -1846,7 +1850,7 @@ jobs:
             fi
             if [[ "$MATCHED_PROGRESS_KEY" =~ ^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
               test "$ORDINARY_PROGRESS" = true
-              restore_arguments=(--snapshot-version 3)
+              restore_arguments=(--snapshot-version 3 --snapshot-key "$MATCHED_PROGRESS_KEY")
             fi
             node scripts/weather-component-progress-cache.mjs restore \
               --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
@@ -5138,3 +5142,43 @@ jobs:
           path: ${{ runner.temp }}/ravradar-raw-after-publish/coverage.json
           if-no-files-found: error
           retention-days: 1
+
+      - name: Locate the older compact weather checkpoint after protected publication
+        id: compact-retirement-plan
+        if: ${{ steps.raw-saved-coverage-upload.outcome == 'success' && inputs.enforce_raw_cache_rotation == true && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RAW_BUILD_STARTED_AT" =~ ^[0-9]{10}$ ]] && (( $(date +%s) - RAW_BUILD_STARTED_AT < 215 * 60 )); then
+            node scripts/observe-github-raw-cache-stock.mjs --plan-progress-readback
+          fi
+
+      - name: Read only the older compact weather checkpoint in scratch
+        id: compact-retirement-archive
+        if: ${{ steps.compact-retirement-plan.outcome == 'success' && steps.compact-retirement-plan.outputs.compact_readback_key != '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/save-owned-dmi-grib
+        with:
+          operation: restore-older-encrypted-progress
+          key: ${{ steps.compact-retirement-plan.outputs.compact_readback_key }}
+
+      - name: Confirm every older compact original in the protected checkpoint
+        id: compact-retirement-readback
+        if: ${{ steps.compact-retirement-archive.outcome == 'success' && steps.compact-retirement-archive.outputs.compact_readback == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RAVRADAR_COMPACT_READBACK_PLAN: ${{ steps.compact-retirement-plan.outputs.compact_readback_plan }}
+          RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
+          RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}
+          OPERATIONAL_ACTION: ${{ steps.operational-action.outputs.action }}
+          RAW_POWERED_BY_ORDINARY_PUBLICATION: 'true'
+          RAW_PRIOR_CONTINUITY_SCHEMA: ${{ steps.dmi-part-continuity-donor.outputs.continuity_schema }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/prove-post-publish-saved-raw.mjs --compare-compact-progress

@@ -27,6 +27,7 @@ export const WEATHER_PROGRESS_CIPHER_PATH = '.cache/weather-private-progress.enc
 const PURPOSE = 'RAVRADAR_WEATHER_PRIVATE_PROGRESS_ONLY';
 const MAGIC = Buffer.from('RR-WEATHER-PRIVATE-PROGRESS-2\n');
 const COMPACT_MAGIC = Buffer.from('RR-WEATHER-PRIVATE-PROGRESS-3\n');
+const COMPACT_CACHE_KEY = /^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]{0,18}-[1-9][0-9]{0,9}$/;
 const PROGRESS_FIXED_PATHS = [
   ...Object.values(PRIVATE_WEATHER_COMPONENT_FILES), ...Object.values(PRIVATE_WEATHER_PROGRESS_ONLY_FILES),
 ];
@@ -274,7 +275,18 @@ async function readExactly(handle, length, position) {
   return buffer;
 }
 
-async function readProgressFrame(file, { base, repository, snapshotVersion, maximumEncryptedBytes }) {
+function compactSnapshotKey() {
+  return ['weather-private-progress-encrypted-v3-Linux-main', process.env.GITHUB_RUN_ID,
+    process.env.GITHUB_RUN_ATTEMPT].join('-');
+}
+
+function assertSnapshotKey(snapshotVersion, snapshotKey) {
+  if (snapshotVersion === 3 ? !COMPACT_CACHE_KEY.test(snapshotKey ?? '') : snapshotKey !== undefined) {
+    fail('SNAPSHOT_KEY_REQUIRED');
+  }
+}
+
+async function readProgressFrame(file, { base, repository, snapshotVersion, snapshotKey, maximumEncryptedBytes }) {
   const magic = snapshotVersion === 3 ? COMPACT_MAGIC : MAGIC;
   const handle = await fs.open(file, 'r');
   try {
@@ -289,17 +301,20 @@ async function readProgressFrame(file, { base, repository, snapshotVersion, maxi
     let parsed;
     try { parsed = JSON.parse(header.toString('utf8')); } catch { fail('SNAPSHOT_INVALID'); }
     const expectedKeys = snapshotVersion === 3
-      ? 'baselineSha256,candidateBytes,coreBytes,forecastBytes,kind,protectedBundleContentSha256,repository,schemaVersion'
+      ? 'baselineSha256,cacheKey,candidateBytes,coreBytes,forecastBytes,kind,protectedBundleContentSha256,repository,schemaVersion'
       : 'baselineSha256,kind,protectedBundleContentSha256,repository,schemaVersion';
     if (Object.keys(parsed ?? {}).sort().join(',') !== expectedKeys || parsed.kind !== PURPOSE
       || parsed.schemaVersion !== (snapshotVersion === 3 ? 2 : 1) || parsed.repository !== repository) fail('SNAPSHOT_SCOPE_MISMATCH');
-    if (parsed.baselineSha256 !== base.baselineSha256
-      || parsed.protectedBundleContentSha256 !== base.protectedBundleContentSha256) fail('BASELINE_MISMATCH');
+    if (snapshotVersion === 3 && parsed.cacheKey !== snapshotKey) fail('SNAPSHOT_KEY_MISMATCH');
+    if (!SHA.test(parsed.baselineSha256 ?? '') || !SHA.test(parsed.protectedBundleContentSha256 ?? '')) fail('BASELINE_MISMATCH');
+    if (base !== null && (parsed.baselineSha256 !== base.baselineSha256
+      || parsed.protectedBundleContentSha256 !== base.protectedBundleContentSha256)) fail('BASELINE_MISMATCH');
     const layout = snapshotVersion === 3 ? weatherProgressLayout(parsed) : null;
     const aad = Buffer.concat([magic, length, header]);
     const iv = await readExactly(handle, 12, aad.length);
     const tag = await readExactly(handle, 16, encryptedBytes - 16);
-    return { aad, iv, tag, start: aad.length + 12, end: encryptedBytes - 17, encryptedBytes, layout };
+    return { aad, iv, tag, start: aad.length + 12, end: encryptedBytes - 17, encryptedBytes, layout,
+      baselineSha256: parsed.baselineSha256, protectedBundleContentSha256: parsed.protectedBundleContentSha256 };
   } finally { await handle.close(); }
 }
 
@@ -347,56 +362,95 @@ async function unpackAuthenticatedProgress({ compressed, frame, folder, maximumP
 function progressReadsClosed(lifetime) {
   return lifetime.closed && (lifetime.packInvocation === null || privateWeatherPackJsonReadsClosed(lifetime.packInvocation));
 }
-// Read-only consumers may inspect verified bytes for the lifetime of the awaited callback.
-// The default remains the legacy format. Only a scoped caller can choose compact.
-export async function withAuthenticatedWeatherProgress({
-  repositoryRoot = process.cwd(), basePath,
-  repository = process.env.GITHUB_REPOSITORY,
-  encryptionKey = process.env.WEATHER_PROGRESS_ENCRYPTION_KEY,
-  masterSecret = process.env.WEATHER_PROGRESS_MASTER_SECRET,
-  pythonExecutable, snapshotVersion = 2,
-  maximumEncryptedBytes = MAX_CIPHER_BYTES,
-  maximumPackBytes = snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES,
-} = {}, inspect) {
+async function inspectProgressBytes({ root, base, repository, key, snapshotVersion, snapshotKey,
+  maximumEncryptedBytes, maximumPackBytes, pythonExecutable }, inspect) {
   let temporary = null;
   const lifetime = { closed: true, packInvocation: null };
   try {
-    if (typeof inspect !== 'function') fail('INSPECTION_CALLBACK_REQUIRED');
-    if (![2, 3].includes(snapshotVersion)) fail('ARGUMENT_INVALID');
-    const maximum = snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES;
-    if (!Number.isSafeInteger(maximumEncryptedBytes) || maximumEncryptedBytes < 1024
-      || maximumEncryptedBytes > MAX_CIPHER_BYTES || !Number.isSafeInteger(maximumPackBytes)
-      || maximumPackBytes < 1024 || maximumPackBytes > maximum) fail('SIZE_BUDGET_INVALID');
-    repoIdentity(repository);
-    const root = await rootPath(repositoryRoot);
-    if (typeof basePath !== 'string' || !basePath) fail('BASE_INVALID');
-    const baselineFile = path.resolve(basePath);
-    if (baselineFile === path.join(root, WEATHER_PROGRESS_CIPHER_PATH)) fail('BASE_INVALID');
-    const key = keyBytes(encryptionKey, { masterSecret, repository });
-    const base = await readBase(baselineFile, repository);
-    if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
     const checkedCipher = await checkedPath(root, WEATHER_PROGRESS_CIPHER_PATH,
       { optional: true, maximum: maximumEncryptedBytes });
     if (!checkedCipher) fail('SNAPSHOT_ABSENT');
-    const frame = await readProgressFrame(checkedCipher, { base, repository, snapshotVersion, maximumEncryptedBytes });
+    const frame = await readProgressFrame(checkedCipher, { base, repository, snapshotVersion, snapshotKey, maximumEncryptedBytes });
     temporary = await temporaryRoot();
     const { compressed, cipherSha256 } = await authenticateProgressFrame(checkedCipher, frame, key,
       temporary.folder, maximumEncryptedBytes);
     const { files, verifiedRoot, rawPackBytes } = await unpackAuthenticatedProgress({ compressed, frame,
       folder: temporary.folder, maximumPackBytes, pythonExecutable, lifetime });
-    if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
-    const result = await inspect({ root, files, verifiedRoot, temporaryDirectory: temporary.folder,
-      baselineSha256: base.baselineSha256, protectedBundleContentSha256: base.protectedBundleContentSha256,
+    return await inspect({ root, files, verifiedRoot, temporaryDirectory: temporary.folder,
+      baselineSha256: frame.baselineSha256, protectedBundleContentSha256: frame.protectedBundleContentSha256,
       capacity: Object.freeze({ encryptedBytes: frame.encryptedBytes, compressedBytes: (await fs.stat(compressed)).size,
         rawPackBytes, fileCount: files.length, ...(cipherSha256 ? { cipherSha256 } : {}) }) });
-    if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
-    return result;
   } finally {
     if (temporary && progressReadsClosed(lifetime)) {
       try { await temporary.cleanup(); }
       catch { fail('TEMPORARY_CLEANUP_FAILED'); }
     }
   }
+}
+
+// Read-only consumers may inspect verified bytes for the lifetime of the awaited callback.
+// The default remains the legacy format and requires the installed protected base.
+export async function withAuthenticatedWeatherProgress({
+  repositoryRoot = process.cwd(), basePath,
+  repository = process.env.GITHUB_REPOSITORY,
+  encryptionKey = process.env.WEATHER_PROGRESS_ENCRYPTION_KEY,
+  masterSecret = process.env.WEATHER_PROGRESS_MASTER_SECRET,
+  pythonExecutable, snapshotVersion = 2, snapshotKey,
+  maximumEncryptedBytes = MAX_CIPHER_BYTES,
+  maximumPackBytes = snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES,
+} = {}, inspect) {
+  if (typeof inspect !== 'function') fail('INSPECTION_CALLBACK_REQUIRED');
+  if (![2, 3].includes(snapshotVersion)) fail('ARGUMENT_INVALID');
+  assertSnapshotKey(snapshotVersion, snapshotKey);
+  const maximum = snapshotVersion === 3 ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES;
+  if (!Number.isSafeInteger(maximumEncryptedBytes) || maximumEncryptedBytes < 1024
+    || maximumEncryptedBytes > MAX_CIPHER_BYTES || !Number.isSafeInteger(maximumPackBytes)
+    || maximumPackBytes < 1024 || maximumPackBytes > maximum) fail('SIZE_BUDGET_INVALID');
+  repoIdentity(repository);
+  const root = await rootPath(repositoryRoot);
+  if (typeof basePath !== 'string' || !basePath) fail('BASE_INVALID');
+  const baselineFile = path.resolve(basePath);
+  if (baselineFile === path.join(root, WEATHER_PROGRESS_CIPHER_PATH)) fail('BASE_INVALID');
+  const key = keyBytes(encryptionKey, { masterSecret, repository });
+  const base = await readBase(baselineFile, repository);
+  if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
+  return inspectProgressBytes({ root, base, repository, key, snapshotVersion, snapshotKey,
+    maximumEncryptedBytes, maximumPackBytes, pythonExecutable }, async view => {
+    if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
+    const result = await inspect(view);
+    if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
+    return result;
+  });
+}
+
+// Only for comparing an older hosted copy with authenticated retained inputs.
+// This entrypoint never provides bytes or changes the working weather state.
+export async function compareAuthenticatedCompactProgress({
+  archiveRoot, snapshotKey,
+  repository = process.env.GITHUB_REPOSITORY,
+  encryptionKey = process.env.WEATHER_PROGRESS_ENCRYPTION_KEY,
+  masterSecret = process.env.WEATHER_PROGRESS_MASTER_SECRET,
+  pythonExecutable,
+} = {}, compare) {
+  if (typeof compare !== 'function' || typeof archiveRoot !== 'string') fail('ARGUMENT_INVALID');
+  repoIdentity(repository);
+  assertSnapshotKey(3, snapshotKey);
+  const root = await rootPath(archiveRoot);
+  const key = keyBytes(encryptionKey, { masterSecret, repository });
+  return inspectProgressBytes({ root, base: null, repository, key, snapshotVersion: 3, snapshotKey,
+    maximumEncryptedBytes: MAX_CIPHER_BYTES, maximumPackBytes: WEATHER_PROGRESS_COMPACT_MAX_BYTES, pythonExecutable },
+  async ({ files, capacity, protectedBundleContentSha256 }) => {
+    const members = files.map(({ relativePath, bytes, sha256 }) => ({ relativePath, bytes, sha256 }));
+    const counts = await compare(members);
+    if (!counts || counts.total !== members.length || !['identical', 'different', 'absent']
+      .every(name => Number.isSafeInteger(counts[name]) && counts[name] >= 0)
+      || counts.identical + counts.different + counts.absent !== counts.total) fail('PROGRESS_PRESERVATION_UNPROVED');
+    return Object.freeze({
+      snapshotKey, originalBaselineBundle: protectedBundleContentSha256,
+      cipherBytes: capacity.encryptedBytes, cipherSha256: capacity.cipherSha256,
+      members: counts.total, identical: counts.identical, different: counts.different, absent: counts.absent,
+    });
+  });
 }
 
 export async function installComponents(root, files, { renameImpl = fs.rename, rollbackRenameImpl = fs.rename } = {}) {
@@ -733,7 +787,7 @@ async function runWeatherComponentProgressCache({
   currentFamilyColdStartCapability = null,
   pythonExecutable, renameImpl, rollbackRenameImpl,
   maximumEncryptedBytes = MAX_CIPHER_BYTES,
-  snapshotVersion = 2,
+  snapshotVersion = 2, snapshotKey,
 } = {}, terminalStage = false) {
   let temporary = null;
   let packInvocation = null;
@@ -749,6 +803,7 @@ async function runWeatherComponentProgressCache({
     if (typeof resumeOriginalTarget !== 'boolean' || (resumeOriginalTarget && mode !== 'restore')) fail('ARGUMENT_INVALID');
     if (![2, 3].includes(snapshotVersion) || (snapshotVersion === 3 && (mode === 'capture-base'
       || resumeOriginalTarget || stateEpochInputView !== null || currentFamilyColdStartCapability !== null))) fail('ARGUMENT_INVALID');
+    assertSnapshotKey(snapshotVersion, snapshotKey);
     if (currentFamilyColdStartCapability !== null
       && (mode !== 'restore' || !resumeOriginalTarget || stateEpochInputView !== null || epochOriginalRoot !== null)) fail('ARGUMENT_INVALID');
     if (stateEpochInputView !== null) {
@@ -824,7 +879,7 @@ async function runWeatherComponentProgressCache({
       }
       const header = Buffer.from(JSON.stringify({ kind: PURPOSE, schemaVersion: layout ? 2 : 1, repository,
         baselineSha256: base.baselineSha256, protectedBundleContentSha256: base.protectedBundleContentSha256,
-        ...(layout ?? {}),
+        ...(layout ? { cacheKey: snapshotKey, ...layout } : {}),
       }));
       const length = Buffer.alloc(4);
       length.writeUInt32BE(header.length);
@@ -881,7 +936,7 @@ async function runWeatherComponentProgressCache({
     if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
     const checkedCipher = await checkedPath(root, WEATHER_PROGRESS_CIPHER_PATH, { optional: true, maximum: MAX_CIPHER_BYTES });
     if (!checkedCipher) return status('CACHE_MISS', 'SNAPSHOT_ABSENT');
-    const frame = await readProgressFrame(checkedCipher, { base, repository, snapshotVersion,
+    const frame = await readProgressFrame(checkedCipher, { base, repository, snapshotVersion, snapshotKey,
       maximumEncryptedBytes: MAX_CIPHER_BYTES });
     temporary = await temporaryRoot();
     const { compressed } = await authenticateProgressFrame(checkedCipher, frame, key, temporary.folder, MAX_CIPHER_BYTES);
@@ -999,7 +1054,7 @@ if (DIRECT_CALL && process.argv[2] === '--seal-terminal-stage') {
     const result = await sealTerminalWeatherProgressStage({
       repositoryRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
       basePath: path.join(runnerTemp, 'weather-progress-base.json'),
-      snapshotVersion: 3,
+      snapshotVersion: 3, snapshotKey: compactSnapshotKey(),
     });
     if (!result.staged) fail('TERMINAL_STAGE_UNAVAILABLE');
     const destination = await fs.open(output, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW);
@@ -1020,7 +1075,7 @@ if (DIRECT_CALL && process.argv[2] === '--seal-terminal-stage') {
     const values = {};
     while (args.length) {
       const key = args.shift();
-      if (!['--root', '--base', '--report', '--protected-bundle-sha256', '--resume-original-target', '--snapshot-version'].includes(key) || !args.length || values[key]) fail('ARGUMENT_INVALID');
+      if (!['--root', '--base', '--report', '--protected-bundle-sha256', '--resume-original-target', '--snapshot-version', '--snapshot-key'].includes(key) || !args.length || values[key]) fail('ARGUMENT_INVALID');
       values[key] = args.shift();
     }
     if (!values['--base'] || !values['--report']) fail('ARGUMENT_INVALID');
@@ -1031,9 +1086,11 @@ if (DIRECT_CALL && process.argv[2] === '--seal-terminal-stage') {
     if (requestedVersion !== undefined
       && (!['save', 'restore'].includes(mode) || !['2', '3'].includes(requestedVersion))) fail('ARGUMENT_INVALID');
     const snapshotVersion = requestedVersion === '3' ? 3 : 2;
+    if (mode !== 'restore' && Object.hasOwn(values, '--snapshot-key')) fail('ARGUMENT_INVALID');
+    const snapshotKey = mode === 'save' && snapshotVersion === 3 ? compactSnapshotKey() : values['--snapshot-key'];
     const resumeOriginalTarget = values['--resume-original-target'] === 'true';
     const result = await weatherComponentProgressCache({ mode, repositoryRoot: values['--root'], basePath: values['--base'],
-      protectedBundleSha256: values['--protected-bundle-sha256'], resumeOriginalTarget, snapshotVersion });
+      protectedBundleSha256: values['--protected-bundle-sha256'], resumeOriginalTarget, snapshotVersion, snapshotKey });
     await fs.writeFile(path.resolve(values['--report']), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
     console.log(JSON.stringify(result));
     // Ordinary misses never fail a deployment. A failed rollback requires

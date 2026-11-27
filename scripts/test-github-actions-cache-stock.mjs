@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {calculateRawCacheUploadBudget, planRawCacheUpload, planCompactProgressUpload, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
+import {calculateRawCacheUploadBudget, planRawCacheUpload, planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
 
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
+import {projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
 
 const repo = 'example/RavRadar';
 const cache = (id, size, ref = 'refs/heads/main') => ({
@@ -133,6 +134,81 @@ test('compact progress admission uses fresh repository stock and keeps at most t
   assert.equal(planCompactProgressUpload(await stockForPlan([first], 9_010_000_000), key, reserve).reason, 'insufficient-cache-capacity');
   assert.equal(planCompactProgressUpload(await stockForPlan([first, second]), key, reserve).reason, 'previous-progress-rotation-incomplete');
   assert.equal(planCompactProgressUpload(await stockForPlan([first]), first.key, reserve).reason, 'requested-progress-copy-already-present');
+  const ambiguous = await stockForPlan([first, second]);
+  assert.equal(planCompactProgressReadback(ambiguous).reason, 'progress-order-unproved');
+  const newer = {...second, created_at: '2026-11-20T01:00:00.000Z'};
+  const legacy = {...cache(22, 100), key: 'weather-private-progress-encrypted-v2-Linux-main-121-1'};
+  const actual = await stockForPlan([newer, rawCache(11, 30), legacy, first]);
+  const read = planCompactProgressReadback(actual);
+  assert.equal(read.status, 'READ_EXACT');
+  assert.deepEqual([read.older.id, read.older.key, read.older.archiveBytes], [first.id, first.key, first.size_in_bytes]);
+  assert.deepEqual([read.keeper.id, read.keeper.key, read.keeper.version], [second.id, second.key, second.version]);
+  assert.equal(planCompactProgressReadback(await stockForPlan([first, newer], 500_000_000, 3)).reason, 'stock-count-unconfirmed');
   const foreign = {...first, ref: 'refs/heads/other'};
   assert.equal(planCompactProgressUpload(await stockForPlan([foreign]), key, reserve).reason, 'progress-identity-unconfirmed');
+});
+
+test('compact retirement needs preserved bytes, exact stock, the live owner and one verified deletion', async () => {
+  const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
+  const older = {...cache(1, 40_000), key: prefix + '140-1'};
+  const keeper = {...cache(2, 99_000), key: prefix + '141-2', created_at: '2026-11-20T01:00:00.000Z'};
+  const legacy = {...cache(3, 100), key: 'weather-private-progress-encrypted-v2-Linux-main-121-1'};
+  const initial = await stockForPlan([older, keeper, legacy]);
+  const final = await stockForPlan([keeper, legacy]);
+  const plan = planCompactProgressReadback(initial);
+  const scope = {runId: '142', runAttempt: '1', sourceHead: 'a'.repeat(40), targetReferenceAt: '2026-11-27T18:00:00Z'};
+  const pairSha256 = 'b'.repeat(64);
+  const comparison = {snapshotKey: older.key, originalBaselineBundle: 'c'.repeat(64), cipherBytes: 39_000,
+    cipherSha256: 'd'.repeat(64), members: 3, identical: 3, different: 0, absent: 0};
+  const project = details => projectCompactProgressPreservation({scope, plan, pairSha256, comparison: details});
+  assert.equal(project({...comparison, identical: 2, absent: 1}), null);
+  assert.equal(project({...comparison, snapshotKey: keeper.key}), null);
+  const receipt = project(comparison);
+  const cases = [
+    {result: 'RETIRED', acknowledged: true, disappears: true, writes: 1},
+    {result: 'ABSENCE_VERIFIED', acknowledged: false, disappears: true, writes: 1},
+    {result: 'HOLD', acknowledged: false, disappears: false, writes: 1},
+    {result: 'HOLD', activeReader: true, writes: 0},
+    {result: 'HOLD', movedStock: true, writes: 0},
+    {result: 'HOLD', wrongPair: true, writes: 0},
+  ];
+  for (const example of cases) {
+    let writes = 0, owners = 0;
+    const result = await retireVerifiedCompactProgress({ receipt, scope,
+      pairSha256: example.wrongPair ? 'e'.repeat(64) : pairSha256, githubToken: 'synthetic',
+      readStock: async () => (example.movedStock || (writes && example.disappears)) ? final : initial,
+      verifyOwner: async () => { owners += 1; },
+      readActivity: async () => ({status: example.activeReader ? 'HOLD' : 'CLEAR'}),
+      request: async (uri, options) => {
+        assert.equal(owners, 1);
+        assert.equal(uri, 'https://api.github.com/repos/jakobjorgensen82-commits/RavRadar/actions/caches/1');
+        assert.equal(options.method, 'DELETE');
+        writes += 1;
+        if (!example.acknowledged) throw Error('synthetic lost reply');
+        return {status: 204, redirected: false};
+      },
+    });
+    assert.equal(result.status, example.result);
+    assert.equal(writes, example.writes);
+    if (writes) assert.equal(owners, 2);
+  }
+});
+
+test('older compact readback only admits a bounded cache made by an exact successful upload step', async () => {
+  const repo = 'jakobjorgensen82-commits/RavRadar', sha = 'a'.repeat(40);
+  const row = {archiveBytes: 200_000_000, key: 'weather-private-progress-encrypted-v3-Linux-main-140-2',
+    ref: 'refs/heads/main', createdAt: '2026-11-20T02:00:10Z'};
+  const step = {name: 'Upload the physically closed terminal encrypted weather stage', status: 'completed',
+    conclusion: 'success', number: 161, started_at: '2026-11-20T02:00:00Z', completed_at: '2026-11-20T02:00:12Z'};
+  const run = {path: '.github/workflows/update-and-deploy.yml', id: 140, run_attempt: 2, event: 'workflow_dispatch',
+    head_branch: 'main', head_sha: sha, repository: {full_name: repo}, head_repository: {full_name: repo},
+    status: 'completed', conclusion: 'failure'};
+  const job = {name: 'Build and prepare weather production through reusable workflow / build-and-prepare',
+    run_id: 140, run_attempt: 2, head_sha: sha, head_branch: 'main', steps: [step]};
+  const reads = fixture => async route => route.endsWith('/jobs?per_page=100')
+    ? {total_count: 1, jobs: [fixture]} : run;
+  assert.equal(await proveCompactProgressProducer(row, reads(job)), true);
+  assert.equal(await proveCompactProgressProducer({...row, archiveBytes: 500_000_000}, async () => assert.fail()), false);
+  assert.equal(await proveCompactProgressProducer({...row, createdAt: '2026-11-20T02:05:00Z'}, reads(job)), false);
+  assert.equal(await proveCompactProgressProducer(row, reads({...job, steps: [{...step, conclusion: 'failure'}]})), false);
 });

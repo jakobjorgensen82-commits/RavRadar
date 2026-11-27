@@ -1234,6 +1234,7 @@ jobs:
           RAW_ROTATION_ARTIFACT_ID: ${{ steps.saved-coverage.outputs.artifact_id }}
           RAW_ROTATION_ARTIFACT_DIGEST: ${{ steps.saved-coverage.outputs.artifact_digest }}
           RAVRADAR_PRODUCTION_TARGET_HOUR: ${{ needs.current-main-target.outputs.target_hour }}
+          RAVRADAR_COMPACT_RETIRE_PROOF: ${{ needs.build-and-prepare.outputs.compact_retire_proof }}
           RAVRADAR_RAW_BOOTSTRAP_PROOF: enforce
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

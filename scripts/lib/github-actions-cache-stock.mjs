@@ -120,18 +120,37 @@ export function planRawCacheUpload(stock, key, concurrentSaveReserveBytes) {
   return {status: 'ADMIT', rawCopies: raw.length, ...usage, rawUploadBudgetBytes};
 }
 
+function observeCompactProgressStock(stock) {
+  const copies = stock.inventory.actions_caches.filter(row => row.key.startsWith(COMPACT_PROGRESS_PREFIX));
+  if (stock.reportedUsageCount > stock.inventory.total_count) return { copies, refusal: 'stock-count-unconfirmed' };
+  if (copies.some(row => row.ref !== RAW_MAIN_REF || !COMPACT_PROGRESS_KEY.test(row.key))
+      || new Set(copies.map(row => row.key)).size !== copies.length
+      || new Set(copies.map(row => row.version)).size > 1) return { copies, refusal: 'progress-identity-unconfirmed' };
+  return { copies, refusal: null };
+}
+
 export function planCompactProgressUpload(stock, key, concurrentSaveReserveBytes) {
   if (!COMPACT_PROGRESS_KEY.test(key)) throw new Error('PROGRESS_CACHE_UPLOAD_KEY');
   const { accountedBytes } = calculateRawCacheUploadBudget(stock, concurrentSaveReserveBytes);
-  const copies = stock.inventory.actions_caches.filter(row => row.key.startsWith(COMPACT_PROGRESS_PREFIX));
+  const { copies, refusal } = observeCompactProgressStock(stock);
   const facts = { copies: copies.length, accountedBytes, concurrentSaveReserveBytes };
   const hold = reason => ({ status: 'HOLD', reason, ...facts });
-  if (stock.reportedUsageCount > stock.inventory.total_count) return hold('stock-count-unconfirmed');
-  if (copies.some(row => row.ref !== RAW_MAIN_REF || !COMPACT_PROGRESS_KEY.test(row.key))
-      || new Set(copies.map(row => row.key)).size !== copies.length
-      || new Set(copies.map(row => row.version)).size > 1) return hold('progress-identity-unconfirmed');
+  if (refusal) return hold(refusal);
   if (copies.some(row => row.key === key)) return hold('requested-progress-copy-already-present');
   if (copies.length >= 2) return hold('previous-progress-rotation-incomplete');
   if (accountedBytes > MAX_CACHE_BYTES - concurrentSaveReserveBytes) return hold('insufficient-cache-capacity');
   return { status: 'ADMIT', ...facts };
+}
+
+// Locate the exact older copy to read. A locator alone never authorizes removal.
+export function planCompactProgressReadback(stock) {
+  const hold = reason => ({ status: 'HOLD', reason });
+  const { copies, refusal } = observeCompactProgressStock(stock);
+  if (refusal) return hold(refusal);
+  if (copies.length !== 2) return hold('two-exact-progress-copies-required');
+  const [older, keeper] = [...copies].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  if (Date.parse(older.created_at) >= Date.parse(keeper.created_at)) return hold('progress-order-unproved');
+  const identity = row => ({ id: row.id, key: row.key, ref: row.ref, version: row.version,
+    archiveBytes: row.size_in_bytes, createdAt: row.created_at });
+  return { status: 'READ_EXACT', older: identity(older), keeper: identity(keeper) };
 }

@@ -3,8 +3,9 @@ import {appendFile, readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {
   calculateRawCacheUploadBudget, isMainRawCache, isRawCacheKey, planRawCacheUpload, rawCacheStockRows,
-  planCompactProgressUpload, readGithubActionsCacheStock,
+  planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock,
 } from './lib/github-actions-cache-stock.mjs';
+import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
 
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const WORKFLOW = REPOSITORY + '/.github/workflows/run-current-weather-once.yml@refs/heads/main';
@@ -52,6 +53,7 @@ async function compactAdmissionSignal(env) {
 async function main(env, mode) {
   const admitUpload = mode === '--admit-upload' || mode === '--admit-progress-upload';
   const admitProgress = mode === '--admit-progress-upload';
+  const planProgressReadback = mode === '--plan-progress-readback';
   const {GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt, GITHUB_TOKEN: token,
     RAVRADAR_EXPECTED_RAW_SAVE_KEY: rawKey, RAVRADAR_EXPECTED_PROGRESS_SAVE_KEY: progressKey} = env;
   const key = admitProgress ? progressKey : rawKey;
@@ -66,11 +68,11 @@ async function main(env, mode) {
       || (admitUpload ? !OWNED_SAVE_WORKFLOWS.has(env.GITHUB_WORKFLOW_REF) || !env.GITHUB_OUTPUT
         : env.GITHUB_WORKFLOW_REF !== WORKFLOW || env.GITHUB_ACTOR !== 'github-actions[bot]'
           || env.GITHUB_TRIGGERING_ACTOR !== 'github-actions[bot]' || attempt !== '1')
-      || !token || !validKey) {
+      || !token || (planProgressReadback ? !env.GITHUB_OUTPUT : !validKey)) {
     throw new Error('RAW_CACHE_OBSERVATION_WORKFLOW');
   }
   const terminalSignal = admitProgress ? await compactAdmissionSignal(env) : null;
-  const stock = await readGithubActionsCacheStock(REPOSITORY, async route => {
+  const getJson = async route => {
     const response = await fetch('https://api.github.com' + route, {
       method: 'GET', redirect: 'error',
       signal: terminalSignal ? AbortSignal.any([terminalSignal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000),
@@ -79,8 +81,17 @@ async function main(env, mode) {
     });
     if (!response.ok) throw new Error('RAW_CACHE_OBSERVATION_INVENTORY_HTTP_' + response.status);
     return response.json();
-  });
-  if (admitProgress) {
+  };
+  const stock = await readGithubActionsCacheStock(REPOSITORY, getJson);
+  if (planProgressReadback) {
+    const plan = planCompactProgressReadback(stock);
+    if (plan.status === 'READ_EXACT' && /^\d+$/.test(runId)
+      && BigInt(plan.older.key.split('-').at(-2)) < BigInt(runId)
+      && await proveCompactProgressProducer(plan.older, getJson)) {
+      await appendFile(env.GITHUB_OUTPUT, 'compact_readback_key=' + plan.older.key + '\n'
+        + 'compact_readback_plan=' + JSON.stringify(plan) + '\n');
+    }
+  } else if (admitProgress) {
     terminalSignal?.throwIfAborted();
     const plan = planCompactProgressUpload(stock, key, CONCURRENT_SAVE_RESERVE_BYTES);
     if (plan.status === 'ADMIT') await appendFile(env.GITHUB_OUTPUT, 'progress_upload_allowed=true\n');
@@ -99,7 +110,7 @@ async function main(env, mode) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
   try {
-    if (process.argv.length > 3 || ![undefined, '--admit-upload', '--admit-progress-upload'].includes(mode)) {
+    if (process.argv.length > 3 || ![undefined, '--admit-upload', '--admit-progress-upload', '--plan-progress-readback'].includes(mode)) {
       throw new Error('RAW_CACHE_OBSERVATION_ARGUMENT');
     }
     await main(process.env, mode);
