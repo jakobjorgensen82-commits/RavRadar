@@ -787,6 +787,7 @@ async function runWeatherComponentProgressCache({
   currentFamilyColdStartCapability = null,
   pythonExecutable, renameImpl, rollbackRenameImpl,
   maximumEncryptedBytes = MAX_CIPHER_BYTES,
+  compactThresholdBytes = MAX_PACK_BYTES,
   snapshotVersion = 2, snapshotKey,
 } = {}, terminalStage = false) {
   let temporary = null;
@@ -845,7 +846,11 @@ async function runWeatherComponentProgressCache({
         return packInvocation;
       };
       let pack, layout, members, sourceView;
-      let compact = snapshotVersion === 3 && (await fixedProgressBytes(root)) > MAX_PACK_BYTES;
+      // Callers may lower the compact transition for a bounded fixture. The
+      // actual component and archive size ceilings are enforced independently.
+      if (!Number.isSafeInteger(compactThresholdBytes) || compactThresholdBytes < 4096
+        || compactThresholdBytes > MAX_PACK_BYTES) fail('SIZE_BUDGET_INVALID');
+      let compact = snapshotVersion === 3 && (await fixedProgressBytes(root)) > compactThresholdBytes;
       if (!compact) {
         try { pack = await buildPack(root); }
         catch (error) {
