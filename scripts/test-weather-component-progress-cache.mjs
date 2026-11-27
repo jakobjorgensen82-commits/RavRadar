@@ -996,6 +996,54 @@ test('legacy DMI, current, donor and staging progress share the authenticated pr
   }
 });
 
+test('compact checkpoints recover exact DMI sidecars only under the explicitly matched format', async t => {
+  const f = await fixture(t);
+  const outputRoot = path.join(f.folder, 'core');
+  await fs.mkdir(outputRoot);
+  await write(f.source, files.fallbackCursor, { progressed: true });
+  const core = await buildPrivateWeatherComponentPack({
+    repositoryRoot: f.source, outputRoot, conditions: {}, includeOperationalProgress: true,
+  });
+  const coreBytes = await fs.readFile(core.sourcePath);
+  const candidate = Buffer.from('{"kind":"DMI_CANDIDATE","value":2}\n');
+  const base = JSON.parse(await fs.readFile(f.sourceBase, 'utf8'));
+  const { gzipSync } = await import('node:zlib');
+  const destination = path.join(f.target, WEATHER_PROGRESS_CIPHER_PATH);
+  async function seal(extra = {}, payload = Buffer.concat([coreBytes, candidate])) {
+    const header = Buffer.from(JSON.stringify({ ...base, schemaVersion: 2,
+      coreBytes: coreBytes.length, candidateBytes: candidate.length, forecastBytes: 0, ...extra,
+    }));
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(header.length);
+    const aad = Buffer.concat([Buffer.from('RR-WEATHER-PRIVATE-PROGRESS-3\n'), length, header]);
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(encryptionKey, 'base64'), iv);
+    cipher.setAAD(aad);
+    await fs.writeFile(destination, Buffer.concat([aad, iv, cipher.update(gzipSync(payload)),
+      cipher.final(), cipher.getAuthTag()]));
+  }
+  const restoreCompact = () => f.call('restore', f.target, { snapshotVersion: 3 });
+  await seal();
+  assert.equal((await f.call('restore', f.target)).code, 'SNAPSHOT_INVALID');
+  await f.assertTargetOriginal();
+  await seal({ candidateBytes: candidate.length + 1 });
+  assert.equal((await restoreCompact()).code, 'SNAPSHOT_COMPACT_LAYOUT_INVALID');
+  await f.assertTargetOriginal();
+  await seal();
+  const corrupted = await fs.readFile(destination);
+  corrupted[corrupted.length - 1] ^= 1;
+  await fs.writeFile(destination, corrupted);
+  assert.equal((await restoreCompact()).code, 'SNAPSHOT_AUTHENTICATION_FAILED');
+  await f.assertTargetOriginal();
+  await seal();
+  const restored = await restoreCompact();
+  assert.equal(restored.restored, true, JSON.stringify(restored));
+  assert.deepEqual(await fs.readFile(path.join(f.target, files.dmiCandidate)), candidate);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.target, files.fallbackCursor), 'utf8')),
+    { progressed: true });
+  assert.equal(await fs.readFile(path.join(f.target, 'data/live/conditions.json'), 'utf8'), baseline);
+});
+
 test('tag corruption, wrong key and wrong repository never install unauthenticated files', async t => {
   const f = await fixture(t);
   await f.saveAndTransfer();

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { createReadStream, createWriteStream, constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip, createGunzip } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -17,11 +17,19 @@ import { buildPrivateWeatherComponentPack, unpackPrivateWeatherComponentPack, pr
   ownFileDescriptorIdentity, ownedFileDescriptorClosed, privateWeatherPackSizeFailure } from './lib/private-weather-component-pack.mjs';
 import { PRIVATE_WEATHER_COMPONENT_FILES, PRIVATE_WEATHER_COMPONENT_PACK_FILE } from './lib/private-weather-component-inventory.mjs';
 import { PRIVATE_WEATHER_PROGRESS_ONLY_FILES } from './lib/private-weather-progress-files.mjs';
+import { stageOperationalWeatherProgressPackSource } from './lib/build-operational-weather-progress-pack.mjs';
+import { WEATHER_PROGRESS_COMPACT_MAX_BYTES, WEATHER_PROGRESS_SIDECARS,
+  compactWeatherProgressBytes, splitAuthenticatedWeatherProgress, weatherProgressLayout,
+} from './lib/compact-weather-progress-pack.mjs';
 import { mergeVerifiedProtectedProgressComponents, protectedProgressUnionFailureCode, protectedProgressPackJsonReadsClosed } from './lib/verified-protected-progress-components.mjs';
 
 export const WEATHER_PROGRESS_CIPHER_PATH = '.cache/weather-private-progress.encrypted';
 const PURPOSE = 'RAVRADAR_WEATHER_PRIVATE_PROGRESS_ONLY';
 const MAGIC = Buffer.from('RR-WEATHER-PRIVATE-PROGRESS-2\n');
+const COMPACT_MAGIC = Buffer.from('RR-WEATHER-PRIVATE-PROGRESS-3\n');
+const PROGRESS_FIXED_PATHS = [
+  ...Object.values(PRIVATE_WEATHER_COMPONENT_FILES), ...Object.values(PRIVATE_WEATHER_PROGRESS_ONLY_FILES),
+];
 const MAX_PACK_BYTES = 768 * 1024 * 1024;
 // Best-effort progress shares GitHub's cache with the larger GRIB cache.
 // This is a storage budget, not an estimate of real provider-bank sizes.
@@ -665,6 +673,16 @@ async function coldProgressScope(capability, root, base, productionReferenceAt, 
   return { scope, conditions: conditions.value };
 }
 
+async function fixedProgressBytes(root) {
+  let bytes = 0;
+  for (const relative of PROGRESS_FIXED_PATHS) {
+    const item = await observeFixedProgressFile(root, relative);
+    if (item.status !== 'ABSENT' && item.status !== 'REGULAR_FILE') return null;
+    bytes += item.bytes ?? 0;
+  }
+  return bytes;
+}
+
 export function weatherComponentProgressCache(options) {
   return runWeatherComponentProgressCache(options);
 }
@@ -687,11 +705,13 @@ async function runWeatherComponentProgressCache({
   currentFamilyColdStartCapability = null,
   pythonExecutable, renameImpl, rollbackRenameImpl,
   maximumEncryptedBytes = MAX_CIPHER_BYTES,
+  snapshotVersion = 2,
 } = {}, terminalStage = false) {
   let temporary = null;
   let packInvocation = null;
   let unionInvocation = null;
   const coldLifetime = { closed: true };
+  const compactLifetime = { closed: true };
   let coldPackInvocation = null;
   let cipherTemporary = null;
   let restoreInstalled = false;
@@ -699,6 +719,8 @@ async function runWeatherComponentProgressCache({
   try {
     if (!['capture-base', 'save', 'restore'].includes(mode)) fail('MODE_INVALID');
     if (typeof resumeOriginalTarget !== 'boolean' || (resumeOriginalTarget && mode !== 'restore')) fail('ARGUMENT_INVALID');
+    if (![2, 3].includes(snapshotVersion) || (snapshotVersion === 3 && (mode === 'capture-base'
+      || resumeOriginalTarget || stateEpochInputView !== null || currentFamilyColdStartCapability !== null))) fail('ARGUMENT_INVALID');
     if (currentFamilyColdStartCapability !== null
       && (mode !== 'restore' || !resumeOriginalTarget || stateEpochInputView !== null || epochOriginalRoot !== null)) fail('ARGUMENT_INVALID');
     if (stateEpochInputView !== null) {
@@ -732,23 +754,53 @@ async function runWeatherComponentProgressCache({
         || maximumEncryptedBytes > MAX_CIPHER_BYTES) fail('SIZE_BUDGET_INVALID');
       temporary = await temporaryRoot();
       saveObservationRoot = await observationRoot(root);
-      packInvocation = buildPrivateWeatherComponentPack({
-        repositoryRoot: root, outputRoot: temporary.folder, conditions: {}, pythonExecutable,
-        includeOperationalProgress: true,
-      });
-      const pack = await packInvocation;
-      if (!pack) return status('SKIPPED', 'NO_COMPONENT_PROGRESS');
+      const buildPack = inputRoot => {
+        packInvocation = buildPrivateWeatherComponentPack({
+          repositoryRoot: inputRoot, outputRoot: temporary.folder, conditions: {}, pythonExecutable,
+          includeOperationalProgress: true,
+        });
+        return packInvocation;
+      };
+      let pack, layout, members, sourceView;
+      let compact = snapshotVersion === 3 && (await fixedProgressBytes(root)) > MAX_PACK_BYTES;
+      if (!compact) {
+        try { pack = await buildPack(root); }
+        catch (error) {
+          const limit = privateWeatherPackSizeFailure(error)?.limit;
+          if (snapshotVersion !== 3 || !['SOURCE_BYTES', 'RAW_PACK_BYTES'].includes(limit)
+            || !privateWeatherPackJsonReadsClosed(packInvocation)) throw error;
+          compact = true;
+        }
+      }
+      if (compact) {
+        const sourceRoot = path.join(temporary.folder, 'component-source');
+        await fs.mkdir(sourceRoot, { mode: 0o700 });
+        sourceView = await stageOperationalWeatherProgressPackSource({
+          sourceRoot: root, shadowRoot: sourceRoot, omittedDmiSidecars: WEATHER_PROGRESS_SIDECARS,
+        });
+        pack = await buildPack(sourceRoot);
+        const core = pack ? { sourcePath: pack.sourcePath, bytes: (await fs.stat(pack.sourcePath)).size } : null;
+        const [candidate, forecast] = WEATHER_PROGRESS_SIDECARS
+          .map(relative => sourceView.sidecars.find(file => file.relativePath === relative));
+        layout = weatherProgressLayout({
+          coreBytes: core?.bytes ?? 0, candidateBytes: candidate?.bytes ?? 0, forecastBytes: forecast?.bytes ?? 0,
+        });
+        members = [core, candidate, forecast].filter(Boolean);
+      }
+      if (!pack && !layout) return status('SKIPPED', 'NO_COMPONENT_PROGRESS');
       if (stage) await stage.assertCurrent();
       else {
         await checkedPath(root, WEATHER_PROGRESS_CIPHER_PATH, { optional: true, maximum: MAX_CIPHER_BYTES });
         await fs.mkdir(path.dirname(cipherPath), { recursive: true, mode: 0o700 });
         await checkedPath(root, WEATHER_PROGRESS_CIPHER_PATH, { optional: true, maximum: MAX_CIPHER_BYTES });
       }
-      const header = Buffer.from(JSON.stringify({ kind: PURPOSE, schemaVersion: 1, repository,
-        baselineSha256: base.baselineSha256, protectedBundleContentSha256: base.protectedBundleContentSha256 }));
+      const header = Buffer.from(JSON.stringify({ kind: PURPOSE, schemaVersion: layout ? 2 : 1, repository,
+        baselineSha256: base.baselineSha256, protectedBundleContentSha256: base.protectedBundleContentSha256,
+        ...(layout ?? {}),
+      }));
       const length = Buffer.alloc(4);
       length.writeUInt32BE(header.length);
-      const aad = Buffer.concat([MAGIC, length, header]);
+      const aad = Buffer.concat([layout ? COMPACT_MAGIC : MAGIC, length, header]);
       const iv = crypto.randomBytes(12);
       const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
       cipher.setAAD(aad);
@@ -756,7 +808,11 @@ async function runWeatherComponentProgressCache({
       const prefix = Buffer.concat([aad, iv]);
       await fs.writeFile(cipherTemporary, prefix, { flag: 'wx', mode: 0o600 });
       const digest = stage ? crypto.createHash('sha256').update(prefix) : null;
-      const streams = [createReadStream(pack.sourcePath), boundedStream(MAX_PACK_BYTES), createGzip(),
+      const payload = layout
+        ? Readable.from(compactWeatherProgressBytes(members, compactLifetime))
+        : createReadStream(pack.sourcePath);
+      const streams = [payload, boundedStream(layout ? WEATHER_PROGRESS_COMPACT_MAX_BYTES : MAX_PACK_BYTES),
+        layout ? createGzip({ level: 1 }) : createGzip(),
         boundedStream(maximumEncryptedBytes - prefix.length - 16), cipher];
       if (digest) streams.push(new Transform({ transform(chunk, _encoding, callback) {
         digest.update(chunk);
@@ -777,6 +833,7 @@ async function runWeatherComponentProgressCache({
       try { await cipherHandle.close(); }
       catch { flushFailure ??= 'CIPHER_CLOSE_FAILED'; }
       if (flushFailure !== null) fail(flushFailure);
+      if (sourceView) await sourceView.assertCurrent();
       if (stage) {
         await stage.assertCurrent();
         // Publish a closed staged member exactly once without replacement.
@@ -784,11 +841,13 @@ async function runWeatherComponentProgressCache({
         await fs.unlink(cipherTemporary);
         cipherTemporary = null;
         return status('STAGED', 'ENCRYPTED_PROGRESS_STAGED', { staged: true, encryptedBytes,
-          sha256: digest.update(cipher.getAuthTag()).digest('hex') });
+          sha256: digest.update(cipher.getAuthTag()).digest('hex'), ...(layout ? { snapshotVersion: 3 } : {}) });
       }
       await fs.rename(cipherTemporary, cipherPath);
       cipherTemporary = null;
-      return status('SAVED', 'ENCRYPTED_PROGRESS_SAVED', { saved: true, encryptedBytes });
+      return status('SAVED', 'ENCRYPTED_PROGRESS_SAVED', {
+        saved: true, encryptedBytes, ...(layout ? { snapshotVersion: 3 } : {}),
+      });
     }
 
     if (await conditionsDigest(root) !== base.baselineSha256) fail('BASELINE_MISMATCH');
@@ -800,20 +859,26 @@ async function runWeatherComponentProgressCache({
     let tag;
     let start;
     let end;
+    let layout;
+    const magic = snapshotVersion === 3 ? COMPACT_MAGIC : MAGIC;
     try {
       const size = (await handle.stat()).size;
-      if (!(await readExactly(handle, MAGIC.length, 0)).equals(MAGIC)) fail('SNAPSHOT_INVALID');
+      if (!(await readExactly(handle, magic.length, 0)).equals(magic)) fail('SNAPSHOT_INVALID');
       const length = await readExactly(handle, 4, MAGIC.length);
       const count = length.readUInt32BE();
       if (count < 2 || count > 4096 || size <= MAGIC.length + 4 + count + 12 + 16) fail('SNAPSHOT_INVALID');
       const header = await readExactly(handle, count, MAGIC.length + 4);
       let parsed;
       try { parsed = JSON.parse(header.toString('utf8')); } catch { fail('SNAPSHOT_INVALID'); }
-      if (Object.keys(parsed ?? {}).sort().join(',') !== 'baselineSha256,kind,protectedBundleContentSha256,repository,schemaVersion'
-        || parsed.kind !== PURPOSE || parsed.schemaVersion !== 1 || parsed.repository !== repository) fail('SNAPSHOT_SCOPE_MISMATCH');
+      const expectedKeys = snapshotVersion === 3
+        ? 'baselineSha256,candidateBytes,coreBytes,forecastBytes,kind,protectedBundleContentSha256,repository,schemaVersion'
+        : 'baselineSha256,kind,protectedBundleContentSha256,repository,schemaVersion';
+      if (Object.keys(parsed ?? {}).sort().join(',') !== expectedKeys || parsed.kind !== PURPOSE
+        || parsed.schemaVersion !== (snapshotVersion === 3 ? 2 : 1) || parsed.repository !== repository) fail('SNAPSHOT_SCOPE_MISMATCH');
       if (parsed.baselineSha256 !== base.baselineSha256
         || parsed.protectedBundleContentSha256 !== base.protectedBundleContentSha256) fail('BASELINE_MISMATCH');
-      aad = Buffer.concat([MAGIC, length, header]);
+      if (snapshotVersion === 3) layout = weatherProgressLayout(parsed);
+      aad = Buffer.concat([magic, length, header]);
       iv = await readExactly(handle, 12, aad.length);
       tag = await readExactly(handle, 16, size - 16);
       start = aad.length + 12;
@@ -832,12 +897,20 @@ async function runWeatherComponentProgressCache({
     } catch { fail('SNAPSHOT_AUTHENTICATION_FAILED'); }
     const packPath = path.join(temporary.folder, PRIVATE_WEATHER_COMPONENT_PACK_FILE.relativePath);
     await fs.mkdir(path.dirname(packPath), { recursive: true, mode: 0o700 });
-    await pipeline(createReadStream(compressed), createGunzip(), boundedStream(MAX_PACK_BYTES),
-      createWriteStream(packPath, { flags: 'wx', mode: 0o600 }));
-    packInvocation = unpackPrivateWeatherComponentPack({ restoredRoot: temporary.folder,
-      outputRoot: path.join(temporary.folder, 'verified'), conditions: {}, pythonExecutable,
-      includeOperationalProgress: true });
-    const authenticatedFiles = await packInvocation;
+    const verifiedRoot = path.join(temporary.folder, 'verified');
+    const unpackCore = () => {
+      packInvocation = unpackPrivateWeatherComponentPack({ restoredRoot: temporary.folder,
+        outputRoot: verifiedRoot, conditions: {}, pythonExecutable, includeOperationalProgress: true });
+      return packInvocation;
+    };
+    const payload = layout ? path.join(temporary.folder, 'authenticated-payload') : packPath;
+    const payloadLimit = layout ? layout.coreBytes + layout.candidateBytes + layout.forecastBytes : MAX_PACK_BYTES;
+    await pipeline(createReadStream(compressed), createGunzip(), boundedStream(payloadLimit),
+      createWriteStream(payload, { flags: 'wx', mode: 0o600 }));
+    const authenticatedFiles = layout
+      ? await splitAuthenticatedWeatherProgress({ file: payload, layout, corePath: packPath, verifiedRoot,
+        lifetime: compactLifetime, unpackCore })
+      : await unpackCore();
     const files = stateEpochInputView === null ? authenticatedFiles : await epochProgressFiles({
       view: stateEpochInputView, root, productionReferenceAt, originalRoot: epochOriginalRoot, files: authenticatedFiles });
     // Reconfirm after the potentially slower CP-original validation.
@@ -929,7 +1002,7 @@ async function runWeatherComponentProgressCache({
     if (cipherTemporary) await fs.unlink(cipherTemporary).catch(() => {});
     // Preserve earlier primary errors, especially failed rollback/union,
     // even when their best-effort temporary cleanup also fails.
-    if (temporary && coldLifetime.closed
+    if (temporary && coldLifetime.closed && compactLifetime.closed
       && (coldPackInvocation === null || privateWeatherPackJsonReadsClosed(coldPackInvocation))
       && (packInvocation === null || privateWeatherPackJsonReadsClosed(packInvocation))
       && (unionInvocation === null || protectedProgressPackJsonReadsClosed(unionInvocation))) {
