@@ -2,7 +2,7 @@ import { GatewayError } from './public-gateway.ts';
 import { accountLifecycleConfiguration as configuration, accountLifecycleSetting as setting,
   accountLifecycleServiceHeaders as serviceHeaders, accountLifecycleRequestJson as requestJson,
   accountLifecycleRpc as rpc, requireAccountAutomationRequest } from './account-lifecycle.js';
-import { inactivityNoticeBody, readInactivityNoticeDelivery, sendInactivityNotice } from './inactivity-notice-mail.mjs';
+import { inactivityNoticeBody, readInactivityNoticeDelivery, sendInactivityNotice, verifyResendInactivityDelivery } from './inactivity-notice-mail.mjs';
 import { sha256Hex } from './trip-storage.js';
 
 const PREFIX='account-inactivity-';
@@ -104,6 +104,20 @@ export async function runScheduledAccountNotices(request) {
  return result;
 }
 
+export async function receiveInactivityNoticeDelivery(request) {
+ const receipt=await verifyResendInactivityDelivery(request,Deno.env.get('RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET')?.trim());
+ const result=status=>new Response(null,{status,headers:{'Cache-Control':'private, no-store'}});
+ if(receipt===null)return result(401);
+ if(receipt.ignored)return result(204);
+ try{
+  const outcome=await rpc(configuration(),'confirm_account_notice_webhook_delivery',{
+    p_provider:receipt.providerId,p_recipient_digest:receipt.recipientDigest,
+    p_recipient_address_sha256:receipt.recipientAddressSha256,
+  },serviceHeaders(setting('SUPABASE_SERVICE_ROLE_KEY')));
+  return result(['COMPLETE','REFUSED'].includes(outcome)?204:503);
+ }catch{return result(503);}
+}
+
 async function advanceBoundInactivityNotice({config,actorId,noticeId,attemptId,status,readStatus,scheduleKind=null}) {
  const headers=serviceHeaders(setting('SUPABASE_SERVICE_ROLE_KEY')),actor={p_notice:noticeId,p_actor:actorId};
  const readService=async()=>checkedAccountInactivityNotice(await rpc(config,'get_account_inactivity_notice_service_status',actor,headers),noticeId,true);
@@ -143,7 +157,9 @@ async function advanceBoundInactivityNotice({config,actorId,noticeId,attemptId,s
   if(!status.accepted||status.state==='CANCELLED')return status;
   privateStatus=await readService();
  }
- // Existing provider/key only. A send-only key's 403 is HOLD, never delivery.
+ // The signed Resend callback owns delivery when configured. Retain the old
+ // polling path for an installation with a provider key that can read receipts.
+ if(Deno.env.get('RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET')?.trim())return readStatus();
  const delivery=await readInactivityNoticeDelivery({key,providerId:privateStatus.providerId,recipient:auth.data.email});
  if(delivery==='pending')return readStatus();
  if(delivery!=='delivered')return hold('DELIVERY_UNAVAILABLE');

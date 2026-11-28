@@ -344,6 +344,40 @@ export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot,t
   assert.equal(cancelledDelivery.code,3);assert.equal(cancelledDelivery.sqlState,'22023');
   assert.deepEqual(await noticeStatus(107),guardCancelled);noticeChecked++;
   assert.equal(noticeChecked,ACCOUNT_INACTIVITY_NOTICE_NATIVE_SQL_CASE_COUNT,'Whole notice SQL extension must execute');
+  // The dedicated webhook reuses the production acknowledgement under the same
+  // owned synthetic DB fixture. Auth identity fields here are synthetic.
+  await pg("alter table auth.users add column email text, add column created_at timestamptz;");
+  await pg(fs.readFileSync(path.join(repositoryRoot,'supabase/migrations/20261128142000_account_notice_webhook_delivery.sql'),'utf8'));
+  const webhookAddress='synthetic-notice@example.invalid';
+  const webhookHash="pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('"+webhookAddress+"','UTF8')),'hex')";
+  const webhookProvider='60000000-0000-4000-8000-000000000108';
+  const webhook=(digest='a'.repeat(64), address=webhookHash)=>"select public.confirm_account_notice_webhook_delivery('"
+    +webhookProvider+"','"+digest+"',"+address+");";
+  const callback=sql=>pg(auth(actor,'service_role')+sql);
+  assert.equal(await callback(webhook()),'RETRY');
+  const webhookReady=await qualified(108),webhookAttempt=attempt(108);
+  const webhookClaimed=await service(claimNotice(108,webhookReady.revision,webhookAttempt));
+  await service("select public.acknowledge_account_inactivity_notice('"+notice(108)+"','"+actor+"',"
+    +webhookClaimed.revision+",'"+webhookAttempt+"','accepted','"+webhookProvider+"');");
+  await pg("update auth.users set email='"+webhookAddress+"',created_at='2020-01-02T00:00:00.123456789Z' where id='"+id(108)+"';");
+  assert.equal(await callback(webhook()),'REFUSED','A changed account creation identity cannot advance delivery');
+  await pg("update auth.users set created_at='2020-01-01T00:00:00.123456789Z' where id='"+id(108)+"';");
+  assert.equal(await callback(webhook('a'.repeat(64),"'"+'b'.repeat(64)+"'")),'REFUSED');
+  assert.equal(await callback(webhook('b'.repeat(64))),'RETRY');
+  assert.equal((await raw(auth(actor)+webhook())).sqlState,'42501');
+  assert.equal((await noticeStatus(108)).deleteNotBefore,null);
+  assert.equal(await callback(webhook()),'COMPLETE');
+  const deliveryVerified=await noticeStatus(108);
+  assert.equal(deliveryVerified.state,'DELIVERED');
+  assert.equal(await pg("select delete_not_before=delivered_at+interval '720 hours' from public.account_inactivity_notices where notice_id='"+notice(108)+"';"),'t');
+  assert.equal(await callback(webhook()),'COMPLETE');
+  assert.deepEqual(await noticeStatus(108),deliveryVerified,'Duplicate delivery must not extend the deadline');
+  await positive(108);
+  assert.equal(await callback(webhook()),'COMPLETE');
+  const deliveryCancelled=await noticeStatus(108);
+  assert.equal(deliveryCancelled.state,'CANCELLED');
+  assert.equal(deliveryCancelled.deleteNotBefore,null);
+
   result={passed:true,cases:checked,actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,checkReference,checkExpressionDriftRefused:true,
    inactivityNotice:{cases:noticeChecked,migrations:inactivitySource.migrations.map(({sql,id,...row})=>row),
     checkReference:offCatalog.checkReference,catalogVerified:offCatalog.catalogVerified,
