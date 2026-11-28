@@ -131,12 +131,12 @@ const anonymousOwner = await externalOwnerSubject({ anonymousId, secret });
     const normal={gatewayUrl,sharedSecret:gatewaySecret,fetchImpl:(url,init)=>handleRequest(new Request(url,init),countEnvironment)};
     assert.equal(await countCloudflareTrips(normal),14,'Original empty-body count remains exactly its physical total');
     console.log('Admin trip count: actual Edge ACL/mode/before-after access, HMAC and all10 SQLite shards, explicit test marker and legacy/anonymous totals; closed errors and original count preserved.');
-    const expertAddress=fs.readFileSync('supabase/functions/_shared/admin-account-categories.ts','utf8').match(/const DESIGNATED_EXPERT = "([^"]+)"/)[1];
+    const expertAddress='ekspert@ravradar.dk';
     const ordinaryId='33333333-3333-4333-8333-333333333333',unknownId='44444444-4444-4444-8444-444444444444';
     const categoryRequest={operation:'admin-account-categories',ids:[userId,anonymousId,ordinaryId,unknownId]};
     categoryProfiles=[{id:userId,email:'owner@example.invalid',role:'owner',is_active:true,user_permissions:[]},
       {id:anonymousId,email:expertAddress.toUpperCase(),role:'expert',is_active:true,user_permissions:[]},
-      {id:ordinaryId,email:'regular@example.invalid',role:'expert',is_active:true,user_permissions:[{permission_key:'handbook_review',enabled:true}]}];
+      {id:ordinaryId,email:'expert@ravradar.dk',role:'expert',is_active:true,user_permissions:[{permission_key:'handbook_review',enabled:true}]}];
     fresh();response=await invoke(categoryRequest);assert.equal(response.status,200);result=await response.json();
     assert.deepEqual(result.rows,[{id:userId,category:'owner',issues:[]},{id:anonymousId,category:'expert',issues:[]},
       {id:ordinaryId,category:'ordinary',issues:['ordinary-has-permissions']},{id:unknownId,category:'unknown',issues:['profile-unavailable']}]);

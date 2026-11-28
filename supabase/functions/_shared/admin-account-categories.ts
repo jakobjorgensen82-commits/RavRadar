@@ -3,7 +3,7 @@ import { boundedJson, requireAdminTripAccess } from "./admin-trip-count.ts";
 
 // Closed server-side designation from the owner's explicit decision. Never
 // imported by a browser, used for authorization, or written into profile roles.
-const DESIGNATED_EXPERT = "expert@ravradar.dk";
+const DESIGNATED_EXPERT = "ekspert@ravradar.dk";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function validateAdminCategoryIds(ids: unknown): string[] {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 64
