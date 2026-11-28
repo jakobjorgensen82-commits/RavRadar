@@ -242,6 +242,51 @@ export async function readRawRotationArtifactOnce({ kind, repositoryId, runId, a
   }
 }
 
+// Separate admission for an audit of completed ordinary weather. The active
+// rotation handshake above continues to require its in-progress owner.
+export async function readTerminalSavedRawCoverageArtifactOnce({ repositoryId, runId, attempt, head, getJson,
+  expectedArtifactId, expectedDigest, now = Date.now } = {}) {
+  if (!positive(repositoryId) || !positive(runId) || attempt !== 1 || typeof head !== 'string' || !SHA40.test(head)
+    || typeof getJson !== 'function' || typeof now !== 'function'
+    || (expectedArtifactId !== undefined && !positive(expectedArtifactId))
+    || (expectedDigest !== undefined && (typeof expectedDigest !== 'string' || !ARTIFACT_DIGEST.test(expectedDigest)))) {
+    return hold('invalid-context');
+  }
+
+  const name = 'raw-saved-coverage-' + runId + '-' + attempt;
+  const context = { kind: 'saved-coverage', name, repositoryId, runId, attempt, head };
+  const runPath = '/repos/' + REPOSITORY + '/actions/runs/' + runId;
+  const attemptPath = runPath + '/attempts/' + attempt;
+  try {
+    const run = await getJson(attemptPath);
+    if (run?.status !== 'completed' || run.conclusion !== 'success' || run.id !== runId || run.run_attempt !== attempt
+      || run.head_sha !== head || run.head_branch !== 'main' || run.repository?.id !== repositoryId
+      || run.repository.full_name !== REPOSITORY || run.head_repository?.id !== repositoryId || run.path !== WORKFLOW
+      || run.event !== 'workflow_dispatch' || run.actor?.login !== 'github-actions[bot]'
+      || run.triggering_actor?.login !== 'github-actions[bot]') return hold('terminal-run-unproved');
+
+    const listing = await getJson(runPath + '/artifacts?name=' + name + '&per_page=2');
+    if (listing?.total_count !== 1 || !Array.isArray(listing.artifacts) || listing.artifacts.length !== 1) {
+      return hold('artifact-not-unique');
+    }
+    const [artifact] = listing.artifacts;
+    if (!exactArtifact(artifact, context, now())
+      || (expectedArtifactId !== undefined && artifact.id !== expectedArtifactId)
+      || (expectedDigest !== undefined && artifact.digest !== expectedDigest)) return hold('artifact-identity-unproved');
+
+    const upload = publicationStep(await getJson(attemptPath + '/jobs?per_page=100'), context);
+    if (!upload) return hold('upload-not-successful');
+    if (upload.status === 'HOLD') return upload;
+    const created = timestamp(artifact.created_at), updated = timestamp(artifact.updated_at);
+    if (!(created >= upload.startedAt - 1000 && updated >= created && updated <= upload.completedAt + 2000)) {
+      return hold('artifact-outside-upload-step');
+    }
+    return { status: 'FOUND', artifactId: artifact.id, digest: artifact.digest };
+  } catch {
+    return hold('metadata-unavailable');
+  }
+}
+
 export async function findRawRotationArtifact({ pause = wait, signal, ...context } = {}) {
   if (!Object.hasOwn(DEADLINE_MS, context.kind)) return hold('invalid-context');
   const isProof = context.kind === 'proof';

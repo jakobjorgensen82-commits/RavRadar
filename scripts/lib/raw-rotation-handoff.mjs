@@ -63,8 +63,7 @@ export async function authenticateRawRotationHandoff({bytes, scope, verifyArtifa
   return authenticated;
 }
 
-export async function authenticateSavedRawRotationHandoff({bytes, scope, verifyArtifactProducer,
-  readProtectedB, readProtectedSVersion}) {
+export function readSavedRawRotationReceipt(bytes, scope) {
   requireEvidence(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 1024);
   const receipt = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
   requireEvidence(exactKeys(receipt, ['schemaVersion', 'kind', 'runId', 'runAttempt', 'sourceHead',
@@ -79,6 +78,12 @@ export async function authenticateSavedRawRotationHandoff({bytes, scope, verifyA
       .every(value => typeof value === 'string' && SHA256.test(value))
     && Number.isSafeInteger(receipt.verifiedCaptureCount)
     && receipt.verifiedCaptureCount >= 0 && receipt.verifiedCaptureCount <= 4096);
+  return Object.freeze(receipt);
+}
+
+export async function authenticateSavedRawRotationHandoff({bytes, scope, verifyArtifactProducer,
+  readProtectedB, readProtectedSVersion}) {
+  const receipt = readSavedRawRotationReceipt(bytes, scope);
   await verifyArtifactProducer();
   const [b, sVersion] = await Promise.all([readProtectedB(), readProtectedSVersion()]);
   requireEvidence(b?.expectedZoneCount === 210 && b.expectedPartCount === 673

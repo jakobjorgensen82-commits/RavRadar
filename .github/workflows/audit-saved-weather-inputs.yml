@@ -26,7 +26,7 @@ on:
         default: false
         type: boolean
       raw_manifest_cache_key:
-        description: "Eksakt dmi-grib-v4-Linux-YYYY-Www-run-attempt; kun ved manifestdiagnose"
+        description: "Eksakt dmi-grib-v4-Linux-YYYY-Www-run-attempt; kun ved RAW-manifest eller DMI-stikprøve"
         required: false
         default: ""
         type: string
@@ -118,7 +118,7 @@ concurrency:
 
 jobs:
   audit:
-    if: inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true))
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true))
     name: Authenticate existing packages and report only bounded aggregates
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.include_current_window_diagnostic && 75 || 30 }}
@@ -602,7 +602,7 @@ jobs:
           retention-days: 14
 
   component-summary:
-    if: inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true)
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true)
     name: Read only the authenticated protected component summary
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -731,7 +731,7 @@ jobs:
           retention-days: 14
 
   voersaa-water-trace:
-    if: inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true)
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true)
     name: Read two exact original B water traces privately
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -833,6 +833,205 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+
+  accepted-current-original:
+    if: inputs.confirmation == 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL'
+    name: Compare one saved DMI current measurement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Verify live exact-content validation for the audit
+        id: source-proof
+        run: node scripts/weather-source-gate.mjs check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Prove the saved RAW receipt and cache belong to the completed ordinary run
+        id: saved-source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REQUIRED: ${{ steps.source-proof.outputs.required }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE_REQUIRED" = false
+          test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
+          node --input-type=module <<'NODE'
+          import {appendFile,readFile} from 'node:fs/promises';
+          import {execFileSync} from 'node:child_process';
+          import {readTerminalSavedRawCoverageArtifactOnce,downloadRawRotationReceipt} from './scripts/find-raw-rotation-artifact.mjs';
+          import {readSavedRawRotationReceipt} from './scripts/lib/raw-rotation-handoff.mjs';
+
+          function requireProof(ok,code) {
+            if (!ok) throw new Error(code);
+          }
+          try {
+            const env=process.env;
+            const repo='jakobjorgensen82-commits/RavRadar';
+            const workflow=repo+'/.github/workflows/audit-saved-weather-inputs.yml@refs/heads/main';
+            const headPattern=/^[a-f0-9]{40}$/;
+            const hourly=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(value)
+              && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
+            requireProof(env.GITHUB_REPOSITORY===repo && env.GITHUB_REF==='refs/heads/main'
+              && env.GITHUB_WORKFLOW_REF===workflow && env.GITHUB_EVENT_NAME==='workflow_dispatch'
+              && env.GITHUB_ACTIONS==='true' && env.RUNNER_ENVIRONMENT==='github-hosted'
+              && env.GITHUB_RUN_ATTEMPT==='1' && env.GITHUB_API_URL==='https://api.github.com'
+              && /^\S{1,4096}$/.test(env.GH_TOKEN ?? ''),'AUDIT_DISPATCH_CONTEXT');
+            const {inputs}=JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
+            const names=new Set(['confirmation','expected_main_head','progress_source_run_id','progress_source_attempt',
+              'raw_manifest_cache_key','component_summary_dataset_id','component_summary_reference_at']);
+            const runId=Number(inputs?.progress_source_run_id);
+            const cacheKey=inputs?.raw_manifest_cache_key;
+            const reference=inputs?.component_summary_reference_at;
+            requireProof(inputs?.confirmation==='AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL'
+              && inputs.expected_main_head===env.GITHUB_SHA && headPattern.test(env.GITHUB_SHA)
+              && inputs.progress_source_attempt==='1' && Number.isSafeInteger(runId) && runId>0
+              && String(runId)===inputs.progress_source_run_id
+              && new RegExp('^dmi-grib-v4-Linux-[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])-'+runId+'-1$').test(cacheKey ?? '')
+              && /^rr-[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(inputs.component_summary_dataset_id ?? '')
+              && hourly(reference)
+              && Object.entries(inputs).every(([k,v])=>names.has(k) || ['',false,'false'].includes(v)),
+              'AUDIT_DISPATCH_INPUT');
+
+            const ghJson=route=>JSON.parse(execFileSync('gh',['api',route],{
+              encoding:'utf8',timeout:8000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],
+            }));
+            const repoPath='/repos/'+repo;
+            requireProof(ghJson(repoPath+'/git/ref/heads/main')?.object?.sha===env.GITHUB_SHA,'AUDIT_MAIN_CHANGED');
+            const run=ghJson(repoPath+'/actions/runs/'+runId+'/attempts/1');
+            const sourceHead=run?.head_sha;
+            requireProof(headPattern.test(sourceHead ?? ''),'AUDIT_SOURCE_HEAD');
+            execFileSync('git',['merge-base','--is-ancestor',sourceHead,env.GITHUB_SHA],{stdio:'ignore'});
+            const artifact=await readTerminalSavedRawCoverageArtifactOnce({
+              repositoryId:Number(env.GITHUB_REPOSITORY_ID),runId,attempt:1,head:sourceHead,getJson:ghJson,
+            });
+            requireProof(artifact.status==='FOUND','AUDIT_RAW_RECEIPT_NOT_PROVED');
+            const {bytes}=await downloadRawRotationReceipt({kind:'saved-coverage',
+              artifactId:artifact.artifactId,digest:artifact.digest,token:env.GH_TOKEN});
+            const receipt=readSavedRawRotationReceipt(bytes,{runId:String(runId),runAttempt:'1',sourceHead,
+              targetReferenceAt:reference.replace('.000Z','Z')});
+            const query=new URLSearchParams({key:cacheKey,ref:'refs/heads/main',per_page:'2'});
+            const listed=ghJson(repoPath+'/actions/caches?'+query);
+            const [cache]=listed.actions_caches ?? [];
+            requireProof(listed.total_count===1 && listed.actions_caches.length===1
+              && cache?.id===receipt.savedCacheId && cache.key===cacheKey && cache.ref==='refs/heads/main'
+              && cache.version==='9d434ae81d3120176028232ea936fc3f9dc0ed030022ff6d98bec91aa9cf117a'
+              && Number.isSafeInteger(cache.size_in_bytes) && cache.size_in_bytes>0,'AUDIT_EXACT_RAW_NOT_AVAILABLE');
+            await appendFile(env.GITHUB_OUTPUT,[
+              'raw_key='+cacheKey,'raw_id='+cache.id,'source_head='+sourceHead,'pair_sha='+receipt.protectedPairSha256,'',
+            ].join('\n'));
+          } catch (error) {
+            console.error(/^AUDIT_[A-Z_]+$/.test(error?.message ?? '') ? error.message : 'AUDIT_SAVED_SOURCE_REFUSED');
+            process.exitCode=1;
+          }
+          NODE
+
+      - name: Describe only the expected protected forecast
+        run: |
+          mkdir "$RUNNER_TEMP/ravradar-saved-input-audit"
+          node scripts/audit-saved-weather-inputs.mjs describe \
+            --private-root "$RUNNER_TEMP/ravradar-saved-input-audit" \
+            --descriptor "$RUNNER_TEMP/ravradar-saved-input-audit/current-source.json" \
+            --output "$RUNNER_TEMP/ravradar-saved-input-audit/describe-safe.json"
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: Materialize only the exact forecast producer
+        shell: bash
+        env:
+          EXPECTED_SOURCE_HEAD: ${{ steps.saved-source.outputs.source_head }}
+          EXPECTED_DATASET_ID: ${{ inputs.component_summary_dataset_id }}
+          EXPECTED_REFERENCE_AT: ${{ inputs.component_summary_reference_at }}
+        run: |
+          set -euo pipefail
+          jq -e --arg head "$EXPECTED_SOURCE_HEAD" --arg dataset "$EXPECTED_DATASET_ID" \
+            --arg reference "$EXPECTED_REFERENCE_AT" '
+              .sourceHead == $head and .datasetId == $dataset and .productionReferenceAt == $reference
+            ' "$RUNNER_TEMP/ravradar-saved-input-audit/current-source.json" >/dev/null
+          mkdir "$RUNNER_TEMP/ravradar-saved-input-predecessor"
+          git archive "$EXPECTED_SOURCE_HEAD" | tar -x -C "$RUNNER_TEMP/ravradar-saved-input-predecessor"
+
+      - name: Restore only the receipt-bound DMI RAW cache
+        id: saved-raw
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/dmi-grib
+          key: ${{ steps.saved-source.outputs.raw_key }}
+          fail-on-cache-miss: true
+      - name: Recheck the exact cache and main after restore
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXACT_KEY: ${{ steps.saved-source.outputs.raw_key }}
+          EXACT_ID: ${{ steps.saved-source.outputs.raw_id }}
+          MATCHED_KEY: ${{ steps.saved-raw.outputs.cache-matched-key }}
+          CACHE_HIT: ${{ steps.saved-raw.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          test "$CACHE_HIT" = true
+          test "$MATCHED_KEY" = "$EXACT_KEY"
+          test -d .cache/dmi-grib
+          test ! -L .cache
+          test ! -L .cache/dmi-grib
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" \
+            -f key="$EXACT_KEY" -f ref=refs/heads/main -f per_page=2 \
+            | jq -e --arg key "$EXACT_KEY" --argjson id "$EXACT_ID" '
+              .total_count == 1 and (.actions_caches | length) == 1
+              and (.actions_caches[0] | .id == $id and .key == $key and .ref == "refs/heads/main")
+            ' >/dev/null
+
+      - name: Install the existing offline GRIB decoder
+        run: python -m pip install --disable-pip-version-check -r requirements-dmi.txt
+      - name: Compare one protected current row to the cached GRIB record
+        id: original-audit
+        run: >-
+          node scripts/audit-saved-weather-inputs.mjs accepted-current-original
+          --private-root "$RUNNER_TEMP/ravradar-saved-input-audit"
+          --descriptor "$RUNNER_TEMP/ravradar-saved-input-audit/current-source.json"
+          --predecessor-root "$RUNNER_TEMP/ravradar-saved-input-predecessor"
+          --expected-dataset "$EXPECTED_DATASET_ID"
+          --expected-reference "$EXPECTED_REFERENCE_AT"
+          --expected-source-head "$EXPECTED_SOURCE_HEAD"
+          --expected-pair-sha256 "$EXPECTED_PAIR_SHA"
+          --output "$RUNNER_TEMP/ravradar-saved-input-audit/original-safe.json"
+        env:
+          EXPECTED_DATASET_ID: ${{ inputs.component_summary_dataset_id }}
+          EXPECTED_REFERENCE_AT: ${{ inputs.component_summary_reference_at }}
+          EXPECTED_SOURCE_HEAD: ${{ steps.saved-source.outputs.source_head }}
+          EXPECTED_PAIR_SHA: ${{ steps.saved-source.outputs.pair_sha }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+      - name: Verify live main remained exact
+        id: main-current
+        if: always() && (steps.original-audit.outcome == 'success' || steps.original-audit.outcome == 'failure')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Upload only the bounded DMI comparison report
+        if: always() && steps.main-current.outcome == 'success' && (steps.original-audit.outcome == 'success' || steps.original-audit.outcome == 'failure')
+        uses: actions/upload-artifact@v7
+        with:
+          name: saved-dmi-current-original-safe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ravradar-saved-input-audit/original-safe.json
+          if-no-files-found: error
+          retention-days: 7
   water-level-trend-361:
     if: inputs.confirmation == 'READ-B361-WATERLEVEL-TREND-ONLY'
     name: Count endpoint causes from the fixed authenticated B361
@@ -994,7 +1193,7 @@ jobs:
           retention-days: 1
 
   water-level-basis-272:
-    if: inputs.water_level_basis_272_only == true && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES'
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.water_level_basis_272_only == true && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES'
     name: Read only the fixed authenticated B272 water-level metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 30
