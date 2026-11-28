@@ -4,6 +4,12 @@
 - [x] Afprøv hurtigere kontrol af forbudte nøgler gennem den eksisterende skrivefunktion i en isoleret database.
 - [ ] Indpas migrationen i den normale kontrollerede installationsvej. Bekræft funktionens adgang og en efterfølgende almindelig prognosegemning i drift.
 
+## 28. november — mindre arbejde ved gemning af vejrhistorikken
+
+- [x] Afgræns driftsfejlen med #418 og #419. Begge gemninger blev afbrudt tæt på en dokumenteret PostgreSQL-genstart. Første forsøg i #419 ramte den faste SQL-tidsgrænse under registrering af den gemte beregning fra #418. Den officielle prognose kom fortsat fra #417.
+- [x] Afprøv den nye kontrol med samme syntetiske dokument på 5,92 MB. Fuld gemning tog 23,3 sekunder med den installerede validering og cirka 6,4 sekunder med den afgrænsede kontrol i PostgreSQL 18.3. De eksisterende afvisninger, kvitteringen, versionsskiftet og de gemte data stemte.
+- [ ] Kvalificér den nye SQL-migration i det normale native forløb. Installér kun den ene migration gennem den eksisterende installationsvej, verificér definition og rettigheder, og bekræft gemning og offentlig levering i en almindelig vejrkørsel.
+
 ## 28. november — sikker genlæsning efter HTTP 520 ved prognosegemning
 
 - [x] Find fejlsvaret til kørsel #418 og kontrollér, at den private vejrpakke var gemt. Supabase returnerede HTTP 520 med et fejlsvar på 7.427 byte. Databaseloggen viste automatisk gendannelse efter en afbrydelse, og databasen var klar igen cirka 12 sekunder efter kørslen stoppede.
