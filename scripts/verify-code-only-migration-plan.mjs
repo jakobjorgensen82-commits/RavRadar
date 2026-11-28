@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readAccountErasureSource,verifyInstalledAccountErasureSchema,readAccountInactivitySource,verifyInstalledAccountInactivitySchema} from './verify-account-erasure-schema.mjs';
 import {
   LATEST_REQUIRED_CUTOVER_MIGRATION,
@@ -12,8 +13,11 @@ import {
   assertSupabaseMigrationPlan,
   verifyIntegratedDatabaseReadback,
   CHECKPOINT_SCALAR_WALK_MIGRATION,
-  CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,
+  CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,
+  latestCheckpointPrivacyMigration,
   TRIP_ERASURE_RECOVERY_SQL,
+  ACCOUNT_NOTICE_DELIVERY_MIGRATION,
+  readAccountNoticeDeliverySql,
 } from './integrated-cutover-readiness.mjs';
 import * as accountInactivityCutover from './integrated-cutover-readiness.mjs';
 const ACCOUNT_ERASURE_APP_MIGRATION=accountInactivityCutover.ACCOUNT_ERASURE_APP_MIGRATION;
@@ -122,10 +126,68 @@ if (tripRecoveryQualification || appProofMode === '--read-trip-erasure-recovery-
   }
   process.exit(process.exitCode ?? 0);
 }
+async function verifyInstalledAccountNoticeDelivery() {
+  const accessToken = process.env.SUPABASE_ACCESS_TOKEN;
+  assert(typeof accessToken === 'string' && /^\S+$/.test(accessToken));
+  const source = await readAccountNoticeDeliverySql();
+  const body = source.split('$delivery$');
+  assert.equal(body.length, 3);
+  const expectedHash = createHash('sha256').update(body[1]).digest('hex');
+  const query = `select
+    (select count(*) = 1 and bool_and(
+      p.proowner = n.relowner and p.prokind = 'f' and p.prosecdef and p.provolatile = 'v'
+      and not p.proretset and not p.proisstrict and p.provariadic = 0
+      and p.prolang = (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+      and p.proconfig = array['search_path=""','lock_timeout=3s']
+      and pg_catalog.pg_get_function_arguments(p.oid) = 'p_provider uuid, p_recipient_digest text, p_recipient_address_sha256 text'
+      and pg_catalog.pg_get_function_result(p.oid) = 'text'
+      and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc, 'UTF8')), 'hex') = '${expectedHash}'
+      and pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE')
+      and not pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+      and not pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      and not pg_catalog.has_function_privilege('supabase_auth_admin', p.oid, 'EXECUTE')
+      and not exists (select 1 from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+        where a.grantee <> p.proowner and (pg_catalog.pg_get_userbyid(a.grantee)::text is distinct from 'service_role' or a.is_grantable)))
+     from pg_catalog.pg_proc p
+     join pg_catalog.pg_namespace s on s.oid = p.pronamespace and s.nspname = 'public'
+     cross join pg_catalog.pg_class n
+     where p.proname = 'confirm_account_notice_webhook_delivery' and n.oid = 'public.account_inactivity_notices'::regclass) as receipt_installed,
+    (select count(*) = 1 and bool_and(not enabled) from public.account_automatic_notice_policy) as notices_off,
+    (select count(*) = 1 and bool_and(not enabled) from public.account_automatic_erasure_policy) as erasure_off;`;
+  const response = await fetch('https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query', {
+    method:'POST', redirect:'error', cache:'no-store', credentials:'omit', signal:AbortSignal.timeout(15_000),
+    headers:{authorization:'Bearer ' + accessToken, 'content-type':'application/json'},
+    body:JSON.stringify({query, read_only:true}),
+  });
+  assert(response.status === 201 && !response.redirected);
+  const reader = response.body.getReader();
+  let length = 0;
+  const chunks = [];
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      assert((length += value.byteLength) <= 4096);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const result = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks, length)));
+  const rows = Array.isArray(result) ? result : (result?.result ?? result?.data);
+  assert.deepEqual(rows, [{receipt_installed:true, notices_off:true, erasure_off:true}]);
+  return {kind:'ACCOUNT_NOTICE_DELIVERY_SCHEMA_INSTALLED', migrationVersion:ACCOUNT_NOTICE_DELIVERY_MIGRATION.version,
+    automaticNoticesEnabled:false, automaticErasureEnabled:false, activationAuthority:false};
+}
+
 const automaticAccountOffModes = [
   '--qualify-automatic-account-off-source',
   '--read-automatic-account-off-predecessor',
   '--read-automatic-account-off-installed',
+  '--qualify-account-notice-delivery-source',
+  '--read-account-notice-delivery-predecessor',
+  '--read-account-notice-delivery-installed',
 ];
 if (automaticAccountOffModes.includes(appProofMode)) {
   try {
@@ -137,12 +199,26 @@ if (automaticAccountOffModes.includes(appProofMode)) {
     assert.equal(process.env.GITHUB_JOB, 'apply-automatic-account-off');
     assert.equal(process.env.GITHUB_WORKFLOW_REF,
       'jakobjorgensen82-commits/RavRadar/.github/workflows/apply-weather-model-binding-only.yml@refs/heads/main');
-    assert.equal(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION, 'APPLY-AUTOMATIC-ACCOUNT-OFF');
+    const delivery = appProofMode.includes('account-notice-delivery');
+    assert.equal(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION,
+      delivery ? 'APPLY-ACCOUNT-NOTICE-DELIVERY' : 'APPLY-AUTOMATIC-ACCOUNT-OFF');
     assert.match(process.env.GITHUB_SHA ?? '', /^[a-f0-9]{40}$/);
     const head = execFileSync('git', ['rev-parse', 'HEAD^{commit}'], {encoding:'utf8', timeout:10000}).trim();
     assert.equal(head, process.env.GITHUB_SHA);
 
-    if (appProofMode === '--qualify-automatic-account-off-source') {
+    if (appProofMode === '--qualify-account-notice-delivery-source') {
+      const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
+      const {qualifiedAccountNoticeDelivery} = await import('./source-impact-full-baseline.mjs');
+      const native = qualifiedAccountNoticeDelivery(qualified);
+      assert.equal(native?.candidateCommit, head);
+      assert.equal(native.migrationSha256, ACCOUNT_NOTICE_DELIVERY_MIGRATION.sha256);
+      assert.equal(native.checkpointPrivacyMigrationSha256, CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.sha256);
+      assert(native.receipt.actualPostgres && native.receipt.sqlExecuted && !native.receipt.activationAuthority);
+      console.log(JSON.stringify({kind:'QUALIFIED_ACCOUNT_NOTICE_DELIVERY_SOURCE', migrationSha256:native.migrationSha256,
+        status:native.status, executedInThisRun:native.executedInThisRun, activationAuthority:false}));
+    } else if (appProofMode === '--read-account-notice-delivery-installed') {
+      console.log(JSON.stringify(await verifyInstalledAccountNoticeDelivery()));
+    } else if (appProofMode === '--qualify-automatic-account-off-source') {
       const {SOURCE_IMPACT_FULL_BASELINE_KIND} = await import('./source-impact-full-baseline.mjs');
       const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
       assert.equal(qualified.kind, SOURCE_IMPACT_FULL_BASELINE_KIND);
@@ -163,9 +239,17 @@ if (automaticAccountOffModes.includes(appProofMode)) {
       console.log(JSON.stringify(await verifyInstalledAutomaticAccountOffSchema({
         accessToken:process.env.SUPABASE_ACCESS_TOKEN, expectedManualCheckReference:installedManualAccountCheckReference(),
       })));
+      if (appProofMode === '--read-account-notice-delivery-predecessor') {
+        await verifyIntegratedDatabaseReadback({
+          url:process.env.SUPABASE_URL, serviceRoleKey:process.env.SUPABASE_SERVICE_ROLE_KEY,
+          checkpointScalarWalkInstalled:true,
+          checkpointDistinctPrivacyInstalled:true,
+          checkpointBoundedPrivacyInstalled:true,
+        });
+      }
     }
   } catch {
-    console.error('AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED', appProofMode);
+    console.error(appProofMode.includes('account-notice-delivery') ? 'ACCOUNT_NOTICE_DELIVERY_INSTALL_REFUSED' : 'AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED', appProofMode);
     process.exitCode = 1;
   }
   process.exit(process.exitCode ?? 0);
@@ -230,7 +314,8 @@ const receiptRoute=process.argv.includes('--account-native-receipt-plan');
 const scalarWalkRoute=process.argv.includes('--checkpoint-scalar-walk-plan');
 const distinctPrivacyRoute = process.argv.includes('--checkpoint-distinct-privacy-plan');
 const checkpointRoute = scalarWalkRoute || distinctPrivacyRoute;
-const permittedMigration = distinctPrivacyRoute ? CHECKPOINT_DISTINCT_PRIVACY_MIGRATION
+const permittedMigration = distinctPrivacyRoute
+  ? await latestCheckpointPrivacyMigration(path.resolve(argument('--migrations-directory')))
   : scalarWalkRoute ? CHECKPOINT_SCALAR_WALK_MIGRATION : latest;
 if(checkpointRoute){
   assert.equal(process.argv.length,9);
@@ -280,12 +365,14 @@ const plan = await assertSupabaseMigrationPlan({
   allowCheckpointDistinctPrivacyPlan: distinctPrivacyRoute,
 });
 if(checkpointRoute){
-  const pending=plan.pendingVersions.includes(permittedMigration.version);
+  const pending = plan.pendingVersions.includes(permittedMigration.version);
+  const bounded = permittedMigration === CHECKPOINT_BOUNDED_PRIVACY_MIGRATION;
   await verifyIntegratedDatabaseReadback({
     url:process.env.SUPABASE_URL,
     serviceRoleKey:process.env.SUPABASE_SERVICE_ROLE_KEY,
     checkpointScalarWalkInstalled:distinctPrivacyRoute || !pending,
-    checkpointDistinctPrivacyInstalled: distinctPrivacyRoute ? !pending : undefined,
+    checkpointDistinctPrivacyInstalled: distinctPrivacyRoute ? bounded || !pending : undefined,
+    checkpointBoundedPrivacyInstalled: bounded ? !pending : undefined,
   });
 }
 if (process.argv.includes('--require-prewrite-gate')

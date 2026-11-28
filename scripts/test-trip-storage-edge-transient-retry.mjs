@@ -141,6 +141,7 @@ const edgeScope = vm.createContext({
   tripStorageMode: () => 'd1',
   AUTOMATIC_ACCOUNT_ERASURE_HEADER,
   runScheduledAccountErasure: forbiddenEdgeCall, runScheduledAccountNotices: forbiddenEdgeCall,
+  receiveInactivityNoticeDelivery: forbiddenEdgeCall,
   classifyTripStorageContractProbe, TRIP_STORAGE_CONTRACT_PROBE_HEADER,
   TRIP_STORAGE_SIGNED_LOGIN_METHOD, TRIP_STORAGE_SIGNED_LOGIN_PROBE_KIND,
   TRIP_STORAGE_SIGNED_LOGIN_SIGNATURE_PATH, verifyTripGatewaySignature,

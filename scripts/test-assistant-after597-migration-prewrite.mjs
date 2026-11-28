@@ -108,9 +108,10 @@ if(AFTER601_PLAN_MODE){
     assert.notEqual(optimized.sha256,originalCheckpoint.sha256);
   });
   test('checkpoint privacy installs alone and weather hydrates its original only after installation',async()=>{
-    const privacy = ready.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
+    const distinctPrivacy = ready.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
+    const privacy = await ready.latestCheckpointPrivacyMigration();
     const prior = [...rows, ready.CHECKPOINT_SCALAR_WALK_MIGRATION, ready.TRIP_ERASURE_RECOVERY_SQL,
-      ...ACCOUNT_AUTOMATIC_OFF_MIGRATIONS];
+      ...ACCOUNT_AUTOMATIC_OFF_MIGRATIONS, ...(privacy === distinctPrivacy ? [] : [distinctPrivacy])];
     const withPrivacy = [...prior, privacy];
     const dryRunText = pending.replace(rows.at(-1).filename, privacy.filename);
     const plan = {migrationListText: ledger(withPrivacy,prior), dryRunText};
@@ -139,7 +140,23 @@ if(AFTER601_PLAN_MODE){
       assert.deepEqual((await ready.hydrateTemporaryRemoteMigrationHistory({
         workdir, migrationListText,
       })).placeholders,[]);
-      assert.equal(await fs.readFile(file,'utf8'),await ready.readCheckpointDistinctPrivacySource());
+      const privacySql = privacy === distinctPrivacy
+        ? await ready.readCheckpointDistinctPrivacySource()
+        : await ready.readCheckpointBoundedPrivacySource();
+      assert.equal(await fs.readFile(file,'utf8'), privacySql);
+      const namedView = await ready.prepareTemporarySupabaseCutoverWorkdir({
+        workdir:path.join(workdir,'privacy-install'), includeCheckpointDistinctPrivacySource:true,
+      });
+      assert.equal(await fs.readFile(path.join(namedView.migrationsDirectory,privacy.filename),'utf8'),privacySql);
+      if (privacy !== distinctPrivacy) {
+        await assert.rejects(fs.stat(path.join(namedView.migrationsDirectory,distinctPrivacy.filename)),{code:'ENOENT'});
+        const before = await ready.expectedCheckpointDistinctPrivacyContract();
+        const after = await ready.expectedCheckpointBoundedPrivacyContract();
+        assert.equal(before.id,after.id);
+        const unchangedSections = definition=>definition.replace(/\n-- payload-validator --\n[\s\S]*?(?=\n-- )/,'');
+        assert.equal(unchangedSections(before.definition),unchangedSections(after.definition));
+        assert.notEqual(before.sha256,after.sha256);
+      }
     } finally {
       await fs.rm(workdir,{recursive:true,force:true});
     }

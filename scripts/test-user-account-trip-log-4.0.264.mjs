@@ -1305,7 +1305,7 @@ for (const action of ['logout', 'same-login', 'other-login', 'unchanged', 'renew
 {
 const { default: test } = await import('node:test');
 const { runInNewContext } = await import('node:vm');
-const { runAccountInactivityNotice, runScheduledAccountNotices, checkedAccountInactivityNotice, validateAccountInactivityNoticePayload,
+const { receiveInactivityNoticeDelivery, runAccountInactivityNotice, runScheduledAccountNotices, checkedAccountInactivityNotice, validateAccountInactivityNoticePayload,
  NOTICE_CONFIRMATION } = await import('../supabase/functions/_shared/account-inactivity-notice.js');
 const { sendInactivityNotice, inactivityNoticeBody } = await import('../supabase/functions/_shared/inactivity-notice-mail.mjs');
 const { sendInactivityNotice: oldSender } = await import('./fixtures/owner-notice-probe/inactivity-notice-mail.mjs');
@@ -1321,7 +1321,8 @@ async function fixture(options,work){
  const originalFetch=globalThis.fetch,originalDeno=globalThis.Deno;
  const h={row:initial(options.initial),calls:[],posts:[],reads:0,failures:options.failures||0,authFailures:0,providerFailures:0,usedAttempts:new Set()};
  const env={SUPABASE_URL:'https://notice-fixture.supabase.co',SUPABASE_ANON_KEY:'synthetic-publishable',
-  SUPABASE_SERVICE_ROLE_KEY:scheduleKey,RAVRADAR_RESEND_NOTICE_SEND_KEY:'re_synthetic_existing_key'};
+  SUPABASE_SERVICE_ROLE_KEY:scheduleKey,RAVRADAR_RESEND_NOTICE_SEND_KEY:'re_synthetic_existing_key',
+  ...(options.webhook ? {RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET:'whsec_'+Buffer.alloc(32,7).toString('base64')} : {})};
  const body=inactivityNoticeBody('synthetic@example.invalid',false);
  globalThis.Deno={env:{get:name=>env[name]}};
  const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
@@ -1330,6 +1331,15 @@ async function fixture(options,work){
   if(url.origin===env.SUPABASE_URL&&url.pathname.startsWith('/rest/v1/rpc/')){
    const name=url.pathname.split('/').at(-1),p=JSON.parse(init.body);
    if(init.headers.apikey===scheduleKey)assert.equal(init.headers.Authorization,undefined,'opaque service key is not a JWT');
+   if(name==='confirm_account_notice_webhook_delivery'){
+    const {createHash}=await import('node:crypto');
+    assert.equal(init.headers.apikey,scheduleKey);
+    assert.deepEqual(p,{
+      p_provider:providerId,p_recipient_digest:h.row.recipientDigest,
+      p_recipient_address_sha256:createHash('sha256').update('synthetic@example.invalid').digest('hex'),
+    });
+    return json('COMPLETE');
+   }
    if(name==='prepare_account_automatic_notice_work'){
     assert.equal(init.headers.apikey,scheduleKey);assert.deepEqual(p,{});
     return json({scope:'account-automatic-notice-work',rows:options.emptyBatch?[]:[{noticeId:notice,targetUserId:target,actorId:owner,kind:h.kind}]});
@@ -1415,6 +1425,29 @@ test('scheduled warning sends once through the dedicated claim and requires deli
   assert.equal(h.posts.length,1);
  });
 });
+test('configured delivery skips the denied GET and uses the signed callback and service-only receipt',async()=>{
+ await fixture({webhook:true,event:'sent'},async h=>{
+  assert.deepEqual(await h.schedule(),{selected:1,completed:0,pending:1,failed:0});
+  assert.equal(h.row.state,'ACCEPTED');assert.equal(h.row.deleteNotBefore,null);assert.equal(h.reads,0);
+  const body=inactivityNoticeBody('synthetic@example.invalid',false);
+  const raw=JSON.stringify({type:'email.delivered',data:{
+    email_id:providerId,from:body.from,to:body.to,subject:body.subject,
+  }});
+  const { createHmac }=await import('node:crypto');
+  const timestamp=String(Math.floor(Date.now()/1_000)),messageId='msg_synthetic_notice';
+  const proof=createHmac('sha256',Buffer.alloc(32,7))
+    .update(messageId+'.'+timestamp+'.'+raw).digest('base64');
+  const verify=signature=>receiveInactivityNoticeDelivery(new Request('https://notice-fixture.supabase.co/functions/v1/trip-log',{
+    method:'POST',headers:{'svix-id':messageId,'svix-timestamp':timestamp,'svix-signature':signature},
+    body:raw,
+  }));
+  assert.equal((await verify('v1,'+Buffer.alloc(32).toString('base64'))).status,401);
+  assert.equal((await verify('v1,'+proof)).status,204);
+  assert.equal((await verify('v1,'+proof)).status,204);
+  assert.equal(h.calls.filter(call=>call.path.endsWith('/confirm_account_notice_webhook_delivery')).length,2);
+ });
+});
+
 test('scheduled warning polls without POST authority and never reclaims a lost send',async()=>{
  await fixture({},async h=>{
   assert.deepEqual(await h.schedule('POLL'),{selected:1,completed:0,pending:1,failed:0});

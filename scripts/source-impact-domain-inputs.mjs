@@ -34,8 +34,14 @@ const NATIVE_RECEIPT_SOURCE='scripts/lib/account-native-activity-receipt-source.
 // Issued current-family checkpoint append. Keep it in the PostgreSQL input inventory.
 const CHECKPOINT_SCALAR_WALK_SQL='supabase/migrations/20261126152500_checkpoint_scalar_privacy_walk.sql';
 const CHECKPOINT_SCALAR_WALK_SHA256='23f863a6ba9d3cebdae3944f010fb0517b632200cc2c4eac89e84efc59e78df2';
-const CHECKPOINT_DISTINCT_PRIVACY_SQL='supabase/migrations/20261128104500_checkpoint_distinct_privacy_keys.sql';
-const CHECKPOINT_DISTINCT_PRIVACY_SHA256='eec837073d416f2a8affb3922884835e1d4f4e43bf6f6eaf4f0f09fa82906a05';
+const CHECKPOINT_PRIVACY_INPUTS=[
+  {file:'supabase/migrations/20261128104500_checkpoint_distinct_privacy_keys.sql',
+    sha256:'eec837073d416f2a8affb3922884835e1d4f4e43bf6f6eaf4f0f09fa82906a05'},
+  {file:'supabase/migrations/20261128104600_checkpoint_bounded_privacy_scan.sql',
+    sha256:'c64ce4aae7af06891b88aa7a9e46df4ed09ed24bb20045e78b6b4e126d2b8151'},
+];
+export const ACCOUNT_NOTICE_WEBHOOK_SQL='supabase/migrations/20261128142000_account_notice_webhook_delivery.sql';
+export const ACCOUNT_NOTICE_WEBHOOK_SHA256='9eda3c517538eff156c05ffed288080f0d91c5cfd0e777cd71213daaff30862e';
 const TRIP_ERASURE_RECOVERY_SQL='supabase/migrations/20261127095500_trip_owner_erasure_intents.sql';
 const TRIP_ERASURE_RECOVERY_FIXTURE='scripts/lib/trip-erasure-recovery-native-fixture.mjs';
 const AUTOMATIC_ACCOUNT_OFF_SOURCE='scripts/lib/account-automatic-off-source.mjs';
@@ -387,14 +393,26 @@ export function analyzeSourceDomainInputs(input){
       }
       return [ref,AUTOMATIC_ACCOUNT_OFF_SQL.length];
     }));
-    const distinctPrivacy=new Map(refs.map(ref=>{
-      const row=trees.get(ref).get(CHECKPOINT_DISTINCT_PRIVACY_SQL);
+    const checkpointPrivacy=new Map(refs.map(ref=>{
+      const present=CHECKPOINT_PRIVACY_INPUTS.filter(({file})=>trees.get(ref).has(file));
+      if(present.length)assert(automaticAccountOff.get(ref)===AUTOMATIC_ACCOUNT_OFF_SQL.length,
+        'DOMAIN_CHECKPOINT_PRIVACY_INPUT_INCOMPLETE');
+      assert.deepEqual(present,CHECKPOINT_PRIVACY_INPUTS.slice(0,present.length),'DOMAIN_CHECKPOINT_PRIVACY_PREDECESSOR_MISSING');
+      for(const {file,sha256:expected} of present){
+        const row=trees.get(ref).get(file);
+        assert(row.mode==='100644'&&row.type==='blob','DOMAIN_CHECKPOINT_PRIVACY_INPUT_INCOMPLETE');
+        load([row.blob],'INPUT');
+        assert.equal(sha(raw(ref,file)),expected,'DOMAIN_CHECKPOINT_PRIVACY_INPUT_CHANGED');
+      }
+      return [ref,present.length];
+    }));
+    const deliveryWebhook=new Map(refs.map(ref=>{
+      const row=trees.get(ref).get(ACCOUNT_NOTICE_WEBHOOK_SQL);
       if(!row)return [ref,0];
-      assert(automaticAccountOff.get(ref)===AUTOMATIC_ACCOUNT_OFF_SQL.length
-        &&row.mode==='100644'&&row.type==='blob','DOMAIN_CHECKPOINT_DISTINCT_PRIVACY_INPUT_INCOMPLETE');
+      assert(checkpointPrivacy.get(ref)===CHECKPOINT_PRIVACY_INPUTS.length
+        &&row.mode==='100644'&&row.type==='blob','DOMAIN_ACCOUNT_NOTICE_DELIVERY_INPUT_INCOMPLETE');
       load([row.blob],'INPUT');
-      assert.equal(sha(raw(ref,CHECKPOINT_DISTINCT_PRIVACY_SQL)),CHECKPOINT_DISTINCT_PRIVACY_SHA256,
-        'DOMAIN_CHECKPOINT_DISTINCT_PRIVACY_INPUT_CHANGED');
+      assert.equal(sha(raw(ref,ACCOUNT_NOTICE_WEBHOOK_SQL)),ACCOUNT_NOTICE_WEBHOOK_SHA256,'DOMAIN_ACCOUNT_NOTICE_DELIVERY_INPUT_CHANGED');
       return [ref,1];
     }));
     const receiptPresent=ref=>{
@@ -403,7 +421,7 @@ export function analyzeSourceDomainInputs(input){
       if(usesAssistantBrowserProfile)assert(present,'DOMAIN_ASSISTANT_SEPARATION_REQUIRES_FULL_PREDECESSOR_SQL');
       if(present)assert(has601AppSchema&&offPresent(ref)&&noticePresent(ref)&&
         sql(ref).length===80+Number(usesAssistantBrowserProfile)+scalarWalk.get(ref)+Number(tripRecoveryPresent(ref))
-          +automaticAccountOff.get(ref)+distinctPrivacy.get(ref),
+          +automaticAccountOff.get(ref)+checkpointPrivacy.get(ref)+deliveryWebhook.get(ref),
         'DOMAIN_NATIVE_RECEIPT_REQUIRES_WHOLE80');
       return present;
     };
@@ -415,7 +433,7 @@ export function analyzeSourceDomainInputs(input){
     assert.equal(sql(input.baselineCommit).length,has601AppSchema
       ?77+2*Number(noticePresent(input.baselineCommit))+Number(receiptPresent(input.baselineCommit))+Number(usesAssistantBrowserProfile)
         +scalarWalk.get(input.baselineCommit)+Number(tripRecoveryPresent(input.baselineCommit))
-        +automaticAccountOff.get(input.baselineCommit)+distinctPrivacy.get(input.baselineCommit)
+        +automaticAccountOff.get(input.baselineCommit)+checkpointPrivacy.get(input.baselineCommit)+deliveryWebhook.get(input.baselineCommit)
       :is599?75+Number(offPresent(input.baselineCommit)):is598?74:is597?73:72,
       'DOMAIN_BASELINE_PROFILE_SQL_COUNT');
     if(is597||is598||is599||is601){assert.equal(modelData.get(input.baselineCommit).C.manifest.files.length,101,'DOMAIN_BASELINE_MODEL_MEMBERSHIP');
