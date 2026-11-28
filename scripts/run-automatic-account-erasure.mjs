@@ -1,17 +1,31 @@
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildSupabaseAdminHeaders} from './lib/supabase-admin-rest.mjs';
+import {readFixedAccountActivityHookProjection} from './read-fixed-account-activity-hook.mjs';
 
 function refuse(code) {
   throw new Error(code);
 }
 
-export async function runAutomaticAccountErasureSchedule(env, fetchImpl = fetch, kind = 'schedule-v1') {
-  if (!['schedule-v1','notice-v1'].includes(kind)) refuse('ACCOUNT_ERASURE_OPERATION_INVALID');
+function requireAutomaticAccountSchedule(env) {
   if (env.GITHUB_REPOSITORY !== 'jakobjorgensen82-commits/RavRadar' || env.GITHUB_REF !== 'refs/heads/main'
     || env.GITHUB_EVENT_NAME !== 'schedule' || env.GITHUB_RUN_ATTEMPT !== '1') {
     refuse('ACCOUNT_ERASURE_SCHEDULE_REQUIRED');
   }
+}
+
+export async function assertAutomaticAccountActivityHook(env, fetchImpl = fetch) {
+  requireAutomaticAccountSchedule(env);
+  const hook = await readFixedAccountActivityHookProjection({
+    accessToken: env.SUPABASE_ACCESS_TOKEN,
+    fetchImpl,
+  });
+  if (hook.status !== 'HOOK_ENABLED_EXPECTED') refuse('ACCOUNT_ERASURE_ACTIVITY_HOOK_UNVERIFIED');
+}
+
+export async function runAutomaticAccountErasureSchedule(env, fetchImpl = fetch, kind = 'schedule-v1') {
+  if (!['schedule-v1','notice-v1'].includes(kind)) refuse('ACCOUNT_ERASURE_OPERATION_INVALID');
+  requireAutomaticAccountSchedule(env);
   let url;
   try { url = new URL(env.SUPABASE_URL); }
   catch { refuse('ACCOUNT_ERASURE_TARGET_INVALID'); }
@@ -57,10 +71,15 @@ export async function runAutomaticAccountErasureSchedule(env, fetchImpl = fetch,
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    if (args.length > 1 || args.length === 1 && args[0] !== '--notice') refuse('ACCOUNT_ERASURE_OPERATION_INVALID');
-    const result = await runAutomaticAccountErasureSchedule(process.env, fetch, args.length ? 'notice-v1' : 'schedule-v1');
-    console.log(JSON.stringify(result));
-    if (result.failed > 0) process.exitCode = 1;
+    if (args.length === 1 && args[0] === '--check-activity-hook') {
+      await assertAutomaticAccountActivityHook(process.env);
+      console.log('ACCOUNT_ACTIVITY_HOOK_VERIFIED');
+    } else {
+      if (args.length > 1 || args.length === 1 && args[0] !== '--notice') refuse('ACCOUNT_ERASURE_OPERATION_INVALID');
+      const result = await runAutomaticAccountErasureSchedule(process.env, fetch, args.length ? 'notice-v1' : 'schedule-v1');
+      console.log(JSON.stringify(result));
+      if (result.failed > 0) process.exitCode = 1;
+    }
   } catch (error) {
     const code = /^ACCOUNT_ERASURE_[A-Z_]+$/.test(error?.message) ? error.message : 'ACCOUNT_ERASURE_OUTCOME_UNKNOWN';
     console.error(code);
