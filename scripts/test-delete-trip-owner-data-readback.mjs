@@ -6,7 +6,7 @@ import { eraseTripOwnerSources } from '../supabase/functions/_shared/trip-owner-
 import { deleteCloudflareTrips, externalOwnerSubject, listCloudflareTrips, sha256Hex, verifyTripGatewaySignature }
   from '../supabase/functions/_shared/trip-storage.js';
 import { inactivityNoticeBody } from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
-import { runAutomaticAccountErasureSchedule } from './run-automatic-account-erasure.mjs';
+import { assertAutomaticAccountActivityHook, runAutomaticAccountErasureSchedule } from './run-automatic-account-erasure.mjs';
 import { AUTOMATIC_ACCOUNT_ERASURE_HEADER, runScheduledAccountErasure, runManualAccountErasure,
   MANUAL_ACCOUNT_ERASURE_CONFIRMATION, validateManualAccountErasurePayload }
   from '../supabase/functions/_shared/account-lifecycle.js';
@@ -435,6 +435,38 @@ test('only the scheduled runner sends one fixed request and checks the private r
   await assert.rejects(runAutomaticAccountErasureSchedule(env,async()=>{queries++;throw new Error('synthetic transport loss');}),/OUTCOME_UNKNOWN/);
   assert.equal(queries,1);
   await assert.rejects(runAutomaticAccountErasureSchedule(env,async()=>Response.json({...reply,extra:1})),/RESPONSE_INVALID/);
+});
+
+test('the scheduled login check reads only the expected Auth configuration and refuses changes', async () => {
+  const env = {
+    GITHUB_REPOSITORY: 'jakobjorgensen82-commits/RavRadar',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_EVENT_NAME: 'schedule',
+    GITHUB_RUN_ATTEMPT: '1',
+    SUPABASE_ACCESS_TOKEN: 'test-management-token',
+  };
+  const uri = 'pg-functions://postgres/public/account_native_activity_token_hook';
+  const checks = [];
+  const config = (enabled, hook) => async (url, init) => {
+    checks.push({ url, method: init.method, body: init.body, authorization: init.headers.Authorization });
+    return Response.json({
+      hook_custom_access_token_enabled: enabled,
+      hook_custom_access_token_uri: hook,
+    });
+  };
+  await assertAutomaticAccountActivityHook(env, config(true, uri));
+  assert.deepEqual(checks, [{
+    url: 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/config/auth',
+    method: 'GET',
+    body: undefined,
+    authorization: 'Bearer test-management-token',
+  }]);
+  await assert.rejects(assertAutomaticAccountActivityHook(env, config(false, uri)), /ACTIVITY_HOOK_UNVERIFIED/);
+  await assert.rejects(assertAutomaticAccountActivityHook(env, config(true, uri + '_different')), /ACTIVITY_HOOK_UNVERIFIED/);
+  await assert.rejects(assertAutomaticAccountActivityHook(env, async () => new Response(null, {status: 403})),
+    /ACTIVITY_HOOK_UNVERIFIED/);
+  await assert.rejects(assertAutomaticAccountActivityHook({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' },
+    () => assert.fail('unexpected private request')), /SCHEDULE_REQUIRED/);
 });
 
 test('manual continuation refuses an automatic operation', async () => {
