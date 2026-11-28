@@ -12,7 +12,8 @@ import {
   assertSupabaseMigrationPlan,
   verifyIntegratedDatabaseReadback,
   CHECKPOINT_SCALAR_WALK_MIGRATION,
-  CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,
+  CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,
+  latestCheckpointPrivacyMigration,
   TRIP_ERASURE_RECOVERY_SQL,
 } from './integrated-cutover-readiness.mjs';
 import * as accountInactivityCutover from './integrated-cutover-readiness.mjs';
@@ -230,7 +231,8 @@ const receiptRoute=process.argv.includes('--account-native-receipt-plan');
 const scalarWalkRoute=process.argv.includes('--checkpoint-scalar-walk-plan');
 const distinctPrivacyRoute = process.argv.includes('--checkpoint-distinct-privacy-plan');
 const checkpointRoute = scalarWalkRoute || distinctPrivacyRoute;
-const permittedMigration = distinctPrivacyRoute ? CHECKPOINT_DISTINCT_PRIVACY_MIGRATION
+const permittedMigration = distinctPrivacyRoute
+  ? await latestCheckpointPrivacyMigration(path.resolve(argument('--migrations-directory')))
   : scalarWalkRoute ? CHECKPOINT_SCALAR_WALK_MIGRATION : latest;
 if(checkpointRoute){
   assert.equal(process.argv.length,9);
@@ -280,12 +282,14 @@ const plan = await assertSupabaseMigrationPlan({
   allowCheckpointDistinctPrivacyPlan: distinctPrivacyRoute,
 });
 if(checkpointRoute){
-  const pending=plan.pendingVersions.includes(permittedMigration.version);
+  const pending = plan.pendingVersions.includes(permittedMigration.version);
+  const bounded = permittedMigration === CHECKPOINT_BOUNDED_PRIVACY_MIGRATION;
   await verifyIntegratedDatabaseReadback({
     url:process.env.SUPABASE_URL,
     serviceRoleKey:process.env.SUPABASE_SERVICE_ROLE_KEY,
     checkpointScalarWalkInstalled:distinctPrivacyRoute || !pending,
-    checkpointDistinctPrivacyInstalled: distinctPrivacyRoute ? !pending : undefined,
+    checkpointDistinctPrivacyInstalled: distinctPrivacyRoute ? bounded || !pending : undefined,
+    checkpointBoundedPrivacyInstalled: bounded ? !pending : undefined,
   });
 }
 if (process.argv.includes('--require-prewrite-gate')

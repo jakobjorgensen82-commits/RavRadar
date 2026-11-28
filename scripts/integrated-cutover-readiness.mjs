@@ -97,6 +97,15 @@ export const CHECKPOINT_DISTINCT_PRIVACY_MIGRATION = Object.freeze({
   filename: '20261128104500_checkpoint_distinct_privacy_keys.sql',
   sha256: 'eec837073d416f2a8affb3922884835e1d4f4e43bf6f6eaf4f0f09fa82906a05',
 });
+export const CHECKPOINT_BOUNDED_PRIVACY_MIGRATION = Object.freeze({
+  version: '20261128104600',
+  filename: '20261128104600_checkpoint_bounded_privacy_scan.sql',
+  sha256: 'c64ce4aae7af06891b88aa7a9e46df4ed09ed24bb20045e78b6b4e126d2b8151',
+});
+const CHECKPOINT_PRIVACY_MIGRATIONS = [
+  CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,
+  CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,
+];
 export const TRIP_ERASURE_RECOVERY_SQL = Object.freeze({
   version: '20261127095500',
   filename: '20261127095500_trip_owner_erasure_intents.sql',
@@ -856,12 +865,15 @@ function fixedAssistantRows(migrationListText,profile,{
       }
       priorAutomaticVersion = automaticVersion;
     }
-    const privacyVersion = CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version;
-    offVersions.add(privacyVersion);
-    if (local.has(privacyVersion) || remote.has(privacyVersion)) {
-      assert(local.has(privacyVersion) && remote.has(priorAutomaticVersion)
-        && (remote.has(privacyVersion) || allowPendingDistinctPrivacy),
-        'Checkpoint privacy requires its exact source and installed predecessors');
+    let priorPrivacyVersion = priorAutomaticVersion;
+    for (const {version: privacyVersion} of CHECKPOINT_PRIVACY_MIGRATIONS) {
+      offVersions.add(privacyVersion);
+      if (local.has(privacyVersion) || remote.has(privacyVersion)) {
+        assert(local.has(privacyVersion) && remote.has(priorPrivacyVersion)
+          && (remote.has(privacyVersion) || allowPendingDistinctPrivacy),
+          'Checkpoint privacy requires its exact source and installed predecessors');
+      }
+      priorPrivacyVersion = privacyVersion;
     }
   }
   if(profile===ASSISTANT_AFTER599_ROWS){
@@ -1289,6 +1301,20 @@ export async function readCheckpointDistinctPrivacySource(migrationsDirectory = 
   return readCheckpointPrivacySource(migrationsDirectory, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION, 'Checkpoint distinct privacy');
 }
 
+export async function readCheckpointBoundedPrivacySource(migrationsDirectory = MIGRATIONS_DIRECTORY) {
+  return readCheckpointPrivacySource(migrationsDirectory, CHECKPOINT_BOUNDED_PRIVACY_MIGRATION, 'Checkpoint bounded privacy');
+}
+
+export async function latestCheckpointPrivacyMigration(migrationsDirectory = MIGRATIONS_DIRECTORY) {
+  try {
+    await fs.lstat(path.join(migrationsDirectory, CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.filename));
+    return CHECKPOINT_BOUNDED_PRIVACY_MIGRATION;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
+  }
+}
+
 async function readTripErasureRecoverySql(migrationsDirectory) {
   const migration = TRIP_ERASURE_RECOVERY_SQL;
   const file = path.join(migrationsDirectory, migration.filename);
@@ -1322,17 +1348,37 @@ export async function expectedCheckpointDistinctPrivacyContract({
     '2aff2a4bf3ac0b29eeffeccdd96dfaaf1e1597c28adf257c1b74fee0b1d04258');
 }
 
-function replaceCheckpointPrivacyContract({id, definition}, sql, predecessorBodySha256) {
+export async function expectedCheckpointBoundedPrivacyContract({
+  migrationsDirectory = MIGRATIONS_DIRECTORY,
+} = {}) {
+  return boundedPrivacyContract(await expectedCheckpointDistinctPrivacyContract({migrationsDirectory}), migrationsDirectory);
+}
+
+async function boundedPrivacyContract(predecessor, migrationsDirectory) {
+  const sql = await readCheckpointBoundedPrivacySource(migrationsDirectory);
+  const replacement = sql.match(
+    /create or replace function public\.ravradar_ravscore_checkpoint_payload_valid\(\s*p_payload jsonb,\s*p_target_reference timestamptz\s*\)[\s\S]*?\bas \$\$([\s\S]*?)\$\$;/i,
+  );
+  assert(replacement, 'Checkpoint bounded privacy migration must replace the exact payload validator');
+  return replaceCheckpointContractBody(predecessor, 'payload-validator', replacement[1],
+    'e80476fb1b98daf5151c9e9a55ba556d8b89b7ba34e031563016c88577a8664f');
+}
+
+function replaceCheckpointPrivacyContract(predecessor, sql, predecessorBodySha256) {
   const replacement = sql.match(
     /create or replace function public\.ravradar_ravscore_checkpoint_has_forbidden_key\(\s*p_value jsonb\s*\)[\s\S]*?\bas \$\$([\s\S]*?)\$\$;/i,
   );
   assert(replacement, 'Checkpoint privacy migration must replace the exact privacy function');
-  const firstMarker = '\n-- forbidden-key-validator --\n';
-  const start = definition.indexOf(firstMarker) + firstMarker.length;
+  return replaceCheckpointContractBody(predecessor, 'forbidden-key-validator', replacement[1], predecessorBodySha256);
+}
+
+function replaceCheckpointContractBody({id, definition}, name, body, predecessorBodySha256) {
+  const marker = '\n-- ' + name + ' --\n';
+  const start = definition.indexOf(marker) + marker.length;
   const end = definition.indexOf('\n-- ', start);
-  assert(start >= firstMarker.length && end > start, 'Issued checkpoint privacy definition is missing');
+  assert(start >= marker.length && end > start, 'Issued checkpoint privacy definition is missing');
   assert.equal(sha256(definition.slice(start, end)), predecessorBodySha256);
-  const updated = definition.slice(0, start) + replacement[1].trim() + definition.slice(end);
+  const updated = definition.slice(0, start) + body.trim() + definition.slice(end);
   return Object.freeze({id, definition: updated, sha256: sha256(updated)});
 }
 
@@ -1615,10 +1661,10 @@ export async function inspectMigrationSources({ migrationsDirectory = MIGRATIONS
       assert.equal(filename, migration.filename);
       await readAccountAutomaticOffSql(migration, migrationsDirectory);
     }
-    const privacy = CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
-    if (versionToFilename.has(privacy.version)) {
+    for (const privacy of CHECKPOINT_PRIVACY_MIGRATIONS) {
+      if (!versionToFilename.has(privacy.version)) continue;
       assert.equal(versionToFilename.get(privacy.version), privacy.filename);
-      await readCheckpointDistinctPrivacySource(migrationsDirectory);
+      await readCheckpointPrivacySource(migrationsDirectory, privacy, 'Checkpoint privacy');
     }
   }
   return Object.freeze({
@@ -1703,8 +1749,9 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
     await fs.writeFile(path.join(migrationsDirectory,CHECKPOINT_SCALAR_WALK_MIGRATION.filename),sql,{flag:'wx'});
   }
   if (includeCheckpointDistinctPrivacySource) {
-    const sql = await readCheckpointDistinctPrivacySource();
-    await fs.writeFile(path.join(migrationsDirectory, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.filename), sql, {flag:'wx'});
+    const latest = await latestCheckpointPrivacyMigration();
+    const sql = await readCheckpointPrivacySource(MIGRATIONS_DIRECTORY, latest, 'Checkpoint privacy');
+    await fs.writeFile(path.join(migrationsDirectory, latest.filename), sql, {flag:'wx'});
   }
   if (includeAutomaticAccountOffSource) {
     for (const migration of ACCOUNT_AUTOMATIC_OFF_MIGRATIONS) {
@@ -1900,13 +1947,16 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       await fs.writeFile(path.join(migrationsDirectory, automaticMigration.filename), sql, {flag:'wx'});
       continue;
     }
-    if (sourcePhase === 'assistant-after601-successor' && version === CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version) {
-      assert(remote.has(CHECKPOINT_SCALAR_WALK_MIGRATION.version)
-        && remote.has(TRIP_ERASURE_RECOVERY_SQL.version)
-        && ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.every(row => remote.has(row.version)),
+    const privacyIndex = sourcePhase === 'assistant-after601-successor'
+      ? CHECKPOINT_PRIVACY_MIGRATIONS.findIndex(row => row.version === version) : -1;
+    if (privacyIndex >= 0) {
+      const predecessors = [CHECKPOINT_SCALAR_WALK_MIGRATION, TRIP_ERASURE_RECOVERY_SQL,
+        ...ACCOUNT_AUTOMATIC_OFF_MIGRATIONS, ...CHECKPOINT_PRIVACY_MIGRATIONS.slice(0, privacyIndex)];
+      assert(predecessors.every(row => remote.has(row.version)),
         'Installed checkpoint privacy requires the installed predecessors');
-      const sql = await readCheckpointDistinctPrivacySource();
-      await fs.writeFile(path.join(migrationsDirectory, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.filename), sql, {flag:'wx'});
+      const privacy = CHECKPOINT_PRIVACY_MIGRATIONS[privacyIndex];
+      const sql = await readCheckpointPrivacySource(MIGRATIONS_DIRECTORY, privacy, 'Checkpoint privacy');
+      await fs.writeFile(path.join(migrationsDirectory, privacy.filename), sql, {flag:'wx'});
       continue;
     }
     assert.ok(migrationChronologicalKey(version) < firstUniqueCutoverVersion,
@@ -1970,7 +2020,7 @@ export async function assertSupabaseMigrationPlan({
   }
   const inspected=await inspectMigrationSources({ migrationsDirectory });
   const scalarWalk=CHECKPOINT_SCALAR_WALK_MIGRATION;
-  const distinctPrivacy = CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
+  const privacyMigrations = CHECKPOINT_PRIVACY_MIGRATIONS.filter(row => inspected.versionToFilename.has(row.version));
   const hasScalarWalk=inspected.versionToFilename.has(scalarWalk.version);
   if(hasScalarWalk||allowCheckpointScalarWalkPlan){
     assert(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR);
@@ -2023,7 +2073,8 @@ export async function assertSupabaseMigrationPlan({
   }
   if(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR){
     if(allowCheckpointScalarWalkPlan || allowCheckpointDistinctPrivacyPlan){
-      const selected = allowCheckpointDistinctPrivacyPlan ? distinctPrivacy : scalarWalk;
+      const selected = allowCheckpointDistinctPrivacyPlan ? privacyMigrations.at(-1) : scalarWalk;
+      assert(selected, 'The selected checkpoint privacy source is missing');
       fixedAssistantRows(migrationListText,ASSISTANT_AFTER601_ROWS, {
         allowPendingDistinctPrivacy: allowCheckpointDistinctPrivacyPlan,
       });
@@ -2031,7 +2082,9 @@ export async function assertSupabaseMigrationPlan({
       assert(local.has(selected.version));
       if (allowCheckpointDistinctPrivacyPlan) {
         assert(remote.has(scalarWalk.version) && remote.has(TRIP_ERASURE_RECOVERY_SQL.version)
-          && ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.every(row => remote.has(row.version)),
+          && ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.every(row => remote.has(row.version))
+          && CHECKPOINT_PRIVACY_MIGRATIONS.slice(0, CHECKPOINT_PRIVACY_MIGRATIONS.indexOf(selected))
+            .every(row => remote.has(row.version) && local.has(row.version)),
           'Checkpoint privacy cannot install any predecessor');
       }
       assert.deepEqual([...local].filter(version=>!remote.has(version)),
@@ -2072,7 +2125,7 @@ export async function assertSupabaseMigrationPlan({
   const plannedMigrations = allowAccountNativeReceiptPlan
     ? [...REQUIRED_CUTOVER_MIGRATIONS,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION]
     : allowAccountErasurePlan? [...REQUIRED_CUTOVER_MIGRATIONS,...selectedAppMigrations]
-    : allowCheckpointDistinctPrivacyPlan ? [...REQUIRED_CUTOVER_MIGRATIONS, scalarWalk, distinctPrivacy]
+    : allowCheckpointDistinctPrivacyPlan ? [...REQUIRED_CUTOVER_MIGRATIONS, scalarWalk, ...privacyMigrations]
     : hasScalarWalk? [...REQUIRED_CUTOVER_MIGRATIONS,scalarWalk] : REQUIRED_CUTOVER_MIGRATIONS;
   const requiredVersions = new Set(plannedMigrations.map(item => item.version));
 
@@ -2146,8 +2199,10 @@ export function assertSupabaseMigrationsApplied(migrationListText,{requireAccoun
   if(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR&&local.has(CHECKPOINT_SCALAR_WALK_MIGRATION.version)){
     requiredVersions.push(CHECKPOINT_SCALAR_WALK_MIGRATION.version);
   }
-  if (ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR && local.has(CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version)) {
-    requiredVersions.push(CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version);
+  if (ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR) {
+    for (const {version} of CHECKPOINT_PRIVACY_MIGRATIONS) {
+      if (local.has(version)) requiredVersions.push(version);
+    }
   }
   if (ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR && local.has(TRIP_ERASURE_RECOVERY_SQL.version)) {
     requiredVersions.push(TRIP_ERASURE_RECOVERY_SQL.version);
@@ -2348,12 +2403,17 @@ export async function verifyIntegratedDatabaseReadback({
   tripActiveAdmissionPolicy = null, sourcePhase = DEFAULT_CUTOVER_SOURCE_PHASE,
   checkpointScalarWalkInstalled = sourcePhase==='assistant-after601-successor',
   checkpointDistinctPrivacyInstalled,
+  checkpointBoundedPrivacyInstalled,
 } = {}) {
   assert.equal(typeof checkpointScalarWalkInstalled,'boolean');
   if(checkpointScalarWalkInstalled)assert.equal(sourcePhase,'assistant-after601-successor');
   if (checkpointDistinctPrivacyInstalled !== undefined) {
     assert.equal(typeof checkpointDistinctPrivacyInstalled, 'boolean');
     assert(checkpointScalarWalkInstalled);
+  }
+  if (checkpointBoundedPrivacyInstalled !== undefined) {
+    assert.equal(typeof checkpointBoundedPrivacyInstalled, 'boolean');
+    assert.equal(checkpointDistinctPrivacyInstalled, true);
   }
   assert(['native0600','current-memory-warmup','established-native-current-origin','last-mile-enclosure','account-statistics-assistant','native-original-continuity','assistant-later-h0','assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(sourcePhase));
   if(sourcePhase === 'current-memory-warmup')requireCurrentMemoryWarmupOutput();
@@ -2405,15 +2465,24 @@ export async function verifyIntegratedDatabaseReadback({
     'checkpoint database metadata readback',
   );
   const reportedDefinition = checkpointValue?.checkpointContract?.definition;
+  const reportedSha = typeof reportedDefinition === 'string'
+    ? sha256(normaliseTripBindingPolicyDefinition(reportedDefinition)) : null;
   const useDistinctPrivacy = checkpointDistinctPrivacyInstalled ?? (
-    checkpointScalarWalkInstalled && typeof reportedDefinition === 'string'
-      && sha256(normaliseTripBindingPolicyDefinition(reportedDefinition)) !== previousCheckpointContract.sha256
+    checkpointScalarWalkInstalled && reportedSha !== null && reportedSha !== previousCheckpointContract.sha256
   );
-  // The weather reader accepts both exact definitions across the SQL installation.
-  // The installer separately pins the expected definition to the migration ledger.
-  const expectedCheckpointContract = useDistinctPrivacy
-    ? await expectedCheckpointDistinctPrivacyContract()
-    : previousCheckpointContract;
+  let expectedCheckpointContract = previousCheckpointContract;
+  if (useDistinctPrivacy) {
+    const distinct = await readCheckpointDistinctPrivacySource();
+    expectedCheckpointContract = replaceCheckpointPrivacyContract(previousCheckpointContract, distinct,
+      '2aff2a4bf3ac0b29eeffeccdd96dfaaf1e1597c28adf257c1b74fee0b1d04258');
+    // Normal callers accept exact old and new definitions during installation.
+    // Installer callers use their verified ledger to enforce a single definition.
+    const useBounded = checkpointBoundedPrivacyInstalled ?? (
+      checkpointDistinctPrivacyInstalled === undefined && reportedSha !== expectedCheckpointContract.sha256
+      && await latestCheckpointPrivacyMigration() === CHECKPOINT_BOUNDED_PRIVACY_MIGRATION
+    );
+    if (useBounded) expectedCheckpointContract = await boundedPrivacyContract(expectedCheckpointContract, MIGRATIONS_DIRECTORY);
+  }
   assertCheckpointDatabaseReadback(checkpointValue, expectedCheckpointContract);
   return value;
 }
@@ -2890,7 +2959,10 @@ async function runCli() {
   if (command === 'verify-db') {
     await verifyIntegratedDatabaseReadback({
       url, serviceRoleKey,
-      checkpointDistinctPrivacyInstalled: process.argv.includes('--checkpoint-distinct-privacy-installed') ? true : undefined,
+      ...(process.argv.includes('--checkpoint-distinct-privacy-installed') ? {
+        checkpointDistinctPrivacyInstalled: true,
+        checkpointBoundedPrivacyInstalled: await latestCheckpointPrivacyMigration() === CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,
+      } : {}),
     });
     console.log('Integrated trip schema metadata readback is exact and reads no observation rows.');
     return;
