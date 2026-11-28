@@ -504,7 +504,8 @@ const PATH_AREAS=freeze({
   ],
   weatherUpdater:[
     "scripts/update-weather.mjs",
-    "scripts/test-dmi-part-continuity.mjs"
+    "scripts/test-dmi-part-continuity.mjs",
+    "scripts/test-dmi-bulk-forecast-integration.mjs"
   ],
   runtimeAudit:[
     "scripts/audit-ravscore-integrated-public-runtime.mjs",
