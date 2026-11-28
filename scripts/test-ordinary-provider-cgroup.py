@@ -302,6 +302,8 @@ class HostedProviderLaunchTests(unittest.TestCase):
             for name in ("check-production-target-freshness.mjs", "lib/dmi-bulk-storage.mjs",
                          "lib/copernicus-offline-environment.mjs", "lib/private-weather-component-pack.mjs",
                          "lib/private-weather-component-inventory.mjs", "lib/private-weather-progress-files.mjs",
+                         "lib/build-operational-weather-progress-pack.mjs",
+                         "lib/compact-weather-progress-pack.mjs",
                          "lib/verified-protected-progress-components.mjs"):
                 (scripts / name).symlink_to(originals / name)
             (root / ".cache").mkdir()
