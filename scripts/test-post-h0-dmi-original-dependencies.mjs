@@ -33,7 +33,8 @@ import { inspectDmiForecastGridSampling } from './lib/dmi-forecast-store.mjs';
 import { canonicalSavedDmiOriginalCapture } from './lib/saved-dmi-original-capture.mjs';
 import { discoverCommittedCoherentOriginalBootstrap } from './lib/coherent-current-original-bootstrap.mjs';
 import { reprojectCommittedCoherentCurrentOriginals, validatedCommittedCoherentCurrentOriginals } from './lib/reproject-coherent-current-originals.mjs';
-import { auditCachedAcceptedDirectCurrent, prepareAcceptedDirectCurrentAudit, verifyDecodedAcceptedDirectCurrent } from './lib/audit-accepted-dmi-current-original.mjs';
+import { auditCachedAcceptedDirectCurrent, prepareAcceptedDirectCurrentAudit, prepareAcceptedDirectCurrentAuditFromForecast,
+  verifyDecodedAcceptedDirectCurrent } from './lib/audit-accepted-dmi-current-original.mjs';
 import { SAVED_121_PROOF_ROLE } from './lib/coherent-original-source-views.mjs';
 import { verifyProtectedDmiNativeCurrentProof } from './lib/protected-dmi-native-current-proofs.mjs';
 import { buildRavScoreRecoveryReplay } from './lib/ravscore-recovery-replay.mjs';
@@ -1740,7 +1741,7 @@ async function acceptedSaved121AuditFixture({ canonicalCaptureTimes = true } = {
   const packed = await packDmiPartContinuity(new Map([[part.partId, { zoneId: f.identity.entityId, point: part.waterPoint, hourly }]]),
     [part], at(0), { nativeCurrentProofsByPart: new Map([[part.partId, bank]]) });
   const unpacked = await unpackDmiPartContinuity(packed, [part], at(0));
-  return { part, record: unpacked.get(part.partId), rowTime: row.time, checkpoint: input.checkpoint,
+  return { part, record: unpacked.get(part.partId), packed, rowTime: row.time, checkpoint: input.checkpoint,
     boundary: input.boundary, nativeRow, header: Object.fromEntries(['currentVectorSemanticsVersion',
       'currentVectorSelection', 'currentMaxDistanceKm'].map(key => [key, f.document[key]])) };
 }
@@ -1766,6 +1767,26 @@ test('accepted direct current audit prepares a positive request from a normally 
       identity: request.identity, row: nativeRow, capture: request.capture }], nativeAdmissionPerformed: false };
   assert.equal(verifyDecodedAcceptedDirectCurrent({ ...target, requestSha256, decodedEnvelope }).status, 'EXACT_MATCH');
   assert.equal(JSON.stringify(input), originalInputs);
+});
+
+test('accepted direct current audit selects the same PART from a normal saved forecast file', async () => {
+  const { packed, part, rowTime, checkpoint, boundary, record } = await acceptedSaved121AuditFixture();
+  const fs = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { writeDmiForecastFileAtomic } = await import('./lib/dmi-forecast-file.mjs');
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'rr-direct-current-'));
+  const forecastPath = path.join(root, 'forecast.json');
+  try {
+    await writeDmiForecastFileAtomic(forecastPath, { zones: {}, partContinuity: packed });
+    const input = { forecastPath, expectedPartCount: 1, part, rowTime, checkpoint, boundary };
+    assert.deepEqual(await prepareAcceptedDirectCurrentAuditFromForecast(input),
+      prepareAcceptedDirectCurrentAudit({ part, record, rowTime, checkpoint, boundary }));
+    await assert.rejects(prepareAcceptedDirectCurrentAuditFromForecast({ ...input, expectedPartCount: 2 }),
+      /AUDIT_FORECAST_DOMAIN/);
+  } finally {
+    await fs.rm(forecastPath, { force: true });
+    await fs.rmdir(root);
+  }
 });
 
 test('accepted direct current audit rejects a different B/S pair, saved domain or unproved row', async () => {

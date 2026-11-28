@@ -1,5 +1,5 @@
 // Offline audit only. The authorized reader supplies the authentic saved
-// saved record and checkpoint boundary in its own scratch checkout.
+// forecast and checkpoint boundary in its own scratch checkout.
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { inspectDmiForecastGridSampling } from './dmi-forecast-store.mjs';
@@ -11,6 +11,8 @@ import { createProtectedDmiNativeCurrentInspector, PROTECTED_DMI_NATIVE_PROOF_LI
   from './protected-dmi-native-current-proofs.mjs';
 import { validatedCommittedCoherentCurrentOriginals } from './reproject-coherent-current-originals.mjs';
 import { decodeCommittedCoherentOriginalRequests } from './prove-cached-coherent-current-originals.mjs';
+import { inspectDmiForecastFile, readDmiForecastRecord } from './dmi-forecast-file.mjs';
+import { unpackDmiPartContinuity } from './dmi-part-continuity.mjs';
 
 const refuse = code => { throw new Error('ACCEPTED_DIRECT_CURRENT_AUDIT_' + code); };
 // Match the existing bootstrap's source/tuple hash framing.
@@ -96,6 +98,36 @@ export function prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, bo
       captureOrigin: { kind: 'OWN_SAVED_BANK_NATIVE_ENDPOINT_METADATA', rowTime }, selectionReferences: [reference] }],
   };
   return structuredClone({ part, row, metadata });
+}
+
+// The path and PART must come from the same already verified bundle. Only
+// the selected PART is decompressed, with the ordinary continuity checks.
+export async function prepareAcceptedDirectCurrentAuditFromForecast({
+  forecastPath, expectedPartCount, part, checkpoint, boundary, rowTime,
+} = {}) {
+  if (!Number.isSafeInteger(expectedPartCount) || expectedPartCount < 1
+    || expectedPartCount > LIMIT.parts || !dmiExpectedIdentityForPart(part)) refuse('AUDIT_FORECAST_DOMAIN');
+  const forecast = await inspectDmiForecastFile(forecastPath);
+  const continuity = forecast.continuity;
+  if (continuity?.metadata.schemaVersion !== 2 || continuity.metadata.partCount !== expectedPartCount
+    || continuity.entries.length !== expectedPartCount
+    || continuity.metadata.productionReferenceAt !== boundary?.productionReferenceAt) refuse('AUDIT_FORECAST_DOMAIN');
+  let selected = null;
+  let lastPartId = null;
+  for (const descriptor of continuity.entries) {
+    const entry = await readDmiForecastRecord(forecast, descriptor);
+    if (typeof entry.partId !== 'string' || lastPartId !== null && entry.partId.localeCompare(lastPartId) <= 0) {
+      refuse('AUDIT_FORECAST_DOMAIN');
+    }
+    lastPartId = entry.partId;
+    if (entry.partId === part.partId) selected = entry;
+  }
+  if (!selected) refuse('AUDIT_FORECAST_PART');
+  const records = await unpackDmiPartContinuity({ ...continuity.metadata, partCount: 1, rawBytes: selected.rawBytes,
+    compressedBytes: selected.compressedBytes, entries: [selected] }, [part], boundary.productionReferenceAt);
+  const record = records.get(part.partId);
+  if (!record) refuse('AUDIT_FORECAST_PART');
+  return prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, boundary, rowTime });
 }
 
 // The caller owns the authenticated saved selection and the physically closed
