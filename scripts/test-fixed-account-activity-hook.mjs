@@ -12,6 +12,7 @@ import {
   readFixedNativeActivityReceiptSource,
   fixedNativeActivityReceiptArmQuery,
   fixedAccountActivityCoverageQuery,
+  fixedAccountActivityCoverageStartQuery,
   isFixedActivityHookWriteOwner,
   isFixedActivityHookCatalogReadOwner,
   readFixedAccountActivityHookCatalog,
@@ -531,14 +532,14 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const header = workflow.slice(0, workflow.indexOf('\njobs:\n'));
   assert.match(header, /default: full-install/);
   for (const option of ['full-install', 'existing-worker-repair', 'existing-owner-export-upgrade', 'existing-owner-erasure-guard',
-    'typed-trip-catalog-read', 'fixed-account-activity-hook-read', 'fixed-account-activity-hook-catalog-read', 'fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable', 'fixed-account-activity-receipt-arm']) {
+    'typed-trip-catalog-read', 'fixed-account-activity-hook-read', 'fixed-account-activity-hook-catalog-read', 'fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable', 'fixed-account-activity-receipt-arm', 'fixed-account-activity-coverage-start']) {
     assert.ok(header.includes('          - ' + option + '\n'));
   }
   const expression = /^  group: [$][{][{]\s*(.*?)\s*[}][}]$/m.exec(header)?.[1];
   assert.ok(expression);
   const selectGroup = Function('contains','fromJSON','inputs','return '+expression.trim());
   const group = operation => selectGroup((values, value) => values.includes(value), JSON.parse, { operation });
-  for (const suffix of ['hook-enable', 'hook-disable', 'receipt-arm']) {
+  for (const suffix of ['hook-enable', 'hook-disable', 'receipt-arm', 'coverage-start']) {
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-weather-production-v2');
   }
   for (const suffix of ['hook-read', 'hook-catalog-read']) {
@@ -550,7 +551,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(start > 0 && workflow.indexOf('\n  configure-fixed-account-activity-hook:\n', start + 1) < 0);
   const next = workflow.slice(start + 1).search(/\n  [a-zA-Z0-9_-]+:\n/);
   const job = next < 0 ? workflow.slice(start) : workflow.slice(start, start + next + 1);
-  assert.ok(job.includes("    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' }}\n"));
+  assert.ok(job.includes("    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' }}\n"));
   assert.match(job, /concurrency:\n      group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
   const positions = [
     'Require the exact hook purpose before any credential', 'actions/checkout@v7',
@@ -567,7 +568,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(job.includes('test "$GITHUB_RUN_ATTEMPT" = 1'));
   assert.match(job, /fixed-account-activity-receipt-arm\)\n\s+test "\$HOOK_CONFIRMATION" = ARM-FIXED-ACCOUNT-ACTIVITY-RECEIPT\n\s+echo "operation=arm" >> "\$GITHUB_OUTPUT"/);
   assert.ok(job.includes('RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}'));
-  for (const confirmation of ['ENABLE-FIXED-ACCOUNT-ACTIVITY-HOOK', 'DISABLE-FIXED-ACCOUNT-ACTIVITY-HOOK']) {
+  for (const confirmation of ['ENABLE-FIXED-ACCOUNT-ACTIVITY-HOOK', 'DISABLE-FIXED-ACCOUNT-ACTIVITY-HOOK', 'START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN']) {
     assert.ok(job.includes(confirmation));
   }
   assert.equal((job.match(/secrets\./g) ?? []).length, 1);
@@ -756,6 +757,107 @@ function nativeReceiptRows(state = 'UNARMED') {
     nativeCapturedAt:state === 'CAPTURED' ? '2026-11-22T12:00:02.000000Z' : null}];
   return rows;
 }
+
+function coverageStartFixture({
+  receipt = nativeReceiptRows('CAPTURED'),
+  after, firstHookConfig = true, finalHookConfig = true, writeStatus = 201, loseWriteResponse = false,
+} = {}) {
+  if (after === undefined) {
+    after = coverageRows('CAPTURING', '2026-11-22T12:00:04.000000Z');
+    after[0].observedAt = '2026-11-22T12:00:05.000000Z';
+    after[0].policy[0].coverageEpoch = receipt[0].policyEpoch;
+  }
+  const calls = [];
+  const env = { ...hostedHookOwner('coverage-start'),
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN',
+    RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: 'false' };
+  const fetchImpl = async (url, request) => {
+    assert.equal(request.redirect, 'error');
+    assert.equal(request.credentials, 'omit');
+    assert.equal(request.cache, 'no-store');
+    if (request.method === 'GET') {
+      assert.match(url, /\/config\/auth$/);
+      const enabled = calls.length === 0 ? firstHookConfig : finalHookConfig;
+      calls.push('hook');
+      return configResponse(enabled, expectedUri);
+    }
+    assert.match(url, /\/database\/query$/);
+    assert.equal(request.method, 'POST');
+    const body = JSON.parse(request.body);
+    if (body.read_only === false) {
+      calls.push('start');
+      assert.deepEqual(body, { query: fixedAccountActivityCoverageStartQuery, read_only: false });
+      assert.match(body.query, /coverage_started_at = pg_catalog\.clock_timestamp\(\)/);
+      assert.match(body.query, /p\.coverage_status = 'UNKNOWN' and p\.coverage_started_at is null/);
+      assert.match(body.query, /r\.coverage_epoch = p\.coverage_epoch/);
+      assert.match(body.query, /r\.native_captured_at >= r\.native_started_at/);
+      assert.match(body.query, /not p\.notices_enabled and not p\.delivery_qualified/);
+      assert.doesNotMatch(body.query, /set .*notices_enabled|auth\.users|public\.profiles|interval/i);
+      if (loseWriteResponse) throw new DOMException('Synthetic lost acknowledgment', 'AbortError');
+      return Response.json(null, { status: writeStatus });
+    }
+    assert.equal(body.read_only, true);
+    if (body.query === fixedAccountActivityCoverageQuery) {
+      calls.push('coverage');
+      return Response.json(after, { status: 201 });
+    }
+    assert.match(body.query, /from public\.account_native_activity_receipt/);
+    calls.push('receipt');
+    return Response.json(receipt, { status: 201 });
+  };
+  return { calls, run: overrides => runFixedAccountActivityHookOperation({
+    operation: 'coverage-start', env, accessToken: 'SYNTHETIC', fetchImpl, ...overrides,
+  }) };
+}
+
+test('observed ordinary login and independent native capture start only the same live OFF epoch', async () => {
+  const fixture = coverageStartFixture();
+  assert.deepEqual(await fixture.run(), {
+    status: 'COVERAGE_STARTED_VERIFIED', coverageStartedAt: '2026-11-22T12:00:04.000000Z',
+    nativeCaptureObserved: true, operatorAttestedOrdinaryAuthResponse: true,
+    noticesEnabled: false, deliveryQualified: false, automaticDeletionEnabled: false,
+  });
+  assert.deepEqual(fixture.calls, ['hook', 'receipt', 'start', 'coverage', 'hook']);
+
+  const unsafe = coverageStartFixture();
+  assert.deepEqual(await unsafe.run({ env: { ...hostedHookOwner('coverage-start'),
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN',
+    RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: 'true' } }), { status: 'OWNER_REQUIRED' });
+  assert.deepEqual(unsafe.calls, []);
+
+  const pending = coverageStartFixture({ receipt: nativeReceiptRows('ARMED') });
+  assert.deepEqual(await pending.run(), { status: 'COVERAGE_START_CAPTURE_REQUIRED', receiptStatus: 'NATIVE_RECEIPT_ARMED' });
+  assert.deepEqual(pending.calls, ['hook', 'receipt']);
+
+  const disabled = coverageStartFixture({ firstHookConfig: false });
+  assert.deepEqual(await disabled.run(), { status: 'COVERAGE_START_AUTH_HOOK_REQUIRED' });
+  assert.deepEqual(disabled.calls, ['hook']);
+});
+
+test('coverage start distinguishes definite permission failure and never retries a possible write', async () => {
+  const denied = coverageStartFixture({ writeStatus: 403 });
+  assert.deepEqual(await denied.run(), { status: 'COVERAGE_START_PERMISSION_REFUSED' });
+  assert.deepEqual(denied.calls, ['hook', 'receipt', 'start']);
+
+  const invalid = coverageRows('INVALID');
+  const wrongEpoch = coverageRows('CAPTURING', '2026-11-22T12:00:04.000000Z');
+  wrongEpoch[0].observedAt = '2026-11-22T12:00:05.000000Z';
+  const olderStart = coverageRows('CAPTURING', '2026-11-22T12:00:00.000000Z');
+  olderStart[0].policy[0].coverageEpoch = nativeReceiptRows('CAPTURED')[0].policyEpoch;
+  for (const options of [
+    { loseWriteResponse: true },
+    { after: invalid },
+    { after: wrongEpoch },
+    { after: olderStart },
+    { finalHookConfig: false },
+  ]) {
+    const fixture = coverageStartFixture(options);
+    const result = await fixture.run();
+    assert.equal(result.status, 'COVERAGE_START_UNRESOLVED');
+    assert.deepEqual(fixture.calls, ['hook', 'receipt', 'start', 'coverage', 'hook']);
+    assert.doesNotMatch(JSON.stringify(result), /60000000-|SYNTHETIC|@/);
+  }
+});
 
 test('normal catalogue read qualifies the installed signup bootstrap without reading user rows', async () => {
   const env = { ...hostedHookOwner('enable'), GITHUB_JOB: 'read-fixed-supabase-metadata',

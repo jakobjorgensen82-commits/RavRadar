@@ -18,6 +18,12 @@
 - [ ] Verificér aktivitetsregistrering og mailleverandørens leveringskvittering før varsling aktiveres. Verificér den særskilte slette- og gendannelsesgrænse før automatisk sletning aktiveres.
 - [x] Afprøv kvitteringsopslaget lokalt gennem ejerens normale prøvemail. Den samme kode bruges af kontovarslingen. De lokale svar fra leverandøren er simulerede.
 
+## 28. november — start af aktivitetsperioden
+
+Den faste Auth-arbejdsgang kan starte aktivitetsperioden, efter at den normale brugerfunktion har gennemført et login eller fornyet en session. Jobbet kontrollerer også den aktive Supabase-indstilling og den uafhængige, installerede kvittering fra loginfunktionen. Kun databasen sætter starttidspunktet. Indgrebet kan kun starte den samme ukendte periode én gang, og begge automatiske kørsler og varslingskontakter skal være slået fra. Aktivering er en senere driftsopgave.
+
+Før planlagt varsling eller sletning aktiveres, skal hver kørsel kontrollere, at den faste loginfunktion stadig er aktiv. Ved funktionsslukning eller et ukendt hul kan den hidtidige periode ikke genbruges. Kontrolleret genåbning efter et hul skal ugyldiggøre den gamle periode og starte en ny fra det tidspunkt, hvor sikker registrering igen er bevist. Den eksisterende nødslukning af loginfunktionen virker også under en databasefejl.
+
 ## 28. november — leveringskvittering for kontovarsler
 
 - [x] Prøvemailen kom frem. Det direkte opslag af leveringen blev afvist med den eksisterende afsenderadgang.

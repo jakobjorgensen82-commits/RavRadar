@@ -251,6 +251,7 @@ const WRITE_CONFIRMATIONS = Object.freeze({
   enable: 'ENABLE-FIXED-ACCOUNT-ACTIVITY-HOOK',
   disable: 'DISABLE-FIXED-ACCOUNT-ACTIVITY-HOOK',
   arm: 'ARM-FIXED-ACCOUNT-ACTIVITY-RECEIPT',
+  'coverage-start': 'START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN',
 });
 
 export function isFixedActivityHookWriteOwner(env, operation) {
@@ -260,7 +261,8 @@ export function isFixedActivityHookWriteOwner(env, operation) {
     && env.GITHUB_JOB === 'configure-fixed-account-activity-hook'
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
     && env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION === operation
-    && env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION === WRITE_CONFIRMATIONS[operation];
+    && env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION === WRITE_CONFIRMATIONS[operation]
+    && (operation !== 'coverage-start' || env.RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED === 'false');
 }
 
 function isFixedAccountActivityMetadataReadOwner(env, operation) {
@@ -431,9 +433,69 @@ async function armFixedNativeActivityReceipt({ accessToken, fetchImpl }) {
   return { ...after, status: 'NATIVE_RECEIPT_ARMED_VERIFIED' };
 }
 
+async function startFixedAccountActivityCoverage({ accessToken, fetchImpl }) {
+  const hook = await readFixedAccountActivityHookProjection({ accessToken, fetchImpl });
+  if (hook.status !== 'HOOK_ENABLED_EXPECTED') return { status: 'COVERAGE_START_AUTH_HOOK_REQUIRED' };
+
+  const before = await readFixedNativeActivityReceipt({ accessToken, fetchImpl });
+  if (before.status !== 'NATIVE_CAPTURE_OBSERVED') {
+    return { status: 'COVERAGE_START_CAPTURE_REQUIRED', receiptStatus: before.status };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let acknowledged = false;
+  try {
+    const response = await fetchImpl(DATABASE_QUERY_URL, {
+      method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: fixedAccountActivityCoverageStartQuery, read_only: false }),
+    });
+    if (!response.redirected && (response.status === 401 || response.status === 403)) {
+      return { status: 'COVERAGE_START_PERMISSION_REFUSED' };
+    }
+    acknowledged = !response.redirected && response.status === 201;
+  } catch {
+    // A transport error can follow a committed write. Read back without retrying.
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+
+  const after = await readFixedAccountActivityCoverage({ accessToken, fetchImpl });
+  const liveHook = await readFixedAccountActivityHookProjection({ accessToken, fetchImpl });
+  if (!acknowledged || after.status !== 'COVERAGE_CAPTURING_OBSERVED'
+    || after.coverageEpochSha256 !== before.coverageEpochSha256
+    || after.coverageStartedAt < before.observedAt || liveHook.status !== 'HOOK_ENABLED_EXPECTED') {
+    return { status: 'COVERAGE_START_UNRESOLVED', coverageStatus: after.status, hookStatus: liveHook.status };
+  }
+  return { status: 'COVERAGE_STARTED_VERIFIED', coverageStartedAt: after.coverageStartedAt,
+    operatorAttestedOrdinaryAuthResponse: true, nativeCaptureObserved: true,
+    noticesEnabled: false, deliveryQualified: false, automaticDeletionEnabled: false };
+}
+
+// Only the admitted writer can submit this fixed query. It changes just the
+// current policy singleton and cannot start an old, invalid or unobserved epoch.
+export const fixedAccountActivityCoverageStartQuery = `begin;
+set local lock_timeout = '250ms';
+set local statement_timeout = '5s';
+update public.account_inactivity_policy p
+set coverage_status = 'CAPTURING', coverage_started_at = pg_catalog.clock_timestamp()
+where p.singleton and p.coverage_status = 'UNKNOWN' and p.coverage_started_at is null
+  and not p.notices_enabled and not p.delivery_qualified
+  and exists (
+    select 1 from public.account_native_activity_receipt r
+    where r.singleton and r.coverage_epoch = p.coverage_epoch
+      and r.armed_at is not null and r.native_started_at >= r.armed_at
+      and r.native_captured_at >= r.native_started_at
+      and r.native_captured_at <= pg_catalog.clock_timestamp()
+  );
+commit;`;
+
 export async function runFixedAccountActivityHookOperation({ operation, env, accessToken, fetchImpl = globalThis.fetch }) {
   if (!isFixedActivityHookWriteOwner(env ?? {}, operation)) return { status: 'OWNER_REQUIRED' };
   if (operation === 'arm') return armFixedNativeActivityReceipt({ accessToken, fetchImpl });
+  if (operation === 'coverage-start') return startFixedAccountActivityCoverage({ accessToken, fetchImpl });
   if (operation === 'enable') {
     // SQL80 extends the token-hook body. Verify the exact installed append,
     // receipt table and existing OFF/ACL contract instead of the legacy body.
@@ -658,7 +720,8 @@ export async function readFixedAccountActivityHook(options) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const operation = process.argv.length === 3 && process.argv[2] === '--enable' ? 'enable'
     : process.argv.length === 3 && process.argv[2] === '--disable' ? 'disable'
-      : process.argv.length === 3 && process.argv[2] === '--arm' ? 'arm' : null;
+      : process.argv.length === 3 && process.argv[2] === '--arm' ? 'arm'
+        : process.argv.length === 3 && process.argv[2] === '--coverage-start' ? 'coverage-start' : null;
   if (process.argv.length === 3 && process.argv[2] === '--catalog') {
     const result = await runFixedAccountActivityCatalogRead({ env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));
@@ -670,7 +733,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   } else if (operation !== null) {
     const result = await runFixedAccountActivityHookOperation({ operation, env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));
-    if (!['HOOK_ENABLED_VERIFIED', 'HOOK_DISABLED_VERIFIED', 'NATIVE_RECEIPT_ARMED_VERIFIED'].includes(result.status)) process.exitCode = 1;
+    if (!['HOOK_ENABLED_VERIFIED', 'HOOK_DISABLED_VERIFIED', 'NATIVE_RECEIPT_ARMED_VERIFIED', 'COVERAGE_STARTED_VERIFIED'].includes(result.status)) process.exitCode = 1;
   } else {
     const permitted = process.argv.length === 2 && isFixedActivityHookReadOwner(process.env);
     const { status, disabledHookUri } = permitted
