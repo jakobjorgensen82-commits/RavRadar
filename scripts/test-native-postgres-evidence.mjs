@@ -3360,7 +3360,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const realHead=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   const exactCurrent={...current,head:realHead};
   const input=await native.captureAssistantAfter601PgInput({ref:realHead,physical:false});
-  const {CHECKPOINT_SCALAR_WALK_MIGRATION:append,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION:privacy}=await import('./integrated-cutover-readiness.mjs');
+  const {CHECKPOINT_SCALAR_WALK_MIGRATION:append,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION:privacy,
+    ACCOUNT_NOTICE_DELIVERY_MIGRATION:delivery}=await import('./integrated-cutover-readiness.mjs');
   const readGit=(args,options)=>execFileSync('git',args,{...options,maxBuffer:32*1024*1024});
   const scalarWalk=readGit(['ls-tree',realHead,'--','supabase/migrations/'+append.filename]).length!==0;
   const {TRIP_ERASURE_RECOVERY_MIGRATION}=await import('./lib/trip-erasure-recovery-native-fixture.mjs');
@@ -3370,7 +3371,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const offSql=ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(({filename})=>'supabase/migrations/'+filename);
   const automaticOffCount=offSql.filter(file=>readGit(['ls-tree',realHead,'--',file]).length!==0).length;
   const distinctPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+privacy.filename]).length!==0;
-  assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount+Number(distinctPrivacy));
+  const noticeDelivery=readGit(['ls-tree',realHead,'--','supabase/migrations/'+delivery.filename]).length!==0;
+  assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount+Number(distinctPrivacy)+Number(noticeDelivery));
   const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
     migrationSha256:hasTripErasure?cryptoHash('sha256').update(readGit(['cat-file','blob',realHead+':'+tripSql])).digest('hex'):null,
     actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,accountClaimCommitRefusesHold:true,
@@ -3384,10 +3386,14 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     installedLedgerBeforeRows:71,installedLedgerAfterRows:72,
     sqlExecuted:true,checkpointContractExact:true,helperOnlyCatalogChange:true,priorDataPreserved:true,
     forbiddenKeysUnchanged:true,normalCasUnchanged:true,integratedPartCount:673,companionPartCount:673};
+  const accountNoticeWebhookDelivery={sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,
+    recipientAndGenerationBound:true,duplicateDeadlinePreserved:true,activityCancels:true,
+    anonymousCannotConfirm:true,actualMail:false,activationAuthority:false};
   const issued={...receipt,current:exactCurrent};
   const v2={...issued,schemaVersion:2,kind:native.ASSISTANT_AFTER601_EXECUTED_V2_KIND,
     nativeInput:input,report:{...report,...(scalarWalk?{checkpointScalarWalk}:{}),
-      ...(hasTripErasure?{tripErasureRecovery}:{}),...(distinctPrivacy?{checkpointDistinctPrivacy}:{})}};
+      ...(hasTripErasure?{tripErasureRecovery}:{}),...(distinctPrivacy?{checkpointDistinctPrivacy}:{}),
+      ...(noticeDelivery?{accountNoticeWebhookDelivery}:{})}};
   assert.equal(await native.verifyAssistantAfter601ExecutedV2Receipt(v2,exactCurrent,readGit),v2);
   if(automaticOffCount){
     assert.deepEqual(v2.nativeInput.automaticAccountOffMigrationSha256,ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(({sha256})=>sha256));
@@ -3412,6 +3418,15 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(changed,exactCurrent,readGit),
         /checkpoint distinct privacy execution proof/);
     }
+  }
+  if(noticeDelivery){
+    assert.equal(v2.nativeInput.accountNoticeWebhookMigrationSha256,delivery.sha256);
+    const missing=copy(v2);delete missing.report.accountNoticeWebhookDelivery;
+    await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(missing,exactCurrent,readGit),
+      /Missing exact account notice delivery execution proof/);
+    const unverified=copy(v2);unverified.report.accountNoticeWebhookDelivery.activityCancels=false;
+    await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(unverified,exactCurrent,readGit),
+      /Missing exact account notice delivery execution proof/);
   }
   if(scalarWalk){
     assert.throws(()=>native.verifyAssistantAfter601PhaseReceipt(issued,exactCurrent,readGit),/requires exact native V2 execution/);
@@ -3774,7 +3789,8 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const capture=ref=>captureAssistantAfter601PgInput({ref,readGit,physical:false});
   const current=await captureAssistantAfter601PgInput({ref:head,physical:false});
   assert.equal(current.kind,'AFTER601_ACTUAL_PG_INPUT_V1');
-  const {CHECKPOINT_SCALAR_WALK_MIGRATION:append,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION:privacy}=await import('./integrated-cutover-readiness.mjs');
+  const {CHECKPOINT_SCALAR_WALK_MIGRATION:append,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION:privacy,
+    ACCOUNT_NOTICE_DELIVERY_MIGRATION:delivery}=await import('./integrated-cutover-readiness.mjs');
   const scalarWalkFile='supabase/migrations/'+append.filename;
   const scalarWalk=treeFor(head).paths.has(scalarWalkFile);
   const {TRIP_ERASURE_RECOVERY_MIGRATION}=await import('./lib/trip-erasure-recovery-native-fixture.mjs');
@@ -3786,7 +3802,9 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const automaticOffCount=offSql.filter(file=>treeFor(head).paths.has(file)).length;
   const distinctPrivacyFile='supabase/migrations/'+privacy.filename;
   const distinctPrivacy=treeFor(head).paths.has(distinctPrivacyFile);
-  assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount+Number(distinctPrivacy));
+  const noticeDeliveryFile='supabase/migrations/'+delivery.filename;
+  const noticeDelivery=treeFor(head).paths.has(noticeDeliveryFile);
+  assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount+Number(distinctPrivacy)+Number(noticeDelivery));
   assert.equal(current.complete,true);
   assert.ok(current.frozenGitTrees.some(({head,tree})=>head===SOURCE601_ORIGINAL_DATA_PROFILE.head
     &&tree===SOURCE601_ORIGINAL_DATA_PROFILE.tree));
@@ -3831,11 +3849,23 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
 
   if(distinctPrivacy){
     assert.equal(current.checkpointDistinctPrivacyMigrationSha256,privacy.sha256);
-    const prior=await capture(variant(distinctPrivacyFile,null));
-    assert.equal(prior.sqlFiles,85);
-    assert.equal(prior.checkpointDistinctPrivacyMigrationSha256,undefined);
+    const predecessor=capture(variant(distinctPrivacyFile,null));
+    if(noticeDelivery) await assert.rejects(predecessor,/Account notice delivery requires the exact installed SQL86 source/);
+    else{
+      const prior=await predecessor;
+      assert.equal(prior.sqlFiles,85);
+      assert.equal(prior.checkpointDistinctPrivacyMigrationSha256,undefined);
+    }
     await assert.rejects(capture(variant(distinctPrivacyFile,appendTo(distinctPrivacyFile,'\n-- changed fixture SQL\n'))),
       /distinct privacy SQL input changed/);
+  }
+  if(noticeDelivery){
+    assert.equal(current.accountNoticeWebhookMigrationSha256,delivery.sha256);
+    await assert.rejects(capture(variant(noticeDeliveryFile,appendTo(noticeDeliveryFile,'\n-- changed notification SQL\n'))),
+      /Account notice delivery SQL input changed/);
+    const previous=await capture(variant(noticeDeliveryFile,null));
+    assert.equal(previous.sqlFiles,86);
+    assert.equal(previous.accountNoticeWebhookMigrationSha256,undefined);
   }
 
   const scope='js/core/package.json';
