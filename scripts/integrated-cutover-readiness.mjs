@@ -111,6 +111,24 @@ export const TRIP_ERASURE_RECOVERY_SQL = Object.freeze({
   filename: '20261127095500_trip_owner_erasure_intents.sql',
   sha256: 'a642ed82053544f48be7de53867d846736feb6c8d6e0862c029f0493d7b0c59a',
 });
+export const ACCOUNT_NOTICE_DELIVERY_MIGRATION = Object.freeze({
+  version: '20261128142000',
+  filename: '20261128142000_account_notice_webhook_delivery.sql',
+  sha256: '9eda3c517538eff156c05ffed288080f0d91c5cfd0e777cd71213daaff30862e',
+});
+
+export async function readAccountNoticeDeliverySql(migrationsDirectory = MIGRATIONS_DIRECTORY) {
+  const file = path.join(migrationsDirectory, ACCOUNT_NOTICE_DELIVERY_MIGRATION.filename);
+  const stat = await fs.lstat(file);
+  assert(stat.isFile() && !stat.isSymbolicLink() && stat.size > 0 && stat.size <= 65_536,
+    'Account notice delivery migration must be a bounded regular file');
+  const bytes = await fs.readFile(file);
+  assert.equal(bytes.length, stat.size);
+  const sql = new TextDecoder('utf-8', {fatal:true}).decode(bytes).replaceAll('\r\n', '\n');
+  assert.equal(sha256(sql), ACCOUNT_NOTICE_DELIVERY_MIGRATION.sha256, 'Exact account notice delivery SQL required');
+  return sql;
+}
+
 const MODEL_BINDING_FIELDS = Object.freeze([
   'modelId', 'stateSchemaVersion', 'variantId', 'profileId', 'componentSchemaId',
   'explanationSchemaId', 'rankingPolicyId', 'bestTimePolicyId',
@@ -833,6 +851,7 @@ function assistantLaterH0Rows(migrationListText){
 }
 function fixedAssistantRows(migrationListText,profile,{
   allowPendingTripRecovery=false,allowPendingAutomaticOff=false,allowPendingDistinctPrivacy=false,
+  allowPendingNoticeDelivery=false,
 }={}){
   assert(profile===ISSUED_ASSISTANT587_ROWS||profile===PUBLIC587_SUCCESSOR_ROWS||profile===PUBLIC588_SUCCESSOR_ROWS||profile===PUBLIC590_SUCCESSOR_ROWS||profile===PUBLIC591_SUCCESSOR_ROWS||profile===INSTALLED593_ORIGINAL591_ROWS||profile===SCALAR597_LATER_H0_ROWS||profile===ASSISTANT_AFTER597_ROWS||profile===ASSISTANT_AFTER598_ROWS||profile===ASSISTANT_AFTER599_ROWS||profile===ASSISTANT_AFTER601_ROWS);
   const required=profile.required();
@@ -874,6 +893,13 @@ function fixedAssistantRows(migrationListText,profile,{
           'Checkpoint privacy requires its exact source and installed predecessors');
       }
       priorPrivacyVersion = privacyVersion;
+    }
+    const {version: noticeDeliveryVersion} = ACCOUNT_NOTICE_DELIVERY_MIGRATION;
+    offVersions.add(noticeDeliveryVersion);
+    if (local.has(noticeDeliveryVersion) || remote.has(noticeDeliveryVersion)) {
+      assert(local.has(noticeDeliveryVersion) && remote.has(CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version)
+        && (remote.has(noticeDeliveryVersion) || allowPendingNoticeDelivery),
+        'Account notice delivery requires its exact source and installed predecessors');
     }
   }
   if(profile===ASSISTANT_AFTER599_ROWS){
@@ -1162,6 +1188,26 @@ export async function assertAutomaticAccountOffMigrationPlan({migrationListText,
     'Only the uninstalled suffix of the automatic account migrations may be pending');
   assert.deepEqual(parseSupabaseDryRunMigrationFilenames(dryRunText), absent.map(({filename}) => filename));
   return Object.freeze({pendingVersions: Object.freeze(pendingVersions)});
+}
+
+export async function assertAccountNoticeDeliveryMigrationPlan({migrationListText, dryRunText, migrationsDirectory}) {
+  assert(ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR);
+  ACTIVE.requireOutput();
+  assert(typeof migrationsDirectory === 'string' && migrationsDirectory.length > 0);
+  const {local, remote} = fixedAssistantRows(migrationListText, ASSISTANT_AFTER601_ROWS, {
+    allowPendingNoticeDelivery: true,
+  });
+  const {version, filename} = ACCOUNT_NOTICE_DELIVERY_MIGRATION;
+  const staged = await inspectMigrationSources({migrationsDirectory});
+  assert(local.has(version) && staged.versionToFilename.get(version) === filename);
+  const bounded = CHECKPOINT_BOUNDED_PRIVACY_MIGRATION;
+  assert(remote.has(bounded.version) && staged.versionToFilename.get(bounded.version) === bounded.filename,
+    'Account notice delivery requires the exact installed bounded checkpoint privacy source');
+  const pendingVersions = remote.has(version) ? [] : [version];
+  assert.deepEqual([...local].filter(item => !remote.has(item)), pendingVersions,
+    'Only the exact account notice delivery migration may be pending');
+  assert.deepEqual(parseSupabaseDryRunMigrationFilenames(dryRunText), pendingVersions.length ? [filename] : []);
+  return Object.freeze({pendingVersions:Object.freeze(pendingVersions)});
 }
 
 export async function prepareAssistantAfter598CutoverWorkdir(options){
@@ -1666,6 +1712,11 @@ export async function inspectMigrationSources({ migrationsDirectory = MIGRATIONS
       assert.equal(versionToFilename.get(privacy.version), privacy.filename);
       await readCheckpointPrivacySource(migrationsDirectory, privacy, 'Checkpoint privacy');
     }
+    const noticeDelivery = ACCOUNT_NOTICE_DELIVERY_MIGRATION;
+    if (versionToFilename.has(noticeDelivery.version)) {
+      assert.equal(versionToFilename.get(noticeDelivery.version), noticeDelivery.filename);
+      await readAccountNoticeDeliverySql(migrationsDirectory);
+    }
   }
   return Object.freeze({
     filenames: Object.freeze(filenames),
@@ -1685,12 +1736,21 @@ function assertTemporaryCutoverWorkdir(value) {
 export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWorkdir, includeStatisticsPreferenceRevisionSource = false,
   includeAccountErasureSource = false, includeAccountNativeReceiptSource = false, includeTripErasureRecoverySource = false,
   includeAutomaticAccountOffSource = false, includeCheckpointDistinctPrivacySource = false,
+  includeAccountNoticeDeliverySource = false,
   sourcePhase = DEFAULT_CUTOVER_SOURCE_PHASE } = {}) {
   assert.equal(typeof includeAccountErasureSource,'boolean');
   assert.equal(typeof includeAccountNativeReceiptSource,'boolean');
   assert.equal(typeof includeTripErasureRecoverySource, 'boolean');
   assert.equal(typeof includeAutomaticAccountOffSource, 'boolean');
   assert.equal(typeof includeCheckpointDistinctPrivacySource, 'boolean');
+  assert.equal(typeof includeAccountNoticeDeliverySource, 'boolean');
+  if (includeAccountNoticeDeliverySource) {
+    assert.equal(sourcePhase, 'assistant-after601-successor');
+    assert(!includeAutomaticAccountOffSource && !includeTripErasureRecoverySource
+      && !includeAccountErasureSource && !includeAccountNativeReceiptSource
+      && !includeStatisticsPreferenceRevisionSource && !includeCheckpointDistinctPrivacySource,
+      'Account notice delivery uses a separate exact schema plan');
+  }
   if (includeCheckpointDistinctPrivacySource) {
     assert.equal(sourcePhase, 'assistant-after601-successor');
     assert(!includeAutomaticAccountOffSource && !includeTripErasureRecoverySource
@@ -1752,6 +1812,10 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
     const latest = await latestCheckpointPrivacyMigration();
     const sql = await readCheckpointPrivacySource(MIGRATIONS_DIRECTORY, latest, 'Checkpoint privacy');
     await fs.writeFile(path.join(migrationsDirectory, latest.filename), sql, {flag:'wx'});
+  }
+  if (includeAccountNoticeDeliverySource) {
+    const sql = await readAccountNoticeDeliverySql();
+    await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_NOTICE_DELIVERY_MIGRATION.filename), sql, {flag:'wx'});
   }
   if (includeAutomaticAccountOffSource) {
     for (const migration of ACCOUNT_AUTOMATIC_OFF_MIGRATIONS) {
@@ -1957,6 +2021,15 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       const privacy = CHECKPOINT_PRIVACY_MIGRATIONS[privacyIndex];
       const sql = await readCheckpointPrivacySource(MIGRATIONS_DIRECTORY, privacy, 'Checkpoint privacy');
       await fs.writeFile(path.join(migrationsDirectory, privacy.filename), sql, {flag:'wx'});
+      continue;
+    }
+    if (sourcePhase === 'assistant-after601-successor' && version === ACCOUNT_NOTICE_DELIVERY_MIGRATION.version) {
+      assert(CHECKPOINT_PRIVACY_MIGRATIONS.every(row => remote.has(row.version))
+        && remote.has(CHECKPOINT_SCALAR_WALK_MIGRATION.version) && remote.has(TRIP_ERASURE_RECOVERY_SQL.version)
+        && ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.every(row => remote.has(row.version)),
+        'Installed account notice delivery requires installed predecessors');
+      const sql = await readAccountNoticeDeliverySql();
+      await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_NOTICE_DELIVERY_MIGRATION.filename), sql, {flag:'wx'});
       continue;
     }
     assert.ok(migrationChronologicalKey(version) < firstUniqueCutoverVersion,
@@ -2892,7 +2965,8 @@ async function runCli() {
       includeAccountNativeReceiptSource:process.argv.includes('--account-native-receipt-source'),
       includeTripErasureRecoverySource:process.argv.includes('--trip-erasure-recovery-source'),
       includeCheckpointDistinctPrivacySource:process.argv.includes('--checkpoint-distinct-privacy-source'),
-      includeAutomaticAccountOffSource:process.argv.includes('--automatic-account-off-source') });
+      includeAutomaticAccountOffSource:process.argv.includes('--automatic-account-off-source'),
+      includeAccountNoticeDeliverySource:process.argv.includes('--account-notice-delivery-source') });
     console.log(`Temporary Supabase cutover view prepared with ${REQUIRED_CUTOVER_MIGRATIONS.length} exact source migrations.`);
     assert.ok(prepared.migrationsDirectory);
     return;
@@ -2904,6 +2978,15 @@ async function runCli() {
       migrationListText,
     });
     console.log(`Temporary migration view normalized with ${result.placeholders.length} already-applied remote history marker(s).`);
+    return;
+  }
+  if (command === 'account-notice-delivery-plan') {
+    const plan = await assertAccountNoticeDeliveryMigrationPlan({
+      migrationListText:await fs.readFile(argumentValue('--migration-list'), 'utf8'),
+      dryRunText:await fs.readFile(argumentValue('--dry-run'), 'utf8'),
+      migrationsDirectory:argumentValue('--migrations-directory'),
+    });
+    console.log(JSON.stringify(plan));
     return;
   }
   if (command === 'automatic-account-off-plan') {

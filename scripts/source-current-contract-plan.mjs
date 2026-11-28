@@ -88,7 +88,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   assistantDiagnostic1712:['node scripts/test-fixed-assistant-failure-log-20261121-1712.mjs'],
   accountActivityHookRead:['node --test scripts/test-fixed-account-activity-hook.mjs'],
   accountSchemaFixture:[ACCOUNT_SCHEMA_SOURCE_TEST],
-  accountInactivityNotice:[TRIP_LOG_SOURCE_TEST],
+  accountInactivityNotice:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-inactivity-notice-webhook.mjs'],
   accountTripUI:[ACCOUNT_TRIP_UI_SOURCE_TEST],
   assistantPublic:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
@@ -302,6 +302,7 @@ const PATH_AREAS=freeze({
   accountInactivityNotice:[
     'supabase/functions/_shared/account-inactivity-notice.js',
     'supabase/functions/_shared/inactivity-notice-mail.mjs',
+    'scripts/test-inactivity-notice-webhook.mjs',
   ],
   accountTripUI:[
     'js/services/trip-evidence-controller.js',

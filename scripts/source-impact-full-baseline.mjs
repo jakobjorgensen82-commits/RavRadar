@@ -27,6 +27,11 @@ const qualifiedAccountErasureChecksByResult=new WeakMap();
 const qualifiedAccountInactivityChecksByResult=new WeakMap();
 const qualifiedAccountNativeReceiptByResult=new WeakMap();
 const qualifiedTripRecoveryByResult=new WeakMap();
+const qualifiedAccountNoticeDeliveryByResult=new WeakMap();
+export function qualifiedAccountNoticeDelivery(result) {
+  const value = result && typeof result === 'object' ? qualifiedAccountNoticeDeliveryByResult.get(result) : null;
+  return value ? structuredClone(value) : null;
+}
 export function qualifiedTripErasureRecovery(result) {
   const value=result&&typeof result==='object'?qualifiedTripRecoveryByResult.get(result):null;
   return value?structuredClone(value):null;
@@ -362,6 +367,19 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
         executedInThisRun:native.executedInThisRun,
         status:native.status,
         receipt:structuredClone(native.report.tripErasureRecovery),
+      });
+    }
+    if (input.candidateCommit === reference.mergeCommit
+      && [ASSISTANT_AFTER601_EXECUTED_V2_KIND, ASSISTANT_AFTER601_REUSE_V2_KIND].includes(native.kind)
+      && native.nativeInput?.sqlFiles === 88
+      && native.report.checkpointBoundedPrivacy && native.report.accountNoticeWebhookDelivery) {
+      qualifiedAccountNoticeDeliveryByResult.set(result, {
+        candidateCommit:input.candidateCommit,
+        migrationSha256:native.nativeInput.accountNoticeWebhookMigrationSha256,
+        checkpointPrivacyMigrationSha256:native.nativeInput.checkpointBoundedPrivacyMigrationSha256,
+        status:native.status,
+        executedInThisRun:native.executedInThisRun,
+        receipt:structuredClone(native.report.accountNoticeWebhookDelivery),
       });
     }
     return result;
