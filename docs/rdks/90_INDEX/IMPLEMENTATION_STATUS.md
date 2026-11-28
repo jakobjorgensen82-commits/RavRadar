@@ -34,7 +34,7 @@
 
 Den faste Auth-arbejdsgang kan starte aktivitetsperioden, efter at den normale brugerfunktion har gennemført et login eller fornyet en session. Jobbet kontrollerer også den aktive Supabase-indstilling og den uafhængige, installerede kvittering fra loginfunktionen. Kun databasen sætter starttidspunktet. Indgrebet kan kun starte den samme ukendte periode én gang, og begge automatiske kørsler og varslingskontakter skal være slået fra. Aktivering er en senere driftsopgave.
 
-Før planlagt varsling eller sletning aktiveres, skal hver kørsel kontrollere, at den faste loginfunktion stadig er aktiv. Ved funktionsslukning eller et ukendt hul kan den hidtidige periode ikke genbruges. Kontrolleret genåbning efter et hul skal ugyldiggøre den gamle periode og starte en ny fra det tidspunkt, hvor sikker registrering igen er bevist. Den eksisterende nødslukning af loginfunktionen virker også under en databasefejl.
+Det planlagte kontojob genbruger nu den faste læsning af Supabase Auth-indstillingen, før det kan sende varsler eller behandle sletninger. Jobbet stopper, hvis den forventede loginfunktion er slået fra, ændret eller ikke kan bekræftes. Den eksisterende administrationsadgang bruges kun i læsetrinnet. En observation af indstillingen dokumenterer kun tidspunktet for aflæsningen. Ved en kendt afbrydelse eller et ukendt hul kræves en ny bevist aktivitetsperiode, før en konto kan behandles. Varsling og sletning afventer særskilt bevis for leverede varsler og sikker gendannelse.
 
 ## 28. november — leveringskvittering for kontovarsler
 
