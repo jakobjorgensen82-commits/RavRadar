@@ -12,7 +12,10 @@ import { buildProtectedDmiNativeCurrentProofs } from './lib/protected-dmi-native
 import { dmiExpectedIdentityForPart } from './lib/ravscore-production-adapters.mjs';
 import { canonicalSavedDmiOriginalCapture } from './lib/saved-dmi-original-capture.mjs';
 import { selectQualifiedWeatherComponent } from './lib/weather-component-selection.mjs';
-import { rawCheckpointPublicationOutputs } from './publish-checkpoint-with-raw-receipt.mjs';
+import {
+  createCheckpointPublicationRpcRequester,
+  rawCheckpointPublicationOutputs,
+} from './publish-checkpoint-with-raw-receipt.mjs';
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 const h0 = Date.parse('2026-10-18T00:00:00.000Z');
@@ -32,6 +35,101 @@ test('RAW publication receipt requires the matching validated checkpoint hour an
   }
   assert.throws(() => rawCheckpointPublicationOutputs(result, metadata, at(3)),
     /RAW_PUBLICATION_RECEIPT_UNAVAILABLE/);
+});
+
+test('ordinary checkpoint publication resolves an oversized HTTP 520 within its two-POST limit', async () => {
+  const documentKey = 'ravscore-continuation-checkpoint';
+  const serviceRoleKey = 'sb_secret_synthetic_gateway_recovery_test_key';
+  const checkpointAt = at(2);
+  const payload = {
+    productionReferenceAt: checkpointAt,
+    generationSha256: sha('published state'),
+    modelBinding: {
+      modelId: 'synthetic-model',
+      stateSchemaVersion: '6.0.0',
+      modelContractSha256: sha('contract'),
+      modelBundleSha256: sha('bundle'),
+    },
+    partCount: 1,
+    candidateGRollbackCompanion: { partCount: 1 },
+  };
+  const body = { p_expected_version: 4, p_payload: payload, p_target_reference: checkpointAt };
+  const receipt = {
+    schemaVersion: '1.0.0', documentKey, disposition: 'unchanged', centralVersion: 5,
+    productionReferenceAt: checkpointAt, ...payload.modelBinding,
+    generationSha256: payload.generationSha256, partCount: 1, candidatePartCount: 1,
+  };
+  const hiddenText = 'private gateway or upstream diagnostic';
+  const gateway = (withLength = true) => new Response(hiddenText.padEnd(7_427), {
+    status: 520,
+    headers: withLength ? { 'content-length': '7427' } : {},
+  });
+  const version = version => () => Response.json([{ document_key: documentKey, version }]);
+  const fullRow = (content, version = 5) => () => Response.json([{
+    document_key: documentKey, version, payload: content,
+  }]);
+  async function run(steps, expectedDelays, expectedReceipt) {
+    const calls = [];
+    const delays = [];
+    const logs = [];
+    const request = createCheckpointPublicationRpcRequester({
+      supabaseUrl: 'https://synthetic.supabase.co',
+      serviceRoleKey,
+      fetchImpl: async (endpoint, options) => {
+        const { pathname, searchParams } = new URL(endpoint);
+        const actual = options.method === 'POST' ? 'post' : searchParams.get('select');
+        const [expected, response] = steps[calls.length] ?? [];
+        calls.push(actual);
+        assert.equal(actual, expected);
+        assert.equal(options.headers.apikey, serviceRoleKey);
+        if (actual === 'post') {
+          assert.equal(pathname, '/rest/v1/rpc/ravradar_ravscore_checkpoint_cas');
+          assert.equal(options.body, JSON.stringify(body));
+        } else {
+          assert.equal(options.method, 'GET');
+          assert.equal(options.cache, 'no-store');
+          assert.equal(pathname, '/rest/v1/admin_documents');
+          assert.equal(searchParams.get('document_key'), `eq.${documentKey}`);
+          assert.equal(searchParams.get('limit'), '2');
+          assert.equal(options.body, undefined);
+          assert.equal(delays.at(-1), 15_000);
+        }
+        return response();
+      },
+      delayImpl: async ms => { delays.push(ms); },
+      logger: message => logs.push(message),
+    });
+    if (expectedReceipt) {
+      const actual = await request(body);
+      assert.deepEqual(actual, expectedReceipt);
+      assert.equal(rawCheckpointPublicationOutputs({ checkpointAt, centralVersion: 5 }, actual, checkpointAt),
+        `raw_s_central_version=5\nraw_s_generation_sha256=${payload.generationSha256}\n`);
+    } else {
+      await assert.rejects(request(body), {
+        safeDiagnostic: 'HTTP_520_UNKNOWN_READBACK_UNRESOLVED',
+      });
+    }
+    assert.deepEqual(calls, steps.map(([operation]) => operation));
+    assert.deepEqual(delays, expectedDelays);
+    assert.equal(logs.some(message => message.includes(hiddenText) || message.includes(serviceRoleKey)), false);
+  }
+  const V = 'document_key,version';
+  const FULL = 'document_key,payload,version';
+  const saved = { ...receipt, disposition: 'updated' };
+  await run([['post', () => Response.json(saved)]], [], saved);
+  await run([['post', gateway], [V, version(4)], ['post', () => Response.json(saved)]],
+    [15_000, 1_000], saved);
+  const committed = [['post', () => gateway(false)], [V, version(5)], [FULL, fullRow(payload)]];
+  await run(committed, [15_000], receipt);
+  await run([['post', gateway], [V, version(4)], ...committed], [15_000, 1_000, 15_000], receipt);
+  await run([['post', gateway], [V, version(6)]], [15_000]);
+  await run([['post', gateway], [V, version(5)], [FULL, fullRow({ ...payload, partCount: 2 })]], [15_000]);
+  await run([['post', gateway], [V, version(5)], [FULL, fullRow(payload, 6)]], [15_000]);
+  await run([['post', gateway], [V, () => new Response(hiddenText, { status: 503 })]], [15_000]);
+  await run([['post', gateway], [V, version(4)], ['post', gateway], [V, version(4)]],
+    [15_000, 1_000, 15_000]);
+  await run([['post', () => Response.json({ code: '57014' }, { status: 500 })],
+    ['post', gateway], [V, version(4)]], [1_000, 15_000]);
 });
 
 test('ordinary RAW capture union retains earlier bank-only DMI and refuses absent original coverage', async t => {

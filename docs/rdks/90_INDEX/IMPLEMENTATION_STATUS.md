@@ -4,6 +4,12 @@
 - [x] Afprøv hurtigere kontrol af forbudte nøgler gennem den eksisterende skrivefunktion i en isoleret database.
 - [ ] Indpas migrationen i den normale kontrollerede installationsvej. Bekræft funktionens adgang og en efterfølgende almindelig prognosegemning i drift.
 
+## 28. november — sikker genlæsning efter HTTP 520 ved prognosegemning
+
+- [x] Find fejlsvaret til kørsel #418 og kontrollér, at den private vejrpakke var gemt. Supabase returnerede HTTP 520 med et fejlsvar på 7.427 byte. Databaseloggen viste automatisk gendannelse efter en afbrydelse, og databasen var klar igen cirka 12 sekunder efter kørslen stoppede.
+- [x] Vent 15 sekunder og genlæs databasens version ved HTTP 520 i den almindelige prognosegemning. Tillad ét identisk genforsøg, hvis den gamle version stadig står. Godkend en gemt prognose på næste version først efter en beskyttet, eksakt genlæsning af indholdet.
+- [ ] Kvalificér ændringen på GitHub, og verificér den i det normale produktionsforløb.
+
 ## 28. november — kontrol ved udskiftning af turlagerets Worker
 
 - [x] Brug de eksisterende driftslåse og kontroller af version, D1-bindinger og gendannelsesspærring i den lokale reparationsvej.
