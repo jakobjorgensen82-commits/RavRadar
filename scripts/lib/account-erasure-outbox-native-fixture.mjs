@@ -80,9 +80,13 @@ alter table storage.s3_multipart_uploads_parts enable row level security;
  }
  return fixture+canonical.slice(start,end);
 }
-export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot}) {
+export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot,tripRecoveryOnly=false,noticeWebhookOnly=false}) {
+ assert.equal(typeof tripRecoveryOnly,'boolean');
+ assert.equal(typeof noticeWebhookOnly,'boolean');
+ assert(!(tripRecoveryOnly&&noticeWebhookOnly),'One owned native proof scope');
  assert.equal(await psql("select current_setting('listen_addresses');"),'','Existing owned native host only');
  assert.equal(await psql('select current_user;'),'rr_native_test','Existing native fixture owner only');
+ if(tripRecoveryOnly)assert.equal(await psql('select inet_server_addr() is null;'),'t','Existing native Unix socket only');
  const source=readAccountErasureSource(repositoryRoot);let databaseCreated=false,firstError=null,result=null;
  const sql=text=>'\\connect '+DB+'\n'+text;
  const pg=text=>psql(sql(text));
@@ -114,6 +118,66 @@ export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot})
   assert.equal(await pg("select to_regclass('public.account_erasure_operations') is null and not exists(select 1 from pg_catalog.pg_proc where pronamespace='public'::regnamespace and proname like '%account_erasure%');"),'t');checked++;
   await pg(source.sql);
   await pg("insert into auth.users values('"+actor+"'); insert into public.profiles values('"+actor+"','owner-synthetic@example.invalid','owner',true);");
+  if(noticeWebhookOnly){
+   const source=readAccountInactivitySource(repositoryRoot);
+   await pg(source.migrations[0].sql);
+   await pg("update public.account_inactivity_policy set notices_enabled=true,coverage_status='CAPTURING',coverage_started_at=clock_timestamp()-interval '3 years',delivery_qualified=true;");
+   const notice=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
+   const attempt=n=>'50000000-0000-4000-8000-'+String(n).padStart(12,'0');
+   const prepareNotice=n=>owner("select public.prepare_account_inactivity_notice('"+notice(n)+"','"+id(n)+"');").then(jsonLast);
+   const noticeStatus=n=>owner("select public.get_account_inactivity_notice_status('"+notice(n)+"');").then(jsonLast);
+   const positive=n=>pg(auth(id(n))+"select public.record_account_lifecycle_activity();").then(jsonLast);
+   const claimNotice=(n,revision,tryId)=>"select public.claim_account_inactivity_notice('"+notice(n)+"','"+actor+"',"+revision+",'"+tryId+"','"+'a'.repeat(64)+"','2020-01-01T00:00:00.123456789Z');";
+   const qualified=async n=>{
+    await seed(n);await positive(n);
+    await pg("update public.account_activity_journal set first_observed_at=clock_timestamp()-interval '4 years',last_activity_at=clock_timestamp()-interval '3 years' where user_id='"+id(n)+"';"
+     +"update public.account_lifecycle_activity set first_observed_at=clock_timestamp()-interval '4 years',last_activity_at=clock_timestamp()-interval '3 years' where user_id='"+id(n)+"';");
+    return prepareNotice(n);
+   };
+   // The dedicated webhook reuses the production acknowledgement under the same
+   // owned synthetic DB fixture. Auth identity fields here are synthetic.
+   await pg("alter table auth.users add column email text, add column created_at timestamptz;");
+   await pg(fs.readFileSync(path.join(repositoryRoot,'supabase/migrations/20261128142000_account_notice_webhook_delivery.sql'),'utf8'));
+   const webhookAddress='synthetic-notice@example.invalid';
+   const webhookHash="pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('"+webhookAddress+"','UTF8')),'hex')";
+   const webhookProvider='60000000-0000-4000-8000-000000000108';
+   const webhook=(digest='a'.repeat(64), address=webhookHash)=>"select public.confirm_account_notice_webhook_delivery('"
+     +webhookProvider+"','"+digest+"',"+address+");";
+   const callback=sql=>pg(auth(actor,'service_role')+sql);
+   assert.equal(await callback(webhook()),'RETRY');
+   const webhookReady=await qualified(108),webhookAttempt=attempt(108);
+   const webhookClaimed=await service(claimNotice(108,webhookReady.revision,webhookAttempt));
+   await service("select public.acknowledge_account_inactivity_notice('"+notice(108)+"','"+actor+"',"
+     +webhookClaimed.revision+",'"+webhookAttempt+"','accepted','"+webhookProvider+"');");
+   await pg("update auth.users set email='"+webhookAddress+"',created_at='2020-01-02T00:00:00.123456789Z' where id='"+id(108)+"';");
+   assert.equal(await callback(webhook()),'REFUSED','A changed account creation identity cannot advance delivery');
+   await pg("update auth.users set created_at='2020-01-01T00:00:00.123456789Z' where id='"+id(108)+"';");
+   assert.equal(await callback(webhook('a'.repeat(64),"'"+'b'.repeat(64)+"'")),'REFUSED');
+   assert.equal(await callback(webhook('b'.repeat(64))),'RETRY');
+   assert.equal((await raw(auth(actor)+webhook())).sqlState,'42501');
+   assert.equal((await noticeStatus(108)).deleteNotBefore,null);
+   assert.equal(await callback(webhook()),'COMPLETE');
+   const deliveryVerified=await noticeStatus(108);
+   assert.equal(deliveryVerified.state,'DELIVERED');
+   assert.equal(await pg("select delete_not_before=delivered_at+interval '720 hours' from public.account_inactivity_notices where notice_id='"+notice(108)+"';"),'t');
+   assert.equal(await callback(webhook()),'COMPLETE');
+   assert.deepEqual(await noticeStatus(108),deliveryVerified,'Duplicate delivery must not extend the deadline');
+   await positive(108);
+   assert.equal(await callback(webhook()),'COMPLETE');
+   const deliveryCancelled=await noticeStatus(108);
+   assert.equal(deliveryCancelled.state,'CANCELLED');
+   assert.equal(deliveryCancelled.deleteNotBefore,null);
+
+   return {sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,recipientAndGenerationBound:true,
+     duplicateDeadlinePreserved:true,activityCancels:true,anonymousCannotConfirm:true,actualMail:false,activationAuthority:false};
+  }
+  if(tripRecoveryOnly){
+   const {exerciseTripErasureRecoveryHold}=await import('./trip-erasure-recovery-native-fixture.mjs');
+   return await exerciseTripErasureRecoveryHold({
+    pg,raw,waitApplication,seed,prepare,stage,repositoryRoot,actor,
+    ownerRole:auth(),serviceRole:auth(actor,'service_role'),
+   });
+  }
   const metadata=JSON.parse(await pg(accountErasureCatalogQuery));
   const ownerChecks=JSON.parse(await pg('select public.account_erasure_check_metadata();'));
   assert.deepEqual(metadata.checks,ownerChecks,'Catalog projection preserves the canonical CHECK definitions');
@@ -349,7 +413,7 @@ export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot})
  } catch(error){firstError=error;}
  finally {
   await Promise.allSettled(pending); // Observe every owned psql child before database cleanup.
-  if(databaseCreated){const cleanup=await runSql('drop database '+DB+';',15000);if(cleanup.code!==0&&!firstError)firstError=new Error('ACCOUNT_ERASURE_NATIVE_OWNED_DATABASE_CLEANUP_FAILED');}
+  if(databaseCreated){const cleanup=await runSql('drop database '+DB+';',15000);if(cleanup.code!==0&&!firstError)throw new Error('ACCOUNT_ERASURE_NATIVE_OWNED_DATABASE_CLEANUP_FAILED');}
  }
  if(firstError)throw firstError;return result;
 }

@@ -1,3 +1,49 @@
+## 28. november — privatkontrol ved prognosegemning
+
+- [x] Find de to afbrudte databaseskridt i Supabases log og bind dem til den faktisk installerede skrivefunktion.
+- [x] Afprøv hurtigere kontrol af forbudte nøgler gennem den eksisterende skrivefunktion i en isoleret database.
+- [ ] Indpas migrationen i den normale kontrollerede installationsvej. Bekræft funktionens adgang og en efterfølgende almindelig prognosegemning i drift.
+
+## 28. november — mindre arbejde ved gemning af vejrhistorikken
+
+- [x] Afgræns driftsfejlen med #418 og #419. Begge gemninger blev afbrudt tæt på en dokumenteret PostgreSQL-genstart. Første forsøg i #419 ramte den faste SQL-tidsgrænse under registrering af den gemte beregning fra #418. Den officielle prognose kom fortsat fra #417.
+- [x] Afprøv den nye kontrol med samme syntetiske dokument på 5,92 MB. Fuld gemning tog 23,3 sekunder med den installerede validering og cirka 6,4 sekunder med den afgrænsede kontrol i PostgreSQL 18.3. De eksisterende afvisninger, kvitteringen, versionsskiftet og de gemte data stemte.
+- [ ] Kvalificér den nye SQL-migration i det normale native forløb. Installér kun den ene migration gennem den eksisterende installationsvej, verificér definition og rettigheder, og bekræft gemning og offentlig levering i en almindelig vejrkørsel.
+
+## 28. november — sikker genlæsning efter HTTP 520 ved prognosegemning
+
+- [x] Find fejlsvaret til kørsel #418 og kontrollér, at den private vejrpakke var gemt. Supabase returnerede HTTP 520 med et fejlsvar på 7.427 byte. Databaseloggen viste automatisk gendannelse efter en afbrydelse, og databasen var klar igen cirka 12 sekunder efter kørslen stoppede.
+- [x] Vent 15 sekunder og genlæs databasens version ved HTTP 520 i den almindelige prognosegemning med RAW-kvittering. Tillad ét identisk genforsøg, hvis den gamle version stadig står. Godkend en gemt prognose på næste version først efter en beskyttet, eksakt genlæsning af indholdet.
+- [ ] Kvalificér ændringen på GitHub, og verificér den i det normale produktionsforløb.
+
+## 28. november — kontrol ved udskiftning af turlagerets Worker
+
+- [x] Brug de eksisterende driftslåse og kontroller af version, D1-bindinger og gendannelsesspærring i den lokale reparationsvej.
+- [x] Find årsagen til det første stop før vedligeholdelse. Indlæs de allerede installerede migrationskilder i den midlertidige visning og genlæs listen før validering.
+- [ ] Kvalificér den samlede kilde og bekræft den aktive Worker gennem det normale leveringsforløb.
+
+## 28. november — kontofunktionernes installation og verificering
+
+- [x] Afprøv den isolerede kontoproces mod PostgreSQL, GoTrue og ti lokale turdatabaser. Verificér kataloget og begge kontakter efter installationen.
+- [x] Tilføj den afgrænsede migrationsplan, kontrolleret skrivning og direkte genlæsning til den eksisterende backendvej.
+- [x] Kvalificér den samlede kilde, og verificér installationen i drift, mens de automatiske funktioner står slået fra. GitHub #1811 og installationskørsel #28 bekræftede det.
+- [ ] Verificér aktivitetsregistrering og mailleverandørens leveringskvittering før varsling aktiveres. Verificér den særskilte slette- og gendannelsesgrænse før automatisk sletning aktiveres.
+- [x] Afprøv kvitteringsopslaget lokalt gennem ejerens normale prøvemail. Den samme kode bruges af kontovarslingen. De lokale svar fra leverandøren er simulerede.
+
+## 28. november — start af aktivitetsperioden
+
+Den faste Auth-arbejdsgang kan starte aktivitetsperioden, efter at den normale brugerfunktion har gennemført et login eller fornyet en session. Jobbet kontrollerer også den aktive Supabase-indstilling og den uafhængige, installerede kvittering fra loginfunktionen. Kun databasen sætter starttidspunktet. Indgrebet kan kun starte den samme ukendte periode én gang, og begge automatiske kørsler og varslingskontakter skal være slået fra. Aktivering er en senere driftsopgave.
+
+Før planlagt varsling eller sletning aktiveres, skal hver kørsel kontrollere, at den faste loginfunktion stadig er aktiv. Ved funktionsslukning eller et ukendt hul kan den hidtidige periode ikke genbruges. Kontrolleret genåbning efter et hul skal ugyldiggøre den gamle periode og starte en ny fra det tidspunkt, hvor sikker registrering igen er bevist. Den eksisterende nødslukning af loginfunktionen virker også under en databasefejl.
+
+## 28. november — leveringskvittering for kontovarsler
+
+- [x] Prøvemailen kom frem. Det direkte opslag af leveringen blev afvist med den eksisterende afsenderadgang.
+- [x] Tilslut en lokal modtager til den signerede leveringsbesked. Den bruger den eksisterende varslingskvittering, samme konto og den samme 30-dages frist. Afprøv gyldig og afvist signatur gennem den normale kontokode.
+- [x] Klargør installation af den ene migration og trip-log-funktionen gennem den eksisterende backendvej. Den almindelige migrationslæsning accepterer tilføjelsen efter installation.
+- [x] Forbered den samlede kilde med 88 migrationsfiler og præcis genlæsning af den hurtigere prognosegemning som forgænger. Ét eksisterende PostgreSQL-forløb skal kvittere for begge ændringer.
+- [ ] Kør den afgrænsede prøve i PostgreSQL. Kvalificér og installér ændringen, og bekræft en rigtig leveringsbesked, inden den automatiske varsling og kontosletning aktiveres.
+
 ## 27. november — fysisk stop af upload i fejlbehandlingen
 
 - [x] Knyt gemning og upload til den samme lokale Linux-frist. Lad den indre upload beholde den eksisterende skrivelås og kontrollér gruppens ophør før succes.

@@ -1,3 +1,15 @@
+## 28. november — hurtigere privatkontrol ved prognosegemning
+
+Et lokalt forslag samler ens JSON-nøgler, før den eksisterende normalisering og liste over forbudte felter anvendes. Den fulde skrivefunktion gav samme gemte indhold, versionsnummer og kvittering i en isoleret prøve med 673 kystdele. Prøven omfattede genforsøg og afvisning af en forbudt indlejret nøgle. Den installerede tidsgrænse er fortsat 55 sekunder. Den normale installationsvej og virkningen i drift mangler at blive verificeret.
+
+## 28. november — kontovarsling og kontosletning klargjort med automatikken slået fra
+
+Den afgrænsede installation genbruger den almindelige backendvej. Den kræver installeret gendannelsesskema og en frisk genlæsning af den åbne lås. Migreringsplanen accepterer kun de to nye kontoændringer i deres faste rækkefølge. Efter skrivning kontrolleres kataloget, de eksisterende begrænsninger, de nye funktioner og begge kontopolitiske kontakter direkte. Aktivitetsregistrering og automatisk varsling eller sletning er separate trin.
+
+Isoleret PostgreSQL og GoTrue har afprøvet installationen, varslets tidsfrist, login før sletning, sletning af kontoen og dens ture i ti lokale databaser samt beskyttelsen under gendannelse. Mailtransporten var simuleret. Produktionsinstallation #28 bekræftede begge skemaer og genlæste begge kontakter som slået fra. Den eksisterende mailleverandørs kvittering for ejerprøven skal stadig kontrolleres gennem det normale forløb.
+
+Den lokale ejerprøve bruger samme opslag af leveringskvitteringen som den planlagte varsling. Den midlertidige funktion læser kvitteringen for sin ene faste prøvemail med den eksisterende nøgle. En leveringskvittering skal passe til afsender, modtager og besked. Ved sen leverandøraccept returnerer prøven svaret straks uden at vente på et leveringsopslag. Faktisk leverandørprøve og aktivering af automatik afventer fortsat.
+
 ## 25. november — Spørg RavRadars lokale sprogkandidat
 
 Når du skifter sprog i en anden fane, fortsætter Spørg RavRadar på det sprog, den åbne fane viser. Et opfølgende spørgsmål om en anden dag bruger samme samtale og søger i prognosen for den nye dag.

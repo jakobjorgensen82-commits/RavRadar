@@ -25,6 +25,12 @@ import { canonicalSavedDmiOriginalCapture as rawCapture } from './lib/saved-dmi-
 import { unpackDmiPartContinuity, assertDmiPartContinuityTotalSize } from './lib/dmi-part-continuity.mjs';
 import { originalContextForProtectedDmiCurrent } from './lib/protected-dmi-current-context.mjs';
 import { createProtectedDmiNativeCurrentInspector } from './lib/protected-dmi-native-current-proofs.mjs';
+import { readPublishedModelInputParts } from './find-raw-rotation-artifact.mjs';
+import { auditCachedAcceptedDirectCurrent, prepareAcceptedDirectCurrentAuditFromForecast }
+  from './lib/audit-accepted-dmi-current-original.mjs';
+import { cachedCoherentOriginalFailureCode } from './lib/prove-cached-coherent-current-originals.mjs';
+import { COHERENT_DISTINCT_READ_CAPTURE_MODE } from './lib/reproject-coherent-current-originals.mjs';
+import { rawRotationPairDigest } from './lib/raw-rotation-handoff.mjs';
 import { inspectDmiForecastGridSampling } from './lib/dmi-forecast-store.mjs';
 import { dmiExpectedIdentityForPart, verifiedDmiNativeComponentSource,
   eligibleDmiNativeComponentSource, verifiedBulkCurrent } from './lib/ravscore-production-adapters.mjs';
@@ -366,7 +372,9 @@ const safeCode = new Set(['MODE_INVALID', 'PRIVATE_ROOT_INVALID', 'PRIVATE_PATH_
   'RAW_MANIFEST_BOUND', 'RAW_CACHE_IDENTITY_INVALID', 'RAW_FILE_INVENTORY_REJECTED', 'PROGRESS_BASELINE_TARGET_INVALID',
   'PROGRESS_BASELINE_RECONSTRUCTION_REJECTED', 'CURRENT586_SOURCE_MISMATCH',
   'CURRENT586_SCRATCH_INVALID', 'CURRENT586_GENERATION_PREPARE_REJECTED', 'CURRENT586_DIAGNOSTIC_BOUND', 'CURRENT586_REGISTRY_MISMATCH',
-  'CURRENT586_CACHED_ORIGINAL_PROOF_REFUSED']);
+  'CURRENT586_CACHED_ORIGINAL_PROOF_REFUSED', 'CURRENT_ORIGINAL_PAIR_MISMATCH',
+  'CURRENT_ORIGINAL_NO_CACHED_SELECTION', 'CURRENT_ORIGINAL_SELECTION_REFUSED', 'CURRENT_ORIGINAL_DECODE_REFUSED',
+  'CURRENT_ORIGINAL_RAW_MISSING']);
 const safeProgressAuthenticationCodes = new Set(['SIZE_BUDGET_INVALID', 'REPOSITORY_INVALID', 'ROOT_INVALID',
   'BASE_INVALID', 'ENCRYPTION_KEY_UNAVAILABLE', 'ENCRYPTION_KEY_INVALID', 'BASELINE_MISMATCH',
   'PATH_INVALID', 'SYMLINK_REJECTED', 'FILE_INVALID', 'SNAPSHOT_ABSENT', 'SNAPSHOT_INVALID',
@@ -1394,15 +1402,80 @@ export async function prepareSavedAuditProgressBaseline({ privateRoot, workRoot 
   return { repositoryRoot: outputRoot, normalProgressBaselineUsed: true };
 }
 
-// Independent, default-OFF observation of the exact currently protected B.
-// No acquisition snapshot, component unpacker, score caller or remote writer.
-export async function auditProtectedBaselineComponentFallback(options = {}) {
+async function measureAcceptedCurrentOriginal({ source, manifest, conditions, payloadRoot, work,
+  predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot }) {
+  const parts = originalParts(conditions);
+  const [producer, protectedCheckpoint] = await Promise.all([
+    importOld('scripts/ravscore-continuation-checkpoint.mjs'),
+    importOld('scripts/protected-ravscore-continuation-checkpoint.mjs'),
+  ]);
+  const checkpointPath = path.join(work, 'remote-S/.cache/ravscore-continuation-checkpoint/checkpoint.json');
+  const derivedPath = path.join(work, 'derived-checkpoint.json');
+  const query = '?document_key=eq.' + encodeURIComponent(PROTECTED_RAVSCORE_CHECKPOINT_DOCUMENT_KEY)
+    + '&select=document_key,payload,version&limit=2';
+  let readback;
+  const restored = await protectedCheckpoint.restoreProtectedRavScoreContinuationCheckpoint({
+    checkpointPath, targetReference: source.productionReferenceAt, request: async (suffix, options = {}) => {
+      if (suffix !== query || Object.keys(options).length) fail('CURRENT_ORIGINAL_PAIR_MISMATCH');
+      readback = await clients.request(suffix, options);
+      return readback;
+    },
+  });
+  const sVersion = readback?.[0]?.version;
+  if (restored.restored !== true || readback?.length !== 1 || !Number.isSafeInteger(sVersion) || sVersion < 1
+    || rawRotationPairDigest({ ...source, bSourceHead: source.sourceHead, bVersion, sVersion }) !== expectedPairSha256) {
+    fail('CURRENT_ORIGINAL_PAIR_MISMATCH');
+  }
+  await withoutSavedAuditSecrets(() => producer.saveRavScoreContinuationCheckpoint({
+    sourcePath: path.join(payloadRoot, 'data/live/conditions.json'), checkpointPath: derivedPath,
+    expectedPartCount: source.expectedPartCount, repositoryRoot: predecessor,
+  }));
+  const checkpoint = await readJson(checkpointPath, 256 * 1024 * 1024);
+  if (!same(checkpoint, await readJson(derivedPath, 256 * 1024 * 1024))) fail('CURRENT_ORIGINAL_PAIR_MISMATCH');
+  const file = manifest.files.find(item => item.relativePath === 'data/live/conditions.json');
+  if (!file || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) fail('BUNDLE_IDENTITY_MISMATCH');
+  const rawIndex = await savedRawManifest(repositoryRoot);
+  if (rawIndex.status === 'MISSING') fail('CURRENT_ORIGINAL_RAW_MISSING');
+  if (rawIndex.status !== 'MEASURED') fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
+  const modelPartIds = sourceRunId === undefined ? [] : await readPublishedModelInputParts({
+    runId: Number(sourceRunId), head: source.sourceHead, productionReferenceAt: source.productionReferenceAt,
+  });
+  if (modelPartIds.some(partId => !parts.has(partId))) fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
+  const target = await prepareAcceptedDirectCurrentAuditFromForecast({
+    forecastPath: path.join(payloadRoot, 'data/live/dmi-forecast-cache.json'),
+    parts, checkpoint, modelInputParts: modelPartIds.length ? new Set(modelPartIds) : null,
+    hasCachedCapture: capture => rawIndex.withoutAcquired.get(stable(withoutAcquiredAt(capture))) === 1,
+    boundary: { datasetId: source.datasetId, productionReferenceAt: source.productionReferenceAt,
+      conditionsSha256: file.sha256, bundleContentSha256: source.bundleContentSha256,
+      checkpointGenerationSha256: checkpoint.generationSha256 },
+  }).catch(() => fail('CURRENT_ORIGINAL_SELECTION_REFUSED'));
+  if (!target) fail('CURRENT_ORIGINAL_NO_CACHED_SELECTION');
+  const proof = await withoutSavedAuditSecrets(() => auditCachedAcceptedDirectCurrent({
+    ...target, pythonExecutable: 'python3', captureMode: COHERENT_DISTINCT_READ_CAPTURE_MODE,
+  })).catch(error => {
+    const reason = cachedCoherentOriginalFailureCode(error);
+    if (['COHERENT_CURRENT_ORIGINAL_RAW_CAPTURE_UNAVAILABLE', 'COHERENT_CURRENT_ORIGINAL_RAW_CAPTURE_FILE_MISSING',
+      'COHERENT_CURRENT_ORIGINAL_RAW_CAPTURE_METADATA_UNMATCHED_PREFIX_ABSENT'].includes(reason)) {
+      fail('CURRENT_ORIGINAL_RAW_MISSING');
+    }
+    fail('CURRENT_ORIGINAL_DECODE_REFUSED');
+  });
+  if (!same(readback, await clients.request(query))) fail('CURRENT_GENERATION_CHANGED');
+  return { proof, remoteCheckpointReadbackVerified: true, rawFileCompared: true,
+    ravscoreInputVerified: modelPartIds.length > 0 };
+}
+
+// Both callers observe the exact currently protected B. Neither acquires weather
+// or writes remotely. The original audit also verifies S and reads one RAW file.
+async function auditCurrentProtectedWeather(options, currentOriginal) {
   let work = null, safeOutput = null, phase = 'SETUP', cleanupAttempted = false;
-  const readScope = 'PROTECTED_BASELINE_COMPONENT_FALLBACK_ONLY';
+  const readScope = currentOriginal ? 'PROTECTED_ACCEPTED_DMI_CURRENT_ORIGINAL'
+    : 'PROTECTED_BASELINE_COMPONENT_FALLBACK_ONLY';
   try {
     const allowed = new Set(['privateRoot', 'descriptorPath', 'predecessorRoot', 'outputPath',
       'repositoryRoot', 'expectedDatasetId', 'expectedProductionReferenceAt',
       'supabaseUrl', 'serviceRoleKey', 'accountId', 'accessKeyId', 'secretAccessKey', 'fetchImpl']);
+    if (currentOriginal) for (const key of ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId']) allowed.add(key);
     if (!object(options) || Object.keys(options).some(key => !allowed.has(key))) fail('MODE_INVALID');
     let { privateRoot, descriptorPath, predecessorRoot, outputPath,
       repositoryRoot = REPOSITORY, expectedDatasetId, expectedProductionReferenceAt } = options;
@@ -1411,6 +1484,10 @@ export async function auditProtectedBaselineComponentFallback(options = {}) {
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(expectedProductionReferenceAt)
       || !Number.isFinite(Date.parse(expectedProductionReferenceAt))
       || new Date(expectedProductionReferenceAt).toISOString() !== expectedProductionReferenceAt) fail('MODE_INVALID');
+    const { expectedSourceHead, expectedPairSha256, sourceRunId } = options;
+    if (currentOriginal && (!/^[a-f0-9]{40}$/.test(expectedSourceHead ?? '')
+      || !/^[a-f0-9]{64}$/.test(expectedPairSha256 ?? '')
+      || sourceRunId !== undefined && (typeof sourceRunId !== 'string' || !/^[1-9][0-9]{0,14}$/.test(sourceRunId)))) fail('MODE_INVALID');
     const ctx = await context(privateRoot, repositoryRoot);
     const resolvePrivate = value => typeof value === 'string' && inside(path.resolve(privateRoot), path.resolve(value))
       ? path.join(ctx.root, path.relative(path.resolve(privateRoot), path.resolve(value))) : value;
@@ -1419,7 +1496,8 @@ export async function auditProtectedBaselineComponentFallback(options = {}) {
     safeOutput = await newOutput(ctx.root, outputPath);
     phase = 'SOURCE_VALIDATION';
     const source = identity(await readJson(await noSymlinks(ctx.root, descriptorPath)));
-    if (source.datasetId !== expectedDatasetId || source.productionReferenceAt !== expectedProductionReferenceAt) fail('SOURCE_IDENTITY_INVALID');
+    if (source.datasetId !== expectedDatasetId || source.productionReferenceAt !== expectedProductionReferenceAt
+      || currentOriginal && source.sourceHead !== expectedSourceHead) fail('SOURCE_IDENTITY_INVALID');
     const requestedPredecessor = path.resolve(predecessorRoot);
     const predecessorStat = await fs.lstat(requestedPredecessor);
     const predecessor = await fs.realpath(requestedPredecessor);
@@ -1439,9 +1517,20 @@ export async function auditProtectedBaselineComponentFallback(options = {}) {
       || !same(await oldWorkflow.privateRuntimeContractHashes({ repositoryRoot: predecessor }), source.contractHashes)) fail('PREDECESSOR_CONTRACT_MISMATCH');
     const credentialNames = ['supabaseUrl', 'serviceRoleKey', 'accountId', 'accessKeyId', 'secretAccessKey', 'fetchImpl'];
     const credentials = Object.fromEntries(credentialNames.filter(key => Object.hasOwn(options, key)).map(key => [key, options[key]]));
-    const clients = createReadOnlySavedWeatherClients(credentials);
-    if (!same(await oldProtected.describeCurrentProtectedPrivateProductionRuntime(clients), source)) fail('CURRENT_GENERATION_CHANGED');
-    work = await fs.mkdtemp(path.join(ctx.root, 'component-summary-'));
+    const clients = createReadOnlySavedWeatherClients({ ...credentials, includeCurrent586Checkpoint: currentOriginal });
+    let bVersion;
+    const describe = () => oldProtected.describeCurrentProtectedPrivateProductionRuntime(currentOriginal ? {
+      ...clients, request: async (suffix, options) => {
+        const rows = await clients.request(suffix, options);
+        const version = rows?.[0]?.version;
+        if (rows?.length !== 1 || !Number.isSafeInteger(version) || version < 1
+          || bVersion !== undefined && version !== bVersion) fail('CURRENT_GENERATION_CHANGED');
+        bVersion = version;
+        return rows;
+      },
+    } : clients);
+    if (!same(await describe(), source)) fail('CURRENT_GENERATION_CHANGED');
+    work = await fs.mkdtemp(path.join(ctx.root, currentOriginal ? 'accepted-current-' : 'component-summary-'));
     const bundlePath = path.join(work, 'bundle');
     phase = 'PROTECTED_RESTORE';
     const restored = await withoutSavedAuditSecrets(() => oldProtected.restoreProtectedPrivateProductionRuntime({ ...clients,
@@ -1451,32 +1540,40 @@ export async function auditProtectedBaselineComponentFallback(options = {}) {
         targetReferenceAt: source.productionReferenceAt, minimumReferenceAt: source.productionReferenceAt, minimumGeneratedAt: source.generatedAt },
     })).catch(() => fail('PROTECTED_RESTORE_REJECTED'));
     if (restored.restored !== true || restored.rollbackSelected !== false || restored.bundleContentSha256 !== source.bundleContentSha256) fail('EXACT_CURRENT_NOT_RESTORED');
-    if (!same(await oldProtected.describeCurrentProtectedPrivateProductionRuntime(clients), source)) fail('CURRENT_GENERATION_CHANGED');
+    if (!same(await describe(), source)) fail('CURRENT_GENERATION_CHANGED');
     const manifest = await readJson(path.join(bundlePath, 'manifest.json'));
     if (manifest.bundleContentSha256 !== source.bundleContentSha256) fail('BUNDLE_IDENTITY_MISMATCH');
-    phase = 'COMPONENT_SUMMARY';
-    const archive = await clients.archiveMetrics();
+    phase = currentOriginal ? 'ACCEPTED_CURRENT_ORIGINAL' : 'COMPONENT_SUMMARY';
+    const archive = currentOriginal ? null : await clients.archiveMetrics();
     const payloadRoot = path.join(bundlePath, 'payload');
     const conditions = await readJson(path.join(payloadRoot, 'data/live/conditions.json'), 535_822_312);
-    originalParts(conditions);
-    const summary = conditions.weatherEngine?.componentFallback;
-    const conditionsFiles = manifest.files.filter(file => file.relativePath === 'data/live/conditions.json');
-    if (conditionsFiles.length !== 1 || !integer(conditionsFiles[0].bytes) || conditionsFiles[0].bytes < 1
-      || conditionsFiles[0].bytes > policy.maximumFilePayloadBytes || conditionsFiles[0].bytes > 535_822_312) fail('AUDIT_COUNTER_INVALID');
-    const conditionsBytes = conditionsFiles[0].bytes;
-    const rawPayloadBytes = manifest.files.reduce((total, file) => total + file.bytes, 0)
-      + (await fs.stat(path.join(bundlePath, 'manifest.json'))).size;
-    if (!integer(rawPayloadBytes)) fail('AUDIT_COUNTER_INVALID');
-    const dmiCheckpointInputs = await measureDmiCheckpointInputs(payloadRoot, manifest.files);
-    const report = { ...baseReport('AUDIT_COMPLETED'), readScope,
-      protectedGenerationReadbackVerified: true, exactArchivedSourceContractsVerified: true,
-      encryptedProgressRead: false, rawCacheRead: false, componentPackUnpacked: false,
-      summaryPresent: object(summary), protectedBaselineComponentFallback: safeWeatherComponentSummary(summary),
-      capacity: { protected: { ...archive, rawPayloadBytes, conditionsBytes, dmiCheckpointInputs }, limits: {
-        archiveBytes: policy.maximumArchiveAggregateBytes, rawPayloadBytes: policy.maximumRawPayloadBytes,
-        fileBytes: policy.maximumFilePayloadBytes, conditionsBytes: 535_822_312 } } };
+    let report;
+    if (currentOriginal) {
+      const result = await measureAcceptedCurrentOriginal({ source, manifest, conditions, payloadRoot, work,
+        predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot: ctx.repository });
+      report = { ...baseReport('AUDIT_COMPLETED'), readScope, ...result,
+        protectedGenerationReadbackVerified: true, exactArchivedSourceContractsVerified: true };
+    } else {
+      originalParts(conditions);
+      const summary = conditions.weatherEngine?.componentFallback;
+      const conditionsFiles = manifest.files.filter(file => file.relativePath === 'data/live/conditions.json');
+      if (conditionsFiles.length !== 1 || !integer(conditionsFiles[0].bytes) || conditionsFiles[0].bytes < 1
+        || conditionsFiles[0].bytes > policy.maximumFilePayloadBytes || conditionsFiles[0].bytes > 535_822_312) fail('AUDIT_COUNTER_INVALID');
+      const conditionsBytes = conditionsFiles[0].bytes;
+      const rawPayloadBytes = manifest.files.reduce((total, file) => total + file.bytes, 0)
+        + (await fs.stat(path.join(bundlePath, 'manifest.json'))).size;
+      if (!integer(rawPayloadBytes)) fail('AUDIT_COUNTER_INVALID');
+      const dmiCheckpointInputs = await measureDmiCheckpointInputs(payloadRoot, manifest.files);
+      report = { ...baseReport('AUDIT_COMPLETED'), readScope,
+        protectedGenerationReadbackVerified: true, exactArchivedSourceContractsVerified: true,
+        encryptedProgressRead: false, rawCacheRead: false, componentPackUnpacked: false,
+        summaryPresent: object(summary), protectedBaselineComponentFallback: safeWeatherComponentSummary(summary),
+        capacity: { protected: { ...archive, rawPayloadBytes, conditionsBytes, dmiCheckpointInputs }, limits: {
+          archiveBytes: policy.maximumArchiveAggregateBytes, rawPayloadBytes: policy.maximumRawPayloadBytes,
+          fileBytes: policy.maximumFilePayloadBytes, conditionsBytes: 535_822_312 } } };
+    }
     phase = 'FINAL_READBACK';
-    if (!same(await oldProtected.describeCurrentProtectedPrivateProductionRuntime(clients), source)) fail('CURRENT_GENERATION_CHANGED');
+    if (!same(await describe(), source)) fail('CURRENT_GENERATION_CHANGED');
     phase = 'PRIVATE_CLEANUP';
     cleanupAttempted = true;
     try { await fs.rm(work, { recursive: true, force: true }); work = null; }
@@ -1494,6 +1591,14 @@ export async function auditProtectedBaselineComponentFallback(options = {}) {
     if (safeOutput !== null) await fs.writeFile(safeOutput, `${JSON.stringify(report)}\n`, { flag: 'wx', mode: 0o600 });
     return report;
   }
+}
+
+export async function auditProtectedBaselineComponentFallback(options = {}) {
+  return auditCurrentProtectedWeather(options, false);
+}
+
+export async function auditProtectedAcceptedDmiCurrentOriginal(options = {}) {
+  return auditCurrentProtectedWeather(options, true);
 }
 
 // Fixed observation of two genuine originals; not a restore/publication route.
@@ -2420,7 +2525,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       '--prepare-current-forward-originals': 'prepareCurrentForwardOriginals',
       '--prepare-current586-originals': 'prepareCurrent586Originals',
       '--progress-baseline-target-hour': 'progressBaselineTargetHour',
-      '--expected-dataset': 'expectedDatasetId', '--expected-reference': 'expectedProductionReferenceAt' };
+      '--expected-dataset': 'expectedDatasetId', '--expected-reference': 'expectedProductionReferenceAt',
+      '--expected-source-head': 'expectedSourceHead', '--expected-pair-sha256': 'expectedPairSha256',
+      '--source-run-id': 'sourceRunId' };
     while (args.length) { const key = args.shift(), value = args.shift();
       if (!names[key] || !value || value.startsWith('--') || Object.hasOwn(options, names[key])) fail('MODE_INVALID'); options[names[key]] = value; }
     for (const key of ['includeRawManifest', 'includeRawFilePresence', 'includeSelectedCurrentPreflight', 'includeCurrentWindowDiagnostic', 'includeCurrent586Endpoints', 'includeCurrent586CachedOriginals', 'prepareCurrentForwardOriginals', 'prepareCurrent586Originals']) {
@@ -2438,7 +2545,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const componentSummaryOnly = mode === 'component-summary';
     if (componentSummaryOnly && !same(Object.keys(readbackOptions).sort(),
       ['privateRoot','descriptorPath','predecessorRoot','outputPath','expectedDatasetId','expectedProductionReferenceAt'].sort())) fail('MODE_INVALID');
-    if (!componentSummaryOnly && (Object.hasOwn(readbackOptions, 'expectedDatasetId')
+    const currentOriginalOnly = mode === 'accepted-current-original';
+    const originalKeys = ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId'];
+    if (currentOriginalOnly && !same(Object.keys(readbackOptions).sort(),
+      ['privateRoot', 'descriptorPath', 'predecessorRoot', 'outputPath', 'expectedDatasetId',
+        'expectedProductionReferenceAt', ...originalKeys].sort())) fail('MODE_INVALID');
+    if (!currentOriginalOnly && originalKeys.some(key => Object.hasOwn(readbackOptions, key))) fail('MODE_INVALID');
+    if (!componentSummaryOnly && !currentOriginalOnly && (Object.hasOwn(readbackOptions, 'expectedDatasetId')
       || Object.hasOwn(readbackOptions, 'expectedProductionReferenceAt'))) fail('MODE_INVALID');
     if(['verify-current586-plan','verify-current586-closed'].includes(mode)
       &&!same(Object.keys(readbackOptions).sort(),['descriptorPath','outputPath','privateRoot']))fail('MODE_INVALID');
@@ -2446,6 +2559,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       : fixedWamMetadata ? await auditFixedWam245RawManifest(readbackOptions)
       : fixedWaterTrace ? await auditVoersaaWaterLevelTrace(readbackOptions)
       : componentSummaryOnly ? await auditProtectedBaselineComponentFallback(readbackOptions)
+      : currentOriginalOnly ? await auditProtectedAcceptedDmiCurrentOriginal(readbackOptions)
       : ['verify-current586-plan','verify-current586-closed'].includes(mode)
       ? await verifyCurrent586OriginalPlanRemoteSources({...readbackOptions,completedTransport:mode==='verify-current586-closed'}) : await auditSavedWeatherInputs(options);
     if ((options.prepareCurrentForwardOriginals || options.prepareCurrent586Originals) && report.status === 'AUDIT_COMPLETED' && report.originalRestorePreparation && process.env.GITHUB_OUTPUT) {

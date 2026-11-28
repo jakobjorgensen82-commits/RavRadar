@@ -10,6 +10,17 @@
 - Spørg RavRadar besvarer det gennemgåede spørgsmål om Raman-spektroskopi til at skelne rav fra plast på dansk, tysk og engelsk uden at vente på en ekstern AI-tjeneste.
 - Spørg RavRadar forklarer både søgeforholdene og transporten mod kysten, når vinden skifter, mens strømmen stadig går mod land.
 
+- Zonepanelet viser fortsat vandstandsprognosen time for time. Det særskilte felt for vandstandsændring over tre timer er fjernet.
+
+## Drift — privatkontrol ved prognosegemning
+
+- Et forslag reducerer gentaget kontrol af ens nøgler i en prognoses gemte beregningsdata. Det er afprøvet i en isoleret database og afventer leveringskontrol.
+
+## Drift — installation af kontovarsling og kontosletning
+
+- Kontoskemaet kan installeres via den afgrænsede backendvej. Kataloget kontrollerer efter installationen, at automatisk varsling og sletning står slået fra.
+- Ejerens prøvemail bruger samme kontrol af leveringskvitteringen som kontovarslingen. Kvitteringsopslaget reserverer tid til at svare adminpanelet, også når leverandøren accepterer mailen sent.
+
 ## Drift — vandtemperatur fra allerede hentede DMI-filer
 
 - Den normale sene vandstandsrunde kan genbruge sine kontrollerede IDW- og NSBS-originaler til dokumenterede temperaturhuller. Temperatur læses i en separat proces med en kort frist. Der bruges allerede beregnede gitteropslag, og resultatet skelnes fra ny hentning. Effekten skal måles i almindelig drift.
@@ -21,6 +32,10 @@
 ## Drift — tid til vandstand sidst i prognosen
 
 - Den sene vandstandsrunde får en afgrænset del af DMI's arbejdsbudget, når den kvalificerede plan viser reelle huller. De kritiske henteopgaver får deres hidtidige første mulighed, og afbrudt fillæsning bevarer originale råfiler til genbrug. Den faktiske offentlige dækning måles efter almindelig drift.
+
+## Udvikling — genbrug af databaseprøven efter afbrudt forberedelse
+
+- GitHub kan genbruge en tidligere databasekvittering, når en senere kontrol blev afbrudt efter binding til kildekoden og før den fælles kildekontrol. Samme workflow og databaseinput samt GitHubs kvittering for alle trin er påkrævet. Lokal afprøvning er gennemført. Måling i GitHub afventer.
 
 ## Drift — nye vandstandsfiler under DMI-hentningen
 
