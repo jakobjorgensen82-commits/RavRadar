@@ -80,13 +80,15 @@ alter table storage.s3_multipart_uploads_parts enable row level security;
  }
  return fixture+canonical.slice(start,end);
 }
-export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot,tripRecoveryOnly=false,noticeWebhookOnly=false}) {
+export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot,tripRecoveryOnly=false,noticeWebhookOnly=false,
+ expertAddressOnly=false}) {
  assert.equal(typeof tripRecoveryOnly,'boolean');
  assert.equal(typeof noticeWebhookOnly,'boolean');
- assert(!(tripRecoveryOnly&&noticeWebhookOnly),'One owned native proof scope');
+ assert.equal(typeof expertAddressOnly,'boolean');
+ assert([tripRecoveryOnly,noticeWebhookOnly,expertAddressOnly].filter(Boolean).length<=1,'One owned native proof scope');
  assert.equal(await psql("select current_setting('listen_addresses');"),'','Existing owned native host only');
  assert.equal(await psql('select current_user;'),'rr_native_test','Existing native fixture owner only');
- if(tripRecoveryOnly)assert.equal(await psql('select inet_server_addr() is null;'),'t','Existing native Unix socket only');
+ if(tripRecoveryOnly||expertAddressOnly)assert.equal(await psql('select inet_server_addr() is null;'),'t','Existing native Unix socket only');
  const source=readAccountErasureSource(repositoryRoot);let databaseCreated=false,firstError=null,result=null;
  const sql=text=>'\\connect '+DB+'\n'+text;
  const pg=text=>psql(sql(text));
@@ -118,6 +120,60 @@ export async function exerciseAccountErasureOutbox({psql,runSql,repositoryRoot,t
   assert.equal(await pg("select to_regclass('public.account_erasure_operations') is null and not exists(select 1 from pg_catalog.pg_proc where pronamespace='public'::regnamespace and proname like '%account_erasure%');"),'t');checked++;
   await pg(source.sql);
   await pg("insert into auth.users values('"+actor+"'); insert into public.profiles values('"+actor+"','owner-synthetic@example.invalid','owner',true);");
+  if(expertAddressOnly){
+   const migrationsDirectory=path.join(repositoryRoot,'supabase','migrations');
+   const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION,readAccountErasureExpertAddressSql}
+    =await import('./account-erasure-expert-address-source.mjs');
+   const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS,readAccountAutomaticOffSql}
+    =await import('./account-automatic-off-source.mjs');
+   const {TRIP_ERASURE_RECOVERY_MIGRATION}=await import('./trip-erasure-recovery-native-fixture.mjs');
+   await pg(readAccountInactivitySource(repositoryRoot).migrations[0].sql);
+   await pg('alter table auth.users add column email text, add column created_at timestamptz;');
+   await pg(fs.readFileSync(path.join(migrationsDirectory,TRIP_ERASURE_RECOVERY_MIGRATION),'utf8'));
+   for(const migration of ACCOUNT_AUTOMATIC_OFF_MIGRATIONS)
+    await pg(await readAccountAutomaticOffSql(migration,migrationsDirectory));
+   await pg(fs.readFileSync(path.join(migrationsDirectory,'20261128142000_account_notice_webhook_delivery.sql'),'utf8'));
+
+   for(const n of [161,162,163,164,165,166])await seed(n);
+   await pg(`
+    update public.profiles set email='  EXPERT@RAVRADAR.DK  ' where id='${id(161)}';
+    update public.profiles set email='  EKSPERT@RAVRADAR.DK  ' where id='${id(162)}';
+    insert into public.user_permissions (user_id,enabled) values ('${id(164)}',true);
+    insert into public.app_user_roles (user_id) values ('${id(165)}');
+    insert into storage.objects (owner) values ('${id(166)}');
+   `);
+   const policy=`public.account_erasure_policy_hold`;
+   const targets=[161,162,163,164,165,166].map(id).concat(actor,id(167));
+   const holds=async()=>JSON.parse(await pg(`select json_build_array(${targets.map(user=>`${policy}('${user}')`).join(',')});`));
+   const functionState=async()=>JSON.parse(await pg(`
+    select json_build_object('source',p.prosrc,'catalog',to_jsonb(p)-'prosrc',
+      'accessClosed',not has_function_privilege('anon',p.oid,'EXECUTE')
+        and not has_function_privilege('authenticated',p.oid,'EXECUTE')
+        and not has_function_privilege('service_role',p.oid,'EXECUTE')
+        and not exists(select 1 from pg_catalog.aclexplode(p.proacl) acl where acl.grantee=0))
+    from pg_catalog.pg_proc p where p.oid='${policy}(uuid)'::regprocedure;
+   `));
+   const automation=async()=>JSON.parse(await pg(`
+    select json_build_array((select enabled from public.account_automatic_notice_policy),
+      (select enabled from public.account_automatic_erasure_policy));
+   `));
+   const otherHolds=[null,'PRIVILEGED_TARGET','REFERENCE_POLICY','STORAGE_OWNERSHIP','PRIVILEGED_TARGET','TARGET_MISSING'];
+   assert.deepEqual(await holds(),['PRIVILEGED_TARGET',null,...otherHolds]);
+   const original=await functionState();
+   assert.equal(original.accessClosed,true);
+   assert.deepEqual(await automation(),[false,false]);
+   await pg(await readAccountErasureExpertAddressSql(migrationsDirectory));
+   assert.deepEqual(await functionState(),{...original,
+    source:original.source.replace("'expert@ravradar.dk'","'ekspert@ravradar.dk'")});
+   assert.deepEqual(await holds(),[null,'PRIVILEGED_TARGET',...otherHolds]);
+   assert.equal((await prepare(161)).state,'PREPARED');
+   assert.equal((await prepare(162)).holdReason,'PRIVILEGED_TARGET');
+   assert.deepEqual(await automation(),[false,false]);
+   return {migrationSha256:ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.sha256,
+    sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,
+    designationChanged:true,otherPolicyHoldsPreserved:true,functionIdentityAndAccessPreserved:true,
+    automationFlagsUnchanged:true,activationAuthority:false};
+  }
   if(noticeWebhookOnly){
    const source=readAccountInactivitySource(repositoryRoot);
    await pg(source.migrations[0].sql);

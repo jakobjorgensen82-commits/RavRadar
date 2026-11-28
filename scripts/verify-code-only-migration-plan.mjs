@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readAccountErasureSource,verifyInstalledAccountErasureSchema,readAccountInactivitySource,verifyInstalledAccountInactivitySchema} from './verify-account-erasure-schema.mjs';
+import {readAccountErasureSource,verifyInstalledAccountErasureSchema,readAccountInactivitySource,verifyInstalledAccountInactivitySchema,verifyInstalledAccountErasureExpertAddress} from './verify-account-erasure-schema.mjs';
+import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION} from './lib/account-erasure-expert-address-source.mjs';
 import {
   LATEST_REQUIRED_CUTOVER_MIGRATION,
   REQUIRED_CUTOVER_MIGRATIONS,
@@ -188,6 +189,9 @@ const automaticAccountOffModes = [
   '--qualify-account-notice-delivery-source',
   '--read-account-notice-delivery-predecessor',
   '--read-account-notice-delivery-installed',
+  '--qualify-account-erasure-expert-address-source',
+  '--read-account-erasure-expert-address-predecessor',
+  '--read-account-erasure-expert-address-installed',
 ];
 if (automaticAccountOffModes.includes(appProofMode)) {
   try {
@@ -200,8 +204,10 @@ if (automaticAccountOffModes.includes(appProofMode)) {
     assert.equal(process.env.GITHUB_WORKFLOW_REF,
       'jakobjorgensen82-commits/RavRadar/.github/workflows/apply-weather-model-binding-only.yml@refs/heads/main');
     const delivery = appProofMode.includes('account-notice-delivery');
-    assert.equal(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION,
-      delivery ? 'APPLY-ACCOUNT-NOTICE-DELIVERY' : 'APPLY-AUTOMATIC-ACCOUNT-OFF');
+    const expert = appProofMode.includes('account-erasure-expert-address');
+    const confirmation = expert ? 'APPLY-ACCOUNT-EXPERT-ADDRESS'
+      : delivery ? 'APPLY-ACCOUNT-NOTICE-DELIVERY' : 'APPLY-AUTOMATIC-ACCOUNT-OFF';
+    assert.equal(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION, confirmation);
     assert.match(process.env.GITHUB_SHA ?? '', /^[a-f0-9]{40}$/);
     const head = execFileSync('git', ['rev-parse', 'HEAD^{commit}'], {encoding:'utf8', timeout:10000}).trim();
     assert.equal(head, process.env.GITHUB_SHA);
@@ -218,6 +224,22 @@ if (automaticAccountOffModes.includes(appProofMode)) {
         status:native.status, executedInThisRun:native.executedInThisRun, activationAuthority:false}));
     } else if (appProofMode === '--read-account-notice-delivery-installed') {
       console.log(JSON.stringify(await verifyInstalledAccountNoticeDelivery()));
+    } else if (appProofMode === '--qualify-account-erasure-expert-address-source') {
+      const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
+      const {qualifiedAccountErasureExpertAddress} = await import('./source-impact-full-baseline.mjs');
+      const native = qualifiedAccountErasureExpertAddress(qualified);
+      assert.equal(qualified.mergeCommit, head);
+      assert.equal(native?.candidateCommit, head);
+      assert.equal(native.migrationSha256, ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.sha256);
+      assert(native.receipt.actualPostgres && native.receipt.sqlExecuted && !native.receipt.activationAuthority);
+      console.log(JSON.stringify({kind:'QUALIFIED_ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE',
+        migrationSha256:native.migrationSha256,status:native.status,executedInThisRun:native.executedInThisRun,
+        activationAuthority:false}));
+    } else if (expert) {
+      console.log(JSON.stringify(await verifyInstalledAccountErasureExpertAddress({
+        accessToken:process.env.SUPABASE_ACCESS_TOKEN,
+        allowPredecessor:appProofMode === '--read-account-erasure-expert-address-predecessor',
+      })));
     } else if (appProofMode === '--qualify-automatic-account-off-source') {
       const {SOURCE_IMPACT_FULL_BASELINE_KIND} = await import('./source-impact-full-baseline.mjs');
       const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
@@ -249,7 +271,9 @@ if (automaticAccountOffModes.includes(appProofMode)) {
       }
     }
   } catch {
-    console.error(appProofMode.includes('account-notice-delivery') ? 'ACCOUNT_NOTICE_DELIVERY_INSTALL_REFUSED' : 'AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED', appProofMode);
+    const failure = appProofMode.includes('account-erasure-expert-address') ? 'ACCOUNT_EXPERT_ADDRESS_INSTALL_REFUSED'
+      : appProofMode.includes('account-notice-delivery') ? 'ACCOUNT_NOTICE_DELIVERY_INSTALL_REFUSED' : 'AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED';
+    console.error(failure, appProofMode);
     process.exitCode = 1;
   }
   process.exit(process.exitCode ?? 0);

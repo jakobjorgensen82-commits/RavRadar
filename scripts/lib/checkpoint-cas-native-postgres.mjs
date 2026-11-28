@@ -1256,6 +1256,13 @@ select public.native_checkpoint_attempt(${baseline},${version},(select payload f
             psql, runSql, repositoryRoot, noticeWebhookOnly: true,
           });
           assistantAfter601Successor = { ...assistantAfter601Successor, accountNoticeWebhookDelivery };
+          if (files.includes('20261129003000_account_erasure_expert_address.sql')) {
+            nativePhase = 'ACCOUNT_ERASURE_EXPERT_ADDRESS_FIXTURE';
+            const accountErasureExpertAddress = await exerciseAccountErasureOutbox({
+              psql, runSql, repositoryRoot, expertAddressOnly: true,
+            });
+            assistantAfter601Successor = { ...assistantAfter601Successor, accountErasureExpertAddress };
+          }
         }
       }
     }
