@@ -28,6 +28,7 @@ Før planlagt varsling eller sletning aktiveres, skal hver kørsel kontrollere, 
 
 - [x] Prøvemailen kom frem. Det direkte opslag af leveringen blev afvist med den eksisterende afsenderadgang.
 - [x] Tilslut en lokal modtager til den signerede leveringsbesked. Den bruger den eksisterende varslingskvittering, samme konto og den samme 30-dages frist. Afprøv gyldig og afvist signatur gennem den normale kontokode.
+- [x] Klargør installation af den ene migration og trip-log-funktionen gennem den eksisterende backendvej. Den almindelige migrationslæsning accepterer tilføjelsen efter installation.
 - [ ] Kør den afgrænsede prøve i PostgreSQL. Kvalificér og installér ændringen, og bekræft en rigtig leveringsbesked, inden den automatiske varsling og kontosletning aktiveres.
 
 ## 27. november — fysisk stop af upload i fejlbehandlingen
