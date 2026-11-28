@@ -33,6 +33,7 @@ import { inspectDmiForecastGridSampling } from './lib/dmi-forecast-store.mjs';
 import { canonicalSavedDmiOriginalCapture } from './lib/saved-dmi-original-capture.mjs';
 import { discoverCommittedCoherentOriginalBootstrap } from './lib/coherent-current-original-bootstrap.mjs';
 import { reprojectCommittedCoherentCurrentOriginals, validatedCommittedCoherentCurrentOriginals } from './lib/reproject-coherent-current-originals.mjs';
+import { auditCachedAcceptedDirectCurrent, verifyDecodedAcceptedDirectCurrent } from './lib/audit-accepted-dmi-current-original.mjs';
 import { SAVED_121_PROOF_ROLE } from './lib/coherent-original-source-views.mjs';
 import { verifyProtectedDmiNativeCurrentProof } from './lib/protected-dmi-native-current-proofs.mjs';
 import { buildRavScoreRecoveryReplay } from './lib/ravscore-recovery-replay.mjs';
@@ -1502,6 +1503,44 @@ function coherentReprojectionFixture(f, input = coherentBootstrapInput(f, [rowAt
     privateOriginals, nativeAdmissionPerformed: false };
   return { input, metadata, requestSha256, decodedEnvelope };
 }
+
+test('accepted direct current audit compares one closed coherent endpoint without returning payload', () => {
+  const f = fixture({ coherent: [-3, 0, 3, 6, 9] });
+  const args = { ...coherentReprojectionFixture(f), part: f.part, row: rowAt(f, 3) };
+  assert.equal(args.metadata.privateRequests.length, 1);
+  const before = JSON.stringify([args.part, args.row, args.metadata, args.decodedEnvelope]);
+  assert.deepEqual(verifyDecodedAcceptedDirectCurrent(args), {
+    schemaVersion: 1, kind: 'ACCEPTED_DIRECT_CURRENT_ORIGINAL_AUDIT', status: 'EXACT_MATCH',
+    selectionsCompared: 1, nativeEndpointsCompared: 1, nativeAdmissionPerformed: false, privatePayloadIncluded: false,
+  });
+  assert.equal(JSON.stringify([args.part, args.row, args.metadata, args.decodedEnvelope]), before);
+});
+
+test('accepted direct current audit rejects empty, stale, changed grid and changed U/V despite old bank evidence', () => {
+  const f = fixture({ coherent: [-3, 0, 3, 6, 9] });
+  const args = { ...coherentReprojectionFixture(f), part: f.part, row: rowAt(f, 3) };
+  const oldBank = reprojectCommittedCoherentCurrentOriginals(args).privateProofBanks[0].bank;
+  assert.equal(verifyProtectedDmiNativeCurrentProof(oldBank, { part: args.part, row: args.row }).ok, true);
+  for (const [mutate, expected] of [
+    [a => { a.metadata.privateRequests = []; }, /AUDIT_DIRECT_SELECTION/],
+    [a => { a.row.currentStateOnlyHold = {}; }, /AUDIT_DIRECT_SELECTION/],
+    [a => { a.row.sources.current.temporalResolution = 'interpolated'; }, /AUDIT_DIRECT_SELECTION/],
+    [a => { a.metadata.privateRequests[0].selectionReferences[0].sourceSha256 = sha('stale'); }, /AUDIT_SELECTION_BINDING/],
+    [a => { a.decodedEnvelope.privateBinding.conditionsSha256 = sha('other'); }, /ENVELOPE_BINDING/],
+    [a => { a.decodedEnvelope.privateOriginals[0].capture.contentSha256 = sha('other'); }, /DECODE_NATIVE_IDENTITY/],
+    [a => { a.decodedEnvelope.privateOriginals[0].row.sources.current.nativeGridSampling.elementIndex++; }, /DECODE_NATIVE_(IDENTITY|STEP)/],
+    [a => { a.decodedEnvelope.privateOriginals[0].row['current-u'] += 0.5; }, /AUDIT_PROJECTION_MISMATCH/],
+  ]) {
+    const trial = structuredClone({ ...args, input: undefined });
+    mutate(trial);
+    assert.throws(() => verifyDecodedAcceptedDirectCurrent({ ...trial, previousBank: oldBank }), expected);
+  }
+});
+
+test('accepted direct current audit refuses an empty request before starting the supervisor', async () => {
+  await assert.rejects(auditCachedAcceptedDirectCurrent({ metadata: { privateRequests: [] },
+    pythonExecutable: 'unexpected-supervisor' }), /AUDIT_DIRECT_SELECTION/);
+});
 
 test('coherent reprojection: exact normal selection and stored age survive; private bank changes no caller input', () => {
   const f = fixture({ coherent: [-3, 0, 3, 6, 9] });
