@@ -123,6 +123,9 @@ test('ordinary checkpoint publication resolves an oversized HTTP 520 within its 
   await run(committed, [15_000], receipt);
   await run([['post', gateway], [V, version(4)], ...committed], [15_000, 1_000, 15_000], receipt);
   await run([['post', gateway], [V, version(6)]], [15_000]);
+  const predecessor = { document_key: documentKey, version: 4 };
+  await run([['post', gateway], [V, () => Response.json([predecessor, predecessor])]], [15_000]);
+  await run([['post', gateway], [V, () => Response.json([{ ...predecessor, document_key: 'unexpected' }])]], [15_000]);
   await run([['post', gateway], [V, version(5)], [FULL, fullRow({ ...payload, partCount: 2 })]], [15_000]);
   await run([['post', gateway], [V, version(5)], [FULL, fullRow(payload, 6)]], [15_000]);
   await run([['post', gateway], [V, () => new Response(hiddenText, { status: 503 })]], [15_000]);
