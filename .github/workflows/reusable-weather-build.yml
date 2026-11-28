@@ -1864,13 +1864,22 @@ jobs:
             node scripts/weather-component-progress-cache.mjs restore \
               --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
               --report "$RUNNER_TEMP/weather-progress-restore-report.json" "${restore_arguments[@]}"
-            # Replay the older format only after a typed, non-mutating miss.
+            # A rejected frame can be replaced by legacy input. An unclassified failure
+            # or an uncertain installation must keep the first result.
             if [[ "$MATCHED_PROGRESS_KEY" =~ ^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$ ]] \
-              && jq -e '.status == "CACHE_MISS" and .code == "BASELINE_MISMATCH" and .requiresProtectedRestore == false' \
+              && jq -e '.status == "CACHE_MISS" and .restored == false and .requiresProtectedRestore == false
+                and (.code | IN("BASELINE_MISMATCH", "SNAPSHOT_ABSENT", "SNAPSHOT_INVALID",
+                  "SNAPSHOT_SCOPE_MISMATCH", "SNAPSHOT_KEY_MISMATCH",
+                  "SNAPSHOT_AUTHENTICATION_FAILED", "SNAPSHOT_COMPACT_LAYOUT_INVALID"))' \
                 "$RUNNER_TEMP/weather-progress-restore-report.json" >/dev/null; then
               cipher=.cache/weather-private-progress.encrypted
-              test -d .cache && test ! -L .cache && test -f "$cipher" && test ! -L "$cipher"
-              rm -- "$cipher"
+              test -d .cache
+              test ! -L .cache
+              if test -e "$cipher" || test -L "$cipher"; then
+                test -f "$cipher"
+                test ! -L "$cipher"
+                rm -- "$cipher"
+              fi
               mv -- "$RUNNER_TEMP/weather-progress-restore-report.json" "$RUNNER_TEMP/weather-progress-v3-miss-report.json"
               echo 'retry_legacy=true' >> "$GITHUB_OUTPUT"
               exit 0
@@ -1897,7 +1906,7 @@ jobs:
           # Failed filesystem rollback stops this runner before weather use;
           # the next scheduled run begins again from protected storage.
 
-      - name: Look up legacy progress after a compact baseline mismatch
+      - name: Look up legacy progress after a rejected compact frame
         id: compact-legacy-cache
         if: steps.component-progress-restore.outcome == 'success' && steps.component-progress-restore.outputs.retry_legacy == 'true'
         continue-on-error: true

@@ -34,6 +34,10 @@ kandidat lægger de to store DMI-filer med deres originale bytes i en
 særskilt krypteret checkpointpakke. Den beskyttede prognosepakke beholder
 sine almindelige filgrænser. Checkpointet har fortsat maksimalt 384 MiB
 krypteret og arbejdet ved stop deler den eksisterende fireminuttersfrist.
+Ved et entydigt afslag før installation kan den ordinære kørsel afprøve
+den tidligere pakke efter samme kontrol af baselinen. Et uafklaret
+installationsudfald kræver beskyttet gendannelse. Den præcise manuelle
+genoptagelse bruger fortsat det tidligere snapshotformat.
 
 Oprydning kræver bekræftet offentlig udgivelse og præcist bevis for, at
 alle filer fra den ældre checkpointkopi findes med samme størrelse og

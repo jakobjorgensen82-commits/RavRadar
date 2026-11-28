@@ -338,8 +338,10 @@ assert.match(compactStock, /--admit-progress-upload/);
 assert.match(compactUpload, /snapshotVersion != 3 \|\| steps\.terminal-progress-stock\.outputs\.progress_upload_allowed == 'true'/);
 assert.match(step('Bind optional progress to the exact protected baseline', currentBuildWorkflow), /MATCHED_PROGRESS_KEY[\s\S]*--snapshot-version 3/);
 assert.match(step('Bind optional progress to the exact protected baseline', currentBuildWorkflow),
-  /CACHE_MISS.*BASELINE_MISMATCH.*requiresProtectedRestore == false[\s\S]*retry_legacy=true/);
-assert.match(step('Look up legacy progress after a compact baseline mismatch', currentBuildWorkflow),
+  /CACHE_MISS.*restored == false.*requiresProtectedRestore == false[\s\S]*IN\("BASELINE_MISMATCH", "SNAPSHOT_ABSENT", "SNAPSHOT_INVALID",[\s\S]*"SNAPSHOT_AUTHENTICATION_FAILED", "SNAPSHOT_COMPACT_LAYOUT_INVALID"\)\)[\s\S]*retry_legacy=true/);
+assert.match(step('Bind optional progress to the exact protected baseline', currentBuildWorkflow),
+  /test -d \.cache\s*\n\s*test ! -L \.cache[\s\S]*test -f "\$cipher"\s*\n\s*test ! -L "\$cipher"\s*\n\s*rm -- "\$cipher"/);
+assert.match(step('Look up legacy progress after a rejected compact frame', currentBuildWorkflow),
   /retry_legacy == 'true'[\s\S]*weather-private-progress-encrypted-v2-/);
 assert.match(step('Save only the authenticated encrypted private weather snapshot', currentBuildWorkflow),
   /snapshot_version != '3' \|\| steps\.terminal-progress-stock\.outputs\.progress_upload_allowed == 'true'/);
