@@ -1769,7 +1769,7 @@ test('accepted direct current audit prepares a positive request from a normally 
   assert.equal(JSON.stringify(input), originalInputs);
 });
 
-test('accepted direct current audit selects the same PART from a normal saved forecast file', async () => {
+test('accepted direct current audit selects one receipt-bound candidate from the normal saved forecast', async () => {
   const { packed, part, rowTime, checkpoint, boundary, record } = await acceptedSaved121AuditFixture();
   const fs = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -1778,11 +1778,15 @@ test('accepted direct current audit selects the same PART from a normal saved fo
   const forecastPath = path.join(root, 'forecast.json');
   try {
     await writeDmiForecastFileAtomic(forecastPath, { zones: {}, partContinuity: packed });
-    const input = { forecastPath, expectedPartCount: 1, part, rowTime, checkpoint, boundary };
-    assert.deepEqual(await prepareAcceptedDirectCurrentAuditFromForecast(input),
-      prepareAcceptedDirectCurrentAudit({ part, record, rowTime, checkpoint, boundary }));
-    await assert.rejects(prepareAcceptedDirectCurrentAuditFromForecast({ ...input, expectedPartCount: 2 }),
-      /AUDIT_FORECAST_DOMAIN/);
+    const expected = prepareAcceptedDirectCurrentAudit({ part, record, rowTime, checkpoint, boundary });
+    const [request] = expected.metadata.privateRequests;
+    const input = { forecastPath, parts: new Map([[part.partId, part]]), checkpoint, boundary,
+      hasCachedCapture: capture => JSON.stringify(capture) === JSON.stringify(request.capture) };
+    assert.deepEqual(await prepareAcceptedDirectCurrentAuditFromForecast(input), expected);
+    assert.equal(await prepareAcceptedDirectCurrentAuditFromForecast({ ...input, hasCachedCapture: () => false }), null);
+    await assert.rejects(prepareAcceptedDirectCurrentAuditFromForecast({
+      ...input, parts: new Map([['foreign-part', part]]),
+    }), /AUDIT_FORECAST_DOMAIN/);
   } finally {
     await fs.rm(forecastPath, { force: true });
     await fs.rmdir(root);

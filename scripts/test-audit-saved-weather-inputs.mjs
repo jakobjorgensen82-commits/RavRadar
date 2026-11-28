@@ -1765,7 +1765,7 @@ test('accepted current original audit requires the exact archived B and matching
       `export * from ${JSON.stringify(pathToFileURL(path.join(repositoryRoot, 'scripts', file)).href)};`);
   }
   const scope = { ...bOnlyOptions(f), expectedSourceHead: 'c'.repeat(40),
-    expectedPairSha256: 'd'.repeat(64), partId: 'part-0', rowTime: f.conditions.productionReferenceAt };
+    expectedPairSha256: 'd'.repeat(64) };
   const readsBefore = f.calls.length;
   const wrongHead = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, expectedSourceHead: 'e'.repeat(40),
     outputPath: path.join(f.privateRoot, 'wrong-source.json') });

@@ -100,34 +100,55 @@ export function prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, bo
   return structuredClone({ part, row, metadata });
 }
 
-// The path and PART must come from the same already verified bundle. Only
-// the selected PART is decompressed, with the ordinary continuity checks.
+// Choose one record from the authenticated forecast in its canonical order.
+// The RAW manifest selects the candidate. Only the decoder can prove the file.
 export async function prepareAcceptedDirectCurrentAuditFromForecast({
-  forecastPath, expectedPartCount, part, checkpoint, boundary, rowTime,
+  forecastPath, parts, checkpoint, boundary, hasCachedCapture,
 } = {}) {
-  if (!Number.isSafeInteger(expectedPartCount) || expectedPartCount < 1
-    || expectedPartCount > LIMIT.parts || !dmiExpectedIdentityForPart(part)) refuse('AUDIT_FORECAST_DOMAIN');
+  if (!(parts instanceof Map) || parts.size < 1 || parts.size > LIMIT.parts
+    || typeof hasCachedCapture !== 'function') refuse('AUDIT_FORECAST_DOMAIN');
   const forecast = await inspectDmiForecastFile(forecastPath);
   const continuity = forecast.continuity;
-  if (continuity?.metadata.schemaVersion !== 2 || continuity.metadata.partCount !== expectedPartCount
-    || continuity.entries.length !== expectedPartCount
+  if (continuity?.metadata.schemaVersion !== 2 || continuity.metadata.partCount !== parts.size
+    || continuity.entries.length !== parts.size
     || continuity.metadata.productionReferenceAt !== boundary?.productionReferenceAt) refuse('AUDIT_FORECAST_DOMAIN');
+
   let selected = null;
   let lastPartId = null;
+  let rawBytes = 0;
+  let compressedBytes = 0;
   for (const descriptor of continuity.entries) {
     const entry = await readDmiForecastRecord(forecast, descriptor);
-    if (typeof entry.partId !== 'string' || lastPartId !== null && entry.partId.localeCompare(lastPartId) <= 0) {
-      refuse('AUDIT_FORECAST_DOMAIN');
-    }
+    const part = parts.get(entry.partId);
+    if (!part || lastPartId !== null && entry.partId.localeCompare(lastPartId) <= 0
+      || !Number.isSafeInteger(entry.rawBytes) || entry.rawBytes < 2
+      || !Number.isSafeInteger(entry.compressedBytes) || entry.compressedBytes < 2) refuse('AUDIT_FORECAST_DOMAIN');
     lastPartId = entry.partId;
-    if (entry.partId === part.partId) selected = entry;
+    rawBytes += entry.rawBytes;
+    compressedBytes += entry.compressedBytes;
+    if (selected) continue;
+
+    const records = await unpackDmiPartContinuity({ ...continuity.metadata, partCount: 1, rawBytes: entry.rawBytes,
+      compressedBytes: entry.compressedBytes, entries: [entry] }, [part], boundary.productionReferenceAt);
+    const record = records.get(entry.partId);
+    if (!record) refuse('AUDIT_FORECAST_PART');
+    const coverage = record.nativeCurrentOriginals?.coverage;
+    if (!coverage) continue;
+    for (const [index, row] of record.hourly.entries()) {
+      const original = coverage[index];
+      const source = row.sources?.current;
+      if (original?.status !== 'DMI_ORIGINAL_PROVED' || original.sampling !== 'coherent'
+        || original.time !== row.time || row.currentStateOnlyHold != null
+        || source?.temporalResolution !== 'native' || source.nativeSteps?.length !== 1) continue;
+      const capture = canonicalSavedDmiOriginalCapture(source);
+      if (!capture || hasCachedCapture(capture) !== true) continue;
+      selected = prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, boundary, rowTime: row.time });
+      break;
+    }
   }
-  if (!selected) refuse('AUDIT_FORECAST_PART');
-  const records = await unpackDmiPartContinuity({ ...continuity.metadata, partCount: 1, rawBytes: selected.rawBytes,
-    compressedBytes: selected.compressedBytes, entries: [selected] }, [part], boundary.productionReferenceAt);
-  const record = records.get(part.partId);
-  if (!record) refuse('AUDIT_FORECAST_PART');
-  return prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, boundary, rowTime });
+  if (rawBytes !== continuity.metadata.rawBytes || compressedBytes !== continuity.metadata.compressedBytes)
+    refuse('AUDIT_FORECAST_DOMAIN');
+  return selected;
 }
 
 // The caller owns the authenticated saved selection and the physically closed

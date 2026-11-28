@@ -26,7 +26,7 @@ on:
         default: false
         type: boolean
       raw_manifest_cache_key:
-        description: "Eksakt dmi-grib-v4-Linux-YYYY-Www-run-attempt; kun ved manifestdiagnose"
+        description: "Eksakt dmi-grib-v4-Linux-YYYY-Www-run-attempt; kun ved RAW-manifest eller DMI-stikprøve"
         required: false
         default: ""
         type: string
@@ -102,17 +102,6 @@ on:
         required: false
         default: false
         type: boolean
-
-      accepted_current_part:
-        description: "Én kystdel i den gemte prognose, kun ved AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL"
-        required: false
-        default: ""
-        type: string
-      accepted_current_hour:
-        description: "Én gemt UTC-time, kun ved AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -902,8 +891,7 @@ jobs:
               && /^\S{1,4096}$/.test(env.GH_TOKEN ?? ''),'AUDIT_DISPATCH_CONTEXT');
             const {inputs}=JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
             const names=new Set(['confirmation','expected_main_head','progress_source_run_id','progress_source_attempt',
-              'raw_manifest_cache_key','component_summary_dataset_id','component_summary_reference_at',
-              'accepted_current_part','accepted_current_hour']);
+              'raw_manifest_cache_key','component_summary_dataset_id','component_summary_reference_at']);
             const runId=Number(inputs?.progress_source_run_id);
             const cacheKey=inputs?.raw_manifest_cache_key;
             const reference=inputs?.component_summary_reference_at;
@@ -913,8 +901,7 @@ jobs:
               && String(runId)===inputs.progress_source_run_id
               && new RegExp('^dmi-grib-v4-Linux-[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])-'+runId+'-1$').test(cacheKey ?? '')
               && /^rr-[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(inputs.component_summary_dataset_id ?? '')
-              && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(inputs.accepted_current_part ?? '')
-              && hourly(reference) && hourly(inputs.accepted_current_hour)
+              && hourly(reference)
               && Object.entries(inputs).every(([k,v])=>names.has(k) || ['',false,'false'].includes(v)),
               'AUDIT_DISPATCH_INPUT');
 
@@ -1019,15 +1006,12 @@ jobs:
           --expected-reference "$EXPECTED_REFERENCE_AT"
           --expected-source-head "$EXPECTED_SOURCE_HEAD"
           --expected-pair-sha256 "$EXPECTED_PAIR_SHA"
-          --part-id "$PART_ID" --row-time "$ROW_TIME"
           --output "$RUNNER_TEMP/ravradar-saved-input-audit/original-safe.json"
         env:
           EXPECTED_DATASET_ID: ${{ inputs.component_summary_dataset_id }}
           EXPECTED_REFERENCE_AT: ${{ inputs.component_summary_reference_at }}
           EXPECTED_SOURCE_HEAD: ${{ steps.saved-source.outputs.source_head }}
           EXPECTED_PAIR_SHA: ${{ steps.saved-source.outputs.pair_sha }}
-          PART_ID: ${{ inputs.accepted_current_part }}
-          ROW_TIME: ${{ inputs.accepted_current_hour }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
@@ -1083,7 +1067,7 @@ jobs:
             'include_current_window_diagnostic', 'include_current586_endpoints', 'include_current586_cached_originals',
             'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101', 'water_level_basis_272_only'];
           const strings = ['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
-            'component_summary_dataset_id', 'component_summary_reference_at', 'accepted_current_part', 'accepted_current_hour'];
+            'component_summary_dataset_id', 'component_summary_reference_at'];
           assert.equal(confirmation, 'READ-B361-WATERLEVEL-TREND-ONLY');
           assert.equal(progress_source_run_id, '44810601191');
           assert.equal(progress_source_attempt, '1');
@@ -1163,7 +1147,7 @@ jobs:
             'include_current_window_diagnostic', 'include_current586_endpoints', 'include_current586_cached_originals',
             'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101', 'water_level_basis_272_only'];
           const strings = ['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
-            'component_summary_dataset_id', 'component_summary_reference_at', 'accepted_current_part', 'accepted_current_hour'];
+            'component_summary_dataset_id', 'component_summary_reference_at'];
           assert.equal(confirmation, 'READ-B358-WATERLEVEL-TREND-ONLY');
           assert.equal(progress_source_run_id, '44701860497');
           assert.equal(progress_source_attempt, '1');
@@ -1241,8 +1225,7 @@ jobs:
           const other=['include_raw_manifest','raw_manifest_cache_key','progress_baseline_target_hour','raw_manifest_source',
             'include_raw_file_presence','include_selected_current_preflight','include_current_window_diagnostic',
             'include_current586_endpoints','include_current586_cached_originals','wam_raw_manifest_245_only',
-            'component_summary_only','component_summary_dataset_id','component_summary_reference_at','water_level_voersaa_trace_20261101',
-            'accepted_current_part','accepted_current_hour'];
+            'component_summary_only','component_summary_dataset_id','component_summary_reference_at','water_level_voersaa_trace_20261101'];
           // GitHub omits inactive empty strings from the hosted inputs context.
           assert(Object.keys(input).every(key=>allowed.includes(key)||other.includes(key)),'B272_UNKNOWN_AUDIT_INPUT');
           assert.equal(input.confirmation,'READ-B272-WATERLEVEL-PROVENANCE-ONLY');
@@ -1325,7 +1308,7 @@ jobs:
             'include_current_window_diagnostic', 'include_current586_endpoints', 'include_current586_cached_originals',
             'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101', 'water_level_basis_272_only'];
           const strings = ['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
-            'component_summary_dataset_id', 'component_summary_reference_at', 'accepted_current_part', 'accepted_current_hour'];
+            'component_summary_dataset_id', 'component_summary_reference_at'];
           assert.equal(confirmation, 'READ-B363-WATERLEVEL-TREND-ONLY');
           assert.equal(progress_source_run_id, '44865684276');
           assert.equal(progress_source_attempt, '1');
@@ -1405,7 +1388,7 @@ jobs:
             'include_current_window_diagnostic', 'include_current586_endpoints', 'include_current586_cached_originals',
             'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101', 'water_level_basis_272_only'];
           const strings = ['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
-            'component_summary_dataset_id', 'component_summary_reference_at', 'accepted_current_part', 'accepted_current_hour'];
+            'component_summary_dataset_id', 'component_summary_reference_at'];
           assert.equal(confirmation, 'READ-B365-WATERLEVEL-TREND-ONLY');
           assert.equal(progress_source_run_id, '44903468590');
           assert.equal(progress_source_attempt, '1');
@@ -1485,7 +1468,7 @@ jobs:
             'include_current_window_diagnostic', 'include_current586_endpoints', 'include_current586_cached_originals',
             'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101', 'water_level_basis_272_only'];
           const strings = ['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
-            'component_summary_dataset_id', 'component_summary_reference_at', 'accepted_current_part', 'accepted_current_hour'];
+            'component_summary_dataset_id', 'component_summary_reference_at'];
           assert.equal(confirmation, 'READ-B368-WATERLEVEL-TREND-ONLY');
           assert.equal(progress_source_run_id, '44966186686');
           assert.equal(progress_source_attempt, '1');
@@ -1568,7 +1551,7 @@ jobs:
             'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101',
             'water_level_basis_272_only'];
           const strings = ['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
-            'component_summary_dataset_id', 'component_summary_reference_at', 'accepted_current_part', 'accepted_current_hour'];
+            'component_summary_dataset_id', 'component_summary_reference_at'];
           const targets = new Map([
             ['READ-B374-ROMO-WATER-SOURCE-SUPPORT', '45088278207'],
             ['READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT', '45997841484'],
