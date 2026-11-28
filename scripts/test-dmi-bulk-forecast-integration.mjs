@@ -542,16 +542,21 @@ assert.match(bulk, /merge_previous\(result, previous, active_output_ids\)/,
 // production ReferenceError after the shared-record extraction.
 async function verifyActualWeatherComponentBindings(updaterSource) {
   const updater = updaterSource.replaceAll('\r\n', '\n');
-  const importEnd = "} from './lib/private-dmi-recovery-record.mjs';\n";
-  const importEndAt = updater.indexOf(importEnd);
-  assert.ok(updater.startsWith('import {\n') && importEndAt > 0,
-    'use the actual first producer ESM import block, not a hand-built binding list');
-  const actualImport = updater.slice(0, importEndAt + importEnd.length);
+  // Walk the leading static imports and their trivia so commented imports cannot bind the test.
+  const headerTokens = /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(import\b(?=\s|[{'"*])[^;]+;)/gy;
+  const recordImport = /^import\s*\{[^}]*\}\s*from\s*(['"])\.\/lib\/private-dmi-recovery-record\.mjs\1[ \t]*;$/;
+  const actualImports = [...updater.matchAll(headerTokens)]
+    .filter(([, statement]) => statement !== undefined && recordImport.test(statement));
+  assert.equal(actualImports.length, 1, 'use the single actual producer import from the weather record module');
+  const [declaration] = actualImports;
+  const actualImport = declaration[1];
+  const importEndAt = declaration.index + actualImport.length;
+  const [, quote] = recordImport.exec(actualImport);
   const moduleUrl = new URL('./lib/private-dmi-recovery-record.mjs', import.meta.url);
   const resolvedImport = actualImport.replace(
-    "from './lib/private-dmi-recovery-record.mjs'",
-    'from ' + JSON.stringify(moduleUrl.href),
-  );
+    quote + './lib/private-dmi-recovery-record.mjs' + quote,
+    JSON.stringify(moduleUrl.href),
+  ) + '\n';
   assert.notEqual(resolvedImport, actualImport, 'only the relative module specifier is resolved');
   function actualFunction(name, nextName) {
     const start = updater.indexOf('function ' + name + '(');

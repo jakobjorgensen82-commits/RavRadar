@@ -7,7 +7,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, auditVoersaaWaterLevelTrace, createReadOnlySavedWeatherClients,
+import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, auditProtectedAcceptedDmiCurrentOriginal,
+  auditVoersaaWaterLevelTrace, createReadOnlySavedWeatherClients,
   measureSavedCurrentContexts, measureSavedNativeProofAvailability, withoutSavedAuditSecrets,
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
@@ -1756,6 +1757,39 @@ const bOnlyOptions = f => ({ ...credentials, fetchImpl: f.options.fetchImpl,
   predecessorRoot: f.options.predecessorRoot, outputPath: f.options.outputPath,
   expectedDatasetId: f.conditions.datasetId,
   expectedProductionReferenceAt: f.conditions.productionReferenceAt });
+
+test('accepted current original audit requires the exact archived B and matching remote S before decoding', async t => {
+  const f = await fixture(t);
+  for (const file of ['ravscore-continuation-checkpoint.mjs', 'protected-ravscore-continuation-checkpoint.mjs']) {
+    await write(f.options.predecessorRoot, 'scripts/' + file,
+      `export * from ${JSON.stringify(pathToFileURL(path.join(repositoryRoot, 'scripts', file)).href)};`);
+  }
+  const scope = { ...bOnlyOptions(f), expectedSourceHead: 'c'.repeat(40),
+    expectedPairSha256: 'd'.repeat(64) };
+  const readsBefore = f.calls.length;
+  const wrongHead = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, expectedSourceHead: 'e'.repeat(40),
+    outputPath: path.join(f.privateRoot, 'wrong-source.json') });
+  assert.equal(wrongHead.code, 'SOURCE_IDENTITY_INVALID');
+  assert.equal(f.calls.length, readsBefore);
+
+  const checkpointReads = [];
+  const report = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope,
+    fetchImpl: async (url, options) => {
+      if (new URL(url).searchParams.get('document_key') === 'eq.ravscore-continuation-checkpoint') {
+        checkpointReads.push({ method: options.method, body: options.body });
+        return Response.json([]); // B exists, but its actual paired S could not be authenticated.
+      }
+      return f.options.fetchImpl(url, options);
+    },
+  });
+  assert.equal(report.status, 'AUDIT_FAILED_CLOSED', JSON.stringify(report));
+  assert.equal(report.code, 'CURRENT_ORIGINAL_PAIR_MISMATCH');
+  assert.equal(Object.hasOwn(report, 'proof'), false);
+  assert.deepEqual(checkpointReads, [{ method: 'GET', body: undefined }]);
+  assert.ok(f.calls.every(call => ['GET', 'HEAD'].includes(call.method)));
+  assert.equal((await fs.readdir(f.privateRoot)).some(name => name.startsWith('accepted-current-')), false);
+  safeReport(report, f.privateRoot);
+});
 
 test('B-only component summary: actual authenticated B works without progress or component unpacking', async t => {
   // Outer B is authenticated normally; an intentionally invalid INNER pack

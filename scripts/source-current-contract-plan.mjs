@@ -232,7 +232,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-github-action-versions.mjs',
   ],
   savedWeatherAudit:[
-    'node --test scripts/test-audit-saved-weather-inputs.mjs',
+    'node --test scripts/test-audit-saved-weather-inputs.mjs scripts/test-post-h0-dmi-original-dependencies.mjs',
     'node --test scripts/test-saved-weather-audit-workflow.mjs',
   ],
   historicalUpdaterOracles:[
@@ -503,7 +503,9 @@ const PATH_AREAS=freeze({
     "scripts/update-weather.mjs"
   ],
   weatherUpdater:[
-    "scripts/update-weather.mjs"
+    "scripts/update-weather.mjs",
+    "scripts/test-dmi-part-continuity.mjs",
+    "scripts/test-dmi-bulk-forecast-integration.mjs"
   ],
   runtimeAudit:[
     "scripts/audit-ravscore-integrated-public-runtime.mjs",
@@ -530,6 +532,7 @@ const PATH_AREAS=freeze({
     'scripts/audit-saved-weather-inputs.mjs',
     'scripts/test-audit-saved-weather-inputs.mjs',
     'scripts/audit-b358-water-level-trend.mjs',
+    'scripts/lib/audit-accepted-dmi-current-original.mjs',
     'scripts/test-saved-weather-audit-workflow.mjs',
   ],
   historicalUpdaterOracles:[

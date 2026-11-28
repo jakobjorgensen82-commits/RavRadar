@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { downloadRawRotationReceipt, findRawRotationArtifact, readRawRotationArtifactOnce } from './find-raw-rotation-artifact.mjs';
+import { downloadRawRotationReceipt, findRawRotationArtifact, readRawRotationArtifactOnce,
+  readTerminalWeatherArtifactOnce, readModelInputTraceParts } from './find-raw-rotation-artifact.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 
 const repository = 'jakobjorgensen82-commits/RavRadar';
@@ -104,7 +105,7 @@ const successful = (name, number, start, end) => ({ name, number, status: 'compl
 
 function fixture(kind = 'proof') {
   const context = { kind, head, repositoryId: 11, runId: 12, attempt: 1, now: () => Date.parse(time(20)) };
-  const name = kind === 'saved-coverage'
+  const name = kind === 'model-input-trace' ? 'ravscore-current-input-stage-trace-12-1' : kind === 'saved-coverage'
     ? 'raw-saved-coverage-12-1'
     : `raw-rotation-${kind === 'result' ? 'result' : 'proof'}-12-1`;
   const route = `/repos/${repository}/actions/runs/12`;
@@ -150,7 +151,8 @@ function fixture(kind = 'proof') {
   };
   const find = () => findRawRotationArtifact({...context, getJson, pause: async delay => onPause?.(delay)});
   const recheck = expected => readRawRotationArtifactOnce({...context, getJson, ...expected});
-  return { find, recheck, calls, run, job, jobs, artifact, listing, afterPause: callback => { onPause = callback; },
+  const recheckTerminal = expected => readTerminalWeatherArtifactOnce({ ...context, getJson, ...expected });
+  return { find, recheck, recheckTerminal, calls, run, job, jobs, artifact, listing, afterPause: callback => { onPause = callback; },
     failNextListingRead: error => { nextListingReadError = error; },
     failNextJobRead: (error = new Error('Synthetic job metadata timeout')) => { nextJobReadError = error; } };
 }
@@ -197,6 +199,56 @@ test('saved RAW proof also requires the same run to complete its public weather 
   assert.deepEqual(await subject.find(), { status: 'FOUND', artifactId: 14, digest });
   terminal.steps[0].conclusion = 'failure';
   assert.deepEqual(await subject.find(), { status: 'HOLD', reason: 'terminal-coverage-owner-unproved' });
+});
+
+function terminalSavedCoverageFixture() {
+  const subject = fixture('saved-coverage');
+  Object.assign(subject.run, { status: 'completed', conclusion: 'success' });
+  Object.assign(subject.job, { status: 'completed', conclusion: 'success', steps: [
+    successful('Prove that this run saved the required DMI originals', 2, 1, 4),
+    successful('Publish same-run DMI RAW coverage receipt', 3, 6, 9),
+  ] });
+  subject.jobs.jobs.push({ ...subject.job, id: 15, name: 'Require a verified current-weather deployment',
+    steps: [successful('Summarize and require the complete normal production path', 2, 12, 15)] });
+  subject.jobs.total_count = 2;
+  return subject;
+}
+
+test('terminal saved RAW audit binds the actual completed publication and stays separate from active rotation', async () => {
+  const subject = terminalSavedCoverageFixture();
+  assert.deepEqual(await subject.recheckTerminal({ expectedArtifactId: 14, expectedDigest: digest }),
+    { status: 'FOUND', artifactId: 14, digest });
+  assert.equal(subject.calls.length, 3);
+  assert.deepEqual(await subject.recheck(), { status: 'HOLD', reason: 'run-not-current' });
+});
+
+test('terminal saved RAW audit refuses active, failed, foreign, ambiguous or out-of-order claims', async () => {
+  for (const [mutate, reason] of [
+    [f => Object.assign(f.run, { status: 'in_progress', conclusion: null }), 'terminal-run-unproved'],
+    [f => { f.run.conclusion = 'failure'; }, 'terminal-run-unproved'],
+    [f => { f.run.triggering_actor.login = 'manual'; }, 'terminal-run-unproved'],
+    [f => { f.run.head_repository.id++; }, 'terminal-run-unproved'],
+    [f => { f.listing.total_count++; }, 'artifact-not-unique'],
+    [f => { f.artifact.workflow_run.head_sha = 'c'.repeat(40); }, 'artifact-identity-unproved'],
+    [f => { f.artifact.expired = true; }, 'artifact-identity-unproved'],
+    [f => { f.job.steps[0].completed_at = time(8); }, 'observation-not-successful'],
+    [f => { f.jobs.jobs[1].steps[0].started_at = time(7); }, 'terminal-coverage-owner-unproved'],
+    [f => { f.artifact.updated_at = time(13); }, 'artifact-outside-upload-step'],
+  ]) {
+    const subject = terminalSavedCoverageFixture();
+    mutate(subject);
+    assert.deepEqual(await subject.recheckTerminal(), { status: 'HOLD', reason });
+  }
+});
+
+test('terminal saved RAW audit rechecks pinned artifact ID and digest before exposing it', async () => {
+  const invalid = terminalSavedCoverageFixture();
+  assert.deepEqual(await invalid.recheckTerminal({ attempt: 2 }), { status: 'HOLD', reason: 'invalid-context' });
+  assert.deepEqual(invalid.calls, []);
+  for (const expected of [{ expectedArtifactId: 15 }, { expectedDigest: 'sha256:' + 'f'.repeat(64) }]) {
+    const subject = terminalSavedCoverageFixture();
+    assert.deepEqual(await subject.recheckTerminal(expected), { status: 'HOLD', reason: 'artifact-identity-unproved' });
+  }
 });
 
 test('foreign or ambiguous metadata cannot expose a download ID', async () => {
@@ -439,4 +491,43 @@ test('an exact pre-write recheck never substitutes another artifact or waits for
   subject.artifact.id++;
   assert.deepEqual(await subject.recheck(expected), { status: 'HOLD', reason: 'artifact-identity-unproved' });
   assert.equal(subject.calls.length, 7);
+});
+
+test('model input trace requires its successful same-run publish before the RAW receipt', async () => {
+  const subject = fixture('model-input-trace');
+  Object.assign(subject.run, { status: 'completed', conclusion: 'success' });
+  Object.assign(subject.job, { status: 'completed', conclusion: 'success', steps: [
+    successful('Update central weather cache', 2, 1, 4),
+    successful('Upload the payload-free current input-stage trace for every weather build', 3, 6, 9),
+    successful('Publish same-run DMI RAW coverage receipt', 5, 10, 11),
+  ] });
+  subject.jobs.jobs.push({ ...subject.job, id: 15, name: 'Require a verified current-weather deployment',
+    steps: [successful('Summarize and require the complete normal production path', 2, 12, 15)] });
+  subject.jobs.total_count = 2;
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'FOUND', artifactId: 14, digest });
+  subject.artifact.updated_at = time(10);
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'FOUND', artifactId: 14, digest }); // bounded upload clock skew
+  subject.artifact.updated_at = time(12);
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'HOLD', reason: 'artifact-outside-upload-step' });
+  subject.artifact.updated_at = time(7);
+  subject.job.steps.pop();
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'HOLD', reason: 'trace-before-raw-unproved' });
+  const member = 'ravscore-current-input-stage-trace.json';
+  const downloaded = await directReceipt(receiptArchive([member])).download('model-input-trace');
+  assert.equal(downloaded.name, member);
+});
+
+test('model input trace projects only coherent part matches from the exact saved hour', () => {
+  const reference = '2026-11-19T08:00:00.000Z';
+  const matched = { partId: 'actual-part', archiveModelInputMatch: true,
+    model: { currentVerified: true, currentTransition: 'DIRECT' }, sanitized: { stateOnlyHoldPresent: false } };
+  const value = { kind: 'RAVSCORE_CURRENT_INPUT_STAGE_TRACE', schemaVersion: 1, productionReferenceAt: reference,
+    rawVectorsIncluded: false, coordinatesIncluded: false, requestedPartCount: 1, tracedPartCount: 1, rows: [matched] };
+  const read = (input, hour = reference) => readModelInputTraceParts(Buffer.from(JSON.stringify(input)), hour);
+  assert.deepEqual(read(value), ['actual-part']);
+  assert.deepEqual(read(value, '2026-11-19T09:00:00.000Z'), []);
+  assert.deepEqual(read({ ...value, rows: [{ ...matched, archiveModelInputMatch: undefined }] }), []);
+  assert.deepEqual(read({ ...value, rows: [{ ...matched, model: { currentVerified: false } }] }), []);
+  assert.deepEqual(read({ ...value, rows: [{ ...matched, sanitized: { stateOnlyHoldPresent: true } }] }), []);
+  assert.deepEqual(read({ ...value, requestedPartCount: 2, tracedPartCount: 2, rows: [matched, matched] }), []);
 });
