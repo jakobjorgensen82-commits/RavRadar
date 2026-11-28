@@ -769,8 +769,12 @@ async function renderUsers(){
   const scope=document.querySelector('#accountCategoryScope'),select=document.querySelector('#accountCategoryFilter');
   const previous=document.querySelector('#previousAccountPage'),next=document.querySelector('#nextAccountPage'),refresh=document.querySelector('#refreshAccountCategories');
   const pageProfiles=()=>visibleProfiles.slice(page*64,page*64+64);
-  const draw=()=>{if(!current())return;const shown=pageProfiles(),filtered=filterAdminAccountProfiles(shown,categories,select?.value||'all');
-   scope.textContent=`Viser ${shown.length?page*64+1:0}–${page*64+shown.length} af ${visibleProfiles.length} aktuelt indlæste konti. Filtre gælder kun disse op til 64 konti; dette er ikke en fuld kontofortegnelse. ${categoryStatus}`;
+  const draw=()=>{if(!current())return;
+   const shown=pageProfiles(),filter=select?.value||'all';
+   const filtered=filterAdminAccountProfiles(shown,categories,filter);
+   const filterCount=filter!=='all'&&shown.length>0&&categories.size===shown.length
+    ? `${filtered.length} ${filtered.length===1?'konto':'konti'} vises med det valgte filter. ` : '';
+   scope.textContent=`${filterCount}Side med konti ${shown.length?page*64+1:0}–${page*64+shown.length} af ${visibleProfiles.length} indlæste. Filtret gælder kun denne side. ${categoryStatus}`;
    previous.disabled=page===0;next.disabled=(page+1)*64>=visibleProfiles.length;
    const labels={owner:'Ejer',expert:'Ekspert',ordinary:'Almindelig bruger',unknown:'Ukendt kategori'};
    const issues={'ordinary-has-permissions':'Har rettigheder — afviger fra den aftalte kategori.','owner-expert-conflict':'Den udpegede ekspertprofil har også ejerrolle.','profile-unavailable':'Profilen kunne ikke klassificeres sikkert.','multiple-owners-in-batch':'Flere ejerroller i denne indlæste gruppe; kræver afklaring.'};
