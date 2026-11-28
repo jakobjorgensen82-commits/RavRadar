@@ -871,7 +871,7 @@ jobs:
           node --input-type=module <<'NODE'
           import {appendFile,readFile} from 'node:fs/promises';
           import {execFileSync} from 'node:child_process';
-          import {readTerminalSavedRawCoverageArtifactOnce,downloadRawRotationReceipt} from './scripts/find-raw-rotation-artifact.mjs';
+          import {readTerminalWeatherArtifactOnce,downloadRawRotationReceipt} from './scripts/find-raw-rotation-artifact.mjs';
           import {readSavedRawRotationReceipt} from './scripts/lib/raw-rotation-handoff.mjs';
 
           function requireProof(ok,code) {
@@ -914,7 +914,7 @@ jobs:
             const sourceHead=run?.head_sha;
             requireProof(headPattern.test(sourceHead ?? ''),'AUDIT_SOURCE_HEAD');
             execFileSync('git',['merge-base','--is-ancestor',sourceHead,env.GITHUB_SHA],{stdio:'ignore'});
-            const artifact=await readTerminalSavedRawCoverageArtifactOnce({
+            const artifact=await readTerminalWeatherArtifactOnce({
               repositoryId:Number(env.GITHUB_REPOSITORY_ID),runId,attempt:1,head:sourceHead,getJson:ghJson,
             });
             requireProof(artifact.status==='FOUND','AUDIT_RAW_RECEIPT_NOT_PROVED');
@@ -1006,12 +1006,15 @@ jobs:
           --expected-reference "$EXPECTED_REFERENCE_AT"
           --expected-source-head "$EXPECTED_SOURCE_HEAD"
           --expected-pair-sha256 "$EXPECTED_PAIR_SHA"
+          --source-run-id "$SOURCE_RUN_ID"
           --output "$RUNNER_TEMP/ravradar-saved-input-audit/original-safe.json"
         env:
           EXPECTED_DATASET_ID: ${{ inputs.component_summary_dataset_id }}
           EXPECTED_REFERENCE_AT: ${{ inputs.component_summary_reference_at }}
           EXPECTED_SOURCE_HEAD: ${{ steps.saved-source.outputs.source_head }}
           EXPECTED_PAIR_SHA: ${{ steps.saved-source.outputs.pair_sha }}
+          SOURCE_RUN_ID: ${{ inputs.progress_source_run_id }}
+          GH_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}

@@ -103,10 +103,11 @@ export function prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, bo
 // Choose one record from the authenticated forecast in its canonical order.
 // The RAW manifest selects the candidate. Only the decoder can prove the file.
 export async function prepareAcceptedDirectCurrentAuditFromForecast({
-  forecastPath, parts, checkpoint, boundary, hasCachedCapture,
+  forecastPath, parts, checkpoint, boundary, hasCachedCapture, modelInputParts = null,
 } = {}) {
   if (!(parts instanceof Map) || parts.size < 1 || parts.size > LIMIT.parts
-    || typeof hasCachedCapture !== 'function') refuse('AUDIT_FORECAST_DOMAIN');
+    || typeof hasCachedCapture !== 'function'
+    || modelInputParts !== null && !(modelInputParts instanceof Set)) refuse('AUDIT_FORECAST_DOMAIN');
   const forecast = await inspectDmiForecastFile(forecastPath);
   const continuity = forecast.continuity;
   if (continuity?.metadata.schemaVersion !== 2 || continuity.metadata.partCount !== parts.size
@@ -126,7 +127,7 @@ export async function prepareAcceptedDirectCurrentAuditFromForecast({
     lastPartId = entry.partId;
     rawBytes += entry.rawBytes;
     compressedBytes += entry.compressedBytes;
-    if (selected) continue;
+    if (selected || modelInputParts && !modelInputParts.has(entry.partId)) continue;
 
     const records = await unpackDmiPartContinuity({ ...continuity.metadata, partCount: 1, rawBytes: entry.rawBytes,
       compressedBytes: entry.compressedBytes, entries: [entry] }, [part], boundary.productionReferenceAt);
@@ -135,6 +136,7 @@ export async function prepareAcceptedDirectCurrentAuditFromForecast({
     const coverage = record.nativeCurrentOriginals?.coverage;
     if (!coverage) continue;
     for (const [index, row] of record.hourly.entries()) {
+      if (modelInputParts && row.time !== boundary.productionReferenceAt) continue;
       const original = coverage[index];
       const source = row.sources?.current;
       if (original?.status !== 'DMI_ORIGINAL_PROVED' || original.sampling !== 'coherent'

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { downloadRawRotationReceipt, findRawRotationArtifact, readRawRotationArtifactOnce,
-  readTerminalSavedRawCoverageArtifactOnce } from './find-raw-rotation-artifact.mjs';
+  readTerminalWeatherArtifactOnce, readModelInputTraceParts } from './find-raw-rotation-artifact.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 
 const repository = 'jakobjorgensen82-commits/RavRadar';
@@ -105,7 +105,7 @@ const successful = (name, number, start, end) => ({ name, number, status: 'compl
 
 function fixture(kind = 'proof') {
   const context = { kind, head, repositoryId: 11, runId: 12, attempt: 1, now: () => Date.parse(time(20)) };
-  const name = kind === 'saved-coverage'
+  const name = kind === 'model-input-trace' ? 'ravscore-current-input-stage-trace-12-1' : kind === 'saved-coverage'
     ? 'raw-saved-coverage-12-1'
     : `raw-rotation-${kind === 'result' ? 'result' : 'proof'}-12-1`;
   const route = `/repos/${repository}/actions/runs/12`;
@@ -151,7 +151,7 @@ function fixture(kind = 'proof') {
   };
   const find = () => findRawRotationArtifact({...context, getJson, pause: async delay => onPause?.(delay)});
   const recheck = expected => readRawRotationArtifactOnce({...context, getJson, ...expected});
-  const recheckTerminal = expected => readTerminalSavedRawCoverageArtifactOnce({ ...context, getJson, ...expected });
+  const recheckTerminal = expected => readTerminalWeatherArtifactOnce({ ...context, getJson, ...expected });
   return { find, recheck, recheckTerminal, calls, run, job, jobs, artifact, listing, afterPause: callback => { onPause = callback; },
     failNextListingRead: error => { nextListingReadError = error; },
     failNextJobRead: (error = new Error('Synthetic job metadata timeout')) => { nextJobReadError = error; } };
@@ -491,4 +491,43 @@ test('an exact pre-write recheck never substitutes another artifact or waits for
   subject.artifact.id++;
   assert.deepEqual(await subject.recheck(expected), { status: 'HOLD', reason: 'artifact-identity-unproved' });
   assert.equal(subject.calls.length, 7);
+});
+
+test('model input trace requires its successful same-run publish before the RAW receipt', async () => {
+  const subject = fixture('model-input-trace');
+  Object.assign(subject.run, { status: 'completed', conclusion: 'success' });
+  Object.assign(subject.job, { status: 'completed', conclusion: 'success', steps: [
+    successful('Update central weather cache', 2, 1, 4),
+    successful('Upload the payload-free current input-stage trace for every weather build', 3, 6, 9),
+    successful('Publish same-run DMI RAW coverage receipt', 5, 10, 11),
+  ] });
+  subject.jobs.jobs.push({ ...subject.job, id: 15, name: 'Require a verified current-weather deployment',
+    steps: [successful('Summarize and require the complete normal production path', 2, 12, 15)] });
+  subject.jobs.total_count = 2;
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'FOUND', artifactId: 14, digest });
+  subject.artifact.updated_at = time(10);
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'FOUND', artifactId: 14, digest }); // bounded upload clock skew
+  subject.artifact.updated_at = time(12);
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'HOLD', reason: 'artifact-outside-upload-step' });
+  subject.artifact.updated_at = time(7);
+  subject.job.steps.pop();
+  assert.deepEqual(await subject.recheckTerminal(), { status: 'HOLD', reason: 'trace-before-raw-unproved' });
+  const member = 'ravscore-current-input-stage-trace.json';
+  const downloaded = await directReceipt(receiptArchive([member])).download('model-input-trace');
+  assert.equal(downloaded.name, member);
+});
+
+test('model input trace projects only coherent part matches from the exact saved hour', () => {
+  const reference = '2026-11-19T08:00:00.000Z';
+  const matched = { partId: 'actual-part', archiveModelInputMatch: true,
+    model: { currentVerified: true, currentTransition: 'DIRECT' }, sanitized: { stateOnlyHoldPresent: false } };
+  const value = { kind: 'RAVSCORE_CURRENT_INPUT_STAGE_TRACE', schemaVersion: 1, productionReferenceAt: reference,
+    rawVectorsIncluded: false, coordinatesIncluded: false, requestedPartCount: 1, tracedPartCount: 1, rows: [matched] };
+  const read = (input, hour = reference) => readModelInputTraceParts(Buffer.from(JSON.stringify(input)), hour);
+  assert.deepEqual(read(value), ['actual-part']);
+  assert.deepEqual(read(value, '2026-11-19T09:00:00.000Z'), []);
+  assert.deepEqual(read({ ...value, rows: [{ ...matched, archiveModelInputMatch: undefined }] }), []);
+  assert.deepEqual(read({ ...value, rows: [{ ...matched, model: { currentVerified: false } }] }), []);
+  assert.deepEqual(read({ ...value, rows: [{ ...matched, sanitized: { stateOnlyHoldPresent: true } }] }), []);
+  assert.deepEqual(read({ ...value, requestedPartCount: 2, tracedPartCount: 2, rows: [matched, matched] }), []);
 });

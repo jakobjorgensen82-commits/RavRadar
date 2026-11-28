@@ -1719,7 +1719,7 @@ async function coherentSaved121Fixture() {
   return { f, input, hourly };
 }
 
-async function acceptedSaved121AuditFixture({ canonicalCaptureTimes = true } = {}) {
+async function acceptedSaved121AuditFixture({ canonicalCaptureTimes = true, includeH0 = false } = {}) {
   const { buildProtectedDmiNativeCurrentProofs } = await import('./lib/protected-dmi-native-current-proofs.mjs');
   const { packDmiPartContinuity, unpackDmiPartContinuity } = await import('./lib/dmi-part-continuity.mjs');
   const { f, input, hourly } = await coherentSaved121Fixture();
@@ -1734,10 +1734,12 @@ async function acceptedSaved121AuditFixture({ canonicalCaptureTimes = true } = {
     }
   }
   const nativeRow = f.natives[1], row = hourly[3];
+  const originals = includeH0 ? [f.natives[0], nativeRow] : [nativeRow];
   const nativeDocument = { ...f.document, zones: { [f.identity.entityId]: { ...f.identity,
-    hourly: { [nativeRow.time]: nativeRow },
+    hourly: Object.fromEntries(originals.map(native => [native.time, native])),
   } } };
-  const bank = buildProtectedDmiNativeCurrentProofs({ contexts: [nativeDocument], selections: [{ part, row }] });
+  const bank = buildProtectedDmiNativeCurrentProofs({ contexts: [nativeDocument],
+    selections: (includeH0 ? [hourly[0], row] : [row]).map(selected => ({ part, row: selected })) });
   const packed = await packDmiPartContinuity(new Map([[part.partId, { zoneId: f.identity.entityId, point: part.waterPoint, hourly }]]),
     [part], at(0), { nativeCurrentProofsByPart: new Map([[part.partId, bank]]) });
   const unpacked = await unpackDmiPartContinuity(packed, [part], at(0));
@@ -1770,7 +1772,7 @@ test('accepted direct current audit prepares a positive request from a normally 
 });
 
 test('accepted direct current audit selects one receipt-bound candidate from the normal saved forecast', async () => {
-  const { packed, part, rowTime, checkpoint, boundary, record } = await acceptedSaved121AuditFixture();
+  const { packed, part, rowTime, checkpoint, boundary, record } = await acceptedSaved121AuditFixture({ includeH0: true });
   const fs = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { writeDmiForecastFileAtomic } = await import('./lib/dmi-forecast-file.mjs');
@@ -1783,6 +1785,19 @@ test('accepted direct current audit selects one receipt-bound candidate from the
     const input = { forecastPath, parts: new Map([[part.partId, part]]), checkpoint, boundary,
       hasCachedCapture: capture => JSON.stringify(capture) === JSON.stringify(request.capture) };
     assert.deepEqual(await prepareAcceptedDirectCurrentAuditFromForecast(input), expected);
+    assert.notEqual(expected.row.time, boundary.productionReferenceAt);
+    assert.equal(await prepareAcceptedDirectCurrentAuditFromForecast({
+      ...input, modelInputParts: new Set([part.partId]), // The archive-only match is outside the traced H0.
+    }), null);
+    assert.equal(await prepareAcceptedDirectCurrentAuditFromForecast({
+      ...input, modelInputParts: new Set(['foreign-part']), hasCachedCapture: () => true,
+    }), null);
+    const matchedH0 = await prepareAcceptedDirectCurrentAuditFromForecast({
+      ...input, modelInputParts: new Set([part.partId]), hasCachedCapture: () => true,
+    });
+    assert.deepEqual(matchedH0, prepareAcceptedDirectCurrentAudit({
+      part, record, rowTime: boundary.productionReferenceAt, checkpoint, boundary,
+    }));
     assert.equal(await prepareAcceptedDirectCurrentAuditFromForecast({ ...input, hasCachedCapture: () => false }), null);
     await assert.rejects(prepareAcceptedDirectCurrentAuditFromForecast({
       ...input, parts: new Map([['foreign-part', part]]),
