@@ -8,6 +8,7 @@ import {execFileSync, spawnSync, spawn} from 'node:child_process';
 import {nativePrograms,nativePostgresProgramIdentity} from './lib/checkpoint-cas-native-postgres.mjs';
 import {TRIP_ERASURE_RECOVERY_MIGRATION} from './lib/trip-erasure-recovery-native-fixture.mjs';
 import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} from './lib/account-automatic-off-source.mjs';
+import {ACCOUNT_NOTICE_WEBHOOK_SQL,ACCOUNT_NOTICE_WEBHOOK_SHA256} from './source-impact-domain-inputs.mjs';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {requireAssistantLaterH0Release,requireAssistantPublic587SuccessorRelease,
@@ -2330,11 +2331,19 @@ async function captureAssistantNativePgInput(options,after601){
     assert(source.mode==='100644'&&source.sha256===CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.sha256,
       'Checkpoint bounded privacy SQL input changed');
   }
+  const noticeWebhook=index.has(ACCOUNT_NOTICE_WEBHOOK_SQL);
+  if(noticeWebhook){
+    assert(after601&&boundedPrivacy,'Account notice delivery requires the exact SQL87 source');
+    load([ACCOUNT_NOTICE_WEBHOOK_SQL]);
+    const source=await read(ACCOUNT_NOTICE_WEBHOOK_SQL);
+    assert(source.mode==='100644'&&source.sha256===ACCOUNT_NOTICE_WEBHOOK_SHA256,
+      'Account notice delivery SQL input changed');
+  }
   if(after601){
     const scalarWalk=sql.includes(checkpointScalarWalkPath);
     assert(!tripErasureRecovery||(scalarWalk&&tripErasureFixture),'Trip erasure recovery requires its fixture and current82 predecessor');
     const expectedSqlFiles=(scalarWalk?82:81)+Number(tripErasureRecovery)
-      +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy);
+      +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeWebhook);
     assert(receiptPresent&&sql.length===expectedSqlFiles,'After601 requires the complete current'+expectedSqlFiles+' source');
     assert(sql.includes('supabase/migrations/'+INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration().filename),
       'After601 migration is missing');
@@ -2414,7 +2423,8 @@ async function captureAssistantNativePgInput(options,after601){
       automaticAccountOffSourceSha256:rows.get(automaticAccountOffSourcePath).sha256,
     }:{}),
     ...(distinctPrivacy?{checkpointDistinctPrivacyMigrationSha256:rows.get(checkpointDistinctPrivacyPath).sha256}:{}),
-    ...(boundedPrivacy?{checkpointBoundedPrivacyMigrationSha256:rows.get(checkpointBoundedPrivacyPath).sha256}:{})};
+    ...(boundedPrivacy?{checkpointBoundedPrivacyMigrationSha256:rows.get(checkpointBoundedPrivacyPath).sha256}:{}),
+    ...(noticeWebhook?{accountNoticeWebhookMigrationSha256:rows.get(ACCOUNT_NOTICE_WEBHOOK_SQL).sha256}:{})};
 }
 export function verifyAssistantAfter599PgInput(value,prior=value){
   requireAssistantAfter599Output();
@@ -2933,6 +2943,12 @@ function after601ExecutedV2Receipt(current,runtime,report,nativeInput){
     assert.deepEqual(report.checkpointBoundedPrivacy,boundedPrivacy,'Missing exact checkpoint bounded privacy execution proof');
     receipt.report.checkpointBoundedPrivacy=boundedPrivacy;
   }else assert.equal(report.checkpointBoundedPrivacy,undefined);
+  if(nativeInput.accountNoticeWebhookMigrationSha256){
+    const webhook={sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,recipientAndGenerationBound:true,
+      duplicateDeadlinePreserved:true,activityCancels:true,anonymousCannotConfirm:true,actualMail:false,activationAuthority:false};
+    assert.deepEqual(report.accountNoticeWebhookDelivery,webhook,'Missing exact account notice delivery execution proof');
+    receipt.report.accountNoticeWebhookDelivery=webhook;
+  }else assert.equal(report.accountNoticeWebhookDelivery,undefined);
   return {...receipt,schemaVersion:2,kind:ASSISTANT_AFTER601_EXECUTED_V2_KIND,nativeInput};
 }
 
@@ -2973,13 +2989,17 @@ export function verifyAssistantAfter601PgInput(value,prior=value){
     keys.push('checkpointDistinctPrivacyMigrationSha256');
     assert.equal(value.checkpointDistinctPrivacyMigrationSha256,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.sha256);
   }
-  if(value.sqlFiles===87){
+  if(value.sqlFiles>=87){
     keys.push('checkpointBoundedPrivacyMigrationSha256');
     assert.equal(value.checkpointBoundedPrivacyMigrationSha256,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.sha256);
   }
+  if(value.sqlFiles===88){
+    keys.push('accountNoticeWebhookMigrationSha256');
+    assert.equal(value.accountNoticeWebhookMigrationSha256,ACCOUNT_NOTICE_WEBHOOK_SHA256);
+  }
   assert.deepEqual(Object.keys(value).sort(),keys.sort());
   assert.equal(value.schemaVersion,1);assert.equal(value.kind,'AFTER601_ACTUAL_PG_INPUT_V1');
-  assert.equal(value.complete,true);assert([81,82,83,85,86,87].includes(value.sqlFiles));
+  assert.equal(value.complete,true);assert([81,82,83,85,86,87,88].includes(value.sqlFiles));
   assert(Number.isSafeInteger(value.files)&&value.files>0&&value.files<=512);assert.match(value.inputSha256,hashPattern);
   assert(Array.isArray(value.packageScopes)&&value.packageScopes.length>0&&value.packageScopes.length<=128);
   assert(Array.isArray(value.frozenGitTrees)&&value.frozenGitTrees.length>0&&value.frozenGitTrees.length<=64);
@@ -3042,14 +3062,15 @@ async function executeAssistantAfter601Native(){
   const automaticAccountOff=hasAutomaticAccountOffInput(git,head);
   const distinctPrivacy=hasNativeMigration(git,head,checkpointDistinctPrivacyPath);
   const boundedPrivacy=hasNativeMigration(git,head,checkpointBoundedPrivacyPath);
+  const noticeWebhook=hasNativeMigration(git,head,ACCOUNT_NOTICE_WEBHOOK_SQL);
   let nativeInput;
   try{
     nativeInput=await captureAssistantAfter601PgInput({ref:head});
     assert.equal(nativeInput.complete,true);
     assert.equal(nativeInput.sqlFiles,(scalarWalk?82:81)+Number(tripErasureRecovery)
-      +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy));
+      +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeWebhook));
   }catch(error){
-    if(scalarWalk||tripErasureRecovery||automaticAccountOff||distinctPrivacy||boundedPrivacy)throw error;
+    if(scalarWalk||tripErasureRecovery||automaticAccountOff||distinctPrivacy||boundedPrivacy||noticeWebhook)throw error;
     // Unknown historical source projection still requires the original SQL test.
     nativeInput=null;
     console.log('AFTER601_PG_INPUT_ATTESTATION_UNAVAILABLE');

@@ -521,8 +521,71 @@ test('automatic OFF workflow has one bounded write followed by authoritative rea
    '--automatic-account-off-source','automatic-account-off-plan','--read-automatic-account-off-installed'];
  for(let index=1;index<inOrder.length;index++)assert(job.indexOf(inOrder[index])>job.indexOf(inOrder[index-1]));
  assert.equal(job.match(/supabase db push --linked --skip-vault/g)?.length,1);
- assert(!job.includes('functions deploy'));
+ const [migration, edge] = job.split('- name: Deploy only the trip-log callback');
+ assert(migration && edge);
+ assert(!migration.includes('functions deploy'));
+ assert(edge.includes("if: inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY'"));
+ assert.equal(edge.match(/supabase functions deploy trip-log /g)?.length, 1);
+ assert(!/functions deploy (?:submit-observation|ravradar-assistant)/.test(edge));
  assert(!job.includes('--include-all'));
+});
+
+test('account notice SQL alone is installable and the normal ledger admits it only once applied', async () => {
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} = await import('./lib/account-automatic-off-source.mjs');
+  const {
+    ACCOUNT_NOTICE_DELIVERY_MIGRATION: notice, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION: privacy,
+    CHECKPOINT_BOUNDED_PRIVACY_MIGRATION: bounded,
+    CHECKPOINT_SCALAR_WALK_MIGRATION: scalar, TRIP_ERASURE_RECOVERY_SQL: trip, REQUIRED_CUTOVER_MIGRATIONS,
+    assertAccountNoticeDeliveryMigrationPlan, assertSupabaseMigrationsApplied,
+    hydrateTemporaryRemoteMigrationHistory, prepareTemporarySupabaseCutoverWorkdir,
+  } = await import('./integrated-cutover-readiness.mjs');
+  const temp = await fs.promises.mkdtemp(join(tmpdir(), 'ravradar-notice-ledger-'));
+  try {
+    const targeted = await prepareTemporarySupabaseCutoverWorkdir({
+      workdir:join(temp, 'install'), includeAccountNoticeDeliverySource:true,
+    });
+    const normal = await prepareTemporarySupabaseCutoverWorkdir({workdir:join(temp, 'normal')});
+    const installed = [...new Set([...REQUIRED_CUTOVER_MIGRATIONS.map(row => row.version),
+      scalar.version, trip.version, ...ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(row => row.version),
+      privacy.version, bounded.version])];
+    const unchecked = (pending = null) => [
+      'Local | Remote | Time (UTC)',
+      ...installed.map(version => version + ' | ' + (version === pending ? '' : version) + ' | state'),
+    ].join('\n');
+    const preparedVersions = new Set([...REQUIRED_CUTOVER_MIGRATIONS.map(row => row.version), scalar.version]);
+    const beforeHydration = [
+      'Local | Remote | Time (UTC)',
+      ...installed.map(version => (preparedVersions.has(version) ? version : '') + ' | ' + version + ' | state'),
+    ].join('\n');
+    const dry = 'DRY RUN: migrations will *not* be pushed to the database.\n';
+    const noop = dry + 'Remote database is up to date.';
+    const pending = dry + 'Would push these migrations:\n • ' + notice.filename + '\nFinished supabase db push.';
+    const plan = (migrationListText, dryRunText) => assertAccountNoticeDeliveryMigrationPlan({
+      migrationListText, dryRunText, migrationsDirectory:targeted.migrationsDirectory,
+    });
+    const pendingRow = '\n' + notice.version + ' | | pending';
+    await hydrateTemporaryRemoteMigrationHistory({workdir:targeted.workdir, migrationListText:beforeHydration + pendingRow});
+    const installedRow = '\n' + notice.version + ' | ' + notice.version + ' | state';
+    assert.deepEqual((await plan(unchecked() + pendingRow, pending)).pendingVersions, [notice.version]);
+    await assert.rejects(plan(unchecked(privacy.version) + pendingRow, pending));
+    await assert.rejects(plan(unchecked(bounded.version) + pendingRow, pending));
+    await assert.rejects(plan(unchecked() + pendingRow, noop));
+    assert.throws(() => assertSupabaseMigrationsApplied(unchecked() + pendingRow));
+    assert.deepEqual((await plan(unchecked() + installedRow, noop)).pendingVersions, []);
+    assertSupabaseMigrationsApplied(unchecked() + installedRow);
+    const remoteOnly = '\n | ' + notice.version + ' | state';
+    await hydrateTemporaryRemoteMigrationHistory({workdir:normal.workdir, migrationListText:beforeHydration + remoteOnly});
+    const installedSource = await fs.promises.readFile(join(normal.migrationsDirectory, notice.filename), 'utf8');
+    assert.match(installedSource, /create function public.confirm_account_notice_webhook_delivery/);
+    assert.match(await fs.promises.readFile(join(normal.migrationsDirectory, bounded.filename), 'utf8'),
+      /create or replace function public.ravradar_ravscore_checkpoint_payload_valid/i);
+    await fs.promises.appendFile(join(targeted.migrationsDirectory, notice.filename), '-- corrupt SQL');
+    await assert.rejects(plan(unchecked() + pendingRow, pending), /Exact account notice delivery SQL required/);
+  } finally {
+    await fs.promises.rm(temp, {recursive:true, force:true});
+  }
 });
 
 test('trip recovery install qualification requires the exact owned workflow and FULL reference',async()=>{
