@@ -14,6 +14,7 @@ import { createProtectedPrivateRuntimeClients, validateProtectedPrivateRuntimePo
 import { verifyPrivateProductionRuntimeBundle } from './private-production-runtime-bundle.mjs';
 import { buildPrivateRuntimeExpectation } from './private-production-runtime-workflow.mjs';
 import { saveRavScoreContinuationCheckpoint } from './ravscore-continuation-checkpoint.mjs';
+import { createCheckpointPublicationRpcRequester } from './publish-checkpoint-with-raw-receipt.mjs';
 import { createProtectedRavScoreCheckpointRequester, createProtectedRavScoreCheckpointVersionRequester,
   createProtectedRavScoreCheckpointRpcRequester,
   publishProtectedRavScoreContinuationCheckpoint, restoreProtectedRavScoreContinuationCheckpoint }
@@ -452,7 +453,9 @@ async function assertSameStableFileBytes(leftPath, left, rightPath, right) {
 // weather writer, after a fresh main check and actual verify/install of CURRENT B.
 export async function reconcilePrivateRuntimeCheckpoint(options = {}) {
   need((options.operationalAction ?? process.env.OPERATIONAL_ACTION) === 'integrated', 'OPERATIONAL_ACTION');
-  return reconcileAuthenticatedPrivateRuntimeCheckpoint(options);
+  // Apply the same bounded HTTP 520 handling as the ordinary late checkpoint save.
+  const rpcRequest = options.rpcRequest ?? createCheckpointPublicationRpcRequester();
+  return reconcileAuthenticatedPrivateRuntimeCheckpoint({ ...options, rpcRequest });
 }
 export async function reconcileSavedPrivateRuntimeCheckpoint(options = {}) {
   assertSavedPrivateRuntimeCheckpointReconcileRequest();
