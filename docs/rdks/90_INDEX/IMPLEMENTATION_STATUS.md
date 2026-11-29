@@ -1,11 +1,3 @@
-## 29. november — start af en ravtur ved ukendt kildealder
-
-- [x] Reproducer afslaget via den faktiske offentlige prognose og den normale kode for indlæsning og turstart.
-- [x] Tilpas turstart til den verificerede lokale vejrrække, og bekræft den eksisterende kvalitetsmarkering med offentlige data.
-- [x] Kontrollér den aktuelle prognosetime ved bekræftelse af en ny tur. Afprøv også annullering og en tur med eksplicit tidligere starttid.
-- [x] Tilføj **Testtur** i kortets startdialog. Afprøv, at markeringen følger turen frem til upload, og at en almindelig tur stadig gemmes som selvrapporteret.
-- [ ] Få kildekontrollen godkendt, udgiv appkoden med den eksisterende vejrgeneration, og efterprøv turstart på RavRadar.
-
 ## 28. november — privatkontrol ved prognosegemning
 
 - [x] Find de to afbrudte databaseskridt i Supabases log og bind dem til den faktisk installerede skrivefunktion.
@@ -23,6 +15,14 @@
 - [x] Find fejlsvaret til kørsel #418 og kontrollér, at den private vejrpakke var gemt. Supabase returnerede HTTP 520 med et fejlsvar på 7.427 byte. Databaseloggen viste automatisk gendannelse efter en afbrydelse, og databasen var klar igen cirka 12 sekunder efter kørslen stoppede.
 - [x] Vent 15 sekunder og genlæs databasens version ved HTTP 520 i den almindelige prognosegemning med RAW-kvittering. Tillad ét identisk genforsøg, hvis den gamle version stadig står. Godkend en gemt prognose på næste version først efter en beskyttet, eksakt genlæsning af indholdet.
 - [ ] Kvalificér ændringen på GitHub, og verificér den i det normale produktionsforløb.
+
+## 29. november — start af en ravtur ved ukendt kildealder
+
+- [x] Reproducer afslaget via den faktiske offentlige prognose og den normale kode for indlæsning og turstart.
+- [x] Tilpas turstart til den verificerede lokale vejrrække, og bekræft den eksisterende kvalitetsmarkering med offentlige data.
+- [x] Kontrollér den aktuelle prognosetime ved bekræftelse af en ny tur. Afprøv også annullering og en tur med eksplicit tidligere starttid.
+- [x] Tilføj **Testtur** i kortets startdialog. Afprøv, at markeringen følger turen frem til upload, og at en almindelig tur stadig gemmes som selvrapporteret.
+- [ ] Få kildekontrollen godkendt, udgiv appkoden med den eksisterende vejrgeneration, og efterprøv turstart på RavRadar.
 
 ## 28. november — kontrol ved udskiftning af turlagerets Worker
 
