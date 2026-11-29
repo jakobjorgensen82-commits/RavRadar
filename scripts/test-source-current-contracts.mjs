@@ -12,6 +12,7 @@ import {copernicusOfflineEnvironment} from './lib/copernicus-offline-environment
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND,currentChangeCommand} from './source-current-contract-receipt.mjs';
 import {inverseOwnedCacheNativeWorkflow,OWNED_CACHE_NATIVE_EARLY_NODE24,readHistoricalSourceSetupWorkflow} from './lib/source-impact-workflow-review.mjs';
+import {sourceCommandsForChangedPaths} from './validate-source-once.mjs';
 import {CURRENT_CONTRACT_COMMANDS,currentWorkflowTargets,currentSourceTargets,isBoundedLocalRestoreFixtureChange,isArchiveRestoreOuterQueueOnlyChange,archiveRestoreWorkflowWithoutInventory,isArchiveRestoreWorkflowChange,pagesContractCommandsForChangedInputs,isAdditivePagesPublicObserverChange,sourceControlCommandsForChangedInputs,dmiBudgetWeatherBuildAreas,isDmiBudgetOnlyUpdaterChange,isDmiBudgetOnlySupervisorChange,isDmiCollectionRecoveryOnlyUpdaterChange,isDmiCollectionRecoveryOnlyFixtureChange,dmiCollectionRecoveryUpdaterAreas} from './source-current-contract-plan.mjs';
 
 import { WEATHER_PUBLICATION_PATHS, inversePrivateWeatherPublicationWorkflow, isPrivateWeatherPublicationWorkflowChange,
@@ -211,8 +212,18 @@ for (const file of ['js/services/trip-evidence-controller.js', 'js/services/trip
   'js/ui/account-panel.js', 'js/ui/trip-evidence-dialog.js',
   'scripts/test-user-account-trip-log-4.0.264.mjs', 'scripts/test-trip-evidence-upload-receipt.mjs']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountTripUI',commands:[
-    'node --test scripts/test-user-account-trip-log-4.0.264.mjs scripts/test-trip-evidence-upload-receipt.mjs',
+    'node --test scripts/test-user-account-trip-log-4.0.264.mjs',
+    'node --test scripts/test-trip-evidence-upload-receipt.mjs',
   ]}]);
+}
+for(const {paths,files} of [
+  {paths:['js/ui/info-panel.js','app.js'],files:['scripts/test-map-forecast-panel.mjs','scripts/test-map-timeline-generation.mjs']},
+  {paths:['js/ui/account-panel.js','supabase/functions/_shared/inactivity-notice-mail.mjs'],
+    files:['scripts/test-user-account-trip-log-4.0.264.mjs','scripts/test-trip-evidence-upload-receipt.mjs',
+      'scripts/test-inactivity-notice-webhook.mjs','scripts/test-owner-notice-probe-ci.mjs']},
+]){
+  const commands=sourceCommandsForChangedPaths(paths).flatMap(command=>command.split(' '));
+  for(const file of files)assert.equal(commands.filter(word=>word===file).length,1,file);
 }
 
 // Assistant Edge scope: the same assertions run in the normal Git fixture.
@@ -2633,14 +2644,21 @@ function collect(file){
       'node scripts/test-water-source-automatic-selection-4.0.101.mjs','node scripts/test-water-source-production-chain-4.0.103.mjs',
       'node scripts/test-water-regressions-4.0.104.mjs'];
     const expectedRuntime=expandSourceCommands(scripts,'test:ravscore-integrated-public');
+    const dmiOriginalTest='scripts/test-post-h0-dmi-original-dependencies.mjs';
+    const dmiOriginalCommand='node --test '+dmiOriginalTest;
+    const savedInputsTest='scripts/test-audit-saved-weather-inputs.mjs';
+    const continuityPackage=expandSourceCommands(scripts,'test:ravscore-source-critical')
+      .find(command=>command.startsWith('node --test scripts/test-ravscore-integrated-generator.mjs '));
+    assert(continuityPackage.split(' ').includes(dmiOriginalTest));
+    const continuityCommand=continuityPackage.replace(' '+dmiOriginalTest,'');
     const expectedUpdater=[...expandSourceCommands(scripts,'test:weather-source-critical').filter(command=>command.startsWith('node ')).flatMap(command=>
         command.includes('scripts/test-current-operational-python-contracts.mjs')&&command.includes('scripts/test-weather-component-normal-wireup.mjs')
           ?[command.replace(' scripts/test-weather-component-normal-wireup.mjs',''),'node --test scripts/test-weather-component-normal-wireup.mjs']:[command]),
-      expandSourceCommands(scripts,'test:ravscore-source-critical').find(command=>command.startsWith('node --test scripts/test-ravscore-integrated-generator.mjs ')),
+      continuityCommand,dmiOriginalCommand,
       'node scripts/test-ravscore-production-adapters.mjs','node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs',
       'node scripts/test-admin-config-production-contract-4.0.94.mjs',
       expandSourceCommands(scripts,'test:provider-continuity').find(command=>command.startsWith('node --test scripts/test-weather-component-runtime.mjs '))];
-    assert.equal(expectedUpdater.length,20);assert(expectedUpdater.every(Boolean));
+    assert.equal(expectedUpdater.length,21);assert(expectedUpdater.every(Boolean));
     assert(expectedUpdater.includes('node --test scripts/test-weather-component-normal-wireup.mjs'));
     const once=['scripts/test-current-operational-python-contracts.mjs','scripts/test-dmi-bulk-forecast-integration.mjs',
       'scripts/test-weather-component-normal-wireup.mjs','scripts/test-dmi-protected-tuple-continuity.mjs','scripts/test-protected-live-current-assembly.mjs'];
@@ -2655,7 +2673,7 @@ function collect(file){
     assert.deepEqual(CURRENT_CONTRACT_COMMANDS.weatherScalarPlanning,expectedScalar);
     assert(expectedRuntime.includes('node scripts/test-ravscore-integrated-public-runtime-audit.mjs'));
     const expectedHistoricalUpdater=[
-      expectedUpdater.find(command=>command.startsWith('node --test scripts/test-ravscore-integrated-generator.mjs ')),
+      continuityCommand,dmiOriginalCommand,
       'node --test scripts/test-weather-update-entrypoint.mjs',
       'node scripts/test-weather-history-retention-4.0.209.mjs',
       'node --test scripts/test-audit-saved-weather-inputs.mjs',
@@ -2664,12 +2682,12 @@ function collect(file){
     assert.deepEqual(CURRENT_CONTRACT_COMMANDS.historicalUpdaterOracles,expectedHistoricalUpdater);
     const historicalUpdaterOwners={
       'scripts/lib/archived-weather-restart-updater-test-input.mjs':expectedHistoricalUpdater,
-      'scripts/test-post-h0-dmi-original-dependencies.mjs':[expectedHistoricalUpdater[0]],
+      [dmiOriginalTest]:[continuityCommand,dmiOriginalCommand],
       'scripts/test-ravscore-initial-current-window-audit.mjs':[expectedHistoricalUpdater[0]],
       'scripts/test-ravscore-integrated-generator.mjs':[expectedHistoricalUpdater[0]],
       'scripts/test-ravscore-recovery-replay.mjs':[expectedHistoricalUpdater[0]],
-      'scripts/test-weather-update-entrypoint.mjs':[expectedHistoricalUpdater[1]],
-      'scripts/test-weather-history-retention-4.0.209.mjs':[expectedHistoricalUpdater[2]],
+      'scripts/test-weather-update-entrypoint.mjs':['node --test scripts/test-weather-update-entrypoint.mjs'],
+      'scripts/test-weather-history-retention-4.0.209.mjs':['node scripts/test-weather-history-retention-4.0.209.mjs'],
     };
     const ownerAreas={
       'scripts/lib/weather-component-runtime.mjs':['weatherScalarPlanning'],
@@ -2790,6 +2808,12 @@ function collect(file){
     assert.equal(historicalMixed.controlQualificationRequired,true);
     assert.deepEqual(historicalMixed.areas.historicalUpdaterOracles.commands,expectedHistoricalUpdater);
     assert.equal(historicalMixed.commands.length,new Set(historicalMixed.commands).size);checked++;
+    const savedDmiPlan=select([updater,helper,dmiOriginalTest,'scripts/audit-saved-weather-inputs.mjs'],
+      'synthetic combined updater, historical fixture and saved DMI audit');
+    positive(savedDmiPlan,['waterSourceRouting','weatherUpdater','runtimeAudit','historicalUpdaterOracles','savedWeatherAudit']);
+    for(const file of [dmiOriginalTest,savedInputsTest])
+      assert.equal(savedDmiPlan.commands.flatMap(command=>command.split(' ')).filter(word=>word===file).length,1,
+        'Each independently selected saved DMI test runs once: '+file);
     const unsafeHistorical=(selected)=>{
       assert.equal(selected.selection,'FULL');assert.deepEqual(selected.commands,[]);
       assert.equal(selected.authority,'PLANNING_ONLY');
@@ -2817,7 +2841,7 @@ function collect(file){
     // END FOCUSED HISTORICAL UPDATER OWNER CASES
     console.log(JSON.stringify({kind:'FOCUSED_NEW_WEATHER_OWNER_SELECTION_CASES',cases:checked,passed:checked,
       realIsolatedGit:true,modelsAndSqlExecuted:false,wholeCurrentExecuted:false,production:false,
-      expectedUpdaterCommands:20,expectedWaterCommands:4,expectedRuntimeCommands:5,expectedScalarCommands:3,
+      expectedUpdaterCommands:expectedUpdater.length,expectedWaterCommands:4,expectedRuntimeCommands:5,expectedScalarCommands:3,
       wholeRuntimeAuditStillRequired:true,sourceInputProfile:budgetPlan.inputProfile.id}));
   }finally{
     assert.equal(path.dirname(fs.realpathSync(root)),temp);
