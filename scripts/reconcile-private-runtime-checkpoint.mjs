@@ -16,7 +16,6 @@ import { buildPrivateRuntimeExpectation } from './private-production-runtime-wor
 import { saveRavScoreContinuationCheckpoint } from './ravscore-continuation-checkpoint.mjs';
 import { createCheckpointPublicationRpcRequester } from './publish-checkpoint-with-raw-receipt.mjs';
 import { createProtectedRavScoreCheckpointRequester, createProtectedRavScoreCheckpointVersionRequester,
-  createProtectedRavScoreCheckpointRpcRequester,
   publishProtectedRavScoreContinuationCheckpoint, restoreProtectedRavScoreContinuationCheckpoint }
   from './protected-ravscore-continuation-checkpoint.mjs';
 import { ESTABLISHED_NATIVE_CURRENT_ORIGIN_BINDING as FAMILY }
@@ -453,9 +452,7 @@ async function assertSameStableFileBytes(leftPath, left, rightPath, right) {
 // weather writer, after a fresh main check and actual verify/install of CURRENT B.
 export async function reconcilePrivateRuntimeCheckpoint(options = {}) {
   need((options.operationalAction ?? process.env.OPERATIONAL_ACTION) === 'integrated', 'OPERATIONAL_ACTION');
-  // Apply the same bounded HTTP 520 handling as the ordinary late checkpoint save.
-  const rpcRequest = options.rpcRequest ?? createCheckpointPublicationRpcRequester();
-  return reconcileAuthenticatedPrivateRuntimeCheckpoint({ ...options, rpcRequest });
+  return reconcileAuthenticatedPrivateRuntimeCheckpoint(options);
 }
 export async function reconcileSavedPrivateRuntimeCheckpoint(options = {}) {
   assertSavedPrivateRuntimeCheckpointReconcileRequest();
@@ -534,7 +531,7 @@ async function reconcileAuthenticatedPrivateRuntimeCheckpointObserved({ reposito
   request ??= createProtectedPrivateRuntimeClients({ storageBackend: 'supabase' }).documentRequest;
   checkpointRequest ??= createProtectedRavScoreCheckpointRequester();
   checkpointVersionRequest ??= createProtectedRavScoreCheckpointVersionRequester();
-  rpcRequest ??= createProtectedRavScoreCheckpointRpcRequester();
+  rpcRequest ??= createCheckpointPublicationRpcRequester();
   const counts = { pointerReads: 0, checkpointReads: 0, checkpointVersionReads: 0, checkpointPublishCalls: 0, storageDownloads: 0 };
   const pointerRequest = (...args) => { counts.pointerReads++; return request(...args); };
   const Srequest = (...args) => { counts.checkpointReads++; return checkpointRequest(...args); };
