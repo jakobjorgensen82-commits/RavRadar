@@ -1,3 +1,9 @@
+## 29. november — start af en ravtur ved ukendt kildealder
+
+- [x] Reproducer afslaget via den faktiske offentlige prognose og den normale kode for indlæsning og turstart.
+- [x] Tilpas turstart til den verificerede lokale vejrrække, og bekræft den eksisterende kvalitetsmarkering med offentlige data.
+- [ ] Få kildekontrollen godkendt, udgiv appkoden med den eksisterende vejrgeneration, og efterprøv turstart på RavRadar.
+
 ## 28. november — privatkontrol ved prognosegemning
 
 - [x] Find de to afbrudte databaseskridt i Supabases log og bind dem til den faktisk installerede skrivefunktion.

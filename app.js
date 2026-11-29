@@ -1,7 +1,7 @@
 import { requireExactZone, visibleZonePreview } from './js/services/zone-hour-preview.js?v=4.0.603&map=plain-map-v3-20261104';
 import { sameRavScoreModelBinding } from './js/core/ravscore-public-runtime-contract.js?v=4.0.603';
 import { exceptionalScoreMark, scoreRating } from "./js/core/score-presentation.js?v=4.0.603";
-import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones, loadDataManifest, mapForecastTimeline, loadMapForecastHour, loadPublicLandingView, publicLandingTimeline, loadPublicLandingForecastHour, refreshPublicLandingRuntime } from "./js/services/data-service.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104";
+import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones, loadDataManifest, mapForecastTimeline, loadMapForecastHour, loadPublicLandingView, publicLandingTimeline, loadPublicLandingForecastHour, refreshPublicLandingRuntime, publicTripHourEvidence } from "./js/services/data-service.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&trip-hour=20261129";
 import { createMapForecastController, exactMapZoneScore, mapCoastalPartsForDisplay } from './js/services/map-forecast-view.js?v=4.0.603';
 import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.603&ui=timeline-days-20261018';
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
@@ -931,15 +931,18 @@ function publicTripEvidenceContext(selection = null) {
   } catch {
     throw new Error('RavScore-modelbindingen er ikke klar endnu.');
   }
+  const mode = selection?.mode || state.mode;
+  const evidence = selection
+    ? publicTripHourEvidence({ manifest: activeManifest, conditions: state.conditions, coastalPartId, mode })
+    : { conditions: state.conditions, coastalPart };
   return {
-    mode: selection?.mode || state.mode,
+    mode,
     zoneId,
     coastalPartId,
     // Turgrundlaget skal bindes til hele det aktive, hashbærende manifest.
     // En lokal delprojektion her ville miste evidenstillid og nødvisningsbinding.
     manifest: activeManifest,
-    conditions: state.conditions,
-    coastalPart,
+    ...evidence,
     zones,
     coastalParts,
     appVersion,

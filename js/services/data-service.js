@@ -1204,6 +1204,8 @@ export async function refreshPublicRuntimeGeneration({ manifest, conditions, now
   });
 }
 
+const verifiedTripDeliveryHours = new WeakMap();
+
 async function loadDelivery(manifest, kind, key, { timeoutMs = 0 } = {}) {
   const entry = publicDeliveryEntries(manifest).find(entry => entry.kind === kind && entry.key === key);
   if (!entry) throw new Error('Den valgte time eller zone findes ikke i denne generation.');
@@ -1214,7 +1216,50 @@ async function loadDelivery(manifest, kind, key, { timeoutMs = 0 } = {}) {
   assertPublicDeliveryDocument(data, manifest, entry);
   assertPublicVerifiedEvidenceTrust(data, 'Den opdelte offentlige pakke');
   assertNestedModelBindings(data, manifest.ravScoreModelBinding);
+  if (entry.kind === 'hour') {
+    verifiedTripDeliveryHours.set(data.coastalParts.parts, {
+      datasetId: data.datasetId,
+      sourceDetailsSha256: data.delivery.sourceDetailsSha256,
+      time: entry.key,
+      sha256: entry.sha256,
+    });
+  }
   return data;
+}
+
+export function publicTripHourEvidence({ manifest, conditions, coastalPartId, mode }) {
+  const parts = conditions?.coastalParts?.parts;
+  const coastalPart = parts?.[coastalPartId];
+  const availability = conditions?.publicRuntimeAvailability;
+  if (availability?.mode !== RAVSCORE_PUBLIC_RUNTIME_MODE_EMERGENCY || !manifest?.detailDelivery) {
+    return { conditions, coastalPart };
+  }
+
+  const proof = verifiedTripDeliveryHours.get(parts);
+  const time = availability.selectedReferenceAt;
+  const current = coastalPart?.current;
+  const weather = current?.weather;
+  if (!proof || proof.datasetId !== manifest.datasetId
+    || proof.sourceDetailsSha256 !== manifest.publicConditionDetailsSha256
+    || proof.time !== time || proof.sha256 !== manifest.detailDelivery.hours?.[time]?.sha256
+    || coastalPart?.id !== coastalPartId || current?.time !== time
+    || !weather || typeof weather !== 'object' || Array.isArray(weather)
+    || (weather.time !== undefined && weather.time !== time)) {
+    throw new Error('Nøddriftens turgrundlag mangler det verificerede lokale vejr for den valgte time.');
+  }
+
+  // The hash-bound hour carries one shared weather row per part. Give the
+  // unchanged trip adapter its legacy per-mode view only for that exact part.
+  const localWeather = { ...weather, time };
+  const modeState = current[mode];
+  return {
+    conditions: { ...conditions, detailsAvailable: true },
+    coastalPart: { ...coastalPart, current: {
+      ...current,
+      weather: localWeather,
+      [mode]: modeState && { ...modeState, weather: modeState.weather ?? localWeather },
+    } },
+  };
 }
 
 function projectDeliveryHour(startup, details, availability, manifest, selectedReferenceAt = availability.selectedReferenceAt) {

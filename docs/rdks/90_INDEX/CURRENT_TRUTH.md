@@ -1,3 +1,7 @@
+## 29. november — turstart fra en verificeret timefil
+
+Apprettelsen til turstart anvender kystdelens fælles vejrrække fra den byteverificerede prognosetime og kontrollerer time og generation gennem den normale indlæsning. Den afgrænsede turvisning bruger den eksisterende kontrol af score og vejrkvalitet. En lokal afprøvning med #420's offentlige prognose kunne klargøre turstart i 1.346 af 1.346 kombinationer af kystdel og jagtform, hvor den eksisterende kode afviste alle. Alle klargjorte prøver blev mærket som senest komplette prognose og stod uden kalibreringsadgang. Ingen prøveture blev sendt. Offentlig levering afventer.
+
 ## 28. november — hurtigere privatkontrol ved prognosegemning
 
 Et lokalt forslag samler ens JSON-nøgler, før den eksisterende normalisering og liste over forbudte felter anvendes. Den fulde skrivefunktion gav samme gemte indhold, versionsnummer og kvittering i en isoleret prøve med 673 kystdele. Prøven omfattede genforsøg og afvisning af en forbudt indlejret nøgle. Den installerede tidsgrænse er fortsat 55 sekunder. Den normale installationsvej og virkningen i drift mangler at blive verificeret.

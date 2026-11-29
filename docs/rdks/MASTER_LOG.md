@@ -1,3 +1,7 @@
+## 29. november 2026 — 4.0.603 klargjort til turstart
+
+Turstart afviste verificerede timefiler, når RavRadar viste den senest komplette prognose. Apprettelsen genbruger samme timefil og eksisterende vejrmærkning. Den er afprøvet lokalt med den offentlige prognose fra #420. Kildekontrol og offentlig levering afventer. Ejerbeslutningen om at acceptere ydertimerne og bevare assistentens nuværende svar gælder fortsat.
+
 ## 25. november 2026 — Spørg RavRadars 4.0.603-kandidat
 
 Når du skifter sprog i en anden fane, fortsætter Spørg RavRadar på det sprog, den åbne fane viser. Et opfølgende spørgsmål om en anden dag bruger samme samtale og søger i prognosen for den nye dag.

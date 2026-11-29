@@ -1,3 +1,7 @@
+## 4.0.603 — start en ravtur fra den senest komplette prognose
+
+- Turstart kan læse den valgte kystdels vejr og score fra den verificerede timefil, også når prognosen vises med ukendt kildealder.
+
 ## 4.0.603 — samtalens sprog i Spørg RavRadar
 
 - Når du skifter sprog i en anden fane, fortsætter Spørg RavRadar på det sprog, den åbne fane viser. Et opfølgende spørgsmål om en anden dag bruger samme samtale og søger i prognosen for den nye dag.
