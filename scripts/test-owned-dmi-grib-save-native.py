@@ -742,7 +742,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                          ['ACTUAL_CIPHER_SDK_PARENT_LOSS_CLOSED_BEFORE_CLEANUP'])
 
     def test_official_sdk_staged_cipher_restores_in_normal_workspace(self):
-        self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True)
+        self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True, snapshot_version=3)
 
     def test_terminal_lease_wait_exits_before_or_after_claim_removal(self):
         for lease_wait in ('acquire', 'release', 'after-unlink'):
@@ -762,7 +762,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
 
     def official_chain(self, *, finalize_ok, ciphertext=False, archive_limit=None,
                        archive_refusal=None, archive_capacity_skipped=False, staged_roundtrip=False,
-                       staged_hold_cohort=False, lease_wait=None):
+                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2):
         import hashlib
         import random
         import resource
@@ -772,6 +772,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         self.assertFalse(ciphertext and archive_limit is not None)
         if staged_roundtrip:
             self.assertTrue(ciphertext and getattr(self, '_cipher_sdk_parent_loss', None) is None)
+        self.assertIn(snapshot_version, (2, 3))
+        self.assertTrue(snapshot_version == 2 or staged_roundtrip)
         self.assertFalse(staged_hold_cohort and (not staged_roundtrip or finalize_ok))
         if lease_wait is not None:
             self.assertIn(lease_wait, ('acquire', 'release', 'after-unlink'))
@@ -806,7 +808,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         old_alarm = signal.getsignal(signal.SIGALRM)
         own_raw = (b'synthetic raw original\n' if archive_limit is None
                    else random.Random(349).randbytes(16 * 1024))
-        key = ('weather-private-progress-encrypted-v2-Linux-main-17-1'
+        key = (f'weather-private-progress-encrypted-v{snapshot_version}-Linux-main-17-1'
                if ciphertext else 'dmi-grib-v4-Linux-2026-W41-17-1')
         cipher_path = '.cache/weather-private-progress.encrypted'
         # Opaque own bytes test the transport only. This is NOT a fabricated
@@ -1265,7 +1267,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [sourceRoot, script, restoreRoot, sourceBase, restoreBase] = process.argv.slice(1);
+const [sourceRoot, script, restoreRoot, sourceBase, restoreBase, version, key] = process.argv.slice(1);
+const snapshotVersion = Number(version);
 const { weatherComponentProgressCache, sealTerminalWeatherProgressStage } = await import(pathToFileURL(script));
 for (const [repositoryRoot, basePath] of [[sourceRoot, sourceBase], [restoreRoot, restoreBase]]) {
   await fs.mkdir(path.join(repositoryRoot, 'data/live'), { recursive: true });
@@ -1275,7 +1278,14 @@ for (const [repositoryRoot, basePath] of [[sourceRoot, sourceBase], [restoreRoot
 }
 await fs.mkdir(path.join(sourceRoot, '.cache'));
 await fs.writeFile(path.join(sourceRoot, '.cache/weather-component-fallback-cursor.json'), '{"staged":true}');
-const result = await sealTerminalWeatherProgressStage({ repositoryRoot: sourceRoot, basePath: sourceBase });
+const compact = snapshotVersion === 3;
+if (compact) {
+  await fs.writeFile(path.join(sourceRoot, '.cache/dmi-candidate-progress.json'),
+    JSON.stringify({ staged: true, fixture: 'x'.repeat(8192) }));
+}
+const result = await sealTerminalWeatherProgressStage({ repositoryRoot: sourceRoot, basePath: sourceBase,
+  snapshotVersion, ...(compact ? { snapshotKey: key, compactThresholdBytes: 4096 } : {}) });
+if (compact) assert.equal(result.snapshotVersion, 3, JSON.stringify(result));
 assert.equal(result.staged, true, JSON.stringify(result));
 assert.equal(result.saved, false);
 assert.equal(result.productionAuthority, false);
@@ -1284,8 +1294,8 @@ console.log(result.sha256);
                 started = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
                 boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
                 sealed = subprocess.run([str(NODE24), '--input-type=module', '-e', stage_program,
-                    str(source_root), str(progress_script), str(restore_root), str(seal_base), str(restore_base)],
-                    cwd=root, env=seal_environment, stdin=subprocess.DEVNULL, capture_output=True,
+                    str(source_root), str(progress_script), str(restore_root), str(seal_base), str(restore_base),
+                    str(snapshot_version), key], cwd=root, env=seal_environment, stdin=subprocess.DEVNULL, capture_output=True,
                     timeout=2.0, check=True)
                 staged_cipher = (stage_root / cipher_path).read_bytes()
                 digest = hashlib.sha256(staged_cipher).hexdigest()
@@ -1307,6 +1317,7 @@ console.log(result.sha256);
                     'mtimeNs': str(member_stat.st_mtime_ns), 'ctimeNs': str(member_stat.st_ctime_ns),
                     'stageDevice': str(root_stat.st_dev), 'stageInode': str(root_stat.st_ino),
                     'cacheDevice': str(cache_stat.st_dev), 'cacheInode': str(cache_stat.st_ino),
+                    **({'snapshotVersion': 3} if snapshot_version == 3 else {}),
                 })
             action_command = [str(NODE24), str(root / ENTRY)]
             if lease_wait is not None:
@@ -1455,13 +1466,18 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                 self.assertEqual((restore_root / cipher_path).read_bytes(), staged_cipher)
                 self.assertEqual((stage_root / cipher_path).read_bytes(), staged_cipher)
                 report = root / 'stage-restore-report.json'
+                restore_arguments = ['--snapshot-version', '3', '--snapshot-key', key] if snapshot_version == 3 else []
                 restored = subprocess.run([str(NODE24), str(progress_script), 'restore', '--root', str(restore_root),
-                    '--base', str(restore_base), '--report', str(report)], cwd=root, env=seal_environment,
+                    '--base', str(restore_base), '--report', str(report), *restore_arguments],
+                    cwd=root, env=seal_environment,
                     stdin=subprocess.DEVNULL, capture_output=True, timeout=2.0, check=True)
                 self.assertEqual(restored.stderr, b'')
                 self.assertTrue(json.loads(report.read_bytes())['restored'])
                 self.assertEqual((restore_root / '.cache/weather-component-fallback-cursor.json').read_bytes(),
                                  b'{"staged":true}')
+                if snapshot_version == 3:
+                    candidate = '.cache/dmi-candidate-progress.json'
+                    self.assertEqual((restore_root / candidate).read_bytes(), (source_root / candidate).read_bytes())
                 return
             if getattr(self, '_cipher_sdk_parent_loss', None) is not None:
                 self.assertEqual(self._cipher_sdk_parent_loss,
