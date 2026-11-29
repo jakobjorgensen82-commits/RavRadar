@@ -907,18 +907,26 @@ test('normal current history comparison uses the same UTC hour and reports only 
   });
   const rows = [state(0, 9, 47), state(4, -1, 48)];
   const previousEvidence = [{ time: time(-39), strength: 0.123456789, coordinate: 'private-point' }];
-  const recoveryHourly = [
-    { time: time(-39), currentProvenance: { status: 'verified', provider: 'dmi', nativeCell: 'private-point' } },
-    { time: time(-38), currentProvenance: { status: 'verified', provider: 'private-provider-name' } },
+  const recoveryHourly = [time(-39), time(-38)].map(time => ({ time, currentProvenance: { status: 'verified' } }));
+  const recoverySources = [
+    { record: { hourly: [
+      { time: time(-39), currentProvenance: { status: 'verified', provider: 'dmi', nativeCell: 'private-point' } },
+      { time: time(-38), currentProvenance: { status: 'verified', provider: 'private-provider-name' } },
+      { time: time(-37), currentProvenance: { status: 'verified', provider: 'copernicus' } },
+    ] } },
+    { record: { hourly: [
+      { time: time(-38), currentProvenance: { status: 'verified', provider: 'copernicus' } },
+    ] } },
   ];
   const selectedHourly = [{ time: time(0), currentProvenance: { status: 'verified', provider: 'copernicus' } }];
-  const data = { referenceAt: reference, stateRows: rows, previousEvidence, recoveryHourly, selectedHourly };
+  const data = { referenceAt: reference, stateRows: rows, previousEvidence, recoverySources, recoveryHourly, selectedHourly };
   const [first, nextSlot] = safeCurrentHistoryComparison(data);
   assert.deepEqual(first, {
     validAt: time(0), status: 'OBSERVED', windowStartAt: time(-48), coverageHours: 47,
     evidence: 'V'.repeat(8) + 'U' + 'V'.repeat(39),
     previous: '-'.repeat(8) + 'V' + '-'.repeat(39),
-    recovery: '-'.repeat(8) + 'DV' + '-'.repeat(38),
+    recovery: '-'.repeat(8) + 'VV' + '-'.repeat(38),
+    recoveryInputs: '-'.repeat(8) + 'DM' + '-'.repeat(38),
     selected: '-'.repeat(47) + 'C',
   });
   assert.equal(nextSlot.validAt, time(4));

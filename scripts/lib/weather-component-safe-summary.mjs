@@ -120,6 +120,7 @@ export function safeWeatherComponentSummary(summary) {
 // Use the model's interval calculation and project only its evidence status.
 // Each slot ends on the next hour after windowStartAt. V = verified, U = unknown,
 // H = authorised native hold, D/C/O = DMI/Copernicus/Open-Meteo, - = no input row.
+// M in recoveryInputs means that multiple candidate categories were present.
 const HOUR_MS = 3600000;
 function selectedCurrentInput(row) {
   if (!row) return '-';
@@ -132,7 +133,7 @@ function selectedCurrentInput(row) {
 }
 
 export function safeCurrentHistoryComparison({
-  referenceAt, stateRows, previousEvidence, recoveryHourly, selectedHourly,
+  referenceAt, stateRows, previousEvidence, recoverySources, recoveryHourly, selectedHourly,
 }) {
   const referenceMs = Date.parse(referenceAt);
   if (!Number.isFinite(referenceMs)) return [];
@@ -142,6 +143,15 @@ export function safeCurrentHistoryComparison({
   ]));
   const recovery = new Map(rows(recoveryHourly).map(row => [row?.time, row]));
   const selected = new Map(rows(selectedHourly).map(row => [row?.time, row]));
+  const recoveryInputs = new Map();
+  for (const source of rows(recoverySources)) {
+    for (const row of rows(source?.record?.hourly)) {
+      if (!recovery.has(row?.time)) continue;
+      const label = selectedCurrentInput(row);
+      const old = recoveryInputs.get(row.time);
+      recoveryInputs.set(row.time, old && old !== label ? 'M' : label);
+    }
+  }
   return [0, 4].map(offset => {
     const validAt = new Date(referenceMs + offset * HOUR_MS).toISOString();
     const unobserved = { validAt, status: 'UNOBSERVED' };
@@ -187,6 +197,9 @@ export function safeCurrentHistoryComparison({
         evidence: slots.join(''),
         previous: times.map(time => previous.get(time) ?? '-').join(''),
         recovery: times.map(time => selectedCurrentInput(recovery.get(time))).join(''),
+        // Historical replay may compact its provider. Candidate categories
+        // cannot prove which source was ultimately admitted.
+        recoveryInputs: times.map(time => recoveryInputs.get(time) ?? '-').join(''),
         selected: times.map(time => selectedCurrentInput(selected.get(time))).join(''),
       };
     } catch {

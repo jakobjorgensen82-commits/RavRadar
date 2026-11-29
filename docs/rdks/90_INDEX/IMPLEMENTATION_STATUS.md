@@ -7,7 +7,7 @@
 
 ## 29. november — samme prognosetime i den vestlige strømhistorik
 
-Fire vestlige kystdele gik fra 37 til 34 dokumenterede strømtimer ved den samme prognosetime i #421 og #422. Det eksisterende Actions-spor kan lokalt vise dækningen ved den første time og fire timer frem for de fire dele og en DMI-kontrol fra samme zone. En senere kørsel kan dermed sammenlignes ved samme UTC-time. Sporet medtager kun intervalstatus, timeantal og kendte kildekategorier. En ukendt kilde og et ikke observeret interval forbliver ukendte. Afprøv den afgrænsede rapport i normale kørsler, før årsagen til forskellen konkluderes.
+Fire vestlige kystdele gik fra 37 til 34 dokumenterede strømtimer ved den samme prognosetime i #421 og #422. Det eksisterende Actions-spor kan lokalt vise dækningen ved den første time og fire timer frem for de fire dele og en DMI-kontrol fra samme zone. En senere kørsel kan dermed sammenlignes ved samme UTC-time. Sporet medtager intervalstatus, timeantal og kendte kildekategorier. Hvor historikken kun beholder bekræftelsen, vises de kendte kandidater særskilt fra den faktisk valgte historik. En ukendt kilde og et ikke observeret interval forbliver ukendte. Afprøv den afgrænsede rapport i normale kørsler, før årsagen til forskellen konkluderes.
 
 ## 28. november — privatkontrol ved prognosegemning
 
