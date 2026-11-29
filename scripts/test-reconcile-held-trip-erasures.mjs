@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { handleRequest } from '../cloudflare/trip-gateway/worker.js';
 import {
-  deleteCloudflareTrips, externalOwnerSubject, listCloudflareTrips, storeCloudflareTrip,
+  canonicalJson, deleteCloudflareTrips, externalOwnerSubject, listCloudflareTrips, storeCloudflareTrip,
 } from '../supabase/functions/_shared/trip-storage.js';
 import {
   identifyCloudflareTripRestore, openRetainedTripSnapshot, prepareRetainedTripSnapshot,
@@ -189,8 +189,10 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.notEqual(restoreIdentity.epoch, epoch);
   let primaryRead = true;
   let portableReads = 0;
+  let portableDefinitionReads = 0;
   let portableWritesReported = 0;
   let changePortableRows = false;
+  const proofClientId = '90000000-0000-4000-8000-000000000001';
   let edgeMode = 'd1';
   let providerRequests = 0;
   let d1Requests = 0;
@@ -256,15 +258,24 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
       assert.notEqual(index, -1);
       d1Requests += 1;
       const body = await request.json();
+      if (body.sql === "select sql from sqlite_master where name = 'trip_observations' and type = 'table'"
+        && request.cache === 'no-store') {
+        assert.deepEqual(body.params, []);
+        portableDefinitionReads += 1;
+        return Response.json({ success: true, result: [{
+          success: true, results: live.active[index].prepare(body.sql).all(),
+          meta: { served_by_primary: primaryRead, changed_db: portableWritesReported > 0, rows_written: portableWritesReported },
+        }] });
+      }
       if (body.sql.startsWith('with projected as (')) {
         assert.equal(request.cache, 'no-store');
         assert.equal(index, portableReads % 10);
         assert.match(body.params[0], /^\d+$/);
         assert.doesNotMatch(body.sql, /\b(insert|update|delete|pragma)\b/i);
         assert.doesNotMatch(body.sql, /trip_storage_control|trip_weather_aggregate/);
-        if (changePortableRows && portableReads === 30) {
-          live.active[0].prepare('update trip_observation_registry set created_at = ? where client_observation_id = ?')
-            .run(captureAt, pendingId);
+        if (changePortableRows && portableReads === 50) {
+          live.active[7].prepare('update trip_observations set forecast_witness = ? where client_observation_id = ?')
+            .run(exactWitness.replace('b'.repeat(64), 'c'.repeat(64)), proofClientId);
         }
         portableReads += 1;
         return Response.json({ success: true, result: [{
@@ -419,13 +430,24 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
     observations: 1, registryEntries: 2, erasureMarkers: 10,
   });
   assert.equal(portableReads, 20);
+  assert.equal(portableDefinitionReads, 20);
   assert.equal(verifiedLocks, 2);
+  live.active[7].exec(witnessMigration);
+  keepProofTrip(live.active, 7, proofClientId, 'usr_v1_' + 'e'.repeat(43), exactWitness);
+  assert.deepEqual(await portable(), {
+    kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', databases: 10,
+    observations: 2, registryEntries: 3, erasureMarkers: 10,
+  });
+  assert.equal(portableReads, 40);
+  assert.equal(portableDefinitionReads, 40);
   changePortableRows = true;
   await assert.rejects(portable(), /TRIP_CURRENT_ROWS_UNVERIFIED/);
-  assert.equal(portableReads, 40);
+  assert.equal(portableReads, 60);
+  assert.equal(portableDefinitionReads, 60);
   portableWritesReported = 1;
   await assert.rejects(portable(), /TRIP_CURRENT_ROWS_UNVERIFIED/);
-  assert.equal(portableReads, 41);
+  assert.equal(portableReads, 60);
+  assert.equal(portableDefinitionReads, 61);
   assert.equal(d1Writes, priorWrites, 'Portable inspection must not call remote SQL writes');
 });
 
@@ -461,4 +483,91 @@ test('a changed hold or incomplete journal cannot authorize restoration writes',
     readJournalPage: async () => [rows[0]],
   }), /TRIP_RESTORE_HOLD_UNVERIFIED/);
   assert.equal(requests, 0);
+});
+
+const witnessMigration = readFileSync(new URL(
+  '../cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql', import.meta.url,
+), 'utf8');
+const oldTripColumns = 'owner_subject, owner_kind, client_observation_id, trip_id, observed_at, submitted_at, payload_json, payload_sha256, source, created_at';
+const exactWitness = JSON.stringify({ schemaVersion: 1, manifestSha256: 'a'.repeat(64),
+  hourSha256: 'b'.repeat(64), verifiedAt: '2026-08-26T10:05:00.000Z' });
+
+function keepProofTrip(databases, index, id, subject, witness = null) {
+  const payload = canonicalJson({ schema_version: 3, observation_origin: 'self-reported' });
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const idTrip = id.slice(0,-1)+'9';
+  databases[0].prepare(`insert into trip_observation_registry
+    (client_observation_id, trip_id, owner_subject, payload_sha256, target_database_index, created_at)
+    values (?, ?, ?, ?, ?, ?)`).run(id, idTrip, subject, digest, index, time);
+  const database = databases[index];
+  database.prepare(`insert into trip_observations (${oldTripColumns})
+    values (?, 'user', ?, ?, ?, ?, ?, ?, 'live', ?)`).run(subject, id, idTrip, time, time, payload, digest, time);
+  if (witness !== null) database.prepare('update trip_observations set forecast_witness = ? where client_observation_id = ?').run(witness,id);
+}
+
+test('retained backup preserves witness bytes and restores the exact additive schema while held', async t => {
+  const original = fixture(t), restored = fixture(t);
+  const kept = 'usr_v1_'+'a'.repeat(43), removed = 'usr_v1_'+'b'.repeat(43);
+  const existingId = '70000000-0000-4000-8000-000000000001';
+  const missingId = '80000000-0000-4000-8000-000000000001';
+  const erasedId = '90000000-0000-4000-8000-000000000001';
+  keepProofTrip(original.active, 2, existingId, kept);
+  const originalFormat = await prepareRetainedTripSnapshot(original.shards, []);
+  for (const db of original.active) db.exec(witnessMigration);
+  // A null optional field has the same archived bytes and logical digest.
+  assert.equal(canonicalJson(await prepareRetainedTripSnapshot(original.shards, [])), canonicalJson(originalFormat));
+  original.active[2].prepare('update trip_observations set forecast_witness = ?').run(exactWitness);
+  keepProofTrip(original.active, 7, missingId, kept, exactWitness);
+  keepProofTrip(restored.active, 2, existingId, kept);
+  keepProofTrip(restored.active, 9, erasedId, removed);
+  const archived = await prepareRetainedTripSnapshot(original.shards, [removed]);
+  const bindings = original.shards.map((_,index)=>({binding:'TRIP_DB_'+index,database_name:'ravradar-trips-'+index,
+    database_id:'55555555-5555-4555-8555-'+String(index).padStart(12,'0')}));
+  const scope={bindings,accountId:'c'.repeat(32),projectRef:'t'.repeat(20),
+    versionId:'66666666-6666-4666-8666-666666666666',deploymentId:'77777777-7777-4777-8777-777777777777'};
+  const plan={intentId:'88888888-8888-4888-8888-888888888888',sourceSha:'e'.repeat(40),runId:'51',attempt:1,
+    heldAt:'2026-08-26T11:55:00.123456Z',snapshotAt:'2026-08-26T11:55:30.000Z',
+    journalCoveredFrom:'2026-08-26T06:00:00.000Z',retainedTripRowsSha256:archived.sha256,
+    targets:[{databaseId:bindings[2].database_id,at:'2026-08-26T09:00:00.000Z',bookmark:'synthetic-older-point'}]};
+  const archiveSecret='local only witness recovery fixture secret';
+  const sealed=sealRetainedTripSnapshot({scope,plan,snapshot:archived,archiveSecret});
+  assert.equal(sealed.archive.includes(exactWitness),false);
+  const reopened=openRetainedTripSnapshot({scope,plan:{...plan,retainedArchiveSha256:sealed.sha256},
+    archive:sealed.archive,archiveSecret});
+  assert.equal(reopened[2][0][0].forecast_witness,exactWitness);
+  const input = { shards:restored.shards, epoch, retainedTripRows:reopened,
+    retainedTripRowsSha256:archived.sha256, readHoldEpoch:async()=>epoch,
+    readJournalPage:async()=>[{owner_subject:removed}] };
+  const justVerify = () => reconcileHeldTripErasures({...input,verifyOnly:true});
+  await assert.rejects(justVerify(), /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
+  assert.equal(restored.active[2].prepare("select count(*) n from pragma_table_info('trip_observations') where name='forecast_witness'").get().n,0);
+  const reply=await reconcileHeldTripErasures(input);
+  assert.equal(reply.recoveredRows,3); // One proof update, one reservation and one complete row.
+  assert.equal(reply.removedRows,1);
+  for (const index of [2,7]) {
+    const actual=restored.active[index].prepare('select * from trip_observations').get();
+    assert.equal(actual.forecast_witness,exactWitness);
+    assert.deepEqual(actual,original.active[index].prepare('select * from trip_observations').get());
+  }
+  assert.equal(restored.active[9].prepare('select count(*) n from trip_observations').get().n,0);
+  assert.equal((await justVerify()).retainedTripRowsSha256,archived.sha256);
+  assert.equal((await reconcileHeldTripErasures(input)).recoveredRows,0);
+  restored.active[7].prepare('update trip_observations set forecast_witness = ?').run(
+    exactWitness.replace('b'.repeat(64),'c'.repeat(64)));
+  await assert.rejects(reconcileHeldTripErasures(input), /TRIP_RESTORE_RETAINED_ROWS_MISMATCH/);
+});
+
+test('a mismatched trip table aborts recovery before restoring bytes or erasing rows', async t => {
+  const original = fixture(t), old = fixture(t);
+  const kept = 'usr_v1_'+'a'.repeat(43), erased = 'usr_v1_'+'b'.repeat(43);
+  for (const db of original.active) db.exec(witnessMigration);
+  keepProofTrip(original.active, 2, '70000000-0000-4000-8000-000000000001', kept, exactWitness);
+  keepProofTrip(old.active, 9, '90000000-0000-4000-8000-000000000001', erased);
+  old.active[4].exec('alter table trip_observations add column changed text');
+  const archived=await prepareRetainedTripSnapshot(original.shards,[erased]);
+  await assert.rejects(reconcileHeldTripErasures({shards:old.shards,epoch,retainedTripRows:archived.rows,
+    retainedTripRowsSha256:archived.sha256,readHoldEpoch:async()=>epoch,readJournalPage:async()=>[{owner_subject:erased}]}),
+    /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
+  assert.equal(old.active[9].prepare('select count(*) n from trip_observations').get().n,1);
+  assert.equal(old.active[2].prepare("select count(*) n from pragma_table_info('trip_observations') where name='forecast_witness'").get().n,0);
 });

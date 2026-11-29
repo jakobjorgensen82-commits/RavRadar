@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Skrivefri plan, kontrolleret installation med statistik slået fra eller privat rapporteksport
+        description: Skrivefri plan, installation, prognosebevis ON/OFF eller privat statistik
         type: choice
         default: plan
-        options: [plan, deliver, export, enable]
+        options: [plan, deliver, export, enable, witness-on, witness-off]
       enable_confirmation:
-        description: Skriv ENABLE_PRIVATE_UNISSUED_STUDY_ONLY for kun at åbne eksisterende signerede private ruter; ingen rapport eller kvalifikationspåstand
+        description: Skriv ENABLE_PRIVATE_UNISSUED_STUDY_ONLY, SET_PRIVATE_FORECAST_WITNESS_ON eller SET_PRIVATE_FORECAST_WITNESS_OFF for den valgte handling
         type: string
         default: ''
       export_mode:
@@ -45,6 +45,11 @@ on:
         default: false
       allow_007:
         description: Tillad kun007 efter faktisk006 og Worker-OFF; statistik og budgetfrigivelse forbliver slået fra
+        type: boolean
+        default: false
+
+      allow_008:
+        description: Installér prognosebevisets valgfrie felt i de ti eksisterende tabeller
         type: boolean
         default: false
 
@@ -94,6 +99,8 @@ jobs:
           case "$PRIVATE_STUDY_OPERATION" in
             plan|deliver|export) ;;
             enable) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = ENABLE_PRIVATE_UNISSUED_STUDY_ONLY ;;
+            witness-on) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = SET_PRIVATE_FORECAST_WITNESS_ON ;;
+            witness-off) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = SET_PRIVATE_FORECAST_WITNESS_OFF ;;
             *) echo 'PRIVATE_STUDY_OPERATION_INVALID' >&2; exit 1 ;;
           esac
           if [[ "${PRIVATE_STUDY_EXPORT_MODE:-ordinary}" != ordinary || -n "$PRIVATE_STUDY_FROZEN_MONTH$PRIVATE_STUDY_FROZEN_BINDING_SHA256$PRIVATE_STUDY_FROZEN_REPORT_SHA256" ]]; then
@@ -106,7 +113,7 @@ jobs:
 
   private-study-upgrade:
     needs: validate-operation
-    if: ${{ inputs.operation == 'plan' || inputs.operation == 'deliver' || inputs.operation == 'enable' }}
+    if: ${{ inputs.operation == 'plan' || inputs.operation == 'deliver' || inputs.operation == 'enable' || inputs.operation == 'witness-on' || inputs.operation == 'witness-off' }}
     concurrency:
       group: ravradar-trip-storage-production
       cancel-in-progress: false
@@ -131,6 +138,7 @@ jobs:
       TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED: ${{ inputs.allow_005 && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED: ${{ inputs.allow_006 && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED: ${{ inputs.allow_007 && 'true' || 'false' }}
+      TRIP_PRIVATE_STUDY_FORECAST_WITNESS_APPLY_ALLOWED: ${{ inputs.allow_008 && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
@@ -140,7 +148,7 @@ jobs:
         with:
           node-version: 22
       - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
-        if: inputs.operation == 'deliver' || inputs.operation == 'enable'
+        if: inputs.operation == 'deliver' || inputs.operation == 'enable' || inputs.operation == 'witness-on' || inputs.operation == 'witness-off'
         with:
           version: 2.117.0
       - name: Restore source-content validation locator

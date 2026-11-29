@@ -48,7 +48,7 @@ const clean = value => JSON.parse(JSON.stringify(value));
 function harness(owner = A, hydrated = true, clock = null) {
   const values = new Map(owner ? [['ravradar-auth-session', JSON.stringify(hydrated ? sessionFor(owner) : { ...sessionFor(owner), user: null })]] : []);
   const timers = new Set();
-  const state = { failSubmit: true, nextOwner: owner, submits: [], writes: [], failWrite: null, requests: [] };
+  const state = { failSubmit: true, nextOwner: owner, submits: [], writes: [], failWrite: null, requests: [], tripLogCalls: [] };
   const storage = { values, getItem: key => values.get(key) ?? null,
     setItem(key, value) { state.writes.push(key); if (state.failWrite?.key === key) throw state.failWrite.error; values.set(key, String(value)); },
     removeItem: key => values.delete(key) };
@@ -94,6 +94,10 @@ function harness(owner = A, hydrated = true, clock = null) {
   vm.runInNewContext(`${authBody}\nthis.api={authEnabled,authIdentityEpoch,currentSession,requireFreshSession,authorizedFetch,signOut,signInWithPassword,refreshSession,signUpWithPassword,consumeAuthCallback,getCurrentProfile,sendMagicLink,onAuthChange,...(typeof assertAuthIdentitySettled === 'function' ? { assertAuthIdentitySettled } : {})};`, authScope);
   const auth = authScope.api;
   const serviceScope = { ...trip, ...quality, ...model, ...account, ...auth, ...store, collectOwnTripExport,
+    authorizedFetch(url, options, policy) {
+      if (new URL(url).pathname === '/functions/v1/trip-log') state.tripLogCalls.push({ url, options, policy });
+      return auth.authorizedFetch(url, options, policy);
+    },
     PUBLIC_CONFIG: config, localStorage: storage, fetch, crypto, structuredClone, performance, setTimeout,
     Date: class extends Date { constructor(...args) { super(...(args.length || state.clockMs === undefined ? args : [state.clockMs++])); } },
     window: { addEventListener(name, listener) { (state.listeners ??= new Map()).set(name, listener); } } };
@@ -808,6 +812,63 @@ for (const changeOwner of [false, true]) {
 
 // The normal Edge returns { stored: true } only after its storage operation.
 // A successful HTTP status alone must never become a completed trip receipt.
+test('forecast witness: an eligible saved trip sends only its IDs and settles before a refused lookup', async () => {
+  const h = harness();
+  const lookup = deferred();
+  let networkRequest, result, completion;
+  try {
+    h.state.failSubmit = false;
+    h.state.tripLogTransport = (url, options) => {
+      networkRequest = { url, options };
+      return lookup.promise;
+    };
+    const controller = h.controller();
+    controller.start({ ...start(firstTrip), observationOrigin: 'self-reported' });
+    completion = controller.stop(stop).then(value => { result = value; return value; });
+    await turn();
+    assert.ok(networkRequest, 'The existing authenticated browser transport began the lookup.');
+    assert.equal(h.state.tripLogCalls.length, 1);
+    const saved = JSON.parse(h.state.submits[0]);
+    assert.equal(saved.user_id, A);
+    assert.equal(saved.trip_id, firstTrip);
+    const [call] = h.state.tripLogCalls;
+    assert.equal(call.policy.expectedUserId, A);
+    assert.equal(call.policy.retry401, false);
+    assert.equal(networkRequest.options.method, 'POST');
+    assert.equal(networkRequest.options.keepalive, true);
+    assert.equal(networkRequest.options.headers.Authorization, 'Bearer ' + sessionFor(A).access_token);
+    assert.deepEqual(JSON.parse(networkRequest.options.body), {
+      operation: 'verify-trip-forecast', trip_id: firstTrip, client_observation_id: saved.client_observation_id,
+    });
+    assert.equal(result?.status, 'submitted', 'The held witness request cannot delay the save receipt.');
+    assert.equal(listPendingTripEvidence(h.storage).length, 0);
+    assert.equal(h.service.getObservationSyncStatus().pending, 0);
+    assert.equal(h.service.getLocalObservations()[0].sync_status, 'synced');
+    lookup.resolve(new Response(null, { status: 403 }));
+    await turn();
+    assert.equal(h.state.tripLogCalls.length, 1);
+    assert.equal(h.state.submits.length, 1);
+    assert.equal(h.service.getLocalObservations()[0].sync_status, 'synced');
+  } finally {
+    lookup.resolve(new Response(null, { status: 403 }));
+    if (completion) await completion;
+    await turn();
+    h.finish();
+  }
+});
+
+test('forecast witness: an HTTP failure cannot trigger a lookup from a claimed storage receipt', async () => {
+  const h = harness();
+  try {
+    const controller = h.controller();
+    controller.start({ ...start(firstTrip), observationOrigin: 'self-reported' });
+    const result = await controller.stop(stop);
+    assert.equal(result.status, 'queued');
+    assert.equal(h.state.submits.length, 1);
+    assert.equal(h.state.tripLogCalls.length, 0);
+  } finally { h.finish(); }
+});
+
 for (const [label, body] of [
   ['missing stored', {}], ['false stored', { stored: false }],
   ['string stored', { stored: 'true' }], ['numeric stored', { stored: 1 }],
@@ -821,7 +882,7 @@ for (const [label, body] of [
       if (label === 'malformed JSON') throw new SyntaxError('SYNTHETIC_UNSAFE_RESPONSE_DETAIL');
       return body;
     } };
-    const controller = h.controller(); controller.start(start(firstTrip));
+    const controller = h.controller(); controller.start({ ...start(firstTrip), observationOrigin: 'self-reported' });
     const result = await controller.stop(stop);
     assert.equal(result.status, 'queued');
     assert.equal(reads, 1);
@@ -831,6 +892,7 @@ for (const [label, body] of [
     assert.equal(row.sync_status, 'pending');
     assert.equal(row.sync_error, 'Turen kunne ikke sendes lige nu. Den bliver liggende på enheden, så du kan prøve igen.');
     assert.equal(h.state.submits.length, 1);
+    assert.equal(h.state.tripLogCalls.length, 0);
   } finally { h.finish(); }
 });
 
@@ -857,7 +919,7 @@ for (const transition of ['logout', 'same-owner new login', 'other-owner new log
     const held = new Promise(resolve => { release = resolve; });
     try {
       h.state.submitResponse = { ok: true, status: 200, async json() { reads += 1; return held; } };
-      const controller = h.controller(); controller.start(start(firstTrip));
+      const controller = h.controller(); controller.start({ ...start(firstTrip), observationOrigin: 'self-reported' });
       pending = controller.stop(stop).then(result => { settled = true; return result; });
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(reads, 1, 'Actual postRemote must reach the held JSON body.');
@@ -883,6 +945,8 @@ for (const transition of ['logout', 'same-owner new login', 'other-owner new log
         assert.equal(row.sync_status, 'pending');
       }
       assert.equal(h.state.submits.length, 1);
+      await turn();
+      assert.equal(h.state.tripLogCalls.length, renewal ? 1 : 0, 'Only the same ongoing login may initiate verification.');
     } finally { release({ stored: true }); if (pending) await pending; h.finish(); }
   });
 }
@@ -1949,6 +2013,7 @@ test('origin: origin survives same-owner503→200 exact retry without changing o
     assert.equal(h.service.getLocalObservations()[0].observation_origin, 'synthetic-test');
     assert.equal(h.service.getLocalObservations()[0].submitted_at, row.submitted_at);
     assert.equal(listPendingTripEvidence(h.storage).length, 0);
+    assert.equal(h.state.tripLogCalls.length, 0, 'The confirmed synthetic trip stays out of forecast verification.');
   } finally { h.finish(); }
 });
 test('origin: same-id changed origin cannot overwrite original v2/local/outbox or perform HTTP', async () => {

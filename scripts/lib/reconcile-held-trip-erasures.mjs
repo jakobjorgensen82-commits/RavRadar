@@ -10,6 +10,7 @@ import {
 import { boundedFetch } from './bounded-fetch.mjs';
 import { waitForTripStorageEdgeReadiness } from './trip-storage-edge-readiness.mjs';
 import { TRIP_STORAGE_REQUIRED_SHARD_NAMES } from './trip-storage-legacy-classification.mjs';
+import { tripObservationSchemaVariant } from '../prepare-cloudflare-trip-storage.mjs';
 import { verifyTripErasureRecoveryCatalog } from '../verify-account-erasure-schema.mjs';
 
 const pageSize = 100;
@@ -139,14 +140,45 @@ export function identifyCloudflareTripRestore({ accountId, projectRef, bindings,
   };
 }
 
-function verifyRetainedRow(row, { key, columns }, cursor) {
+function verifyRetainedWitness(row) {
+  const value = row.forecast_witness;
+  if (typeof value !== 'string' || value.length > 256 || row.owner_kind !== 'user' || row.source !== 'live') {
+    throw retainedRowsError();
+  }
+  let witness, payload;
+  try {
+    witness = JSON.parse(value);
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    throw retainedRowsError();
+  }
+  if (!witness || Object.keys(witness).sort().join(',') !== 'hourSha256,manifestSha256,schemaVersion,verifiedAt'
+    || witness.schemaVersion !== 1 || typeof witness.hourSha256 !== 'string' || !digestPattern.test(witness.hourSha256)
+    || typeof witness.manifestSha256 !== 'string' || !digestPattern.test(witness.manifestSha256)
+    || payload?.schema_version !== 3 || payload.observation_origin !== 'self-reported') throw retainedRowsError();
+  if (typeof witness.verifiedAt !== 'string' || typeof row.created_at !== 'string') throw retainedRowsError();
+  const verifiedAt = Date.parse(witness.verifiedAt);
+  const createdAt = Date.parse(row.created_at);
+  if (!Number.isFinite(verifiedAt) || !Number.isFinite(createdAt)
+    || new Date(verifiedAt).toISOString() !== witness.verifiedAt || verifiedAt < createdAt) throw retainedRowsError();
+}
+
+function normalizeRetainedRow(row, { name }) {
+  if (name !== 'trip_observations' || row?.forecast_witness !== null) return row;
+  const { forecast_witness: _absent, ...original } = row;
+  return original;
+}
+
+function verifyRetainedRow(row, { name, key, columns }, cursor) {
+  const hasWitness = name === 'trip_observations' && row != null && Object.hasOwn(row, 'forecast_witness');
   const id = row?.[key];
   if (typeof id !== 'string' || id <= cursor || /[^\x21-\x7e]/.test(id)
     || typeof row.owner_subject !== 'string' || row.owner_subject.length < 20 || row.owner_subject.length > 96
-    || Object.keys(row).length !== columns.length || columns.some(column => !Object.hasOwn(row, column)
+    || Object.keys(row).length !== columns.length + Number(hasWitness) || columns.some(column => !Object.hasOwn(row, column)
       || (row[column] !== null && typeof row[column] !== 'string' && !Number.isSafeInteger(row[column])))) {
     throw retainedRowsError();
   }
+  if (hasWitness) verifyRetainedWitness(row);
   return id;
 }
 
@@ -159,7 +191,8 @@ async function* readRetainedRows(shard, table, erased) {
     const page = await shard.prepare(sql).bind(cursor).all();
     const rows = page?.results;
     if (page?.success !== true || !Array.isArray(rows) || rows.length > pageSize) throw retainedRowsError();
-    for (const row of rows) {
+    for (const raw of rows) {
+      const row = normalizeRetainedRow(raw, table);
       cursor = verifyRetainedRow(row, table, cursor);
       if (!erased.has(row.owner_subject)) yield row;
     }
@@ -398,33 +431,57 @@ async function planRetainedRows(shards, snapshot, subjects) {
   for (const tableIndex of [2, 1, 0]) {
     const table = retainedTables[tableIndex];
     const { name, key, columns } = table;
-    const sql = `insert into ${name} (${columns.join(', ')}) values (${columns.map(() => '?').join(', ')})`;
     const read = `select * from ${name} where ${key} = ?`;
     for (const [index, tables] of snapshot.entries()) {
       const before = new Map(tables[tableIndex].map(row => [row[key], row]));
       for (const row of current[index][tableIndex]) {
-        if (canonicalJson(before.get(row[key]) ?? null) !== canonicalJson(row)) {
-          throw new Error('TRIP_RESTORE_RETAINED_ROWS_MISMATCH');
+        const archived = before.get(row[key]);
+        if (canonicalJson(archived ?? null) !== canonicalJson(row)) {
+          const { forecast_witness, ...original } = archived ?? {};
+          if (name !== 'trip_observations' || typeof forecast_witness !== 'string' || Object.hasOwn(row,'forecast_witness')
+            || canonicalJson(row) !== canonicalJson(original)) {
+            throw new Error('TRIP_RESTORE_RETAINED_ROWS_MISMATCH');
+          }
+          const sql = `update trip_observations set forecast_witness = ?
+            where client_observation_id = ? and trip_id is ? and owner_subject = ? and payload_sha256 = ?
+              and forecast_witness is null and not exists (
+                select 1 from trip_owner_erasure_tombstones where owner_subject = ?
+              )`;
+          work.push({ index, table, sql, read, keyValue: row[key], row: archived,
+            parameters: [forecast_witness, row.client_observation_id, row.trip_id, row.owner_subject,
+              row.payload_sha256, row.owner_subject] });
         }
         before.delete(row[key]);
       }
       for (const row of before.values()) {
-        work.push({ index, sql, read, keyValue: row[key], row, parameters: columns.map(column => row[column]) });
+        const fields = Object.hasOwn(row, 'forecast_witness') ? [...columns, 'forecast_witness'] : columns;
+        const sql = `insert into ${name} (${fields.join(', ')}) values (${fields.map(() => '?').join(', ')})`;
+        work.push({ index, table, sql, read, keyValue: row[key], row, parameters: fields.map(column => row[column]) });
       }
     }
   }
   return work;
 }
 
+async function readRetainedTripTableVariant(shard) {
+  const result = await shard.prepare(
+    "select sql from sqlite_master where name = 'trip_observations' and type = 'table'",
+  ).bind().all();
+  const variant = result?.success === true && result.results?.length === 1
+    ? tripObservationSchemaVariant(result.results[0]?.sql) : null;
+  if (!variant) throw retainedRowsError();
+  return variant;
+}
+
 async function restoreRetainedRows(shards, work, requireHold) {
   for (let at = 0; at < work.length; at += pageSize) {
     await requireHold();
-    for (const { index, sql, read, keyValue, row, parameters } of work.slice(at, at + pageSize)) {
+    for (const { index, table, sql, read, keyValue, row, parameters } of work.slice(at, at + pageSize)) {
       const result = await shards[index].prepare(sql).bind(...parameters).run();
       if (result?.success !== true || result.meta?.changes !== 1) throw retainedRowsError();
       const check = await shards[index].prepare(read).bind(keyValue).all();
       if (check?.success !== true || !Array.isArray(check.results) || check.results.length !== 1
-        || canonicalJson(check.results[0]) !== canonicalJson(row)) throw retainedRowsError();
+        || canonicalJson(normalizeRetainedRow(check.results[0], table)) !== canonicalJson(row)) throw retainedRowsError();
     }
   }
   return work.length;
@@ -433,10 +490,12 @@ async function restoreRetainedRows(shards, work, requireHold) {
 const currentTripSnapshotError = () => new Error('TRIP_CURRENT_ROWS_UNVERIFIED');
 // A single statement sees the three tables and the size manifest at one
 // consistent moment per shard. No control or statistics tables are read.
-const currentTripSnapshotSelect = `with projected as (
+function currentTripSnapshotSelect(witnessColumn) {
+  return `with projected as (
   ${retainedTables.map(({ name, key, columns }, index) => `
     select ${index} as table_index, ${key} as row_key,
-      json_object(${columns.map(column => `'${column}', ${column}`).join(', ')}) as row_json
+      json_object(${(index === 0 && witnessColumn ? [...columns, 'forecast_witness'] : columns)
+        .map(column => `'${column}', ${column}`).join(', ')}) as row_json
     from ${name}`).join('\n    union all')}
 ), manifest as (
   select count(*) as row_count, coalesce(sum(length(cast(row_json as blob))), 0) as row_bytes
@@ -446,6 +505,7 @@ select -1 as table_index, null as row_key, null as row_json, row_count, row_byte
 union all
 select table_index, row_key, row_json, null, null from projected, manifest where row_bytes <= cast(? as integer)
 order by table_index, row_key collate binary`;
+}
 
 async function readCurrentTripSnapshotResponse(response) {
   const maximumBytes = 2 * maximumSnapshotBytes;
@@ -474,28 +534,39 @@ async function readCurrentTripSnapshotResponse(response) {
   }
 }
 
-async function captureCurrentTripSnapshot({ accountId, cloudflareToken, fetchImpl }, bindings) {
+async function queryCurrentTripRows({ accountId, cloudflareToken, fetchImpl }, databaseId, sql, params) {
+  const response = await boundedFetch(
+    `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`, {
+      method: 'POST', redirect: 'error', cache: 'no-store',
+      headers: { Authorization: `Bearer ${cloudflareToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql, params }),
+    }, { fetchImpl },
+  );
+  if (!response.ok || response.redirected) {
+    void response.body?.cancel().catch(() => {});
+    throw currentTripSnapshotError();
+  }
+  const body = await readCurrentTripSnapshotResponse(response);
+  const reply = body?.result?.[0];
+  if (body?.success !== true || !Array.isArray(body.result) || body.result.length !== 1
+    || reply?.success !== true || reply.meta?.served_by_primary !== true
+    || reply.meta?.changed_db !== false || reply.meta?.rows_written !== 0
+    || !Array.isArray(reply.results) || reply.results.length === 0) throw currentTripSnapshotError();
+  return reply.results;
+}
+
+async function captureCurrentTripSnapshot(connection, bindings) {
   const rows = bindings.map(() => retainedTables.map(() => []));
+  const variants = [];
   let remainingBytes = maximumSnapshotBytes - Buffer.byteLength(canonicalJson(rows));
   for (const [index, { database_id }] of bindings.entries()) {
-    const response = await boundedFetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${database_id}/query`, {
-        method: 'POST', redirect: 'error', cache: 'no-store',
-        headers: { Authorization: `Bearer ${cloudflareToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: currentTripSnapshotSelect, params: [String(remainingBytes)] }),
-      }, { fetchImpl },
-    );
-    if (!response.ok || response.redirected) {
-      void response.body?.cancel().catch(() => {});
-      throw currentTripSnapshotError();
-    }
-    const body = await readCurrentTripSnapshotResponse(response);
-    const reply = body?.result?.[0];
-    if (body?.success !== true || !Array.isArray(body.result) || body.result.length !== 1
-      || reply?.success !== true || reply.meta?.served_by_primary !== true
-      || reply.meta?.changed_db !== false || reply.meta?.rows_written !== 0
-      || !Array.isArray(reply.results) || reply.results.length === 0) throw currentTripSnapshotError();
-    const [manifest, ...entries] = reply.results;
+    const definitions = await queryCurrentTripRows(connection, database_id,
+      "select sql from sqlite_master where name = 'trip_observations' and type = 'table'", []);
+    const variant = definitions.length === 1 && tripObservationSchemaVariant(definitions[0]?.sql);
+    if (!variant) throw currentTripSnapshotError();
+    variants.push(variant);
+    const [manifest, ...entries] = await queryCurrentTripRows(connection, database_id,
+      currentTripSnapshotSelect(variant === 'forecast-witness'), [String(remainingBytes)]);
     if (manifest?.table_index !== -1 || manifest.row_key !== null || manifest.row_json !== null
       || manifest.row_count !== entries.length || !Number.isSafeInteger(manifest.row_bytes)
       || manifest.row_bytes < 0 || manifest.row_bytes > remainingBytes) throw currentTripSnapshotError();
@@ -515,7 +586,11 @@ async function captureCurrentTripSnapshot({ accountId, cloudflareToken, fetchImp
         tableIndex = entry.table_index;
         cursor = '';
       }
-      const row = JSON.parse(entry.row_json);
+      const raw = JSON.parse(entry.row_json);
+      if (tableIndex === 0 && (Object.hasOwn(raw, 'forecast_witness') !== (variant === 'forecast-witness'))) {
+        throw currentTripSnapshotError();
+      }
+      const row = normalizeRetainedRow(raw, table);
       cursor = verifyRetainedRow(row, table, cursor);
       if (entry.row_key !== cursor) throw currentTripSnapshotError();
       const tableRows = rows[index][tableIndex];
@@ -526,7 +601,7 @@ async function captureCurrentTripSnapshot({ accountId, cloudflareToken, fetchImp
     if (projectedBytes !== manifest.row_bytes) throw currentTripSnapshotError();
   }
   verifyRetainedIdentities(rows);
-  return { rows, sha256: retainedDigest(rows, new Set()) };
+  return { rows, variants, sha256: retainedDigest(rows, new Set()) };
 }
 
 // The normal plan already checks the complete ordinary schema. Its two
@@ -550,7 +625,9 @@ export async function verifyCloudflarePortableTripReplay({
     if (after.deploymentId !== before.deploymentId || await verifyRecoveryLock() !== true) {
       throw currentTripSnapshotError();
     }
-    if (first.sha256 !== snapshot.sha256) throw currentTripSnapshotError();
+    if (first.sha256 !== snapshot.sha256 || canonicalJson(first.variants) !== canonicalJson(snapshot.variants)) {
+      throw currentTripSnapshotError();
+    }
   } catch {
     throw currentTripSnapshotError();
   }
@@ -560,11 +637,17 @@ export async function verifyCloudflarePortableTripReplay({
     const { DatabaseSync } = await import('node:sqlite');
     const migrations = ['001_trip_observations', '002_owner_export_keyset', '003_owner_erasure_insert_guard']
       .map(name => readFileSync(new URL(`../../cloudflare/trip-gateway/migrations/${name}.sql`, import.meta.url), 'utf8'));
+    const witnessMigration = snapshot.variants.includes('forecast-witness') ? readFileSync(new URL(
+      '../../cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql', import.meta.url,
+    ), 'utf8') : null;
     for (let index = 0; index < snapshot.rows.length; index += 1) {
       const database = new DatabaseSync(':memory:');
       databases.push(database);
       database.exec('PRAGMA temp_store=MEMORY');
       for (const migration of migrations) database.exec(migration);
+      if (snapshot.variants[index] === 'forecast-witness') {
+        database.exec(witnessMigration);
+      }
     }
     const shards = databases.map(database => ({ prepare(sql) {
       const statement = database.prepare(sql);
@@ -633,6 +716,14 @@ export async function reconcileHeldTripErasures({
   }
 
   await requireHold();
+  const hasWitness = retainedTripRows.some(tables => tables[0].some(row => Object.hasOwn(row, 'forecast_witness')));
+  const witnessUpgrades = [];
+  if (hasWitness) {
+    for (const shard of shards) {
+      if (await readRetainedTripTableVariant(shard) === 'original') witnessUpgrades.push(shard);
+    }
+    if (verifyOnly && witnessUpgrades.length) throw retainedRowsError();
+  }
   if (verifyOnly) {
     // Reissue proof of an already completed replay without performing any
     // recovery writes. The retained digest alone omits erased owners.
@@ -650,6 +741,19 @@ export async function reconcileHeldTripErasures({
   // An unexpected retained row must stop recovery before any erasure is replayed.
   // The read ignores only the subjects already authorized by the full journal.
   const retainedWork = await planRetainedRows(shards, retainedTripRows, subjects);
+  if (witnessUpgrades.length) {
+    const migration = readFileSync(new URL(
+      '../../cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql', import.meta.url,
+    ), 'utf8');
+    for (const shard of witnessUpgrades) {
+      if (await readRetainedTripTableVariant(shard) !== 'original') throw retainedRowsError();
+      await requireHold();
+      const result = await shard.prepare(migration).bind().run();
+      if (result?.success !== true || await readRetainedTripTableVariant(shard) !== 'forecast-witness') {
+        throw retainedRowsError();
+      }
+    }
+  }
   let removedRows = 0;
   for (let start = 0; start < subjects.length; start += pageSize) {
     await requireHold();

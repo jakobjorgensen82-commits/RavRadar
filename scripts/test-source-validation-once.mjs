@@ -78,6 +78,7 @@ assert.deepEqual(sourceCommandsForChangedPaths(['scripts/verify-code-only-migrat
 assert.deepEqual(sourceCommandsForChangedPaths(['supabase/functions/trip-log/index.ts',
   'supabase/functions/_shared/account-lifecycle.js','supabase/functions/_shared/inactivity-notice-mail.mjs']),
   ['node --test scripts/test-user-account-trip-log-4.0.264.mjs',
+    'node --test scripts/test-trip-evidence-upload-receipt.mjs scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs scripts/test-public-page-resume-4.0.292.mjs',
     'node --test scripts/test-delete-trip-owner-data-readback.mjs',
     'node --test scripts/test-inactivity-notice-webhook.mjs',
     'node --test scripts/test-owner-notice-probe-ci.mjs']);

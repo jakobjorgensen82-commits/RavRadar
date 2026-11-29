@@ -431,6 +431,7 @@ const edgeScope = {
   jsonResponse: (_request, body) => new Response(JSON.stringify(body)),
   safeGatewayError: (_request, error) => new Response(JSON.stringify({ error: error.message }), { status: error.status || 500 }),
   TRIP_STORAGE_CONTRACT_PROBE_HEADER: 'x-ravradar-contract-probe',
+  TRIP_FORECAST_WITNESS_OPERATION: 'verify-trip-forecast',
 };
 const edgeBody = tripLogSource.replace(/^import[\s\S]*?;\r?\n/gm, '').replace('payload.cursor as string | null', 'payload.cursor');
 vm.runInNewContext(edgeBody, edgeScope);

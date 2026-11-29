@@ -34,20 +34,28 @@ const origin = 'https://ravradar.dk';
 const fixedNow = 1_788_123_456_789;
 const zeroDelays = [0, 0, 0];
 const noSleep = async () => {};
+const prepareTripStorageUrl = new URL('./prepare-cloudflare-trip-storage.mjs', import.meta.url);
+const witnessMigrationUrl = new URL('../cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql', prepareTripStorageUrl);
+// These CLI fixtures evaluate the normal source as a function with injected transports.
+const preservePreparationModuleUrl = source => source.replaceAll('import.meta.url', JSON.stringify(prepareTripStorageUrl.href));
+function readWitnessMigration(file, encoding) {
+  assert.equal(file.href, witnessMigrationUrl.href);
+  return fs.readFileSync(file, encoding);
+}
 
 const tripLogSource = fs.readFileSync('supabase/functions/trip-log/index.ts', 'utf8');
 const publicGatewaySource = fs.readFileSync('supabase/functions/_shared/public-gateway.ts', 'utf8');
 const probeBranchIndex = tripLogSource.indexOf('const contractProbeHeader');
 const normalJsonIndex = tripLogSource.indexOf('const payload = await readJsonObject');
-const rateLimitIndex = tripLogSource.indexOf('await enforceRateLimits');
-const authIndex = tripLogSource.indexOf('await requireAuthenticatedUserId');
+const rateLimitIndex = tripLogSource.indexOf('await enforceRateLimits(request, "trip-log"');
+const authIndex = tripLogSource.indexOf('const userId = await requireAuthenticatedUserId');
 const storageIndex = tripLogSource.indexOf('await listOwnTripObservations');
 assert.ok(probeBranchIndex >= 0
   && probeBranchIndex < normalJsonIndex
   && normalJsonIndex < rateLimitIndex
   && rateLimitIndex < authIndex
   && authIndex < storageIndex);
-const signedProbeBranch = tripLogSource.slice(probeBranchIndex, rateLimitIndex);
+const signedProbeBranch = tripLogSource.slice(probeBranchIndex, normalJsonIndex);
 assert.match(signedProbeBranch, /verifyTripGatewaySignature/);
 assert.match(signedProbeBranch, /tripStorageReadinessHeaders/);
 assert.doesNotMatch(
@@ -148,6 +156,7 @@ const edgeScope = vm.createContext({
   readJsonObject: forbiddenEdgeCall, enforceRateLimits: forbiddenEdgeCall,
   requireAuthenticatedUserId: forbiddenEdgeCall, listOwnTripObservations: forbiddenEdgeCall,
   exportOwnTripPage: forbiddenEdgeCall,
+  tripForecastWitnessEnabled: () => false,
   GatewayError: Error,
   safeGatewayError: () => Response.json({ error: 'UNEXPECTED_TEST_PATH' }, { status: 500 }),
 });
@@ -161,6 +170,7 @@ assert.deepEqual(actualInstalledProbe, { ok: true, attempts: 1, status: 401 });
 const actualOptions = await actualEdgeFetch(`${baseUrl}/functions/v1/trip-log`, { method: 'OPTIONS', headers: { origin } });
 assert.equal(actualOptions.status, 204);
 assert.equal(matchesTripStorageReadiness(actualOptions, 'trip-log', 'd1'), true);
+assert.equal(actualOptions.headers.get('x-ravradar-trip-forecast-witness'), 'v1-off');
 assert.equal(new Headers(edgeScope.tripStorageReadinessHeaders(new Request(baseUrl))).has('x-ravradar-trip-export-version'), false,
   'Other endpoints do not claim the trip-log export capability by default');
 const normalVerifierSource = fs.readFileSync('scripts/verify-trip-storage-edge.mjs', 'utf8');
@@ -1026,8 +1036,8 @@ async function prepareFixture({args=['--existing-worker-repair'],list=shardRows(
       mutate(body,{url,init,calls});
       return new Response(JSON.stringify(body));
     };
-    await evaluate(withoutImports(preparation).replace(/^export /gm,'').split("\nif (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)")[0]+"\nawait main();",{
-      fs:{writeFileSync:(name,value,options)=>files.push({name,value,options}),appendFileSync:(...value)=>files.push({output:value})},path,
+    await evaluate(preservePreparationModuleUrl(withoutImports(preparation).replace(/^export /gm,'').split("\nif (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)")[0])+"\nawait main();",{
+      fs:{readFileSync:readWitnessMigration,writeFileSync:(name,value,options)=>files.push({name,value,options}),appendFileSync:(...value)=>files.push({output:value})},path,
       D1_TRIP_SCHEMA_STATEMENTS:storage.D1_TRIP_SCHEMA_STATEMENTS,boundedFetch,
       TRIP_STORAGE_REQUIRED_SHARD_NAMES:names,SHARD_COUNT:10,
       classifyExistingTripStorageDatabases:classification.classifyExistingTripStorageDatabases,
@@ -2216,7 +2226,7 @@ upgradeTest('owner-upgrade preflight compatibility is explicit and never final e
 });
 
 const source=fs.readFileSync('scripts/prepare-cloudflare-trip-storage.mjs','utf8').replaceAll('\r\n','\n');
-const cliSource=source.slice(0,source.lastIndexOf('\nif (process.argv[1]')).replace(/^import[\s\S]*?;\n/gm,'').replace(/^export /gm,'')+'\nawait main();';
+const cliSource=preservePreparationModuleUrl(source.slice(0,source.lastIndexOf('\nif (process.argv[1]')).replace(/^import[\s\S]*?;\n/gm,'').replace(/^export /gm,''))+'\nawait main();';
 const migrationPath='cloudflare/trip-gateway/migrations/002_owner_export_keyset.sql';
 const originalMigration=fs.readFileSync(migrationPath);
 // The Linux CLI fixture consumes the exact committed LF payload, not Windows
@@ -2250,7 +2260,7 @@ function upgradeFixture({present=[],mutate=()=>{},list=rows(),plannedMain='a'.re
     mutate({body,url,init,events,mode,ddl,versionReads,installed,env,stored});return new Response(JSON.stringify(body));
   };
   const scope={createHash,execFileSync:(_command,args)=>{events.push({kind:'git',args,phase:mode});return args[0]==='ls-remote'?(env.SYNTHETIC_REMOTE_SHA||env.GITHUB_SHA)+'\trefs/heads/main\n':env.GITHUB_SHA;},
-    fs:{readFileSync:(file,encoding)=>{const value=file.endsWith('002_owner_export_keyset.sql')?migration:stored.get(file);if(value===undefined)throw new Error('missing fixture');return encoding?value.toString():Buffer.from(value);},writeFileSync:(file,text,options)=>{if(file===path.resolve('/synthetic/config'))file='/synthetic/config';if(options?.flag==='wx')assert.equal(stored.has(file),false);stored.set(file,Buffer.from(text));events.push({kind:'file',file});}},path,
+    fs:{readFileSync:(file,encoding)=>{if(file instanceof URL)return readWitnessMigration(file,encoding);const value=file.endsWith('002_owner_export_keyset.sql')?migration:stored.get(file);if(value===undefined)throw new Error('missing fixture');return encoding?value.toString():Buffer.from(value);},writeFileSync:(file,text,options)=>{if(file===path.resolve('/synthetic/config'))file='/synthetic/config';if(options?.flag==='wx')assert.equal(stored.has(file),false);stored.set(file,Buffer.from(text));events.push({kind:'file',file});}},path,
     verifyExistingWorkerBindings:options=>verifyExistingWorkerBindings({...options,fetchImpl:transport}),D1_TRIP_SCHEMA_STATEMENTS,
     boundedFetch:transport,TRIP_STORAGE_REQUIRED_SHARD_NAMES:classification.TRIP_STORAGE_REQUIRED_SHARD_NAMES,SHARD_COUNT:10,
     classifyExistingTripStorageDatabases:classification.classifyExistingTripStorageDatabases,verifyLegacyActivationEvidence:()=>{throw new Error('no adoption');},
@@ -2559,8 +2569,8 @@ const { D1_TRIP_SCHEMA_STATEMENTS } = await import('../supabase/functions/_share
 const classification = await import('./lib/trip-storage-legacy-classification.mjs');
 const { verifyExistingWorkerBindings } = await import('./verify-cloudflare-trip-gateway.mjs');
 const source = fs.readFileSync('scripts/prepare-cloudflare-trip-storage.mjs', 'utf8').replaceAll('\r\n', '\n');
-const cli = source.slice(0, source.lastIndexOf('\nif (process.argv[1]'))
-  .replace(/^import[\s\S]*?;\n/gm, '').replace(/^export /gm, '') + '\nreturn await main();';
+const cli = preservePreparationModuleUrl(source.slice(0, source.lastIndexOf('\nif (process.argv[1]'))
+  .replace(/^import[\s\S]*?;\n/gm, '').replace(/^export /gm, '')) + '\nreturn await main();';
 const migrations = new Map(['001_trip_observations.sql', '002_owner_export_keyset.sql', '003_owner_erasure_insert_guard.sql']
   .map(name => [name, fs.readFileSync('cloudflare/trip-gateway/migrations/' + name)]));
 const triggerName = 'trip_observations_erased_owner_no_insert';
@@ -2619,7 +2629,10 @@ function erasurePreparation({ present = [], setup = () => {}, mutate = () => {},
     return new Response(JSON.stringify(body));
   };
   const scope = { createHash, path, D1_TRIP_SCHEMA_STATEMENTS,
-    fs: { readFileSync: file => { const bytes = migrations.get(path.basename(file)); assert.ok(bytes); return fileMutation(Buffer.from(bytes), path.basename(file)); },
+    fs: { readFileSync: (file, encoding) => {
+      if (file instanceof URL) return readWitnessMigration(file, encoding);
+      const bytes = migrations.get(path.basename(file)); assert.ok(bytes); return fileMutation(Buffer.from(bytes), path.basename(file));
+    },
       writeFileSync: () => assert.fail('003 must not write a configuration or plan'), appendFileSync: () => assert.fail('No activation publication') },
     execFileSync: (command, args) => { assert.equal(command, 'git'); events.push({ kind: 'git', args });
       return args[0] === 'ls-remote' ? (env.SYNTHETIC_REMOTE_SHA || env.GITHUB_SHA) + '\trefs/heads/main\n' : env.GITHUB_SHA; },

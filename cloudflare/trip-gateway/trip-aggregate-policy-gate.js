@@ -124,7 +124,7 @@ export async function handlePolicyBoundAggregate(databaseList,request) {
   // No request field selects an executor or revives monolithic preparation.
   const bounded=policyQueryBoundDatabases(databaseList);
   request=await selectPendingTripWeatherAggregateRequest(bounded,request);
-  const current=await startTripWeatherAggregateJob(bounded,request);
+  const current=await startTripWeatherAggregateJob(bounded,request,{requireForecastWitness:true});
   if (current.phase==='READY_INPUT') {
     await prepareReadyInputPolicyBoundReview(bounded,request);
     return aggregateWithheldReport(request);

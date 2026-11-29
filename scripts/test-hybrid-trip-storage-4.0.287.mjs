@@ -2413,6 +2413,80 @@ async function checkOriginReportStorage({ payload, userOwner, secret, gatewaySec
     await assert.rejects(storeCloudflareTrip({ ...configuration, owner: userOwner,
       payload: { ...rows[1], observation_origin: 'unknown' } }), /IDEMPOTENCY_CONFLICT/);
     assert.equal(storedRows(), storedBeforeRead, 'Readback, other-owner reads and a relabel attempt cannot change either report or its registry.');
+
+    // Keep the original signed data untouched and exclude legacy/test data.
+    for (const database of databases) {
+      database.exec(fs.readFileSync('cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql','utf8'));
+    }
+    const { TRIP_FORECAST_WITNESS_PATH } = await import('../supabase/functions/_shared/trip-forecast-witness-contract.js');
+    const clientId = '166edc2c-66a3-48cf-88a3-51d895042a60';
+    const tripId = '166edc2c-66a3-48cf-88a3-51d895042a61';
+    const date = new Date().toISOString();
+    const { buildTripEvidence, toObservationTripColumns } = await import('../js/services/trip-evidence-contract.js');
+    const { ravScoreModelBinding } = await import('../js/core/ravscore-model-contract.js');
+    const modelBinding = ravScoreModelBinding();
+    const verifiedTrip = buildTripEvidence({
+      tripId, observationOrigin: 'self-reported', mode: 'beach', searchCoverage: 'normal', found: false,
+      zoneId: payload.actual_zone_id, coastalPartId: payload.actual_coastal_part_id,
+      startedAt: '2026-08-21T03:10:00.000Z', endedAt: '2026-08-21T04:00:00.000Z',
+      forecastSnapshot: { id: 'rr-20260821025000-210', issuedAt: '2026-08-21T02:50:00.000Z',
+        validAt: '2026-08-21T03:30:00.000Z', capturedAt: '2026-08-21T03:10:00.000Z' },
+      forecastCalibrationEligible: false, dataQualityFlags: [],
+      calibrationFeatures: {
+        appVersion: '4.0.603', modelVersion: modelBinding.modelId, modelBinding,
+        totalScore: 63, scoreBoundLower: 63, scoreBoundUpper: 63, scoreBoundModelUncertaintyPoints: 0,
+        scoreBoundRawLower: 63, scoreBoundRawUpper: 63, historyCoverageHours: 48,
+        huntabilityScore: 63, transportScore: 63, mobilisationScore: 63,
+        scoreQuality: 'FULL_HISTORY', scoreSemantics: 'EXACT_POINT_SCORE',
+        scoreCalibrationEligible: false, conservativeTailResetApplied: false, historyReasonCodes: [], reasonCodes: [],
+      },
+    });
+    const origin = { ...toObservationTripColumns(verifiedTrip), client_observation_id: clientId, submitted_at: date };
+    const record = await externalTripRecord({ owner: userOwner, payload: origin });
+    const trialRow = JSON.parse(record.payload_json);
+    const digest = record.payload_sha256;
+    const target = databases[Number.parseInt((await sha256Hex(tripId)).slice(0,8),16)%10];
+    await storeCloudflareTrip({ ...configuration, owner: userOwner, payload: origin });
+    const identity = { client_observation_id:clientId,trip_id:tripId,owner_subject:userOwner.subject };
+    const claim = { ...identity,payload_sha256:digest,
+      witness:{schemaVersion:1,manifestSha256:'a'.repeat(64),hourSha256:'b'.repeat(64)} };
+    async function sendWitness(body, signed=true) {
+      const bodyText=JSON.stringify(body), timestamp=String(Date.now()), method='POST';
+      const signature=signed?await tripGatewaySignature({
+        secret:gatewaySecret,timestamp,method,pathname:TRIP_FORECAST_WITNESS_PATH,bodyText,
+      }):'';
+      return handleRequest(new Request(gatewayUrl+TRIP_FORECAST_WITNESS_PATH,{method,
+        headers:{'Content-Type':'application/json','X-RavRadar-Signature':signature,'X-RavRadar-Timestamp':timestamp},
+        body:bodyText}),environment);
+    }
+    assert.equal((await sendWitness(claim,false)).status,401);
+    assert.equal((await sendWitness(identity,false)).status,401);
+    assert.equal((await (await sendWitness({...identity,owner_subject:otherOwner.subject})).json()).candidate,null);
+    const candidate = (await (await sendWitness(identity)).json()).candidate;
+    assert.equal(candidate.payload_sha256, digest);
+    assert.equal(candidate.payload.forecast_snapshot_id, trialRow.forecast_snapshot_id);
+    assert.deepEqual(candidate.payload.calibration_features, trialRow.calibration_features);
+    for (const privateField of ['found', 'result', 'grams', 'client_observation_id', 'trip_id', 'submitted_at', 'weather_snapshot']) {
+      assert.equal(Object.hasOwn(candidate.payload, privateField), false);
+    }
+    target.prepare("update trip_observations set created_at = '2000-01-01T00:00:00.000Z' where client_observation_id = ?").run(clientId);
+    assert.equal((await (await sendWitness(identity)).json()).candidate,null);
+    assert.equal((await (await sendWitness(claim)).json()).witness_stored,false);
+    target.prepare('update trip_observations set created_at = ? where client_observation_id = ?').run(date,clientId);
+    assert.equal((await (await sendWitness({...claim,payload_sha256:'e'.repeat(64)})).json()).witness_stored,false);
+    assert.equal((await (await sendWitness({...claim,owner_subject:otherOwner.subject})).json()).witness_stored,false);
+    assert.equal((await (await sendWitness(claim)).json()).witness_stored,true);
+    assert.equal((await (await sendWitness(identity)).json()).candidate,null);
+    assert.equal((await (await sendWitness({...claim,witness:{...claim.witness,hourSha256:'d'.repeat(64)}})).json()).witness_stored,false);
+    const storedProof=target.prepare('select payload_json,payload_sha256,forecast_witness from trip_observations where client_observation_id=?').get(clientId);
+    const witness=JSON.parse(storedProof.forecast_witness);
+    assert.ok(Number.isFinite(Date.parse(witness.verifiedAt)));
+    assert.deepEqual(witness,{...claim.witness,verifiedAt:witness.verifiedAt});
+    assert.equal(storedProof.payload_json,canonicalJson(trialRow));
+    assert.equal(storedProof.payload_sha256,digest);
+    assert.deepEqual(await deleteCloudflareTrips({...configuration,ownerSubject:userOwner.subject}),3);
+    assert.equal((await (await sendWitness(claim)).json()).witness_stored,false);
+    assert.equal(target.prepare('select count(*) as count from trip_observations where client_observation_id=?').get(clientId).count,0);
   } finally {
     for (const database of databases) database.close();
   }

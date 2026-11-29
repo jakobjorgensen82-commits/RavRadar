@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { registerHooks } from 'node:module';
+import { readTripForecastWitness } from '../supabase/functions/_shared/trip-forecast-witness.js';
+import { externalOwnerSubject, verifyTripGatewaySignature } from '../supabase/functions/_shared/trip-storage.js';
 import {
   TRIP_EVIDENCE_SCHEMA_VERSION,
   GLOBAL_WARMUP_CALIBRATION_LOCK_REASON,
@@ -194,6 +198,253 @@ const calibrationFeatures = createCalibrationFeatureSnapshot({
 });
 assert.equal(Object.keys(calibrationFeatures).includes('u'), false);
 assert.equal(Object.keys(calibrationFeatures).includes('v'), false);
+
+// A real reader over one compact public-hour fixture, with the ordinary
+// manifest and score binding. The rest of the inventory has no materialized rows.
+{
+  const hour = '2026-08-21T02:00:00.000Z';
+  const manifest = { schemaVersion: 4, ...createPublicManifest({
+    datasetId: 'rr-witness-fixture-210', generatedAt: hour, productionReferenceAt: hour,
+  }) };
+  const hash = text => createHash('sha256').update(text).digest('hex');
+  const descriptor = body => {
+    const sha256 = hash(body);
+    return { path: './forecast/'+sha256+'.json', sha256, bytes: Buffer.byteLength(body) };
+  };
+  const zones = {};
+  const coastalParts = { zones: {}, parts: {}, evidenceTrust: verifiedOnlyTrust };
+  manifest.detailDelivery = {
+    schemaVersion: 1, forecastHours: 118, sourceDetailsSha256: manifest.publicConditionDetailsSha256,
+    hours: Object.fromEntries(Array.from({ length: 118 }, (_, index) => {
+      const time = new Date(Date.parse(hour) + index*3_600_000).toISOString();
+      return [time, descriptor(time)];
+    })),
+    zones: {},
+  };
+  for (let index = 0; index < 210; index++) {
+    const zoneId = 'zone-'+index;
+    const expectedPartCount = index < 43 ? 4 : 3;
+    manifest.detailDelivery.zones[zoneId] = descriptor(zoneId);
+    zones[zoneId] = { forecast: { hourly: [{ time: hour }] } };
+    coastalParts.zones[zoneId] = { expectedPartCount, hourly: [{ time: hour }] };
+    for (let part = 0; part < expectedPartCount; part++) {
+      coastalParts.parts[zoneId+'-part-'+part] = { zoneId };
+    }
+  }
+  const piece = coastalParts.parts['zone-0-part-0'];
+  piece.ravScoreEvidenceTrust = verifiedOnlyTrust;
+  piece.current = {
+    time: hour,
+    weather: { windSpeedMps: 8.4, waveHeightM: 1.4, currentSpeedMps: 0.31, waterLevelTrendCm3h: -8 },
+    waders: { modelBinding: publicBinding, score: 63, scoreQuality: 'FULL_HISTORY',
+      scoreSemantics: 'EXACT_POINT_SCORE', historyCoverageHours: 48, calibrationEligible: true,
+      conservativeTailResetApplied: false },
+  };
+  const document = { datasetId: manifest.datasetId, generatedAt: hour, productionReferenceAt: hour,
+    ravScoreEvidenceTrust: verifiedOnlyTrust, zones, coastalParts,
+    delivery: { schemaVersion: 1, kind: 'hour', key: hour,
+      sourceDetailsSha256: manifest.publicConditionDetailsSha256, modelBinding: publicBinding } };
+  const payload = {
+    schema_version: 3, observation_origin: 'self-reported', hunt_mode: 'waders',
+    forecast_zone_id: 'zone-0', actual_zone_id: 'zone-0',
+    forecast_coastal_part_id: 'zone-0-part-0', actual_coastal_part_id: 'zone-0-part-0',
+    forecast_snapshot_id: manifest.datasetId, forecast_valid_at: hour, forecast_issued_at: hour,
+    forecast_captured_at: '2026-08-21T02:01:00.000Z', data_quality_flags: [],
+    rav_score: 63, calibration_features: calibrationFeatures,
+  };
+  function lookup(document, corruptBytes=false) {
+    const bytes = JSON.stringify(document);
+    const entry = descriptor(bytes);
+    manifest.detailDelivery.hours[document.delivery.key] = entry;
+    const manifestText = JSON.stringify(manifest);
+    const paths = [];
+    return {
+      paths, expected: { schemaVersion: 1, manifestSha256: hash(manifestText), hourSha256: entry.sha256 },
+      fetchImpl: async (url, options) => {
+        assert.equal(url.origin, 'https://ravradar.dk');
+        assert.equal(options.redirect, 'error');
+        paths.push(url.pathname);
+        if (url.pathname === '/data/live/manifest.json') return new Response(manifestText);
+        assert.equal(url.pathname, '/data/live/'+entry.path.slice(2));
+        return new Response(corruptBytes ? bytes.replace('1.4', '1.5') : bytes);
+      },
+    };
+  }
+  const accepted = lookup(document);
+  assert.deepEqual(await readTripForecastWitness(payload, accepted), accepted.expected);
+  assert.equal(accepted.paths.length, 2);
+  await checkNormalTripLogForecastWitness({ payload, forecast: lookup(document) });
+  const stale = lookup(document);
+  assert.equal(await readTripForecastWitness({...payload, forecast_snapshot_id:'other-generation'}, stale),null);
+  assert.equal(stale.paths.length,1);
+  const synthetic = lookup(document);
+  assert.equal(await readTripForecastWitness({...payload, observation_origin:'synthetic-test'},synthetic),null);
+  assert.equal(synthetic.paths.length,0);
+  const labelledEmergency = lookup(document);
+  assert.equal(await readTripForecastWitness({ ...payload,
+    data_quality_flags: [PUBLIC_EMERGENCY_LAST_COMPLETE_QUALITY_FLAG],
+  }, labelledEmergency), null);
+  assert.deepEqual(labelledEmergency.paths, ['/data/live/manifest.json']);
+  const unlabelledEmergency = lookup(document);
+  assert.equal(await readTripForecastWitness({ ...payload,
+    forecast_valid_at: '2026-08-21T03:00:00.000Z',
+    forecast_captured_at: '2026-08-21T03:01:00.000Z',
+  }, unlabelledEmergency), null);
+  assert.deepEqual(unlabelledEmergency.paths, ['/data/live/manifest.json']);
+  const emergencyHour = '2026-08-21T03:00:00.000Z';
+  const emergencyDocument = structuredClone(document);
+  emergencyDocument.delivery.key = emergencyHour;
+  for (const zone of Object.values(emergencyDocument.zones)) zone.forecast.hourly[0].time = emergencyHour;
+  for (const zone of Object.values(emergencyDocument.coastalParts.zones)) zone.hourly[0].time = emergencyHour;
+  emergencyDocument.coastalParts.parts['zone-0-part-0'].current.time = emergencyHour;
+  const admittedEmergency = lookup(emergencyDocument);
+  assert.deepEqual(await readTripForecastWitness({ ...payload,
+    forecast_valid_at: emergencyHour, forecast_captured_at: '2026-08-21T03:01:00.000Z',
+    data_quality_flags: [PUBLIC_EMERGENCY_LAST_COMPLETE_QUALITY_FLAG],
+  }, admittedEmergency), admittedEmergency.expected);
+  assert.equal(admittedEmergency.paths.length, 2);
+  assert.equal(await readTripForecastWitness({...payload, calibration_features:{
+    ...payload.calibration_features, currentSpeedMs:0.6,
+  }},lookup(document)), null);
+  await assert.rejects(readTripForecastWitness(payload,lookup(document,true)),/FILE_BINDING_INVALID/);
+  piece.ravScoreEvidenceTrust = {...verifiedOnlyTrust, calibrationEligible:false};
+  await assert.rejects(readTripForecastWitness(payload,lookup(document)),/VERIFIED_ONLY/);
+}
+
+async function checkNormalTripLogForecastWitness({ payload, forecast }) {
+  const originalDeno = globalThis.Deno;
+  const originalFetch = globalThis.fetch;
+  const env = {
+    SUPABASE_URL: 'https://witness-test.supabase.co',
+    SUPABASE_ANON_KEY: 'synthetic-public-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_synthetic-test',
+    TRIP_STORAGE_MODE: 'd1',
+    TRIP_FORECAST_WITNESS_ENABLED: 'true',
+    TRIP_PSEUDONYM_SECRET_V1: 'synthetic-pseudonym-key'.repeat(2),
+    TRIP_GATEWAY_SHARED_SECRET: 'synthetic-gateway-key'.repeat(2),
+    CLOUDFLARE_TRIP_GATEWAY_URL: 'https://witness-test.workers.dev',
+  };
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const browserIds = {
+    trip_id: '22222222-2222-4222-8222-222222222222',
+    client_observation_id: '33333333-3333-4333-8333-333333333333',
+  };
+  const owner = await externalOwnerSubject({ userId, secret: env.TRIP_PSEUDONYM_SECRET_V1 });
+  const identity = { ...browserIds, owner_subject: owner.subject };
+  const digest = 'b'.repeat(64);
+  let endpoint;
+  let preference;
+  let authenticated;
+  let canBind;
+  let permitQuota;
+  let storeWitness;
+  const allowedPreference = { source: 'stored', enabled: true, revision: '7' };
+  const optedOutPreference = { source: 'stored', enabled: false, revision: '8' };
+  const defaultPreference = { source: 'default', enabled: true, revision: '0' };
+  const seen = [];
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === 'jsr:@supabase/functions-js/edge-runtime.d.ts') {
+      return { url: 'data:text/javascript,export{}', shortCircuit: true };
+    }
+    return next(specifier, context);
+  } });
+  globalThis.Deno = { env: { get: key => env[key] }, serve: handler => { endpoint = handler; } };
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input);
+    if (url.origin === 'https://ravradar.dk') {
+      seen.push('published');
+      return forecast.fetchImpl(url, options);
+    }
+    const request = new Request(url, options);
+    if (url.origin === env.CLOUDFLARE_TRIP_GATEWAY_URL) {
+      const bodyText = await request.text();
+      const body = JSON.parse(bodyText);
+      assert.equal(url.pathname, '/v1/trips/forecast-witness');
+      assert.ok(await verifyTripGatewaySignature({ secret: env.TRIP_GATEWAY_SHARED_SECRET,
+        timestamp: request.headers.get('x-ravradar-timestamp'), signature: request.headers.get('x-ravradar-signature'),
+        method: request.method, pathname: url.pathname, bodyText }));
+      assert.equal(request.headers.get('authorization'), null, 'The browser JWT stays within Supabase');
+      if (!Object.hasOwn(body, 'witness')) {
+        seen.push('lookup');
+        assert.deepEqual(body, identity);
+        return Response.json({ ok: true, candidate: canBind ? { payload, payload_sha256: digest } : null });
+      }
+      seen.push('bind');
+      assert.deepEqual(body, { ...identity, payload_sha256: digest, witness: forecast.expected });
+      return Response.json({ ok: true, witness_stored: storeWitness });
+    }
+    assert.equal(url.origin, env.SUPABASE_URL);
+    if (url.pathname === '/auth/v1/user') {
+      seen.push('auth');
+      assert.equal(request.headers.get('authorization'), 'Bearer synthetic-session');
+      return authenticated ? Response.json({ id: userId }) : new Response(null, { status: 401 });
+    }
+    if (url.pathname.endsWith('/consume_public_request_limit')) {
+      const limit = await request.json();
+      assert.match(limit.p_scope, /^trip-forecast-witness:(?:minute|hour|global-day)$/, 'Witness calls must not charge normal trip-log.');
+      if (limit.p_scope === 'trip-forecast-witness:global-day') {
+        seen.push('cap');
+        assert.deepEqual(limit, { p_scope: 'trip-forecast-witness:global-day', p_subject_hash: 'global',
+          p_limit: 24, p_window_seconds: 86400 });
+        return Response.json(permitQuota);
+      }
+      return Response.json(true);
+    }
+    assert.equal(url.pathname, '/rest/v1/rpc/get_own_statistics_preference');
+    assert.equal(request.headers.get('authorization'), 'Bearer synthetic-session');
+    seen.push('preference');
+    assert.ok(preference.length, 'An unexpected preference read must fail');
+    return Response.json(preference.shift());
+  };
+  try {
+    await import('../supabase/functions/trip-log/index.ts?forecast-witness-contract-test');
+    assert.equal(typeof endpoint, 'function');
+    for (const [label, enabled, signedIn, pref, exists, outcome, calls] of [
+      ['disabled', false, true, [], true, 204, []],
+      ['disabled and unauthenticated', false, false, [], true, 204, []],
+      ['unauthenticated', true, false, [], true, 401, ['auth']],
+      ['quota reached', true, true, [], true, 429, ['auth', 'cap']],
+      ['opt-out', true, true, [optedOutPreference], true, 204, ['auth', 'cap', 'preference']],
+      ['unverifiable preference revision', true, true, [{ ...allowedPreference, revision: 7 }], true, 204,
+        ['auth', 'cap', 'preference']],
+      ['no exact owner row', true, true, [allowedPreference], false, 204, ['auth', 'cap', 'preference', 'lookup']],
+      ['opt-out before bind', true, true, [allowedPreference, optedOutPreference], true, 204,
+        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference']],
+      ['opt-out and back in before bind', true, true, [allowedPreference, { ...allowedPreference, revision: '9' }], true, 204,
+        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference']],
+      ['verified', true, true, [allowedPreference, allowedPreference], true, 204,
+        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
+      ['verified default', true, true, [defaultPreference, defaultPreference], true, 204,
+        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
+      ['verified but no write', true, true, [allowedPreference, allowedPreference], true, 204,
+        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
+    ]) {
+      authenticated = signedIn;
+      canBind = exists;
+      permitQuota = label !== 'quota reached';
+      storeWitness = label === 'verified' || label === 'verified default';
+      preference = pref.slice();
+      env.TRIP_FORECAST_WITNESS_ENABLED = String(enabled);
+      seen.length = 0;
+      const result = await endpoint(new Request(env.SUPABASE_URL + '/functions/v1/trip-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', authorization: 'Bearer synthetic-session', origin: 'https://ravradar.dk' },
+        body: JSON.stringify({ operation: 'verify-trip-forecast', ...browserIds }),
+      }));
+      assert.equal(result.status, outcome, label);
+      assert.equal(result.headers.get('x-ravradar-trip-forecast-receipt'), storeWitness ? 'v1-stored' : null, label);
+      assert.equal(result.headers.get('access-control-allow-origin'), 'https://ravradar.dk', label);
+      const exposed = result.headers.get('access-control-expose-headers')?.split(/,\s*/) ?? [];
+      assert.equal(exposed.includes('x-ravradar-trip-forecast-receipt'), storeWitness, label);
+      assert.deepEqual(seen, calls, label);
+      assert.deepEqual(preference, [], label);
+    }
+  } finally {
+    hooks.deregister();
+    globalThis.Deno = originalDeno;
+    globalThis.fetch = originalFetch;
+  }
+}
 
 const snapshotReference = createForecastSnapshotReference({
   manifest: { datasetId: 'rr-20260821025000-210', ravScoreEvidenceTrust: verifiedOnlyTrust },

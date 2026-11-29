@@ -5,10 +5,15 @@ import {readHistoricalPrivateStudySources} from './lib/pages-closure-historical-
 import { DatabaseSync } from 'node:sqlite';
 import { advanceTripWeatherAggregateJob as advance }
   from '../cloudflare/trip-gateway/trip-aggregate-job.js';
+import { forecastWitnessJobBinding } from '../cloudflare/trip-gateway/trip-aggregate-job-binding.js';
 import { handleRequest } from '../cloudflare/trip-gateway/worker.js';
 import { canonicalJson, externalOwnerSubject, externalTripRecord, tripGatewaySignature }
   from '../supabase/functions/_shared/trip-storage.js';
 import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
+import {
+  GLOBAL_WARMUP_CALIBRATION_LOCK_REASON,
+  PUBLIC_EMERGENCY_LAST_COMPLETE_QUALITY_FLAG,
+} from '../js/services/trip-evidence-contract.js';
 import { previousClosedAggregateMonth }
   from '../supabase/functions/_shared/trip-aggregate-contract.js';
 
@@ -32,7 +37,9 @@ async function record(n, { created = now - 60000, trip = n + 10000 } = {}) {
     created_at: new Date(created).toISOString() };
 }
 const plain = rows => rows.map(row => ({ ...row }));
-function fixture(placements = [], { bindingProposal = true } = {}) {
+const proof = verifiedAt => JSON.stringify({schemaVersion:1,manifestSha256:'a'.repeat(64),hourSha256:'b'.repeat(64),verifiedAt});
+
+function fixture(placements = [], { bindingProposal = true, forecastWitnessSchema = bindingProposal } = {}) {
   const dbs = Array.from({ length: 10 }, () => new DatabaseSync(':memory:'));
   const trace = []; const hooks = { beforeBatch: null, afterBatch: null, beforeRead: null, afterRun: null };
   const schema = name => fs.readFileSync(new URL(`../cloudflare/trip-gateway/migrations/${name}`, import.meta.url), 'utf8');
@@ -40,7 +47,15 @@ function fixture(placements = [], { bindingProposal = true } = {}) {
   dbs[0].exec(schema('004_trip_weather_aggregate_releases.sql'));
   dbs[0].exec(schema('005_trip_weather_aggregate_jobs.sql'));
   if(bindingProposal)dbs[0].exec(schema('006_trip_weather_aggregate_job_binding.sql'));
-  for (const [shard, row] of placements) dbs[shard].prepare(insert).run(...columns.map(key => row[key]));
+  if (forecastWitnessSchema) for (const db of dbs) db.exec(schema('008_trip_forecast_witness.sql'));
+  for (const [shard, row] of placements) {
+    const db = dbs[shard];
+    db.prepare(insert).run(...columns.map(key => row[key]));
+    if (forecastWitnessSchema && row.source === 'live' && JSON.parse(row.payload_json).observation_origin === 'self-reported') {
+      const witness = Object.hasOwn(row, 'forecast_witness') ? row.forecast_witness : proof(row.created_at);
+      db.prepare('update trip_observations set forecast_witness=? where client_observation_id=?').run(witness, row.client_observation_id);
+    }
+  }
   const execute = statement => {
     const db = dbs[statement.shard], before = db.prepare('select total_changes() n').get().n;
     db.prepare(statement.sql).run(...statement.args);
@@ -342,7 +357,7 @@ test('normal persisted model binding survives later releases without retagging o
         .run(canonicalJson(binding),x.key),/AGGREGATE_JOB_ORIGINAL_BINDING_IMMUTABLE/);
       const next=await x.post(path,request());assert.equal(next.status,200);
       const created=x.f.dbs[0].prepare('select model_binding_json,binding_sha256 from trip_weather_aggregate_jobs where job_key<>?').get(x.key);
-      assert.equal(created.model_binding_json,canonicalJson(binding));
+      assert.equal(created.model_binding_json,forecastWitnessJobBinding(binding));
       assert.equal(created.binding_sha256,await sha256Hex(canonicalJson(binding)));
       assert.deepEqual(x.f.accounting(),[1,1],'ny PENDING må ikke resample eller nulstille kvoten');
     }
@@ -711,6 +726,62 @@ test('normal aggregate resumes past an incomplete forecast without changing its 
   }
 });
 
+test('new private jobs admit only forecasts verified before their immutable cutoff', async () => {
+  const { createSyntheticTripPayload } = await import('./aggregate-private-fixture.mjs');
+  const { startTripWeatherAggregateJob: start, collectReadyTripWeatherAggregateJob: collect } =
+    await import('../cloudflare/trip-gateway/trip-aggregate-job.js');
+  const cutoff = new Date(now).toISOString();
+  const createdAt = new Date(now - 60000).toISOString();
+  const later = now + 30000;
+  const request = { schemaVersion: 1, period, modelBinding: binding, preferenceSnapshot: {
+    schemaVersion: 2, snapshotAt: cutoff,
+    accounts: [{ ownerSubject: owner.subject, enabled: true, revision: '0', source: 'default' }],
+  } };
+  const resumed = { ...request, preferenceSnapshot: { ...request.preferenceSnapshot, snapshotAt: new Date(later).toISOString() } };
+  const placements = [];
+  for (const [id, witness] of [[810, null], [811, proof(cutoff)], [812, proof(createdAt)]]) {
+    const warnings = id === 812 ? {
+      calibration_eligible: false,
+      data_quality_flags: [PUBLIC_EMERGENCY_LAST_COMPLETE_QUALITY_FLAG],
+      featureInput: {
+        reasonCodes: [PUBLIC_EMERGENCY_LAST_COMPLETE_QUALITY_FLAG, GLOBAL_WARMUP_CALIBRATION_LOCK_REASON],
+      },
+    } : {};
+    const payload = createSyntheticTripPayload(id, { observation_origin: 'self-reported', ...warnings });
+    placements.push([0, { ...await externalTripRecord({ owner, payload, source: 'live' }),
+      created_at: createdAt, forecast_witness: witness }]);
+  }
+  for (const requireForecastWitness of [false, true]) {
+    const f = fixture(placements, { forecastWitnessSchema: requireForecastWitness });
+    try {
+      const originals = f.originals();
+      let result = await start(f.d1, request, { now, requireForecastWitness });
+      const previousBinding = f.header().model_binding_json;
+      // Even the ordinary newer start command cannot replace the frozen rule or cutoff.
+      await start(f.d1, resumed, { now: later, requireForecastWitness: true });
+      assert.equal(f.header().model_binding_json, previousBinding);
+      assert.equal(f.header().source_cutoff, cutoff);
+      for (let step = 0; result.phase !== 'READY_INPUT' && step < 14; step++) {
+        result = await advance(f.d1, resumed, { now: later });
+      }
+      const ready = await collect(f.d1, resumed, { now: later });
+      assert.equal(result.phase, 'READY_INPUT');
+      const winner = f.dbs[0].prepare('select client_observation_id from trip_weather_aggregate_job_winners').get();
+      assert.equal(winner.client_observation_id, uuid(requireForecastWitness ? 812 : 810));
+      assert.equal(ready.exclusions.ineligible, requireForecastWitness ? 2 : 1);
+      if (requireForecastWitness) assert.equal(ready.selected.get(owner.subject).calibrationEligible, false);
+      assert.deepEqual(f.originals(), originals);
+      assert.deepEqual(f.accounting(), [0, 0]);
+      if (requireForecastWitness) {
+        f.dbs[0].prepare('update trip_observations set forecast_witness=null where client_observation_id=?').run(uuid(812));
+        await assert.rejects(collect(f.d1, resumed, { now: later }), /AGGREGATE_JOB_WINNER_ORIGIN_INVALID/);
+      }
+    } finally {
+      f.close();
+    }
+  }
+});
+
 function dayForPeriod(period,day){return period.start.slice(0,8)+String(day).padStart(2,'0');}
 
 test('categorical report preserves global ledger and owner delivery without legacy retagging',async()=>{
@@ -740,7 +811,7 @@ test('categorical report preserves global ledger and owner delivery without lega
         trip_started_at:start,trip_ended_at:end,observed_at:new Date(Date.parse(start)+minutes*30000).toISOString(),
         submitted_at:end,forecast_issued_at:issued,forecast_valid_at:valid,forecast_captured_at:start});
       payload.weather_snapshot={...payload.weather_snapshot,capturedAt:start,forecastIssuedAt:issued,forecastValidAt:valid};
-      placements.push([index,{...await externalTripRecord({owner:identities[index],payload,source:'supabase-migration'}),
+      placements.push([index,{...await externalTripRecord({owner:identities[index],payload,source:'live'}),
         created_at:new Date(now-60000).toISOString()}]);
     }
     const f=fixture(placements);fixtures.push(f);const originals=f.originals(),calls=[];
@@ -1224,7 +1295,7 @@ test('binary cell ordering preserves closed keys, candidates, noise order and fr
         const spec=specifications[i],identity=await externalOwnerSubject({userId:uuid(50000+i),secret:pseudonym});subjects.push(identity.subject);
         const payload=createSyntheticTripPayload(70000+i,{observation_origin:'self-reported',result:spec.result,
           found:spec.result!=='none',grams:null,hunt_mode:spec.huntMode});
-        placements.push([i,{...await externalTripRecord({owner:identity,payload,source:'supabase-migration'}),created_at:new Date(now-60000).toISOString()}]);
+        placements.push([i,{...await externalTripRecord({owner:identity,payload,source:'live'}),created_at:new Date(now-60000).toISOString()}]);
         for(const[metric,bin]of Object.entries(bins)){
           const old=metric+':'+bin+':'+(spec.result==='none'?'no-find':'find'),current=metric+':'+bin+':'+spec.huntMode+':'+spec.result;
           binaryCounts.set(old,(binaryCounts.get(old)??0)+1);categoricalCounts.set(current,(categoricalCounts.get(current)??0)+1);
@@ -1331,12 +1402,16 @@ test('private-study monthly workflow only selects ordinary export and preserves 
   assert(source.includes("test \"$PRIVATE_STUDY_EVENT_SCHEDULE\" = '47 6 1 * *'"));
   assert.match(source,/group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
   const upgrade = source.slice(source.indexOf('  private-study-upgrade:'),source.indexOf('  private-study-export:'));
-  assert(upgrade.includes("if: " + '$' + "{{ inputs.operation == 'plan' || inputs.operation == 'deliver' || inputs.operation == 'enable' }}"));
+  const dispatch = upgrade.match(/^    if: \$\{\{ (.+) \}\}$/m);
+  assert(dispatch, 'private study writes require an explicit manual operation');
+  const allowed = dispatch[1].split(' || ').map(condition =>
+    condition.match(/^inputs\.operation == '([a-z-]+)'$/)?.[1]);
+  assert.deepEqual(allowed.sort(), ['deliver', 'enable', 'plan', 'witness-off', 'witness-on']);
   const exported = source.slice(source.indexOf('  private-study-export:'));
   assert(exported.includes("if: " + '$' + "{{ inputs.operation == 'export' || github.event_name == 'schedule' }}"));
   assert.match(exported,/group: ravradar-trip-storage-production\n      cancel-in-progress: false/);
   assert.equal(exported.split('run: node scripts/publish-private-trip-weather-study.mjs').length,2);
-  assert.doesNotMatch(exported,/allow_00[4567]|APPLY_ALLOWED|deploy-private-trip-study|upload-artifact/);
+  assert.doesNotMatch(exported,/allow_00[45678]|APPLY_ALLOWED|deploy-private-trip-study|upload-artifact/);
 });
 
 
