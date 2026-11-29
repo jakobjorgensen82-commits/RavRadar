@@ -15,7 +15,10 @@ import crypto from 'node:crypto';
 import { mergeActiveNativeLiveCurrentPilotIntoRecord } from './lib/protected-live-current-assembly.mjs';
 import { copernicusLiveRecordProjectionSha256 } from './lib/live-current-pilot.mjs';
 import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
-import { safeCurrentHistoryComparison, safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
+import {
+  safeCurrentHistoryComparison, safeWeatherComponentSummary, safeWeatherSourceAgeComparison,
+} from './lib/weather-component-safe-summary.mjs';
+import { buildPublicWeatherSourceAge } from '../js/core/ravscore-public-weather-source-age.js';
 import { PRIVATE_RUNTIME_PRODUCER_SOURCE_FILES } from './private-production-runtime-workflow.mjs';
 import { createDmiForecastRecord, DMI_FORECAST_HOURS, normalizeForecastHourly }
   from './lib/dmi-forecast-store.mjs';
@@ -940,4 +943,31 @@ test('normal current history comparison uses the same UTC hour and reports only 
     { validAt: time(0), status: 'UNOBSERVED' },
     { validAt: time(4), status: 'UNOBSERVED' },
   ]);
+});
+
+
+test('source age distinguishes unknown supplier issuance from verified weather and attributes the oldest group', () => {
+  const productionReferenceAt = '2026-11-29T08:00:00.000Z';
+  const rows = Array.from({ length: 673 }, (_, index) => ({
+    partId: `synthetic-${index}`, selectedReferenceAt: productionReferenceAt,
+    waveProvenance: { status: 'verified', provider: 'dmi', modelRun: productionReferenceAt },
+  }));
+  rows[0].waveProvenance.modelRun = '2026-11-24T06:00:00.000Z';
+  rows[0].currentProvenance = { status: 'verified', provider: 'open-meteo', internal: 'never-copy' };
+  rows[1].currentProvenance = { status: 'verified', provider: 'unknown-provider-do-not-copy' };
+  const age = buildPublicWeatherSourceAge({ productionReferenceAt, partSourceRows: rows });
+  const groups = safeWeatherSourceAgeComparison({ weatherSourceAge: age, partSourceRows: rows });
+  assert.deepEqual(groups.find(group => group.provider === 'open-meteo'), {
+    component: 'current', provider: 'open-meteo', knownCount: 0, unknownComparableAgeCount: 1,
+    includesOldestKnown: false,
+  });
+  assert.deepEqual(groups.filter(group => group.includesOldestKnown), [{
+    component: 'wave', provider: 'dmi', knownCount: 673, unknownComparableAgeCount: 0,
+    includesOldestKnown: true,
+  }]);
+  assert.equal(groups.find(group => group.provider === 'other').unknownComparableAgeCount, 1);
+  assert.doesNotMatch(JSON.stringify(groups), /synthetic-|never-copy|unknown-provider|2026-11-24/);
+  assert.equal(safeWeatherSourceAgeComparison({
+    weatherSourceAge: { ...age, knownCount: age.knownCount - 1 }, partSourceRows: rows,
+  }), null);
 });
