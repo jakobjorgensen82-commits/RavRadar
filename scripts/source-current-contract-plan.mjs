@@ -97,6 +97,10 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   accountSchemaFixture:[ACCOUNT_SCHEMA_SOURCE_TEST],
   accountInactivityNotice:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-inactivity-notice-webhook.mjs'],
   accountTripUI:[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
+  accountSession:[
+    'node scripts/test-auth-bootstrap-4.0.66.mjs',
+    'node scripts/test-profile-permission-owner-epoch.mjs',
+  ],
   assistantPublic:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
@@ -315,6 +319,11 @@ const PATH_AREAS=freeze({
     'supabase/functions/_shared/account-inactivity-notice.js',
     'supabase/functions/_shared/inactivity-notice-mail.mjs',
     'scripts/test-inactivity-notice-webhook.mjs',
+  ],
+  accountSession:[
+    'js/services/auth-service.js',
+    'scripts/test-auth-bootstrap-4.0.66.mjs',
+    'scripts/test-profile-permission-owner-epoch.mjs',
   ],
   accountTripUI:[
     'js/services/observation-service.js',
@@ -597,7 +606,7 @@ const RELEASE_METADATA_PATHS=new Set(PATH_AREAS.releaseMetadata);
 const WEATHER_PROGRESS_RECOVERY_PATHS=new Set(PATH_AREAS.weatherProgressRecovery);
 const SMALL_USER_CONTRACT_PATHS=new Set([...PATH_AREAS.sharing,...PATH_AREAS.ownerErasure,
   ...PATH_AREAS.privateStudy,...PATH_AREAS.accountActivityHookRead,...PATH_AREAS.accountSchemaFixture,
-  ...PATH_AREAS.accountInactivityNotice,...PATH_AREAS.accountTripUI]);
+  ...PATH_AREAS.accountInactivityNotice,...PATH_AREAS.accountTripUI,...PATH_AREAS.accountSession]);
 const sourceControlPaths=new Set(PATH_AREAS.sourceControls);
 // The same actual owner/target catalog serves current CI and historical input admission.
 // This is only a lookup; it does not run a producer, read Git or qualify a receipt.

@@ -289,11 +289,16 @@ try {
     test.refreshes[0].resolve(Response.json({ ...first, access_token: jwtBySession(id, 3) }));
     assert.deepEqual(await lateRefresh, renewed, 'A later reply must retain the current shared renewal');
     assert.equal(test.stored.get(sessionKey), JSON.stringify(renewed));
+    const rejectedRefresh = test.api.refreshSession({ force: true });
+    const refreshedAgain = { ...first, access_token: jwtBySession(id, 4) };
+    test.stored.set(sessionKey, JSON.stringify(refreshedAgain));
+    test.refreshes[1].resolve(Response.json({}, { status: 401 }));
+    assert.deepEqual(await rejectedRefresh, refreshedAgain, 'A failed old refresh leaves a newer token for the same login usable');
     test.requests[0].resolve(Response.json({ syntheticOwner: 'a' }));
     assert.equal((await earlier).ok, true, 'An existing request can finish after rotation within its own session');
     const later = outcome(test.api.authorizedFetch('https://example.invalid/synthetic-owner-operation'));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(test.requests[1].authorization, `Bearer ${renewed.access_token}`);
+    assert.equal(test.requests[1].authorization, `Bearer ${refreshedAgain.access_token}`);
     const newLogin = { ...first, access_token: jwtBySession('22222222-2222-4222-8222-222222222222', 1) };
     test.stored.set(sessionKey, JSON.stringify(newLogin));
     test.requests[1].resolve(Response.json({ syntheticOwner: 'a' }));

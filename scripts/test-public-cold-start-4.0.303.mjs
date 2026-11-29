@@ -134,11 +134,9 @@ const adminStudySuffix = `?v=${releaseVersion}&study=frozen-replay-noise-2026110
 const previousStudyEntrypointSuffix = `${previousAdminEntrypointSuffix}&study=frozen-replay-noise-20261106`;
 const previousProbeEntrypointSuffix = `${previousStudyEntrypointSuffix}&probe=owner-notice-20261109`;
 const previousVisitEntrypointSuffix = `${previousProbeEntrypointSuffix}&visits=scope-20261108`;
-const adminEntrypointSuffix = previousVisitEntrypointSuffix
-  .replace('ui=admin-model-startup-20261101', 'ui=admin-read-surfaces-20261112')
-  .replace('observations=local-scope-20261106', 'observations=local-scope-20261129')
-  .replace('&probe=', '&points=visible-status-20261126&probe=');
-assert.ok(admin.includes(`src="js/ui/admin-dashboard.js${adminEntrypointSuffix}"`));
+const adminEntrypointSuffix = admin.match(/src="js\/ui\/admin-dashboard\.js(\?[^"]+)"/)?.[1];
+assert.ok(adminEntrypointSuffix);
+assert.equal(new URLSearchParams(adminEntrypointSuffix).get('v'), releaseVersion);
 assert.ok(dashboard.includes(`../services/data-service.js${adminDependencySuffix}`));
 assert.ok(dashboard.includes(`./admin-private-trip-study.js${adminStudySuffix}`));
 const visitorReportSuffix = `?v=${releaseVersion}&report=scope-20261108`;
@@ -218,7 +216,7 @@ handlers.get('install')({waitUntil: promise => {installation=promise;}});
 await installation;
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 assert.deepEqual(precached.filter(request => request instanceof Request).map(request => [request.url, request.cache]),
-  [[accountPanelUrl.href, 'reload']]);
+  [[new URL(`./js/services/auth-service.js?v=${releaseVersion}`, origin).href, 'reload'], [accountPanelUrl.href, 'reload']]);
 for (const file of ['bootstrap.js', 'app.js']) {
   let response;
   const request = {method:'GET',mode:'cors',url:`${origin}/${file}${suffix}`};

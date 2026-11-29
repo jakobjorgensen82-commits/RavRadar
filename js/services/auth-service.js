@@ -234,6 +234,7 @@ export async function refreshSession({ force = false } = {}) {
     return session;
   }).catch(error => {
     reconcileStoredSession();
+    if (session !== active && identityEpoch === epoch && sameBrowserLogin(active, session)) return session;
     if (session === active && (error.status === 400 || error.status === 401)) saveSession(null);
     throw error;
   }).finally(() => {

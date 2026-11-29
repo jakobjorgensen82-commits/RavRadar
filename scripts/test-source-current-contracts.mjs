@@ -207,6 +207,14 @@ if(pagesCommandSelectionOnly){
   process.exit(0);
 }
 
+for (const file of ['js/services/auth-service.js', 'scripts/test-auth-bootstrap-4.0.66.mjs',
+  'scripts/test-profile-permission-owner-epoch.mjs']) {
+  assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountSession',commands:[
+    'node scripts/test-auth-bootstrap-4.0.66.mjs',
+    'node scripts/test-profile-permission-owner-epoch.mjs',
+  ]}]);
+}
+
 // Account UI changes select its normal callers without widening backend or weather scope.
 for (const file of ['js/services/observation-service.js', 'js/services/trip-evidence-controller.js',
   'js/services/trip-evidence-runtime.js', 'js/services/trip-evidence-store.js', 'js/services/trip-evidence-upload.js',

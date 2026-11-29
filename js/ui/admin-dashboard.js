@@ -334,10 +334,11 @@ async function loadPointStagingStatus(){
 
 async function boot(){
  if(!authEnabled()||!currentSession()?.access_token){location.replace('./');return;}
+ const identity=authIdentityEpoch();
  const gate=document.querySelector('.admin-auth-gate');
  const stage=text=>{if(gate)gate.innerHTML=`<div class="auth-stage"><b>${esc(text)}</b><small>Din eksisterende Supabase-opsætning ændres ikke.</small></div>`;};
  const fail=error=>{if(gate)gate.innerHTML=`<div class="auth-error"><h2>Administration kunne ikke åbnes</h2><p>${esc(error.message)}</p><div class="toolbar"><button id="retryAdminAuth" class="admin-button">Prøv igen</button><a class="admin-button secondary" href="./">Til kortet</a></div><details><summary>Teknisk kontrol</summary><p>Fejlen opstod under sikker kontrol af session, profil eller rettigheder. Ingen nøgler eller Supabase-indstillinger er ændret.</p></details></div>`;document.querySelector('#retryAdminAuth')?.addEventListener('click',()=>location.reload());};
- try{stage('Kontrollerer Supabase-session…');await requireFreshSession();stage('Henter profil og rettigheder…');state.access=await myAccess();if(!hasPermission(state.access,'admin_access'))throw new Error('Din konto har ikke adgang til administrationen.');stage('Starter administration…');document.body.classList.remove('admin-locked');document.body.classList.add('admin-unlocked');applyTabPermissions();render();
+ try{stage('Kontrollerer Supabase-session…');await requireFreshSession();stage('Henter profil og rettigheder…');const access=await myAccess();if(authIdentityEpoch()!==identity)return;state.access=access;if(!hasPermission(state.access,'admin_access'))throw new Error('Din konto har ikke adgang til administrationen.');stage('Starter administration…');document.body.classList.remove('admin-locked');document.body.classList.add('admin-unlocked');applyTabPermissions();render();
  }catch(error){console.error('Admin adgangskontrol fejlede',error);fail(error);return;}
 
  // Vandstandskilder og den centrale routing indlæses i deres egen prioriterede kæde.
@@ -986,4 +987,13 @@ onAdminSaveStatus(status=>{
 });
 window.addEventListener('beforeunload',e=>{if(saveBadge.classList.contains('saving')){e.preventDefault();e.returnValue='';}});
 
+const adminSessionIdentity = authIdentityEpoch();
+onAuthChange(() => {
+  if (authIdentityEpoch() === adminSessionIdentity) return;
+  state.access = null;
+  content.replaceChildren();
+  document.body.classList.remove('admin-unlocked');
+  document.body.classList.add('admin-locked');
+  location.replace('./');
+});
 boot();

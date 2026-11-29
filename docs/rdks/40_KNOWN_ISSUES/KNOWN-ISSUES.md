@@ -1,6 +1,6 @@
 ## 29. november — turlog efter kontoskift
 
-Før første afsendelse havde en lokal turkladde ingen ejerbinding. Ved kontoskift kunne den nye konto komme til at sende kladden. Den lokale rettelse gemmer bindingen i browseren og kontrollerer den ved afslutning og afsendelse. Gamle kladder med ukendt ejer kan ikke tildeles en konto automatisk. Afvent GitHub og offentlig verifikation.
+Før første afsendelse havde en lokal turkladde ingen ejerbinding. Ved kontoskift kunne den nye konto komme til at sende kladden. Den lokale rettelse gemmer bindingen i browseren og kontrollerer den ved afslutning og afsendelse. Gamle kladder med ukendt ejer kan ikke tildeles en konto automatisk. En anden åben fane kunne desuden beholde den gamle session, selv efter logout. Den lokale rettelse genlæser den aktuelle session og spærrer forsinkede svar fra det tidligere login. Tokenfornyelse for samme login bevarer åbne formularer. Afvent den præcise GitHub-kontrol og offentlig verifikation.
 
 ## 29. november — turstart afviste opdelte timefiler ved ukendt kildealder
 
