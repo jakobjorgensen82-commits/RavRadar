@@ -1,3 +1,9 @@
+## 29. november — skift af konto under en ravtur
+
+- [x] Fasthold en lokal kladdes ejer fra turstart. Bevar oprindelige kladder i browseren, og kontrollér ejer og indhold ved første afsendelse og ved genforsøg.
+- [x] Genoptag afsendelsen af færdige lokale kladder ved åbning af siden, ved nyt login og når forbindelsen vender tilbage. Afprøv genoptagelse og kontoskift med de normale kaldere.
+- [ ] Godkend kildekontrollen og afprøv turen gennem den faktiske offentlige brugerflade.
+
 ## 29. november — Ekspertkontoens filter og slettebeskyttelse
 
 - [x] Administrationen viste fem gemte ture og observationer. Ejerfilteret viste den forventede konto. Ekspertfilteret var tomt, fordi den eksisterende ekspertkonto og den konfigurerede adresse var stavet forskelligt.

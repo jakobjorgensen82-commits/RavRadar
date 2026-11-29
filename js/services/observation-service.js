@@ -21,7 +21,7 @@ import {
   ravScoreModelBinding
 } from '../core/ravscore-model-contract.js?v=4.0.603';
 import { ACCOUNT_TRIP_REPORT_SOURCE, HISTORICAL_SNAPSHOT_UNAVAILABLE } from './account-trip-report-contract.js?v=4.0.603';
-import { markTripEvidenceSubmitted, tripEvidenceStorageKeys } from './trip-evidence-store.js?v=4.0.603';
+import { markTripEvidenceSubmitted, tripEvidenceStorageKeys } from './trip-evidence-store.js?v=4.0.603&trip-owner=20261129';
 const enabled=Boolean(PUBLIC_CONFIG.supabaseUrl&&PUBLIC_CONFIG.supabasePublishableKey);
 const LOCAL_KEY='ravradar-observations-v2';
 const OUTBOX_KEY='ravradar-observation-outbox-v1';
@@ -210,6 +210,7 @@ function matchingOwnPendingTripEvidence(row){
     if(!Array.isArray(pending)||pending.some(item=>!record(item)||item.schemaVersion!==TRIP_EVIDENCE_SCHEMA_VERSION))return null;
     const matching=pending.filter(item=>item.tripId===row.trip_id);
     if(!matching.length||matching.some(item=>!sameObservationValue(item,matching[0])))return null;
+    if(Object.hasOwn(matching[0],'localDraftOwnerId')&&matching[0].localDraftOwnerId!==row.user_id)return null;
     const columns=toObservationTripColumns(matching[0]);
     if(Object.entries(columns).some(([key,item])=>!sameObservationValue(row[key],item)))return null;
     return matching[0];
@@ -294,7 +295,7 @@ function tripObservationReceipt(row,status){
     &&sameObservationValue(remoteObservationPayload(local),remoteObservationPayload(row))?'remote':'pending';
   return {stored,row,status};
 }
-export async function submitTripEvidenceObservation(columns){
+export async function submitTripEvidenceObservation(columns,{expectedOwnerId,requireExistingOwner=false}={}){
   assertAuthIdentitySettled();
   const identity=authIdentityEpoch();
   columns=structuredClone(columns||{});
@@ -312,6 +313,7 @@ export async function submitTripEvidenceObservation(columns){
       throw new Error('Kontoen blev ændret. Prøv igen fra den rigtige konto.');
   };
   assertOwner();
+  if(expectedOwnerId!==undefined&&userId!==expectedOwnerId)throw new Error('Kontoen blev ændret. Prøv igen fra den rigtige konto.');
   const existing=readMigratedRows(LOCAL_KEY).find(row=>row.trip_id===columns.trip_id);
   if(existing){
     if((existing.user_id||null)!==userId)throw new Error('Log ind med den konto, som turen tilhører, før den kan sendes.');
@@ -329,6 +331,7 @@ export async function submitTripEvidenceObservation(columns){
     assertOwner();
     return tripObservationReceipt(existing,status);
   }
+  if(requireExistingOwner)throw new Error('En tidligere gemt tur uden kendt ejer kan ikke sendes automatisk.');
   const features=columns.calibration_features||{};
   const row={
     ...observationOriginFields(columns),

@@ -1,3 +1,7 @@
+## 29. november — ejerskab ved turstart
+
+En ny lokal turkladde fastholder den konto, den startes med, også mens en formular, prognoselæsning eller upload er i gang. Ved kontoskift skjules den anden kontos kladde. En ny anonym kladde fastholder anonym status. Ældre kladder med ukendt ejer bevares lokalt. En allerede gemt observation kan kun genforsøges med den oprindelige ejer og uændret indhold. Lokal prøve er gennemført. Den præcise GitHub-kontrol og en prøvetur på RavRadar afventer.
+
 ## 29. november — turstart fra en verificeret timefil
 
 Apprettelsen til turstart anvender kystdelens fælles vejrrække fra den byteverificerede prognosetime og kontrollerer time og generation gennem den normale indlæsning. Den afgrænsede turvisning bruger den eksisterende kontrol af score og vejrkvalitet. En lokal afprøvning med #420's offentlige prognose kunne klargøre turstart i 1.346 af 1.346 kombinationer af kystdel og jagtform, hvor den eksisterende kode afviste alle. Alle klargjorte prøver blev mærket som senest komplette prognose og stod uden kalibreringsadgang. Ingen prøveture blev sendt. En ny tur får nu sin starttid efter dialogens bekræftelse og kontrol af den aktuelle time. Offentlig levering afventer.

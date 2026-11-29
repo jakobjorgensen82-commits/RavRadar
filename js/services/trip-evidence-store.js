@@ -9,6 +9,7 @@ import {
 
 const ACTIVE_KEY = 'ravradar-trip-evidence-v2-active';
 const PENDING_KEY = 'ravradar-trip-evidence-v2-pending';
+const UNATTRIBUTED_ACTIVE_KEY = 'ravradar-trip-evidence-v2-unattributed-active';
 
 function resolveStorage(storage) {
   const resolved = storage || globalThis.localStorage;
@@ -28,10 +29,10 @@ function readJson(storage, key, fallback) {
   }
 }
 
-export function loadActiveTripEvidence(storage = null) {
+export function loadActiveTripEvidence(storage = null, expectedOwnerId) {
   const target = resolveStorage(storage);
   const active = readJson(target, ACTIVE_KEY, null);
-  if (active == null) return null;
+  if (active == null || (expectedOwnerId !== undefined && active.localDraftOwnerId !== expectedOwnerId)) return null;
   if (![LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION]
     .includes(active.schemaVersion)) {
     throw new Error('Den aktive tur bruger en ukendt dataversion.');
@@ -52,17 +53,29 @@ export function listPendingTripEvidence(storage = null) {
   return migrated;
 }
 
-export function beginTripEvidence(input, storage = null) {
+export function beginTripEvidence(input, storage = null, ownerId) {
   const target = resolveStorage(storage);
-  if (loadActiveTripEvidence(target)) throw new Error('Der er allerede en aktiv ravtur.');
-  const record = createTripStartRecord(input);
+  const active = readJson(target, ACTIVE_KEY, null);
+  const start = createTripStartRecord(input);
+  const record = ownerId === undefined ? start : { ...start, localDraftOwnerId: ownerId };
+  if (active) {
+    if (ownerId === undefined || Object.hasOwn(active, 'localDraftOwnerId')
+      || ![LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION].includes(active.schemaVersion)) {
+      throw new Error('Der er allerede en aktiv eller uafsluttet ravtur på enheden.');
+    }
+    // Keep pre-upgrade drafts intact without letting any current account claim them.
+    const original = target.getItem(ACTIVE_KEY);
+    const held = target.getItem(UNATTRIBUTED_ACTIVE_KEY);
+    if (held !== null && held !== original) throw new Error('Der er allerede gemt en tidligere uafsluttet ravtur på enheden.');
+    target.setItem(UNATTRIBUTED_ACTIVE_KEY, original);
+  }
   target.setItem(ACTIVE_KEY, JSON.stringify(record));
   return record;
 }
 
-export function markTripEvidenceStopped(endedAt, storage = null) {
+export function markTripEvidenceStopped(endedAt, storage = null, expectedOwnerId) {
   const target = resolveStorage(storage);
-  const active = loadActiveTripEvidence(target);
+  const active = loadActiveTripEvidence(target, expectedOwnerId);
   if (!active) throw new Error('Der er ingen aktiv ravtur at stoppe.');
   const startedTime = Date.parse(active.startedAt);
   const endedTime = Date.parse(String(endedAt || ''));
@@ -83,14 +96,17 @@ function sameTripEvidenceValue(left, right) {
     && fields.every(key => Object.hasOwn(right, key) && sameTripEvidenceValue(left[key], right[key]));
 }
 
-export function finishTripEvidence(completion, storage = null) {
+export function finishTripEvidence(completion, storage = null, expectedOwnerId) {
   const target = resolveStorage(storage);
-  const active = loadActiveTripEvidence(target);
+  const active = loadActiveTripEvidence(target, expectedOwnerId);
   if (!active) throw new Error('Der er ingen aktiv ravtur at afslutte.');
-  const evidence = completeTripEvidence(active, {
+  const completed = completeTripEvidence(active, {
     ...completion,
     endedAt: active.stoppedAt || completion?.endedAt
   });
+  const evidence = Object.hasOwn(active, 'localDraftOwnerId')
+    ? { ...completed, localDraftOwnerId: active.localDraftOwnerId }
+    : completed;
   const pending = listPendingTripEvidence(target);
   const existing = pending.filter(item => item?.tripId === evidence.tripId);
   if (existing.length) {
@@ -99,7 +115,7 @@ export function finishTripEvidence(completion, storage = null) {
     }
     // Completion was already saved before an interrupted active cleanup.
     // Keep the original queue bytes and retry only that remaining cleanup.
-    target.removeItem(ACTIVE_KEY);
+    target.setItem(ACTIVE_KEY, 'null');
     return existing[0];
   }
   const next = [...pending, evidence];
@@ -107,13 +123,13 @@ export function finishTripEvidence(completion, storage = null) {
   // Skriv først den komplette tur. Hvis browserens lager er fuldt, bevares
   // den aktive tur, så brugerens data ikke forsvinder ved en halv operation.
   target.setItem(PENDING_KEY, JSON.stringify(next));
-  target.removeItem(ACTIVE_KEY);
+  target.setItem(ACTIVE_KEY, 'null');
   return evidence;
 }
 
-export function discardActiveTripEvidence(storage = null) {
+export function discardActiveTripEvidence(storage = null, expectedOwnerId) {
   const target = resolveStorage(storage);
-  const active = loadActiveTripEvidence(target);
+  const active = loadActiveTripEvidence(target, expectedOwnerId);
   if (!active) throw new Error('Der er ingen aktiv ravtur at afslutte.');
   // Keep an explicit empty value: an absent key admits an older backup on startup.
   target.setItem(ACTIVE_KEY, 'null');

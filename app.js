@@ -6,19 +6,19 @@ import { createMapForecastController, exactMapZoneScore, mapCoastalPartsForDispl
 import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.603&ui=timeline-days-20261018';
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
-import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.603";
-import { consumeAuthCallback } from "./js/services/auth-service.js?v=4.0.603";
+import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.603&trip-owner=20261129";
+import { consumeAuthCallback, onAuthChange } from "./js/services/auth-service.js?v=4.0.603";
 import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.603";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.603";
 import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.603&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128";
-import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.603&ui=account-20261006&trip-test=20261125&trip-hour=20261129";
-import { openDeveloperDialog } from "./js/ui/developer-panel.js?v=4.0.603";
+import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.603&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129";
+import { openDeveloperDialog } from "./js/ui/developer-panel.js?v=4.0.603&trip-owner=20261129";
 import { askRavRadar, quickQuestions, ravQuestionNeedsConditionDetails, classifyRavQuestion, assistantTopicForQuestion, assistantLocalFollowupAnswer, assistantPublicFollowupQuestion } from "./js/services/rav-assistant.js?v=4.0.603&locale=topic-tab-raman-20261127";
 import { publicRavAssistantHelp, publicRavAssistantFindTopic, publicRavAssistantFindFollowup, publicRavAssistantDaylightFollowup, publicRavAssistantEquipmentFollowup } from "./js/services/rav-assistant-public-help.js?v=4.0.603&ui=public-help-20261127-beach-signs&followup=daylight-20261122&locale=topic-tab-raman-20261127";
 import { formatDateTime, formatNumber, getLanguage, getLocale, t, setLanguage, applyDocumentTranslations } from "./js/i18n.js?v=4.0.603";
 import { buildLocalZoneScore, isCurrentForecastHour, selectLocalBestForDay } from "./js/core/local-zone-score.js?v=4.0.603";
 import { addNationalRanking, compareNationalRankingRows } from "./js/core/zone-ranking.js?v=4.0.603";
-import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
+import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125&trip-hour=20261129&trip-owner=20261129';
 import { createPublicPageResumeHandler } from './js/core/public-page-resume.js?v=4.0.603';
 import { forecastDateKeyInTimeZone, visibleForecastDays } from './js/core/forecast-calendar.js?v=4.0.603';
 import { assertRavScoreModelBinding } from './js/core/ravscore-model-contract.js?v=4.0.603';
@@ -977,5 +977,16 @@ publicTripEvidenceRuntime = createPublicTripEvidenceRuntime({
   prepareStart: preparePublicTripStart,
   persist: submitTripEvidenceObservation
 });
+function recoverTripEvidence() {
+  if (navigator.onLine !== false) void publicTripEvidenceRuntime.flush().catch(() => {});
+}
+window.addEventListener('online', recoverTripEvidence);
+onAuthChange(() => {
+  queueMicrotask(() => {
+    updateTripUi();
+    recoverTripEvidence();
+  });
+});
 updateTripUi();
+recoverTripEvidence();
 void TRIP_EVIDENCE_INTEGRATION_V3;
