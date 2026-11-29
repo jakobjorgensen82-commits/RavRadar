@@ -246,6 +246,33 @@ test('fixed normal restore child uses the original CLI and excludes unrelated cr
   assert.equal(runCurrentDatabaseArchiveRestore(at,{execute,execPath:'fixed-node'}).status,'PASS');assert.equal(calls,1);
   assert.throws(()=>runCurrentDatabaseArchiveRestore(at,{execute:()=>{throw Error('private child output');}}),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED'});
 });
+test('normal restore preserves only safe archive failure labels on a nonzero child exit',()=>{
+  const scope='authenticated-archive-isolated-sql-restore';
+  const firstFailure={stage:'RESTORE_ARCHIVE_ROLES_SCHEMA_DATA',code:'SQLSTATE_23514',inputOwner:'DATA',
+    privateDetail:'must not escape'};
+  const failed={status:'FAILED_CLOSED',scope,firstFailure,ownedDockerClosed:true,privatePayload:'must not escape'};
+  const wrapped=(stdout,status=1,signal=null)=>()=>{
+    throw Object.assign(new Error('private error message'),{status,signal,stdout,stderr:Buffer.from('private stderr')});
+  };
+  const run=execute=>runCurrentDatabaseArchiveRestore(env,{execute});
+  assert.throws(()=>run(wrapped(Buffer.from(JSON.stringify(failed)))),{
+    code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED',
+    restoreFailure:{stage:firstFailure.stage,code:firstFailure.code,inputOwner:'DATA',ownedDockerClosed:true},
+  });
+  const outcomes=[
+    [Buffer.from('private report'),1,null],
+    [Buffer.alloc(65_537),1,null],
+    [Buffer.from(JSON.stringify({...failed,scope:'synthetic-standard-cli-local-restore'})),1,null],
+    [Buffer.from(JSON.stringify({...failed,firstFailure:{...firstFailure,stage:'private content'}})),1,null],
+    [Buffer.from(JSON.stringify(failed)),null,'SIGTERM'],
+    [Buffer.from(JSON.stringify(report())),1,null],
+  ];
+  for(const [stdout,status,signal] of outcomes){
+    assert.throws(()=>run(wrapped(stdout,status,signal)),{
+      code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED',restoreFailure:undefined,
+    });
+  }
+});
 test('existing maintenance owns the subsequent backup job with original weather authority and no new dispatch',()=>{
   const maintenance=fs.readFileSync(new URL('../.github/workflows/maintain-admin-document-history.yml',import.meta.url),'utf8');
   const weather=fs.readFileSync(new URL('../.github/workflows/run-current-weather-once.yml',import.meta.url),'utf8');

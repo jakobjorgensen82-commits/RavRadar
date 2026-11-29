@@ -11,6 +11,26 @@ import {DB_BACKUP_CIPHER_LIMITS} from './seal-supabase-database-export.mjs';
 
 const need=(ok,code)=>{if(!ok){const e=new Error(code);e.code=code;throw e;}};
 const pick=(env,keys)=>Object.fromEntries(keys.filter(k=>typeof env[k]==='string').map(k=>[k,env[k]]));
+const restoreReportBytes=65_536;
+const restoreLabel=/^[A-Z][A-Z0-9_]{0,71}$/;
+const restoreInputOwners=new Set([
+  'ROLES','ROLE_SWITCH','SCHEMA','SCHEMA_ROLE_CHECK','REPLICA_SETTING','RELATION_PREFLIGHT',
+  'CHECK_SUSPEND','CHECK_RESTORE','DATA','DATA_ROLE_CHECK','HISTORY','UNKNOWN',
+]);
+
+function restoreFailureFromChild(error){
+  const {status,signal,stdout}=error??{};
+  if(status!==1||signal||!Buffer.isBuffer(stdout)||stdout.length>restoreReportBytes)return undefined;
+  let report;
+  try{report=JSON.parse(stdout.toString('utf8'));}
+  catch{return undefined;}
+  if(report?.status!=='FAILED_CLOSED'||report.scope!=='authenticated-archive-isolated-sql-restore')return undefined;
+  const {stage,code,inputOwner}=report.firstFailure??{};
+  if(typeof stage!=='string'||!restoreLabel.test(stage)||typeof code!=='string'||!restoreLabel.test(code))return undefined;
+  return {stage,code,
+    ...(restoreInputOwners.has(inputOwner)?{inputOwner}:{}),
+    ...(typeof report.ownedDockerClosed==='boolean'?{ownedDockerClosed:report.ownedDockerClosed}:{})};
+}
 // This is the existing isolated archive CLI, not another restore implementation.
 // Only the archive reader receives these credentials; its ordinary SQL/Docker
 // children retain the existing clean environment and owned cleanup.
@@ -24,8 +44,15 @@ export function runCurrentDatabaseArchiveRestore(env,{execute=execFileSync,execP
   let report;
   try{
     report=JSON.parse(execute(execPath,['scripts/test-supabase-cli-local-restore.mjs','--run-archive-restore'],{
-      env:child,shell:false,windowsHide:true,timeout,maxBuffer:65536,stdio:['ignore','pipe','pipe']}).toString('utf8'));
-  }catch{need(false,'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED');}
+      env:child,shell:false,windowsHide:true,timeout,maxBuffer:restoreReportBytes,stdio:['ignore','pipe','pipe']}).toString('utf8'));
+  }catch(error){
+    // The existing archive CLI emits a structured failure on stdout before exiting 1.
+    // Project only labels and the cleanup flag, never stderr or the report payload.
+    const failure=new Error('DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED');
+    failure.code=failure.message;
+    failure.restoreFailure=restoreFailureFromChild(error);
+    throw failure;
+  }
   need(databaseReserveReceiptReady(report,{sourceHead:env.GITHUB_SHA,
     indexCommitment:env.RESTORE_ARCHIVE_INDEX_COMMITMENT}),'DATABASE_BACKUP_ARCHIVE_RESTORE_NOT_VERIFIED');
   return report;
@@ -119,5 +146,6 @@ async function main(){const args=process.argv.slice(2);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)main().catch(error=>{
   console.error(JSON.stringify({status:'FAILED_CLOSED',code:/^[A-Z][A-Z0-9_]{0,95}$/.test(error.code??'')?error.code:'DATABASE_BACKUP_FAILED_CLOSED',
+    ...(error.code==='DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED'&&error.restoreFailure?{restoreFailure:error.restoreFailure}:{}),
     automaticRetry:false,fullDatabaseBackupVerified:false,freeReady:false}));process.exitCode=1;
 });
