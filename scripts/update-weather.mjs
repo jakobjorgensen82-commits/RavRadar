@@ -2762,6 +2762,7 @@ function scoreCoastalPartsRuntime(
             referenceAt: partForecastStartAt,
             stateRows: ravScoreState.rows,
             previousEvidence: initialSelection.state?.currentEvidence,
+            recoverySources,
             recoveryHourly: recovery.hourly,
             selectedHourly: hourly,
           }),
