@@ -4,7 +4,8 @@ const STORAGE_KEY = "ravradar-auth-session";
 const REFRESH_MARGIN_SECONDS = 300;
 const DEFAULT_TIMEOUT_MS = 12000;
 const enabled = Boolean(PUBLIC_CONFIG.supabaseUrl && PUBLIC_CONFIG.supabasePublishableKey);
-let session = readStoredSession();
+let storedSession = readStoredSessionValue();
+let session = parseStoredSession(storedSession);
 let listeners = new Set();
 let refreshState = null;
 let hydrationState = null;
@@ -13,8 +14,58 @@ let hydrationState = null;
 let identityEpoch = 0;
 let pendingIdentityEpoch = null;
 
-function readStoredSession() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch { return null; }
+function readStoredSessionValue() {
+  try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
+}
+function parseStoredSession(value) {
+  try {
+    const next = JSON.parse(value || "null");
+    return typeof next?.access_token === 'string' && next.access_token ? next : null;
+  } catch { return null; }
+}
+function sessionIdentifier(token) {
+  // This claim only distinguishes a browser login from its token rotations.
+  // A JWT decoded here never grants access or proves a server-side session.
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !/^[\w-]+$/.test(parts[1])) return null;
+  try {
+    const { session_id: id } = JSON.parse(atob(parts[1].replaceAll('-', '+').replaceAll('_', '/')));
+    return typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ? id.toLowerCase() : null;
+  } catch { return null; }
+}
+function sameBrowserLogin(before, after) {
+  if (!before?.access_token || !after?.access_token
+    || (before.user?.id && after.user?.id && before.user.id !== after.user.id)) return false;
+  if (before.access_token === after.access_token) return true;
+  const id = sessionIdentifier(before.access_token);
+  return id !== null && id === sessionIdentifier(after.access_token);
+}
+function reconcileStoredSession() {
+  const value = readStoredSessionValue();
+  if (value === storedSession) return;
+  storedSession = value;
+  const next = parseStoredSession(value);
+  if (session === null && next === null) return;
+  if (!sameBrowserLogin(session, next)) {
+    identityEpoch += 1;
+    pendingIdentityEpoch = null;
+  }
+  session = next;
+  listeners.forEach(listener => listener(session));
+}
+globalThis.addEventListener?.('storage', event => {
+  if (event.storageArea === globalThis.localStorage && (event.key === STORAGE_KEY || event.key === null)) {
+    // Events can arrive after another write. Use the current persisted value.
+    reconcileStoredSession();
+  }
+});
+function authIdentityChanged() {
+  return new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+}
+function assertIdentityEpoch(expected) {
+  reconcileStoredSession();
+  if (identityEpoch !== expected) throw authIdentityChanged();
 }
 function normalizeSession(next) {
   if (!next) return null;
@@ -22,9 +73,16 @@ function normalizeSession(next) {
   return next;
 }
 function saveSession(next, settledIdentityEpoch = null) {
-  session = normalizeSession(next);
-  if (session) localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  if (readStoredSessionValue() !== storedSession) {
+    reconcileStoredSession();
+    throw authIdentityChanged();
+  }
+  next = normalizeSession(next);
+  const value = next ? JSON.stringify(next) : null;
+  if (value !== null) localStorage.setItem(STORAGE_KEY, value);
   else localStorage.removeItem(STORAGE_KEY);
+  storedSession = value;
+  session = next;
   if (settledIdentityEpoch !== null && pendingIdentityEpoch === settledIdentityEpoch) pendingIdentityEpoch = null;
   listeners.forEach(listener => listener(session));
 }
@@ -98,6 +156,7 @@ async function authRequest(path, options = {}, { useAuthorization = true, timeou
 // notice evidence and a fresh login/use check before the existing tombstone.
 let activityWrite = null;
 function noteAccountActivity(active, epoch = identityEpoch) {
+  reconcileStoredSession();
   if (!enabled || !active?.access_token || !active?.user?.id
     || epoch !== identityEpoch || pendingIdentityEpoch !== null) return;
   if (activityWrite?.epoch === epoch && activityWrite.ownerId === active.user.id) return;
@@ -132,10 +191,15 @@ function tokenNeedsRefresh() {
 }
 async function hydrateSessionUser(settledIdentityEpoch = null) {
   const active = session;
+  const epoch = identityEpoch;
   if (!active?.access_token || active?.user?.id) return active;
   if (hydrationState?.session === active) return hydrationState.promise;
   const pending = authRequest("/user").then(user => {
-    if (session !== active) throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+    reconcileStoredSession();
+    if (session !== active) {
+      if (identityEpoch === epoch && session?.user?.id && sameBrowserLogin(active, session)) return session;
+      throw authIdentityChanged();
+    }
     saveSession({ ...active, user }, settledIdentityEpoch);
     return session;
   }).finally(() => {
@@ -146,7 +210,9 @@ async function hydrateSessionUser(settledIdentityEpoch = null) {
 }
 export async function refreshSession({ force = false } = {}) {
   if (!enabled) throw new Error("Loginforbindelsen er ikke klar lige nu.");
+  reconcileStoredSession();
   const active = session;
+  const epoch = identityEpoch;
   if (!active?.refresh_token) {
     if (active?.access_token && !force) return active;
     throw new Error("Din login-session kunne ikke fornyes. Log ind igen.");
@@ -157,12 +223,17 @@ export async function refreshSession({ force = false } = {}) {
     method: "POST",
     body: JSON.stringify({ refresh_token: active.refresh_token })
   }, { useAuthorization: false }).then(next => {
-    if (session !== active) throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+    reconcileStoredSession();
+    if (session !== active) {
+      if (identityEpoch === epoch && sameBrowserLogin(active, session)) return session;
+      throw authIdentityChanged();
+    }
     if (!next.refresh_token) next.refresh_token = active.refresh_token;
     saveSession(next);
     noteAccountActivity(session);
     return session;
   }).catch(error => {
+    reconcileStoredSession();
     if (session === active && (error.status === 400 || error.status === 401)) saveSession(null);
     throw error;
   }).finally(() => {
@@ -176,7 +247,8 @@ export async function requireFreshSession() {
   const startingEpoch = identityEpoch;
   const ownerId = session?.user?.id;
   const assertIdentity = () => {
-    if (identityEpoch !== startingEpoch || !session?.access_token
+    assertIdentityEpoch(startingEpoch);
+    if (!session?.access_token
       || (ownerId && session?.user?.id && session.user.id !== ownerId)) {
       throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
     }
@@ -189,11 +261,12 @@ export async function requireFreshSession() {
   return session;
 }
 export async function authorizedFetch(url, options = {}, { retry401 = true, timeoutMs=DEFAULT_TIMEOUT_MS, consumeJson = false, consumeErrorText = false, expectedUserId = null } = {}) {
-  const startingEpoch = identityEpoch;
+  const startingEpoch = authIdentityEpoch();
   const active = await requireFreshSession();
   const ownerId = expectedUserId ?? active?.user?.id;
   const assertOwner = candidate => {
-    if (identityEpoch !== startingEpoch || !ownerId || candidate?.user?.id !== ownerId || session?.user?.id !== ownerId) {
+    assertIdentityEpoch(startingEpoch);
+    if (!ownerId || candidate?.user?.id !== ownerId || session?.user?.id !== ownerId) {
       throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
     }
   };
@@ -234,12 +307,12 @@ export async function authorizedFetch(url, options = {}, { retry401 = true, time
 }
 
 export function authEnabled() { return enabled; }
-export function currentSession() { return session; }
+export function currentSession() { reconcileStoredSession(); return session; }
 // Same-login renewal leaves this unchanged; explicit auth choices do not.
-// This is only in-process caller protection, not a cross-tab owner receipt.
-export function authIdentityEpoch() { return identityEpoch; }
+export function authIdentityEpoch() { reconcileStoredSession(); return identityEpoch; }
 export function assertAuthIdentitySettled() {
-  if (pendingIdentityEpoch !== null) throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+  reconcileStoredSession();
+  if (pendingIdentityEpoch !== null) throw authIdentityChanged();
 }
 export function onAuthChange(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 export async function sendMagicLink(email) {
@@ -248,11 +321,12 @@ export async function sendMagicLink(email) {
   await authRequest(path, { method: "POST", body: JSON.stringify({ email, create_user: true }) }, { useAuthorization: false });
 }
 export async function signInWithPassword(email, password) {
+  reconcileStoredSession();
   const startingEpoch = ++identityEpoch;
   pendingIdentityEpoch = startingEpoch;
   try {
     const next = await authRequest("/token?grant_type=password", { method: "POST", body: JSON.stringify({ email, password }) }, { useAuthorization: false });
-    if (identityEpoch !== startingEpoch) throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+    assertIdentityEpoch(startingEpoch);
     saveSession(next, startingEpoch);
     noteAccountActivity(session, startingEpoch);
     return session;
@@ -261,11 +335,12 @@ export async function signInWithPassword(email, password) {
   }
 }
 export async function signUpWithPassword(email, password) {
+  reconcileStoredSession();
   const startingEpoch = ++identityEpoch;
   pendingIdentityEpoch = startingEpoch;
   try {
     const next = await authRequest("/signup", { method: "POST", body: JSON.stringify({ email, password }) }, { useAuthorization: false });
-    if (identityEpoch !== startingEpoch) throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+    assertIdentityEpoch(startingEpoch);
     if (next.access_token) {
       saveSession(next, startingEpoch);
       noteAccountActivity(session, startingEpoch);
@@ -276,18 +351,20 @@ export async function signUpWithPassword(email, password) {
   }
 }
 export async function signOut() {
+  reconcileStoredSession();
   const active = session;
   const startingEpoch = ++identityEpoch;
   pendingIdentityEpoch = startingEpoch;
   try {
     if (enabled && active?.access_token) await authRequest("/logout", { method: "POST" }).catch(() => {});
-    if (identityEpoch !== startingEpoch) throw new Error("Kontoen blev ændret. Prøv igen fra den rigtige konto.");
+    assertIdentityEpoch(startingEpoch);
     saveSession(null, startingEpoch);
   } finally {
     if (pendingIdentityEpoch === startingEpoch) pendingIdentityEpoch = null;
   }
 }
 export async function consumeAuthCallback() {
+  reconcileStoredSession();
   const values = new URLSearchParams(location.hash.replace(/^#/, ""));
   const accessToken = values.get("access_token");
   if (!accessToken) return session;
@@ -297,7 +374,8 @@ export async function consumeAuthCallback() {
     saveSession({ access_token: accessToken, refresh_token: values.get("refresh_token"), expires_in: Number(values.get("expires_in") || 0), token_type: values.get("token_type") || "bearer", user: { email: values.get("email") || null } });
     history.replaceState(null, "", location.pathname + location.search);
     await hydrateSessionUser(startingEpoch).catch(() => {});
-    if (identityEpoch === startingEpoch) noteAccountActivity(session, startingEpoch);
+    assertIdentityEpoch(startingEpoch);
+    noteAccountActivity(session, startingEpoch);
     return session;
   } finally {
     if (pendingIdentityEpoch === startingEpoch) pendingIdentityEpoch = null;
