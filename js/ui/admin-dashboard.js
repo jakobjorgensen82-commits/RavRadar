@@ -1,22 +1,22 @@
-import { mountPrivateTripStudyCard } from './admin-private-trip-study.js?v=4.0.603&study=frozen-replay-noise-20261106';
+import { mountPrivateTripStudyCard } from './admin-private-trip-study.js?v=4.0.603&study=frozen-replay-noise-20261106&auth-tabs=20261129';
 import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
-import { analyzeObservations } from '../services/learning-analysis.js?v=4.0.603';
-import { historicalSummary } from '../services/historical-analysis.js?v=4.0.603';
+import { analyzeObservations } from '../services/learning-analysis.js?v=4.0.603&auth-tabs=20261129';
+import { historicalSummary } from '../services/historical-analysis.js?v=4.0.603&auth-tabs=20261129';
 import { loadZoneRegistry } from '../services/zone-registry.js?v=4.0.603';
 import { recommendWaterStationBracket } from '../core/water-station-routing.js?v=4.0.603';
-import { loadAdminDocument, readAdminDocumentNow, queueAdminDocumentSave, saveAdminDocumentNow, onAdminSaveStatus, centralAdminStorageEnabled, adminStorageHealth } from '../services/admin-document-store.js?v=4.0.603';
-import { listProfiles, savePermissions, PERMISSIONS, EXPERT_PERMISSIONS, myAccess, hasPermission } from '../services/permissions-service.js?v=4.0.603';
-import { authEnabled, currentSession, requireFreshSession, testConnection, signOut, authIdentityEpoch, onAuthChange, authorizedFetch } from '../services/auth-service.js?v=4.0.603';
-import { loadAdminTripCount } from '../services/admin-trip-count.js?v=4.0.603&ui=admin-current-data-20261028';
-import { loadAdminAccountCategories, filterAdminAccountProfiles } from '../services/admin-account-categories.js?v=4.0.603&ui=admin-current-data-20261028';
+import { loadAdminDocument, readAdminDocumentNow, queueAdminDocumentSave, saveAdminDocumentNow, onAdminSaveStatus, centralAdminStorageEnabled, adminStorageHealth } from '../services/admin-document-store.js?v=4.0.603&auth-tabs=20261129';
+import { listProfiles, savePermissions, PERMISSIONS, EXPERT_PERMISSIONS, myAccess, hasPermission } from '../services/permissions-service.js?v=4.0.603&auth-tabs=20261129';
+import { authEnabled, currentSession, requireFreshSession, testConnection, signOut, authIdentityEpoch, onAuthChange, authorizedFetch } from '../services/auth-service.js?v=4.0.603&auth-tabs=20261129';
+import { loadAdminTripCount } from '../services/admin-trip-count.js?v=4.0.603&ui=admin-current-data-20261028&auth-tabs=20261129';
+import { loadAdminAccountCategories, filterAdminAccountProfiles } from '../services/admin-account-categories.js?v=4.0.603&ui=admin-current-data-20261028&auth-tabs=20261129';
 import { mountOwnerAccountErasure } from './admin-account-erasure.js?v=4.0.603';
 import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.603';
 import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.603';
 import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.603';
-import { runFullPersistenceTest } from '../services/persistence-test-service.js?v=4.0.603';
-import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.603&ui=admin-model-startup-20261101&map=plain-map-v3-20261104';
-import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603';
-import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.603&report=scope-20261108';
+import { runFullPersistenceTest } from '../services/persistence-test-service.js?v=4.0.603&auth-tabs=20261129';
+import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.603&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129';
+import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129';
+import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.603&report=scope-20261108&auth-tabs=20261129';
 import { decodeRuntimeDiagnosticsEnvelope } from '../services/protected-runtime-envelope.js?v=4.0.603';
 import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.603';
 import { projectAdminObservationDto } from '../services/calibration-eligibility.js?v=4.0.603';
@@ -334,10 +334,11 @@ async function loadPointStagingStatus(){
 
 async function boot(){
  if(!authEnabled()||!currentSession()?.access_token){location.replace('./');return;}
+ const identity=authIdentityEpoch();
  const gate=document.querySelector('.admin-auth-gate');
  const stage=text=>{if(gate)gate.innerHTML=`<div class="auth-stage"><b>${esc(text)}</b><small>Din eksisterende Supabase-opsætning ændres ikke.</small></div>`;};
  const fail=error=>{if(gate)gate.innerHTML=`<div class="auth-error"><h2>Administration kunne ikke åbnes</h2><p>${esc(error.message)}</p><div class="toolbar"><button id="retryAdminAuth" class="admin-button">Prøv igen</button><a class="admin-button secondary" href="./">Til kortet</a></div><details><summary>Teknisk kontrol</summary><p>Fejlen opstod under sikker kontrol af session, profil eller rettigheder. Ingen nøgler eller Supabase-indstillinger er ændret.</p></details></div>`;document.querySelector('#retryAdminAuth')?.addEventListener('click',()=>location.reload());};
- try{stage('Kontrollerer Supabase-session…');await requireFreshSession();stage('Henter profil og rettigheder…');state.access=await myAccess();if(!hasPermission(state.access,'admin_access'))throw new Error('Din konto har ikke adgang til administrationen.');stage('Starter administration…');document.body.classList.remove('admin-locked');document.body.classList.add('admin-unlocked');applyTabPermissions();render();
+ try{stage('Kontrollerer Supabase-session…');await requireFreshSession();stage('Henter profil og rettigheder…');const access=await myAccess();if(authIdentityEpoch()!==identity)return;state.access=access;if(!hasPermission(state.access,'admin_access'))throw new Error('Din konto har ikke adgang til administrationen.');stage('Starter administration…');document.body.classList.remove('admin-locked');document.body.classList.add('admin-unlocked');applyTabPermissions();render();
  }catch(error){console.error('Admin adgangskontrol fejlede',error);fail(error);return;}
 
  // Vandstandskilder og den centrale routing indlæses i deres egen prioriterede kæde.
@@ -986,4 +987,13 @@ onAdminSaveStatus(status=>{
 });
 window.addEventListener('beforeunload',e=>{if(saveBadge.classList.contains('saving')){e.preventDefault();e.returnValue='';}});
 
+const adminSessionIdentity = authIdentityEpoch();
+onAuthChange(() => {
+  if (authIdentityEpoch() === adminSessionIdentity) return;
+  state.access = null;
+  content.replaceChildren();
+  document.body.classList.remove('admin-unlocked');
+  document.body.classList.add('admin-locked');
+  location.replace('./');
+});
 boot();

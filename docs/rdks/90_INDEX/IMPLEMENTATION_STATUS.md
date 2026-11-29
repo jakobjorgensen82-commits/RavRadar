@@ -1,9 +1,21 @@
+## 29. november — skift af konto under en ravtur
+
+- [x] Fasthold en lokal kladdes ejer fra turstart. Bevar oprindelige kladder i browseren, og kontrollér ejer og indhold ved første afsendelse og ved genforsøg.
+- [x] Genoptag afsendelsen af færdige lokale kladder ved åbning af siden, ved nyt login og når forbindelsen vender tilbage. Afprøv genoptagelse og kontoskift med de normale kaldere, også når to logins overlapper en afsendelse eller browseren har en ældre fane åben.
+- [x] Afgræns den fælles loginfunktion til én session på tværs af opdaterede faner. Afprøv øvrige faners logout og kontoskift, tokenfornyelse, forsinkede svar, åbne turformularer og adminadgang med lokale fixtures.
+- [ ] Godkend den præcise kildekontrol og afprøv de nye kladde- og loginforløb gennem den offentlige brugerflade.
+
+## 29. november — skrivefri gendannelsesprøve for den nuværende turlog
+
+- [x] Afprøv to ens læsninger af de ti turlagre og en lokal gendannelse i hukommelsen. Medtag observationsrækker, register og slettemarkører. Publicér status og summer.
+- [ ] Kvalificér kildeændringen og kør én skrivefri prøve på de faktiske turrækker. Verificér fortsat historisk gendannelse og genafspilning af sletninger særskilt.
+
 ## 29. november — Ekspertkontoens filter og slettebeskyttelse
 
 - [x] Administrationen viste fem gemte ture og observationer. Ejerfilteret viste den forventede konto. Ekspertfilteret var tomt, fordi den eksisterende ekspertkonto og den konfigurerede adresse var stavet forskelligt.
 - [x] Brug den adresse, ejeren har bekræftet. Den lokale rettelse bruger `ekspert@ravradar.dk` i adminfilteret og i slettebeskyttelsen. Kontorettigheder følger fortsat de tildelte adgange. Kontooversigten viser den bekræftede kategori, og kontofiltrering viser antallet for den valgte kategori på den aktuelle side.
 - [x] Fjern den ekstra lokalt lagrede observationstæller fra oversigten. En ulæselig lokal liste kunne stoppe oversigten inden det centrale turtal. Fanen Observationer håndterer læsefejlen og bevarer dataene.
-- [ ] Kør den normale kilde- og PostgreSQL-kontrol. Installér kun den fremadrettede ekspertmigration og `trip-log`, og bekræft klassifikationen i administrationen. Kontrollér oversigten og fanen Observationer efter kodeudgivelsen.
+- [x] Kør den normale kilde- og PostgreSQL-kontrol. Installér ekspertmigrationen og `trip-log`. GitHub #224 og browserprøven bekræftede klassifikation, central turtælling og den lokale afgrænsning i Observationer.
 
 ## 29. november — samme prognosetime i den vestlige strømhistorik
 
@@ -36,6 +48,10 @@ Normaldiagnosen kan også optælle den strømhistorik, som de syv vandstandszone
 - [x] Kontrollér den aktuelle prognosetime ved bekræftelse af en ny tur. Afprøv også annullering og en tur med eksplicit tidligere starttid.
 - [x] Tilføj **Testtur** i kortets startdialog. Afprøv, at markeringen følger turen frem til upload, og at en almindelig tur stadig gemmes som selvrapporteret.
 - [ ] Få kildekontrollen godkendt, udgiv appkoden med den eksisterende vejrgeneration, og efterprøv turstart på RavRadar.
+
+## 29. november — samme beskyttelse ved gemning før vejrhentning
+
+De godkendte genoptagelsesveje bruger nu samme afgrænsede håndtering af HTTP 520 som den sene prognosegemning. Det omfatter den almindelige vej og vejen for en allerede gemt beregning. Hvis gemningen får HTTP 520, venter koden 15 sekunder og læser den beskyttede version. Den må kun sende den samme gemning en gang til, hvis den forventede forgænger stadig står i databasen. En ny version kræver bekræftet indhold, og det normale forløb genlæser fortsat hele det gemte checkpoint og kontrollerer den private beregning før vejrhentning. Ændringen er en lokal kildekandidat og afventer kvalifikation i GitHub og drift.
 
 ## 28. november — kontrol ved udskiftning af turlagerets Worker
 

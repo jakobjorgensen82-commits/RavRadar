@@ -79,7 +79,13 @@ assert.match(learning, /getLocalObservations\(\)/, 'Den eksisterende lokale lær
 
 // Import the actual UI, observation service and their shared versioned auth
 // module. Only DOM/storage/HTTP are synthetic; no private renderer is called.
-const releaseVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+function browserAuthUrl(source, importer) {
+  const specifier = source.match(/\bfrom\s+['"]([^'"]*\/auth-service\.js\?[^'"]+)['"]/)?.[1];
+  assert.ok(specifier, 'The real module must import the browser auth service');
+  return new URL(specifier, new URL(importer, import.meta.url)).href;
+}
+const authUrl = browserAuthUrl(account, '../js/ui/account-panel.js');
+assert.equal(authUrl, browserAuthUrl(observations, '../js/services/observation-service.js'));
 const values = new Map();
 globalThis.localStorage = {
   getItem: key => values.get(key) ?? null,
@@ -88,7 +94,7 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {} };
 globalThis.fetch = async () => { throw new Error('TEST_NETWORK_FORBIDDEN'); };
-const authApi = await import(`../js/services/auth-service.js?v=${releaseVersion}`);
+const authApi = await import(authUrl);
 const { openAccountDialog } = await import('../js/ui/account-panel.js');
 const { PUBLIC_CONFIG } = await import('../config.js');
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -353,10 +359,12 @@ await assert.rejects(observationScope.exportTrips({ isActive: false }), /TRIP_EX
 
 // Run actual authorizedFetch: no request or retry may switch to owner B.
 let authCalls = 0, changeDuringFetch = false;
+let authStorageValue = JSON.stringify({ access_token: 'dummy-a', user: { id: ownerA } });
 const authScope = {
   PUBLIC_CONFIG: observationScope.PUBLIC_CONFIG, AbortController, DOMException, setTimeout, clearTimeout,
-  localStorage: { getItem: () => JSON.stringify({ access_token: 'dummy-a', user: { id: ownerA } }),
-    setItem() {}, removeItem() {} },
+  localStorage: { getItem: () => authStorageValue,
+    setItem(key, value) { authStorageValue = String(value); },
+    removeItem() { authStorageValue = null; } },
   fetch: async () => {
     authCalls += 1;
     if (changeDuringFetch) authScope.runtime.set({ access_token: 'dummy-b', refresh_token: 'dummy', user: { id: ownerB } });

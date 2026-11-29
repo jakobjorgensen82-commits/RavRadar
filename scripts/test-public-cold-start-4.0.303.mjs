@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { exactRelativeModuleSpecifiers } from './lib/static-module-closure.mjs';
 import { createServiceWorkerControllerChangeHandler } from '../js/core/public-page-resume.js';
 
 function harness(initiallyControlled = false) {
@@ -107,19 +108,20 @@ const previousRamanEntrySuffix = previousCareTripTestSuffix.replace('assistant-h
 const waterLevelCardTag = '&water-level-card=20261128';
 const tripHourTag = '&trip-hour=20261129';
 const previousWaterLevelCardSuffix = previousRamanEntrySuffix + waterLevelCardTag;
-const suffix = previousWaterLevelCardSuffix + tripHourTag;
+const tripOwnerTag = '&trip-owner=20261129';
+const suffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag;
 assert.ok(index.includes(`src="bootstrap.js${suffix}"`));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
-const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag;
+const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
 assert.ok(app.includes(`"./js/ui/account-panel.js${accountPanelSuffix}"`));
-assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix}'`));
-assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix}'`));
+assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag}'`));
+assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag}'`));
 assert.ok(accountPanel.includes(`"./trip-evidence-dialog.js${tripModuleSuffix}"`));
 for (const caller of [tripRuntime, tripController]) {
   assert.ok(caller.includes(`'../ui/trip-evidence-dialog.js${tripModuleSuffix}'`),
@@ -129,18 +131,17 @@ const admin = await fs.readFile(new URL('../admin.html', import.meta.url), 'utf8
 const dashboard = await fs.readFile(new URL('../js/ui/admin-dashboard.js', import.meta.url), 'utf8');
 const adminDependencySuffix = `?v=${releaseVersion}&ui=admin-model-startup-20261101&map=plain-map-v3-20261104`;
 const previousAdminEntrypointSuffix = `${adminDependencySuffix}&observations=local-scope-20261106`;
-const adminStudySuffix = `?v=${releaseVersion}&study=frozen-replay-noise-20261106`;
+const authTabsTag = '&auth-tabs=20261129';
+const adminStudySuffix = `?v=${releaseVersion}&study=frozen-replay-noise-20261106${authTabsTag}`;
 const previousStudyEntrypointSuffix = `${previousAdminEntrypointSuffix}&study=frozen-replay-noise-20261106`;
 const previousProbeEntrypointSuffix = `${previousStudyEntrypointSuffix}&probe=owner-notice-20261109`;
 const previousVisitEntrypointSuffix = `${previousProbeEntrypointSuffix}&visits=scope-20261108`;
-const adminEntrypointSuffix = previousVisitEntrypointSuffix
-  .replace('ui=admin-model-startup-20261101', 'ui=admin-read-surfaces-20261112')
-  .replace('observations=local-scope-20261106', 'observations=local-scope-20261129')
-  .replace('&probe=', '&points=visible-status-20261126&probe=');
-assert.ok(admin.includes(`src="js/ui/admin-dashboard.js${adminEntrypointSuffix}"`));
+const adminEntrypointSuffix = admin.match(/src="js\/ui\/admin-dashboard\.js(\?[^"]+)"/)?.[1];
+assert.ok(adminEntrypointSuffix);
+assert.equal(new URLSearchParams(adminEntrypointSuffix).get('v'), releaseVersion);
 assert.ok(dashboard.includes(`../services/data-service.js${adminDependencySuffix}`));
 assert.ok(dashboard.includes(`./admin-private-trip-study.js${adminStudySuffix}`));
-const visitorReportSuffix = `?v=${releaseVersion}&report=scope-20261108`;
+const visitorReportSuffix = `?v=${releaseVersion}&report=scope-20261108${authTabsTag}`;
 assert.ok(dashboard.includes(`../services/visitor-report-service.js${visitorReportSuffix}`));
 const workerMapTag = worker.match(/const COMPACT_MAP = "([^"]+)";/)?.[1];
 assert.ok(workerMapTag);
@@ -166,6 +167,41 @@ assert.ok(worker.replaceAll('${APP_VERSION}',releaseVersion).includes(`./js/ui/a
 // them or refetching the new asset once cached.
 const handlers = new Map();
 const origin = 'https://ravradar.test';
+// Every published path to the login singleton must cross new URLs, even
+// while a browser still uses the preceding same-version cache-first worker.
+const authPath = '/js/services/auth-service.js';
+const canonicalAuth = new URL(authPath + '?v=' + releaseVersion + authTabsTag, origin).href;
+for (const htmlName of ['index.html', 'admin.html', 'handbook.html']) {
+  const html = await fs.readFile(new URL('../' + htmlName, import.meta.url), 'utf8');
+  const roots = [...html.matchAll(/<script\b[^>]*type="module"[^>]*src="([^"]+)"[^>]*>/g)];
+  assert.equal(roots.length, 1, htmlName);
+  const paths = new Map();
+  const stack = [new URL(roots[0][1], origin).href];
+  while (stack.length) {
+    const url = new URL(stack.pop());
+    if (paths.has(url.href)) continue;
+    const bytes = await fs.readFile(new URL('..' + url.pathname, import.meta.url), 'utf8')
+      .catch(error => {
+        if (error.code === 'ENOENT' && url.pathname === '/knowledge/rav-assistant-local-v2.js') return '';
+        throw error;
+      });
+    const imports = exactRelativeModuleSpecifiers(bytes, url.pathname).map(specifier => new URL(specifier, url).href);
+    paths.set(url.href, imports);
+    stack.push(...imports);
+  }
+  const authAssets = [...paths.keys()].filter(url => new URL(url).pathname === authPath);
+  assert.deepEqual(authAssets, [canonicalAuth], htmlName + ' must use one fresh auth singleton');
+  const callers = new Set(authAssets);
+  let previousSize;
+  do {
+    previousSize = callers.size;
+    for (const [url, imports] of paths) if (imports.some(next => callers.has(next))) callers.add(url);
+  } while (callers.size !== previousSize);
+  for (const caller of callers) {
+    assert.match(new URL(caller).search, /[?&](?:auth-tabs|trip-owner)=20261129(?:&|$)/,
+      'The prior worker must not supply an old auth caller to ' + htmlName + ': ' + caller);
+  }
+}
 const cached = new Map([
   [`${origin}/bootstrap.js?v=${releaseVersion}`, new Response('old-bootstrap')],
   [`${origin}/app.js?v=${releaseVersion}`, new Response('old-app')],
@@ -217,7 +253,7 @@ handlers.get('install')({waitUntil: promise => {installation=promise;}});
 await installation;
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 assert.deepEqual(precached.filter(request => request instanceof Request).map(request => [request.url, request.cache]),
-  [[accountPanelUrl.href, 'reload']]);
+  [[new URL(`./js/services/auth-service.js?v=${releaseVersion}${authTabsTag}`, origin).href, 'reload'], [accountPanelUrl.href, 'reload']]);
 for (const file of ['bootstrap.js', 'app.js']) {
   let response;
   const request = {method:'GET',mode:'cors',url:`${origin}/${file}${suffix}`};

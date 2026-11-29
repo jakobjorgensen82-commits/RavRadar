@@ -418,7 +418,7 @@ beginTripEvidence({
   calibrationFeatures,
   forecastCalibrationEligible: true,
   dataQualityFlags: []
-}, storage);
+}, storage, null);
 finishTripEvidence({
   endedAt: input.endedAt,
   zoneId: input.zoneId,
@@ -450,7 +450,7 @@ beginTripEvidence({
   calibrationFeatures,
   forecastCalibrationEligible: true,
   dataQualityFlags: []
-}, storage);
+}, storage, null);
 finishTripEvidence({
   endedAt: input.endedAt,
   zoneId: input.zoneId,
@@ -629,7 +629,7 @@ assert.deepEqual(globalWarmupColumns.weather_snapshot.calibrationFeatures,
 
 const delayedWarmupStorage = new MemoryStorage();
 delayedWarmupStorage.setItem(tripEvidenceStorageKeys.pending,
-  JSON.stringify([completedGlobalWarmup]));
+  JSON.stringify([{ ...completedGlobalWarmup, localDraftOwnerId: null }]));
 const postWarmupStart = createTripStartFromPublicState({
   ...publicStartInput,
   tripId: '58585858-5858-4585-8585-585858585858',

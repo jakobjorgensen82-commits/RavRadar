@@ -207,13 +207,36 @@ if(pagesCommandSelectionOnly){
   process.exit(0);
 }
 
+for (const file of ['js/services/auth-service.js', 'js/services/permissions-service.js', 'scripts/test-auth-bootstrap-4.0.66.mjs',
+  'scripts/test-profile-permission-owner-epoch.mjs']) {
+  assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountSession',commands:[
+    'node scripts/test-auth-bootstrap-4.0.66.mjs',
+    'node scripts/test-profile-permission-owner-epoch.mjs',
+    'node scripts/test-public-cold-start-4.0.303.mjs',
+  ]}]);
+}
+
+for (const file of ['js/ui/admin-private-trip-study.js', 'js/services/admin-account-categories.js',
+  'js/services/admin-trip-count.js', 'js/services/persistence-test-service.js',
+  'js/services/private-trip-study.js', 'js/services/site-function-test-service.js']) {
+  assert.deepEqual(currentSourceTargets(file).owners,[{area:'adminUI',commands:CURRENT_CONTRACT_COMMANDS.adminUI}]);
+}
+for (const file of ['handbook.html', 'js/ui/handbook.js', 'js/services/handbook-review-store.js']) {
+  assert.deepEqual(currentSourceTargets(file).owners,[{area:'documentation',commands:CURRENT_CONTRACT_COMMANDS.documentation}]);
+}
+
 // Account UI changes select its normal callers without widening backend or weather scope.
-for (const file of ['js/services/trip-evidence-controller.js', 'js/services/trip-evidence-runtime.js',
-  'js/ui/account-panel.js', 'js/ui/trip-evidence-dialog.js',
-  'scripts/test-user-account-trip-log-4.0.264.mjs', 'scripts/test-trip-evidence-upload-receipt.mjs']) {
+for (const file of ['js/services/observation-service.js', 'js/services/historical-analysis.js',
+  'js/services/learning-analysis.js', 'js/services/trip-evidence-controller.js',
+  'js/services/trip-evidence-runtime.js', 'js/services/trip-evidence-store.js', 'js/services/trip-evidence-upload.js',
+  'js/ui/account-panel.js', 'js/ui/developer-panel.js', 'js/ui/trip-evidence-dialog.js',
+  'scripts/test-user-account-trip-log-4.0.264.mjs', 'scripts/test-trip-evidence-upload-receipt.mjs',
+  'scripts/test-trip-evidence-contract.mjs', 'scripts/test-trip-evidence-storage-interruption.mjs', 'scripts/test-public-page-resume-4.0.292.mjs']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountTripUI',commands:[
     'node --test scripts/test-user-account-trip-log-4.0.264.mjs',
-    'node --test scripts/test-trip-evidence-upload-receipt.mjs',
+    'node --test scripts/test-trip-evidence-upload-receipt.mjs'
+      + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
+      + ' scripts/test-public-page-resume-4.0.292.mjs',
   ]}]);
 }
 for(const {paths,files} of [
@@ -399,6 +422,8 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
         'node scripts/test-forecast-share-pages-deploy.mjs']},
     {area:'ownerErasure',paths:['supabase/functions/_shared/trip-owner-erasure.js','scripts/test-delete-trip-owner-data-readback.mjs'],
       commands:['node --test scripts/test-delete-trip-owner-data-readback.mjs']},
+    {area:'tripRecovery',paths:['scripts/lib/reconcile-held-trip-erasures.mjs','scripts/test-reconcile-held-trip-erasures.mjs'],
+      commands:['node --test scripts/test-reconcile-held-trip-erasures.mjs','node --test scripts/test-account-erasure-outbox.mjs']},
     {area:'accountSchemaFixture',paths:['scripts/test-account-erasure-outbox.mjs'],
       commands:['node --test scripts/test-account-erasure-outbox.mjs']},
   ];
@@ -438,7 +463,8 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
     const selected=select(prior,tree,changes,'mixed user and weather progress owners');
     assert.equal(selected.selection,'CURRENT_CONTRACTS',JSON.stringify(selected));
     assert.deepEqual(selected.commands,[...new Set([...CURRENT_CONTRACT_COMMANDS.core,...CURRENT_CONTRACT_COMMANDS.accountSchemaFixture,
-      ...CURRENT_CONTRACT_COMMANDS.sharing,...CURRENT_CONTRACT_COMMANDS.ownerErasure,...CURRENT_CONTRACT_COMMANDS.weatherProgressRecovery])]);
+      ...CURRENT_CONTRACT_COMMANDS.sharing,...CURRENT_CONTRACT_COMMANDS.tripRecovery,
+      ...CURRENT_CONTRACT_COMMANDS.ownerErasure,...CURRENT_CONTRACT_COMMANDS.weatherProgressRecovery])]);
     assert.equal(selected.controlQualificationRequired,true);passed++;
     for(const file of ['scripts/forecast-share/unclassified-handler.mjs','supabase/functions/_shared/unclassified-erasure.js'])
       refuse(select(prior,tree,[...changes,[file,Buffer.from('// Unknown neighbouring source\n')]],file),'CURRENT_UNCLASSIFIED_PATH');

@@ -261,6 +261,16 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
   let healthReads=0;
   const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,
     exactRelativeModuleSpecifiers,verifyExistingWorkerBindings:attest,normalizeCloudflareGatewayUrl,
+    verifyCloudflarePortableTripReplay:async({accountId,cloudflareToken,expectedBindings,expectedVersion,verifyRecoveryLock})=>{
+      assert.equal(accountId,account);
+      assert.equal(cloudflareToken,'SYNTHETIC_NOT_A_CREDENTIAL');
+      assert.deepEqual(JSON.parse(JSON.stringify(expectedBindings)),config.d1_databases);
+      assert.equal(expectedVersion,active);
+      assert.equal(await verifyRecoveryLock(),true);
+      events.push('portable:replay');
+      assert.equal(await verifyRecoveryLock(),true);
+      return{kind:'TRIP_CURRENT_ROWS_REPLAY_VERIFIED',databases:10,observations:2,registryEntries:2,erasureMarkers:1};
+    },
     waitForWorkerHealth:options=>waitForWorkerHealth({...options,fetchImpl:async(input,init)=>{
       assert.equal(input,gatewayUrl+'/health');
       assert.equal(init.body,undefined);
@@ -316,6 +326,29 @@ test('private-study007: normal read-only plan inspects all ten and sends no DDL 
     assert.equal(drift.writes.length,0);
     assert(!drift.events.some(event=>event.startsWith('supabase:')||event==='worker:deploy'));
   }finally{drift.close();}
+});
+
+test('portable recovery replays current trips only in the manual locked plan with all apply flags off',async()=>{
+  const options={mode:'plan',allow007:'false',envOverrides:{TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY:'true'}};
+  const fx=controllerFixture(options);
+  try{
+    assert.deepEqual(await fx.invoke(),{kind:'TRIP_CURRENT_ROWS_REPLAY_VERIFIED',databases:10,
+      observations:2,registryEntries:2,erasureMarkers:1});
+    assert.deepEqual(fx.events.filter(event=>event==='worker:health'||event.startsWith('portable:')),
+      ['worker:health','portable:replay','worker:health']);
+    assert.equal(fx.writes.length,0);assert.equal(fx.reads.length,0);
+    assert(!fx.events.some(event=>event==='worker:deploy'||event.startsWith('supabase:')||event.startsWith('sleep:')));
+    noFixtureGap(fx);
+  }finally{fx.close();}
+
+  for(const overrides of [{mode:'deliver'},{mode:'enable'},{allow004:'true'},{allow005:'true'},
+    {allow006:'true'},{allow007:'true'},{eventName:'schedule',eventSchedule:'47 6 1 * *'}]){
+    const refused=controllerFixture({...options,...overrides});
+    try{
+      await assert.rejects(refused.invoke(),error=>error.stage==='AUTHORITY');
+      assert.deepEqual(refused.events,[]);
+    }finally{refused.close();}
+  }
 });
 
 test('private-study007: normal deliver uses exact OFF-before-maintenance, one control0 write and full46 readbacks',async()=>{

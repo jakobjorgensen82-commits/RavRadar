@@ -192,20 +192,23 @@ cases += 1;
 
 // Exercise the normal imported auth module, not a rewritten implementation.
 // Only browser storage and held synthetic HTTP responses are replaced.
-const originalGlobals = new Map(['fetch', 'localStorage', 'location', 'history'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+const originalGlobals = new Map(['fetch', 'localStorage', 'location', 'history', 'addEventListener']
+  .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+const sessionKey = 'ravradar-auth-session';
 const sessionA = { access_token: 'synthetic-a-token', refresh_token: 'synthetic-a-refresh', expires_at: 1, user: { id: 'synthetic-owner-a' } };
 const sessionB = { access_token: 'synthetic-b-token', refresh_token: 'synthetic-b-refresh', expires_at: 9_999_999_999, user: { id: 'synthetic-owner-b' } };
 let moduleSequence = 0, ownerCases = 0;
 async function authHarness(initial, signedIn = sessionB, { holdLogout = false, holdLogin = false, callbackUser = null } = {}) {
-  const stored = new Map([['ravradar-auth-session', JSON.stringify(initial)]]);
-  const refreshes = [], users = [], changes = [], logouts = [], requests = [], logins = [];
+  const stored = new Map([[sessionKey, JSON.stringify(initial)]]);
+  const refreshes = [], users = [], changes = [], logouts = [], requests = [], logins = [], storageListeners = [];
   globalThis.location = { hash: '', pathname: '/', search: '', origin: 'https://example.invalid' };
   globalThis.history = { replaceState() {} };
-  globalThis.localStorage = {
+  const localStorage = globalThis.localStorage = {
     getItem: key => stored.get(key) ?? null,
     setItem: (key, value) => stored.set(key, String(value)),
     removeItem: key => stored.delete(key),
   };
+  globalThis.addEventListener = (name, listener) => { if (name === 'storage') storageListeners.push(listener); };
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
     if (url.pathname === accountLifecycleActivityPath) {
@@ -230,10 +233,90 @@ async function authHarness(initial, signedIn = sessionB, { holdLogout = false, h
   };
   const api = await import(`../js/services/auth-service.js?owner-race=${++moduleSequence}`);
   api.onAuthChange(value => changes.push(value));
-  return { api, stored, refreshes, users, changes, logouts, requests, logins };
+  return { api, stored, refreshes, users, changes, logouts, requests, logins,
+    storageEvent(event = {}) {
+      storageListeners.forEach(listener => listener({ key: sessionKey, storageArea: localStorage, ...event }));
+    },
+  };
 }
 const outcome = promise => promise.then(value => ({ ok: true, value }), error => ({ ok: false, error }));
+const jwtBySession = (sessionId, nonce) => [
+  Buffer.from('{}').toString('base64url'),
+  Buffer.from(JSON.stringify({ session_id: sessionId, nonce })).toString('base64url'),
+  'synthetic-signature',
+].join('.');
 try {
+  {
+    const test = await authHarness({ ...sessionA, expires_at: 9_999_999_999 });
+    const epoch = test.api.authIdentityEpoch();
+    test.stored.delete(sessionKey);
+    test.storageEvent({ newValue: JSON.stringify(sessionA) });
+    assert.deepEqual(test.changes, [null], 'Cross-tab sign-out notifies the normal document listeners');
+    assert.equal(test.api.currentSession(), null, 'The newest storage value wins over an older event payload');
+    assert.equal(test.api.authIdentityEpoch(), epoch + 1);
+    const denied = outcome(test.api.authorizedFetch('https://example.invalid/synthetic-owner-operation'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(test.requests.length, 0, 'A stale tab cannot start a new authenticated request');
+    assert.match((await denied).error?.message ?? '', /ikke logget ind/);
+    ownerCases += 1;
+  }
+  for (const [next, status] of [[null, 200], [sessionB, 200], [sessionB, 401]]) {
+    const test = await authHarness(sessionA);
+    const pending = outcome(test.api.requireFreshSession());
+    if (next) test.stored.set(sessionKey, JSON.stringify(next));
+    else test.stored.delete(sessionKey);
+    // No storage event has arrived. The response must still see the new epoch.
+    test.refreshes[0].resolve(Response.json({ ...sessionA, expires_at: 9_999_999_999 }, { status }));
+    assert.equal((await pending).ok, false, 'A previous refresh cannot complete after the shared session changed');
+    assert.deepEqual(test.api.currentSession(), next);
+    assert.equal(test.stored.get(sessionKey), next ? JSON.stringify(next) : undefined);
+    assert.deepEqual(test.changes, [next]);
+    ownerCases += 1;
+  }
+  {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const first = { ...sessionA, access_token: jwtBySession(id, 1), expires_at: 9_999_999_999 };
+    const renewed = { ...first, access_token: jwtBySession(id, 2) };
+    const test = await authHarness(first);
+    const epoch = test.api.authIdentityEpoch();
+    const earlier = outcome(test.api.authorizedFetch('https://example.invalid/synthetic-owner-operation', {}, { consumeJson: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    const lateRefresh = test.api.refreshSession({ force: true });
+    test.stored.set(sessionKey, JSON.stringify(renewed));
+    test.storageEvent();
+    assert.deepEqual(test.changes, [renewed]);
+    assert.equal(test.api.authIdentityEpoch(), epoch, 'Ordinary renewal of the shared Supabase session preserves the epoch');
+    test.refreshes[0].resolve(Response.json({ ...first, access_token: jwtBySession(id, 3) }));
+    assert.deepEqual(await lateRefresh, renewed, 'A later reply must retain the current shared renewal');
+    assert.equal(test.stored.get(sessionKey), JSON.stringify(renewed));
+    const rejectedRefresh = test.api.refreshSession({ force: true });
+    const refreshedAgain = { ...first, access_token: jwtBySession(id, 4) };
+    test.stored.set(sessionKey, JSON.stringify(refreshedAgain));
+    test.refreshes[1].resolve(Response.json({}, { status: 401 }));
+    assert.deepEqual(await rejectedRefresh, refreshedAgain, 'A failed old refresh leaves a newer token for the same login usable');
+    test.requests[0].resolve(Response.json({ syntheticOwner: 'a' }));
+    assert.equal((await earlier).ok, true, 'An existing request can finish after rotation within its own session');
+    const later = outcome(test.api.authorizedFetch('https://example.invalid/synthetic-owner-operation'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(test.requests[1].authorization, `Bearer ${refreshedAgain.access_token}`);
+    const newLogin = { ...first, access_token: jwtBySession('22222222-2222-4222-8222-222222222222', 1) };
+    test.stored.set(sessionKey, JSON.stringify(newLogin));
+    test.requests[1].resolve(Response.json({ syntheticOwner: 'a' }));
+    assert.equal((await later).ok, false, 'A new shared login for the same owner cannot accept the previous response');
+    assert.equal(test.api.authIdentityEpoch(), epoch + 1);
+    assert.deepEqual(test.api.currentSession(), newLogin);
+    ownerCases += 1;
+  }
+  {
+    const test = await authHarness(sessionA, sessionB, { holdLogin: true });
+    const late = outcome(test.api.signInWithPassword('synthetic@example.invalid', 'synthetic-only'));
+    test.stored.delete(sessionKey);
+    test.logins[0].resolve(Response.json(sessionB));
+    assert.equal((await late).ok, false, 'An explicit login response cannot overwrite a later sign-out in another tab');
+    assert.equal(test.api.currentSession(), null);
+    assert.equal(test.stored.has(sessionKey), false);
+    ownerCases += 1;
+  }
   for (const [action, status] of [['logout', 200], ['switch', 200], ['switch', 400]]) {
     const test = await authHarness(sessionA);
     const pending = outcome(test.api.requireFreshSession());
