@@ -8,6 +8,8 @@ Hvis startdialogen står åben hen over et timeskifte, bruger turen den verifice
 
 Vælg **Testtur**, hvis du afprøver turloggen. Markeringen kan bruges ved turstart og ved efterregistrering. Turen kan ses i turloggen og udelades fra den samlede statistik.
 
+Hvis du logger ud eller skifter konto midt i en tur, gemmer browseren kladden til den, der startede turen. Log ind igen på samme enhed for at fortsætte en tur, du startede med en konto. Fortsæt en anonym tur, mens du er logget ud.
+
 ## 89.356 — To gendannelige råvejrkopier i GitHub
 
 Behold de to nyeste verificerede råvejrkopier, og mål den samlede GitHub-cache før en ny upload.

@@ -1,3 +1,7 @@
+## 29. november — turlog efter kontoskift
+
+Før første afsendelse havde en lokal turkladde ingen ejerbinding. Ved kontoskift kunne den nye konto komme til at sende kladden. Den lokale rettelse gemmer bindingen i browseren og kontrollerer den ved afslutning og afsendelse. Gamle kladder med ukendt ejer kan ikke tildeles en konto automatisk. Afvent GitHub og offentlig verifikation.
+
 ## 29. november — turstart afviste opdelte timefiler ved ukendt kildealder
 
 Turstart krævede den tidligere detaljepakke og en særskilt kopi af vejret for hver jagtform. Den offentliggjorte timefil fra #420 indeholder samme kystdels vejr én gang. Afslaget blev reproduceret med den normale indlæsning for begge jagtformer i alle 673 kystdele. Apprettelsen læser den lokale vejrrække fra samme verificerede timefil som scoren og anvender den eksisterende kvalitetsmarkering. GitHub-kontrol, offentlig kodeudgivelse og offentlig turstart afventer.

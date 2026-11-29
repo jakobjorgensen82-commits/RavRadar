@@ -1,5 +1,5 @@
 import { observationOriginFields } from './calibration-eligibility.js?v=4.0.603';
-import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
+import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.603&trip-test=20261125&trip-hour=20261129&trip-owner=20261129';
 import { createTripStartFromPublicState } from './trip-evidence-public-adapter.js?v=4.0.603';
 import { openTripEvidenceStartDialog } from '../ui/trip-evidence-dialog.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 
@@ -32,7 +32,7 @@ export function createPublicTripEvidenceRuntime({
   };
 
   return Object.freeze({
-    start(selection = null, { tripId = createTripId(), startedAt = now(), observationOrigin } = {}) {
+    start(selection = null, { tripId = createTripId(), startedAt = now(), observationOrigin } = {}, identity = controller.captureIdentity()) {
       const context = readContext(selection);
       const prepared = createTripStartFromPublicState({
         ...(observationOrigin === undefined ? {} : observationOriginFields({ observationOrigin }, 'observationOrigin')),
@@ -59,9 +59,10 @@ export function createPublicTripEvidenceRuntime({
         calibrationFeatures: prepared.calibrationFeatures,
         forecastCalibrationEligible: prepared.forecastCalibrationEligible,
         dataQualityFlags: prepared.dataQualityFlags
-      });
+      }, identity);
     },
     async startWithPrompt({ tripId = createTripId(), startedAt, observationOrigin } = {}) {
+      const identity = controller.captureIdentity();
       const context = readContext();
       const selection = await openStartDialog({
         mode: context.mode,
@@ -73,7 +74,7 @@ export function createPublicTripEvidenceRuntime({
       if (!selection) return { status: 'cancelled' };
       const startTime = startedAt === undefined && prepareStart ? await prepareStart() : startedAt;
       const selectedOrigin = selection.observationOrigin === 'synthetic-test' ? 'synthetic-test' : observationOrigin;
-      const record = this.start(selection, { tripId, startedAt: startTime, observationOrigin: selectedOrigin });
+      const record = this.start(selection, { tripId, startedAt: startTime, observationOrigin: selectedOrigin }, identity);
       return { status: 'started', tripId: record.tripId };
     },
     stop() {

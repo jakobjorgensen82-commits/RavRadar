@@ -107,19 +107,20 @@ const previousRamanEntrySuffix = previousCareTripTestSuffix.replace('assistant-h
 const waterLevelCardTag = '&water-level-card=20261128';
 const tripHourTag = '&trip-hour=20261129';
 const previousWaterLevelCardSuffix = previousRamanEntrySuffix + waterLevelCardTag;
-const suffix = previousWaterLevelCardSuffix + tripHourTag;
+const tripOwnerTag = '&trip-owner=20261129';
+const suffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag;
 assert.ok(index.includes(`src="bootstrap.js${suffix}"`));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
-const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag;
+const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
 assert.ok(app.includes(`"./js/ui/account-panel.js${accountPanelSuffix}"`));
-assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix}'`));
-assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix}'`));
+assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag}'`));
+assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag}'`));
 assert.ok(accountPanel.includes(`"./trip-evidence-dialog.js${tripModuleSuffix}"`));
 for (const caller of [tripRuntime, tripController]) {
   assert.ok(caller.includes(`'../ui/trip-evidence-dialog.js${tripModuleSuffix}'`),

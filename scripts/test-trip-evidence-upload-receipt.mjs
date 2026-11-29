@@ -97,11 +97,11 @@ function harness(owner = A, hydrated = true, clock = null) {
     PUBLIC_CONFIG: config, localStorage: storage, fetch, crypto, structuredClone, performance, setTimeout,
     Date: class extends Date { constructor(...args) { super(...(args.length || state.clockMs === undefined ? args : [state.clockMs++])); } },
     window: { addEventListener(name, listener) { (state.listeners ??= new Map()).set(name, listener); } } };
-  vm.runInNewContext(`${serviceBody}\nthis.api={getOwnTripExport,reserveTripEvidenceUpload,submitObservation,submitTripEvidenceObservation,syncPendingObservations,getLocalObservations,getObservationSyncStatus,remoteObservationPayload,submitAccountTripReportObservation,getOwnTripObservations};`, serviceScope);
+  vm.runInNewContext(`${serviceBody}\nthis.api={getOwnTripExport,reserveTripEvidenceUpload,getTripsMissingOutbox,submitObservation,submitTripEvidenceObservation,syncPendingObservations,getLocalObservations,getObservationSyncStatus,remoteObservationPayload,submitAccountTripReportObservation,getOwnTripObservations};`, serviceScope);
   const service = serviceScope.api;
-  const uploaderScope = { ...trip, ...store, ...auth, reserveTripEvidenceUpload: service.reserveTripEvidenceUpload, submitTripEvidenceObservation: service.submitTripEvidenceObservation };
-  vm.runInNewContext(`${uploaderBody}\nthis.api={uploadPendingTripEvidence};`, uploaderScope);
-  const controllerScope = { ...store, ...uploaderScope.api, t, openTripEvidenceDialog };
+  const uploaderScope = { ...trip, ...store, ...auth, getLocalObservations: service.getLocalObservations, getTripsMissingOutbox: service.getTripsMissingOutbox, reserveTripEvidenceUpload: service.reserveTripEvidenceUpload, submitTripEvidenceObservation: service.submitTripEvidenceObservation };
+  vm.runInNewContext(`${uploaderBody}\nthis.api={currentTripDraftIdentity,requireSameTripDraftIdentity,uploadPendingTripEvidence};`, uploaderScope);
+  const controllerScope = { ...store, ...auth, ...uploaderScope.api, t, openTripEvidenceDialog };
   vm.runInNewContext(`${controllerBody}\nthis.api={createTripEvidenceController};`, controllerScope);
   const { createTripEvidenceController } = controllerScope.api;
   const controller = persist => createTripEvidenceController({ storage, openDialog: async () => answer,
@@ -134,10 +134,10 @@ for (const asynchronous of [false, true]) test(`normal ${asynchronous ? 'rejecti
   try {
     const controller = h.controller(() => { if (asynchronous) return Promise.reject(error); throw error; });
     controller.start(start(firstTrip)); assert.equal((await controller.stop(stop)).status, 'queued');
-    const before = h.storage.getItem('ravradar-trip-evidence-v2-pending');
+    const before = h.storage.getItem(tripEvidenceStorageKeys.pending);
     const retried = await controller.flush();
     assert.equal(retried.failures[0].message, error.message);
-    assert.equal(h.storage.getItem('ravradar-trip-evidence-v2-pending'), before);
+    assert.equal(h.storage.getItem(tripEvidenceStorageKeys.pending), before);
   } finally { h.finish(); }
 });
 
@@ -271,29 +271,29 @@ for (const change of ['same-owner-new-login', 'different-local-receipt']) {
 // Combined normal store/intent/receipt boundary, not another isolated receipt stub.
 test('interrupted completion preserves its first report through pending receipt and account switch', async () => {
   const h = harness(), keys = tripEvidenceStorageKeys;
-  const remove = h.storage.removeItem, error = new Error('synthetic-active-cleanup-stop');
+  const write = h.storage.setItem, error = new Error('synthetic-active-cleanup-stop');
   const make = value => h.createController({ storage: h.storage, openDialog: async () => value,
     persist: h.service.submitTripEvidenceObservation });
   try {
-    h.storage.removeItem = key => { if (key === keys.active) throw error; remove(key); };
+    h.storage.setItem = (key, value) => { if (key === keys.active && value === 'null') throw error; write(key, value); };
     const controller = make(answer); controller.start(start(firstTrip));
     await assert.rejects(controller.stop(stop), value => value === error);
     const firstQueue = h.storage.getItem(keys.pending);
     assert.equal(h.state.submits.length, 0);
-    h.storage.removeItem = remove;
+    h.storage.setItem = write;
     await assert.rejects(make({ ...answer, found: true, grams: 5 }).resume());
     assert.equal(h.storage.getItem(keys.pending), firstQueue); assert.equal(h.state.submits.length, 0);
     assert.equal((await make(answer).resume()).status, 'queued');
     assert.equal(h.storage.getItem(keys.pending), firstQueue);
     const originalBody = h.state.submits[0];
-    await h.login(B); assert.equal((await make(answer).flush()).failed, 1);
+    await h.login(B); assert.equal((await make(answer).flush()).attempted, 0);
     assert.equal(h.state.submits.length, 1); assert.equal(h.storage.getItem(keys.pending), firstQueue);
     await h.login(A); h.state.failSubmit = false;
     assert.equal((await make(answer).flush()).submitted, 1);
     assert.equal(h.state.submits[1], originalBody);
     assert.equal(listPendingTripEvidence(h.storage).length, 0);
     assert.equal(h.service.getObservationSyncStatus().pending, 0);
-  } finally { h.storage.removeItem = remove; h.finish(); }
+  } finally { h.storage.setItem = write; h.finish(); }
 });
 
 test('shared initial hydration preserves the first immutable row through both normal submits', async () => {
@@ -318,8 +318,150 @@ test('shared initial hydration preserves the first immutable row through both no
   } finally { release(); await Promise.allSettled([first, second].filter(Boolean)); h.finish(); }
 });
 
-const pendingKey = 'ravradar-trip-evidence-v2-pending';
+const pendingKey = tripEvidenceStorageKeys.pending;
 const turn = () => new Promise(resolve => setImmediate(resolve));
+
+test('owner can resume the original stopped draft after a login changes during the form', async () => {
+  const h = harness(), form = deferred();
+  let completion;
+  try {
+    const controller = h.createController({ storage: h.storage, openDialog: () => form.promise,
+      persist: h.service.submitTripEvidenceObservation });
+    controller.start(start(firstTrip));
+    completion = controller.stop(stop);
+    const original = h.storage.getItem(tripEvidenceStorageKeys.active);
+    await h.login(B);
+    form.resolve(answer);
+    await assert.rejects(completion, /Kontoen blev ændret/);
+    assert.equal(controller.active(), null);
+    assert.throws(() => controller.start(start(secondTrip)), /uafsluttet ravtur/);
+    assert.equal(h.storage.getItem(tripEvidenceStorageKeys.active), original);
+    assert.equal(h.state.submits.length, 0);
+    await h.login(A);
+    h.state.failSubmit = false;
+    const reopened = h.controller();
+    assert.equal(reopened.active()?.tripId, firstTrip);
+    assert.equal((await reopened.resume()).status, 'submitted');
+    const submitted = JSON.parse(h.state.submits[0]);
+    assert.equal(submitted.user_id, A);
+    assert.equal(Object.hasOwn(submitted, 'localDraftOwnerId'), false);
+  } finally {
+    form.resolve(answer);
+    if(completion) await Promise.allSettled([completion]);
+    h.finish();
+  }
+});
+
+test('offline first write never adopts an anonymous or ownerless draft on login', async () => {
+  const h = harness(null);
+  try {
+    const controller = h.controller();
+    controller.start(start(firstTrip));
+    h.state.failWrite = { key: 'ravradar-observations-v2', error: new Error('offline local write interrupted') };
+    assert.equal((await controller.stop(stop)).status, 'queued');
+    const legacy = trip.completeTripEvidence(trip.createTripStartRecord(start(secondTrip)), { ...answer, ...stop });
+    const original = JSON.stringify([...listPendingTripEvidence(h.storage), legacy]);
+    h.storage.setItem(pendingKey, original);
+    h.state.failWrite = null;
+    await h.login(B);
+    assert.equal((await controller.flush()).attempted, 0);
+    assert.equal(h.storage.getItem(pendingKey), original);
+    assert.equal(h.state.submits.length, 0);
+    await h.auth.signOut();
+    h.state.failSubmit = false;
+    assert.equal((await h.controller().flush()).submitted, 1);
+    assert.equal(h.state.submits.length, 1);
+    assert.equal(JSON.parse(h.state.submits[0]).user_id, null);
+    assert.deepEqual(listPendingTripEvidence(h.storage), [clean(legacy)]);
+  } finally { h.finish(); }
+});
+
+
+test('old tabs and rollbacks never see a newer owner-bound draft in their storage', async () => {
+  const h = harness();
+  const oldActiveKey = 'ravradar-trip-evidence-v2-active';
+  const oldPendingKey = 'ravradar-trip-evidence-v2-pending';
+  try {
+    const original = JSON.stringify(trip.createTripStartRecord(start(firstTrip)));
+    const oldQueue = JSON.stringify([trip.completeTripEvidence(JSON.parse(original), { ...answer, ...stop })]);
+    h.storage.setItem(oldActiveKey, original);
+    h.storage.setItem(oldPendingKey, oldQueue);
+    const controller = h.controller();
+    assert.equal(controller.active(), null);
+    assert.equal(controller.start(start(secondTrip)).tripId, secondTrip);
+    assert.equal(h.storage.getItem(oldActiveKey), original);
+    assert.equal(controller.active().tripId, secondTrip);
+    h.state.failWrite = { key: 'ravradar-observations-v2', error: new Error('Pause before durable observation') };
+    assert.equal((await controller.stop(stop)).status, 'queued');
+    assert.equal(h.storage.getItem(oldActiveKey), original);
+    assert.equal(h.storage.getItem(oldPendingKey), oldQueue);
+    assert.equal(listPendingTripEvidence(h.storage)[0].tripId, secondTrip);
+    assert.equal(h.state.submits.length, 0);
+  } finally { h.finish(); }
+});
+
+test('owner can recover interrupted v2 outbox creation while original draft bytes stay untouched', async () => {
+  const h = harness();
+  const oldPendingKey = 'ravradar-trip-evidence-v2-pending';
+  try {
+    const rows = [firstTrip, secondTrip].map(id =>
+      trip.completeTripEvidence(trip.createTripStartRecord(start(id)), { ...answer, ...stop }));
+    const originalQueue = JSON.stringify(rows);
+    h.storage.setItem(oldPendingKey, originalQueue);
+    const error = new Error('Stop before old outbox write');
+    h.state.failWrite = { key: 'ravradar-observation-outbox-v1', error };
+    await assert.rejects(h.service.submitTripEvidenceObservation(payload(firstTrip)), value => value === error);
+    const original = h.service.getLocalObservations()[0];
+    assert.equal(original.user_id, A);
+    assert.equal(original.sync_status, 'pending');
+    assert.equal(h.storage.getItem('ravradar-observation-outbox-v1'), null);
+    h.state.failWrite = null;
+    h.state.failSubmit = false;
+    const controller = h.controller();
+    await h.login(B);
+    assert.equal((await controller.flush()).attempted, 0);
+    assert.equal(h.state.submits.length, 0);
+    await h.login(A);
+    assert.equal((await controller.flush()).submitted, 1);
+    assert.deepEqual(h.state.submits.map(body => {
+      const row = JSON.parse(body);
+      return [row.trip_id, row.user_id, row.submitted_at];
+    }), [[firstTrip, A, original.submitted_at]]);
+    assert.equal(h.storage.getItem(oldPendingKey), originalQueue);
+    assert.equal(h.service.getLocalObservations()[0].sync_status, 'synced');
+    assert.equal((await controller.flush()).attempted, 0);
+    assert.equal(h.state.submits.length, 1);
+  } finally { h.finish(); }
+});
+
+test('new login retries its own raw queue after the other account upload finishes', async () => {
+  const h = harness(), reached = deferred(), release = deferred();
+  const controller = h.controller();
+  let first, afterSwitch;
+  try {
+    h.state.failSubmit = false;
+    h.state.hold = { reached: reached.resolve, promise: release.promise };
+    controller.start(start(firstTrip));
+    first = controller.stop(stop);
+    await reached.promise;
+    await h.login(B);
+    store.beginTripEvidence(start(secondTrip), h.storage, B);
+    store.finishTripEvidence({ ...answer, ...stop }, h.storage, B);
+    afterSwitch = controller.flush();
+    assert.equal(h.state.submits.length, 1, 'Do not start simultaneous account uploads');
+    h.state.hold = null;
+    release.resolve();
+    assert.equal((await afterSwitch).submitted, 1);
+    await first;
+    const delivered = h.state.submits.map(value => JSON.parse(value));
+    assert.deepEqual(delivered.map(row => [row.trip_id, row.user_id]), [[firstTrip, A], [secondTrip, B]]);
+    assert.equal(listPendingTripEvidence(h.storage).some(row => row.tripId === secondTrip), false);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([first, afterSwitch]);
+    h.finish();
+  }
+});
 
 test('two real concurrent uploader callers accept one identical fresh remote receipt', async () => {
   const h = harness(); let release, first, second;
@@ -439,7 +581,7 @@ for (const transition of ['same-owner new login', 'other-owner new login', 'logo
   });
 }
 
-test('uploader permits legitimate initial owner hydration within the same login intent', async () => {
+test('trip waits for known initial identity and works after same-session hydration', async () => {
   const h = harness(A, false); let release, reached, pending;
   const ready = new Promise(resolve => { reached = resolve; });
   const held = new Promise(resolve => { release = resolve; });
@@ -447,10 +589,14 @@ test('uploader permits legitimate initial owner hydration within the same login 
   try {
     h.state.failSubmit = false;
     const identity = h.auth.authIdentityEpoch();
-    const controller = h.controller(); controller.start(start(firstTrip));
-    pending = controller.stop(stop); await ready;
-    assert.equal(h.auth.currentSession().user, null);
-    release(); assert.equal((await pending).status, 'submitted');
+    const controller = h.controller();
+    assert.throws(() => controller.start(start(firstTrip)), /kontoen er indlæst/);
+    assert.equal((await controller.flush()).attempted, 0);
+    assert.equal(h.storage.getItem(tripEvidenceStorageKeys.active), null);
+    pending = h.auth.requireFreshSession(); await ready;
+    release(); await pending;
+    controller.start(start(firstTrip));
+    assert.equal((await controller.stop(stop)).status, 'submitted');
     assert.equal(h.auth.authIdentityEpoch(), identity);
     assert.equal(h.auth.currentSession().user.id, A);
     assert.equal(h.service.getLocalObservations()[0].user_id, A);
@@ -1253,8 +1399,8 @@ test('failed initial hydration releases its snapshot before a fresh automatic sa
     for (const [key, value] of bank) h.storage.setItem(key, value);
     const original = h.storage.getItem(pendingKey);
     h.state.authTransport = async url => { assert.equal(url.pathname, '/auth/v1/user'); return Response.json({}, { status: 503 }); };
-    const result = await h.controller(columns => h.service.submitTripEvidenceObservation(columns)).flush();
-    assert.equal(result.submitted, 0); assert.equal(result.failed, 1); assert.equal(h.storage.getItem(pendingKey), original);
+    await assert.rejects(h.controller(columns => h.service.submitTripEvidenceObservation(columns)).flush());
+    assert.equal(h.storage.getItem(pendingKey), original);
     assert.equal(h.state.submits.length, 0);
     h.state.authTransport = null; h.state.hydration = { promise: Promise.resolve(), reached() {} }; h.state.failSubmit = false;
     await automatic(h, 'online');
@@ -1957,7 +2103,7 @@ test('origin: original marked active survives interrupted pending-write and exac
   try {
     const controller = h.controller(); controller.start({ ...start(firstTrip), observationOrigin: 'synthetic-test' });
     const error = new Error('synthetic-pending-storage-full');
-    h.state.failWrite = { key: 'ravradar-trip-evidence-v2-pending', error };
+    h.state.failWrite = { key: tripEvidenceStorageKeys.pending, error };
     await assert.rejects(controller.stop(stop), value => value === error);
     assert.equal(controller.active().observationOrigin, 'synthetic-test');
     assert.equal(h.state.submits.length, 0);

@@ -60,6 +60,9 @@ const DMI_ORIGINAL_DEPENDENCIES_TEST='scripts/test-post-h0-dmi-original-dependen
 const DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND='node --test '+DMI_ORIGINAL_DEPENDENCIES_TEST;
 const SAVED_WEATHER_INPUTS_SOURCE_COMMAND='node --test scripts/test-audit-saved-weather-inputs.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
+const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-upload-receipt.mjs'
+  + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
+  + ' scripts/test-public-page-resume-4.0.292.mjs';
 const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
@@ -93,7 +96,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   accountActivityHookRead:['node --test scripts/test-fixed-account-activity-hook.mjs'],
   accountSchemaFixture:[ACCOUNT_SCHEMA_SOURCE_TEST],
   accountInactivityNotice:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-inactivity-notice-webhook.mjs'],
-  accountTripUI:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-trip-evidence-upload-receipt.mjs'],
+  accountTripUI:[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
   assistantPublic:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
@@ -314,12 +317,19 @@ const PATH_AREAS=freeze({
     'scripts/test-inactivity-notice-webhook.mjs',
   ],
   accountTripUI:[
+    'js/services/observation-service.js',
     'js/services/trip-evidence-controller.js',
+    'js/services/trip-evidence-store.js',
+    'js/services/trip-evidence-upload.js',
+    'js/ui/developer-panel.js',
     'js/services/trip-evidence-runtime.js',
     'js/ui/account-panel.js',
     'js/ui/trip-evidence-dialog.js',
     'scripts/test-user-account-trip-log-4.0.264.mjs',
     'scripts/test-trip-evidence-upload-receipt.mjs',
+    'scripts/test-trip-evidence-contract.mjs',
+    'scripts/test-trip-evidence-storage-interruption.mjs',
+    'scripts/test-public-page-resume-4.0.292.mjs',
   ],
   assistantPublic:[
     'js/services/rav-assistant.js',
