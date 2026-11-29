@@ -1,7 +1,7 @@
 import { authEnabled, authIdentityEpoch, currentSession, onAuthChange, sendMagicLink, signInWithPassword, signOut, signUpWithPassword } from "../services/auth-service.js?v=4.0.603";
 import { getLocalObservations, getOwnTripExport, getOwnTripObservations, submitAccountTripReportObservation } from "../services/observation-service.js?v=4.0.603";
 import { buildAccountTripReport, toAccountObservationColumns } from "../services/account-trip-report-contract.js?v=4.0.603";
-import { openAccountTripReportDialog } from "./trip-evidence-dialog.js?v=4.0.603&trip-test=20261125";
+import { openAccountTripReportDialog } from "./trip-evidence-dialog.js?v=4.0.603&trip-test=20261125&trip-hour=20261129";
 import { formatDateTime, formatNumber, getLanguage, t } from "../i18n.js?v=4.0.603";
 import { RAVSCORE_CALIBRATION_ELIGIBLE, ravScoreModelBinding } from "../core/ravscore-model-contract.js?v=4.0.603";
 import { accountTripBindingStatus } from "../services/calibration-eligibility.js?v=4.0.603";

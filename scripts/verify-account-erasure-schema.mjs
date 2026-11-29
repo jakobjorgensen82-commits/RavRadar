@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAccountErasureExpertAddressSql} from './lib/account-erasure-expert-address-source.mjs';
 export const ACCOUNT_ERASURE_MIGRATION = 'supabase/migrations/20261116181500_account_erasure_outbox_off.sql';
 export const ACCOUNT_ERASURE_APP_MIGRATION = Object.freeze({version:'20261116181500',
  id:'20261116181500_account_erasure_outbox_off',filename:'20261116181500_account_erasure_outbox_off.sql'});
@@ -212,6 +213,47 @@ async function readFixedAppCatalogRows(query,{accessToken,fetchImpl}) {
   const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,count)));
   return Array.isArray(parsed)?parsed:keys(parsed,['result'])?parsed.result:keys(parsed,['data'])?parsed.data:null;
  }finally{clearTimeout(timer);controller.abort();}
+}
+
+export async function verifyInstalledAccountErasureExpertAddress({
+ accessToken, allowPredecessor = false, fetchImpl = globalThis.fetch,
+}) {
+ need(typeof allowPredecessor === 'boolean');
+ const source = await readAccountErasureExpertAddressSql();
+ const [, body] = source.split('$policy$');
+ need(source.split('$policy$').length === 3 && typeof body === 'string');
+ const expected = hash(body.trim());
+ const predecessor = readAccountErasureSource().bodies.account_erasure_policy_hold;
+ const query = `
+select count(*) = 1 and bool_and(
+ p.prokind = 'f' and p.prosecdef and p.provolatile = 'v' and not p.proretset and not p.proisstrict
+ and p.proowner = c.relowner and p.prolang = (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+ and p.proconfig = array['search_path=""']
+ and pg_catalog.pg_get_function_arguments(p.oid) = 'p_target uuid'
+ and pg_catalog.pg_get_function_result(p.oid) = 'text'
+ and not pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+ and not pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+ and not pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE')
+ and not exists (select from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+   where a.grantee <> p.proowner)
+) as shape,
+ min(pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.btrim(p.prosrc,E' \\n\\r\\t'),'UTF8')),'hex')) as body_sha256,
+ (select count(*) = 1 and bool_and(singleton and not enabled) from public.account_automatic_notice_policy) as notices_off,
+ (select count(*) = 1 and bool_and(singleton and not enabled and not recovery_qualified)
+   from public.account_automatic_erasure_policy) as erasure_off
+from pg_catalog.pg_proc p
+join pg_catalog.pg_namespace n on p.pronamespace = n.oid
+join pg_catalog.pg_class c on c.oid = 'public.account_erasure_operations'::regclass
+where n.nspname = 'public' and p.proname = 'account_erasure_policy_hold';
+`;
+ const rows = await readFixedAppCatalogRows(query, {accessToken, fetchImpl});
+ need(Array.isArray(rows) && rows.length === 1
+  && keys(rows[0],['shape','body_sha256','notices_off','erasure_off']));
+ const row = rows[0];
+ need(row.shape === true && row.notices_off === true && row.erasure_off === true);
+ need(row.body_sha256 === expected || (allowPredecessor && row.body_sha256 === predecessor));
+ return {kind:'ACCOUNT_ERASURE_EXPERT_ADDRESS_CATALOG', stage:row.body_sha256 === expected ? 'INSTALLED' : 'PREDECESSOR',
+  bodySha256:row.body_sha256, automaticNoticesEnabled:false, automaticErasureEnabled:false, activationAuthority:false};
 }
 
 export const tripRecoveryCatalogQuery = `

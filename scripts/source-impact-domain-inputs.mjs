@@ -6,6 +6,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} from './lib/account-automatic-off-source.mjs';
+import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION} from './lib/account-erasure-expert-address-source.mjs';
 import {
   ASSISTANT_AFTER599_BINDING as FAMILY601,
   ASSISTANT_AFTER601_BINDING,
@@ -42,6 +43,8 @@ const CHECKPOINT_PRIVACY_INPUTS=[
 ];
 export const ACCOUNT_NOTICE_WEBHOOK_SQL='supabase/migrations/20261128142000_account_notice_webhook_delivery.sql';
 export const ACCOUNT_NOTICE_WEBHOOK_SHA256='9eda3c517538eff156c05ffed288080f0d91c5cfd0e777cd71213daaff30862e';
+export const ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL='supabase/migrations/'+ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.filename;
+export const ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE='scripts/lib/account-erasure-expert-address-source.mjs';
 const TRIP_ERASURE_RECOVERY_SQL='supabase/migrations/20261127095500_trip_owner_erasure_intents.sql';
 const TRIP_ERASURE_RECOVERY_FIXTURE='scripts/lib/trip-erasure-recovery-native-fixture.mjs';
 const AUTOMATIC_ACCOUNT_OFF_SOURCE='scripts/lib/account-automatic-off-source.mjs';
@@ -415,25 +418,38 @@ export function analyzeSourceDomainInputs(input){
       assert.equal(sha(raw(ref,ACCOUNT_NOTICE_WEBHOOK_SQL)),ACCOUNT_NOTICE_WEBHOOK_SHA256,'DOMAIN_ACCOUNT_NOTICE_DELIVERY_INPUT_CHANGED');
       return [ref,1];
     }));
+    const expertAddress=new Map(refs.map(ref=>{
+      const row=trees.get(ref).get(ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL);
+      if(!row)return [ref,0];
+      const helper=trees.get(ref).get(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE);
+      assert(deliveryWebhook.get(ref)===1&&[row,helper].every(input=>input?.mode==='100644'&&input.type==='blob'),
+        'DOMAIN_ACCOUNT_ERASURE_EXPERT_ADDRESS_INPUT_INCOMPLETE');
+      load([row.blob],'INPUT');
+      assert.equal(sha(raw(ref,ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL)),
+        ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.sha256,'DOMAIN_ACCOUNT_ERASURE_EXPERT_ADDRESS_INPUT_CHANGED');
+      return [ref,1];
+    }));
     const receiptPresent=ref=>{
       const present=trees.get(ref).has(NATIVE_RECEIPT_SQL);
       assert.equal(trees.get(ref).has(NATIVE_RECEIPT_SOURCE),present,'DOMAIN_PARTIAL_NATIVE_RECEIPT_SOURCE');
       if(usesAssistantBrowserProfile)assert(present,'DOMAIN_ASSISTANT_SEPARATION_REQUIRES_FULL_PREDECESSOR_SQL');
       if(present)assert(has601AppSchema&&offPresent(ref)&&noticePresent(ref)&&
         sql(ref).length===80+Number(usesAssistantBrowserProfile)+scalarWalk.get(ref)+Number(tripRecoveryPresent(ref))
-          +automaticAccountOff.get(ref)+checkpointPrivacy.get(ref)+deliveryWebhook.get(ref),
+          +automaticAccountOff.get(ref)+checkpointPrivacy.get(ref)+deliveryWebhook.get(ref)+expertAddress.get(ref),
         'DOMAIN_NATIVE_RECEIPT_REQUIRES_WHOLE80');
       return present;
     };
     const pgModules=ref=>{noticePresent(ref);const receipt=receiptPresent(ref);return offPresent(ref)
       ?[...p.postgresModules,ERASURE_METADATA_READER,ERASURE_NATIVE_ADAPTER,...(receipt?[NATIVE_RECEIPT_SOURCE]:[]),
         ...(tripRecoveryPresent(ref)?[TRIP_ERASURE_RECOVERY_FIXTURE]:[]),
-        ...(automaticAccountOff.get(ref)?[AUTOMATIC_ACCOUNT_OFF_SOURCE]:[])]:p.postgresModules;};
+        ...(automaticAccountOff.get(ref)?[AUTOMATIC_ACCOUNT_OFF_SOURCE]:[]),
+        ...(trees.get(ref).has(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE)?[ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE]:[])]:p.postgresModules;};
     // All SQL stays in the real PG inventory; the known76th row grants no reuse.
     assert.equal(sql(input.baselineCommit).length,has601AppSchema
       ?77+2*Number(noticePresent(input.baselineCommit))+Number(receiptPresent(input.baselineCommit))+Number(usesAssistantBrowserProfile)
         +scalarWalk.get(input.baselineCommit)+Number(tripRecoveryPresent(input.baselineCommit))
         +automaticAccountOff.get(input.baselineCommit)+checkpointPrivacy.get(input.baselineCommit)+deliveryWebhook.get(input.baselineCommit)
+        +expertAddress.get(input.baselineCommit)
       :is599?75+Number(offPresent(input.baselineCommit)):is598?74:is597?73:72,
       'DOMAIN_BASELINE_PROFILE_SQL_COUNT');
     if(is597||is598||is599||is601){assert.equal(modelData.get(input.baselineCommit).C.manifest.files.length,101,'DOMAIN_BASELINE_MODEL_MEMBERSHIP');

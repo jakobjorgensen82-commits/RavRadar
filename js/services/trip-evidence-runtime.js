@@ -1,7 +1,7 @@
 import { observationOriginFields } from './calibration-eligibility.js?v=4.0.603';
-import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.603&trip-test=20261125';
+import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 import { createTripStartFromPublicState } from './trip-evidence-public-adapter.js?v=4.0.603';
-import { openTripEvidenceStartDialog } from '../ui/trip-evidence-dialog.js?v=4.0.603&trip-test=20261125';
+import { openTripEvidenceStartDialog } from '../ui/trip-evidence-dialog.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 
 function defaultTripId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -18,6 +18,7 @@ export function createPublicTripEvidenceRuntime({
   storage = null,
   openDialog,
   openStartDialog = openTripEvidenceStartDialog,
+  prepareStart = null,
   now = () => new Date().toISOString(),
   createTripId = defaultTripId
 } = {}) {
@@ -60,7 +61,7 @@ export function createPublicTripEvidenceRuntime({
         dataQualityFlags: prepared.dataQualityFlags
       });
     },
-    async startWithPrompt({ tripId = createTripId(), startedAt = now(), observationOrigin } = {}) {
+    async startWithPrompt({ tripId = createTripId(), startedAt, observationOrigin } = {}) {
       const context = readContext();
       const selection = await openStartDialog({
         mode: context.mode,
@@ -70,7 +71,9 @@ export function createPublicTripEvidenceRuntime({
         coastalParts: context.coastalParts
       });
       if (!selection) return { status: 'cancelled' };
-      const record = this.start(selection, { tripId, startedAt, observationOrigin });
+      const startTime = startedAt === undefined && prepareStart ? await prepareStart() : startedAt;
+      const selectedOrigin = selection.observationOrigin === 'synthetic-test' ? 'synthetic-test' : observationOrigin;
+      const record = this.start(selection, { tripId, startedAt: startTime, observationOrigin: selectedOrigin });
       return { status: 'started', tripId: record.tripId };
     },
     stop() {

@@ -524,7 +524,11 @@ test('automatic OFF workflow has one bounded write followed by authoritative rea
  const [migration, edge] = job.split('- name: Deploy only the trip-log callback');
  assert(migration && edge);
  assert(!migration.includes('functions deploy'));
- assert(edge.includes("if: inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY'"));
+ assert(edge.includes("if: inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY' || inputs.confirmation == 'APPLY-ACCOUNT-EXPERT-ADDRESS'"));
+ const expertOrder=['--qualify-account-erasure-expert-address-source','--read-account-erasure-expert-address-predecessor',
+   '--account-erasure-expert-address-source','--read-account-erasure-expert-address-installed'];
+ for(let index=1;index<expertOrder.length;index++)assert(job.indexOf(expertOrder[index])>job.indexOf(expertOrder[index-1]));
+ assert(workflow.includes("inputs.confirmation != 'APPLY-ACCOUNT-EXPERT-ADDRESS'"));
  assert.equal(edge.match(/supabase functions deploy trip-log /g)?.length, 1);
  assert(!/functions deploy (?:submit-observation|ravradar-assistant)/.test(edge));
  assert(!job.includes('--include-all'));
@@ -534,6 +538,7 @@ test('account notice SQL alone is installable and the normal ledger admits it on
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
   const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} = await import('./lib/account-automatic-off-source.mjs');
+  const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert} = await import('./lib/account-erasure-expert-address-source.mjs');
   const {
     ACCOUNT_NOTICE_DELIVERY_MIGRATION: notice, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION: privacy,
     CHECKPOINT_BOUNDED_PRIVACY_MIGRATION: bounded,
@@ -581,6 +586,23 @@ test('account notice SQL alone is installable and the normal ledger admits it on
     assert.match(installedSource, /create function public.confirm_account_notice_webhook_delivery/);
     assert.match(await fs.promises.readFile(join(normal.migrationsDirectory, bounded.filename), 'utf8'),
       /create or replace function public.ravradar_ravscore_checkpoint_payload_valid/i);
+    const expertView = await prepareTemporarySupabaseCutoverWorkdir({
+      workdir:join(temp,'expert'), includeAccountErasureExpertAddressSource:true,
+    });
+    const expertPending = '\n' + expert.version + ' | | pending';
+    const expertInstalled = '\n' + expert.version + ' | ' + expert.version + ' | state';
+    const expertDryRun = dry + 'Would push these migrations:\n • ' + expert.filename + '\nFinished supabase db push.';
+    await hydrateTemporaryRemoteMigrationHistory({
+      workdir:expertView.workdir, migrationListText:beforeHydration + installedRow + expertPending,
+    });
+    const expertPlan = (migrationListText,dryRunText) => assertAccountNoticeDeliveryMigrationPlan({
+      migrationListText, dryRunText, migrationsDirectory:expertView.migrationsDirectory, expertAddress:true,
+    });
+    assert.deepEqual((await expertPlan(unchecked() + installedRow + expertPending,expertDryRun)).pendingVersions,[expert.version]);
+    await assert.rejects(expertPlan(unchecked() + pendingRow + expertPending,expertDryRun));
+    await assert.rejects(expertPlan(unchecked() + installedRow + expertPending,pending));
+    assert.deepEqual((await expertPlan(unchecked() + installedRow + expertInstalled,noop)).pendingVersions,[]);
+    assertSupabaseMigrationsApplied(unchecked() + installedRow + expertInstalled);
     await fs.promises.appendFile(join(targeted.migrationsDirectory, notice.filename), '-- corrupt SQL');
     await assert.rejects(plan(unchecked() + pendingRow, pending), /Exact account notice delivery SQL required/);
   } finally {

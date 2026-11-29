@@ -1338,7 +1338,7 @@ async function fixture(options,work){
       p_provider:providerId,p_recipient_digest:h.row.recipientDigest,
       p_recipient_address_sha256:createHash('sha256').update('synthetic@example.invalid').digest('hex'),
     });
-    return json('COMPLETE');
+    return json(h.webhookOutcome ?? 'COMPLETE');
    }
    if(name==='prepare_account_automatic_notice_work'){
     assert.equal(init.headers.apikey,scheduleKey);assert.deepEqual(p,{});
@@ -1435,16 +1435,23 @@ test('configured delivery skips the denied GET and uses the signed callback and 
   }});
   const { createHmac }=await import('node:crypto');
   const timestamp=String(Math.floor(Date.now()/1_000)),messageId='msg_synthetic_notice';
-  const proof=createHmac('sha256',Buffer.alloc(32,7))
-    .update(messageId+'.'+timestamp+'.'+raw).digest('base64');
-  const verify=signature=>receiveInactivityNoticeDelivery(new Request('https://notice-fixture.supabase.co/functions/v1/trip-log',{
+  const sign=payload=>'v1,'+createHmac('sha256',Buffer.alloc(32,7))
+    .update(messageId+'.'+timestamp+'.'+payload).digest('base64');
+  const verify=(payload=raw,signature=sign(payload))=>receiveInactivityNoticeDelivery(new Request('https://notice-fixture.supabase.co/functions/v1/trip-log',{
     method:'POST',headers:{'svix-id':messageId,'svix-timestamp':timestamp,'svix-signature':signature},
-    body:raw,
+    body:payload,
   }));
-  assert.equal((await verify('v1,'+Buffer.alloc(32).toString('base64'))).status,401);
-  assert.equal((await verify('v1,'+proof)).status,204);
-  assert.equal((await verify('v1,'+proof)).status,204);
-  assert.equal(h.calls.filter(call=>call.path.endsWith('/confirm_account_notice_webhook_delivery')).length,2);
+  assert.equal((await verify(raw,'v1,'+Buffer.alloc(32).toString('base64'))).status,401);
+  h.webhookOutcome='RETRY';
+  assert.equal((await verify()).status,503);
+  h.webhookOutcome='COMPLETE';
+  assert.equal((await verify()).status,200);
+  assert.equal((await verify()).status,200);
+  h.webhookOutcome='REFUSED';
+  assert.equal((await verify()).status,200);
+  const probe=JSON.parse(raw);probe.data.subject='Prøvemail fra RavRadar';
+  assert.equal((await verify(JSON.stringify(probe))).status,200);
+  assert.equal(h.calls.filter(call=>call.path.endsWith('/confirm_account_notice_webhook_delivery')).length,4);
  });
 });
 

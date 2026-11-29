@@ -108,13 +108,13 @@ export async function receiveInactivityNoticeDelivery(request) {
  const receipt=await verifyResendInactivityDelivery(request,Deno.env.get('RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET')?.trim());
  const result=status=>new Response(null,{status,headers:{'Cache-Control':'private, no-store'}});
  if(receipt===null)return result(401);
- if(receipt.ignored)return result(204);
+ if(receipt.ignored)return result(200);
  try{
   const outcome=await rpc(configuration(),'confirm_account_notice_webhook_delivery',{
     p_provider:receipt.providerId,p_recipient_digest:receipt.recipientDigest,
     p_recipient_address_sha256:receipt.recipientAddressSha256,
   },serviceHeaders(setting('SUPABASE_SERVICE_ROLE_KEY')));
-  return result(['COMPLETE','REFUSED'].includes(outcome)?204:503);
+  return result(['COMPLETE','REFUSED'].includes(outcome)?200:503);
  }catch{return result(503);}
 }
 

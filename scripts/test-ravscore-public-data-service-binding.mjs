@@ -852,10 +852,14 @@ assert.ok(requests.some(request => request.cache === 'force-cache'));
 service.clearDataMemoryCache();
 const deliverySource = full(primary.manifest.datasetId, 61);
 const time9 = horizonTimes[9];
+const splitDeliveryScore = value => {
+  const { weather: _sharedWeather, ...modeScore } = score(value, partsByZone['zone-1'][1], 4, time9);
+  return modeScore;
+};
 deliverySource.coastalParts.parts['part-2'].hourly = [{
   time: time9, weather: { time: time9, windSpeedMps: 7.2 },
-  waders: score(65, partsByZone['zone-1'][1], 4, time9),
-  beach: score(66, partsByZone['zone-1'][1], 4, time9),
+  waders: splitDeliveryScore(65),
+  beach: splitDeliveryScore(66),
   flowPoints: deliverySource.coastalParts.parts['part-2'].flowPoints,
 }];
 const deliveryManifest = structuredClone(primary.manifest);
@@ -900,6 +904,35 @@ assert.equal(smallCurrent.emergencyDetailsDeferred, undefined);
 assert.equal(smallCurrent.coastalParts.parts['part-2'].current.weather.windSpeedMps, 7.2);
 assert.equal(requests.slice(beforeShardRequests).filter(row => row.url === hour9.url).length, 1, 'Concurrent consumers share one hash-bound request.');
 assert.equal(requests.slice(beforeShardRequests).some(row => row.url === primaryUrl(primary.manifest, true)), false, 'No monolithic download for current-hour projection.');
+// A current hash-verified split hour only carries the part's shared weather.
+assert.equal(smallCurrent.detailsAvailable, false);
+assert.equal(smallCurrent.coastalParts.parts['part-2'].current.waders.weather, undefined);
+const tripHourInput = { manifest: deliveryManifest, conditions: smallCurrent, coastalPartId: 'part-2' };
+for (const mode of ['waders', 'beach']) {
+  const evidence = service.publicTripHourEvidence({ ...tripHourInput, mode });
+  const start = createTripStartFromPublicState({
+    tripId: '54545454-5454-4545-8545-545454545454',
+    startedAt: new Date(emergencyNow).toISOString(),
+    mode, zoneId: 'zone-1', coastalPartId: 'part-2', manifest: deliveryManifest,
+    appVersion: '4.0.999', modelVersion: binding.modelId, modelBinding: binding, ...evidence,
+  });
+  assert.equal(start.forecastSnapshot.validAt, time9);
+  assert.equal(start.calibrationFeatures.windSpeedMs, 7.2);
+  assert.deepEqual(start.dataQualityFlags, ['public-emergency-last-complete']);
+  assert.equal(start.forecastCalibrationEligible, false);
+}
+assert.equal(smallCurrent.detailsAvailable, false, 'The trip view must stay local to trip start.');
+assert.throws(() => service.publicTripHourEvidence({
+  ...tripHourInput, conditions: structuredClone(smallCurrent), mode: 'waders',
+}), /verificerede lokale vejr/);
+assert.throws(() => service.publicTripHourEvidence({
+  ...tripHourInput, coastalPartId: 'part-3', mode: 'waders',
+}), /verificerede lokale vejr/);
+const otherHourManifest = structuredClone(deliveryManifest);
+otherHourManifest.detailDelivery.hours[time9] = placeholder('other-hour-bytes');
+assert.throws(() => service.publicTripHourEvidence({
+  ...tripHourInput, manifest: otherHourManifest, mode: 'waders',
+}), /verificerede lokale vejr/);
 const selectedZone = await service.loadConditionDetails({ manifest: deliveryManifest, conditions: smallCurrent, zoneId: 'zone-1' });
 const mergedZone = service.mergeConditionDetails(smallCurrent, selectedZone);
 assert.equal(mergedZone.zones['zone-1'].forecast.hourly.length, 109);
