@@ -1,4 +1,4 @@
-import { getLocalObservations } from './observation-service.js?v=4.0.603';
+import { getLocalObservations } from './observation-service.js?v=4.0.603&auth-tabs=20261129';
 import { ravScoreModelBinding } from '../core/ravscore-model-contract.js?v=4.0.603';
 import { observationOrigin, isCalibrationEligibleForBinding } from './calibration-eligibility.js?v=4.0.603';
 export function historicalRows({date=null,zoneId=null,result=null}={}){return getLocalObservations().filter(row=>(!date||String(row.observed_at).slice(0,10)===date)&&(!zoneId||row.zone_id===zoneId)&&(!result||row.result===result)).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));}

@@ -32,10 +32,10 @@ function bank(saved = []) {
     getItem: key => values.get(key) ?? null,
     setItem(key, value) {
       if (key === keys.pending && state.fail?.boundary === 'pending-write') throw state.fail.error;
+      if (key === keys.active && value === 'null' && state.fail?.boundary === 'active-tombstone') throw state.fail.error;
       writes.push(['set', key]); values.set(key, String(value));
     },
     removeItem(key) {
-      if (key === keys.active && state.fail?.boundary === 'active-remove') throw state.fail.error;
       writes.push(['remove', key]); values.delete(key);
     },
   };
@@ -64,8 +64,8 @@ for (const [label, changed] of [
   ['search coverage', { searchCoverage: 'thorough' }],
   ['find result', { found: true, grams: 5 }],
   ['actual coast', { coastalPartId: 'DK-B04-12-P02' }],
-]) test(`reopening after committed queue / interrupted active removal cannot overwrite ${label}`, async () => {
-  const { reopened: h } = await interruptedCompletion('active-remove');
+]) test(`reopening after committed queue / interrupted active cleanup cannot overwrite ${label}`, async () => {
+  const { reopened: h } = await interruptedCompletion('active-tombstone');
   const originalQueue = h.storage.getItem(keys.pending), originalActive = h.storage.getItem(keys.active);
   assert.equal(listPendingTripEvidence(h.storage).length, 2);
   let rejected;
@@ -77,7 +77,7 @@ for (const [label, changed] of [
 });
 
 test('identical completion after reopening retains one original report and finishes active cleanup', async () => {
-  const { reopened: h } = await interruptedCompletion('active-remove');
+  const { reopened: h } = await interruptedCompletion('active-tombstone');
   const originalQueue = h.storage.getItem(keys.pending);
   assert.equal((await h.controller(answer).resume()).status, 'queued');
   assert.equal(h.storage.getItem(keys.pending), originalQueue);
@@ -96,7 +96,7 @@ test('failed queue write preserves prior queue and permits a new completion afte
 });
 
 test('harmless nested key reordering retains the exact existing queue bytes on replay', async () => {
-  const { reopened: h } = await interruptedCompletion('active-remove');
+  const { reopened: h } = await interruptedCompletion('active-tombstone');
   const reorder = value => Array.isArray(value) ? value.map(reorder)
     : value && typeof value === 'object'
       ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reorder(item)])) : value;
@@ -109,7 +109,7 @@ test('harmless nested key reordering retains the exact existing queue bytes on r
 
 for (const variant of ['order', 'length', 'object-instead-of-array']) {
   test(`existing reasons array ${variant} cannot be silently replaced`, async () => {
-    const { reopened: h } = await interruptedCompletion('active-remove', ['falling-water', 'recent-wave-energy']);
+    const { reopened: h } = await interruptedCompletion('active-tombstone', ['falling-water', 'recent-wave-energy']);
     const rows = JSON.parse(h.storage.getItem(keys.pending));
     const row = rows.find(value => value.tripId === originalId);
     if (variant === 'order') row.calibrationFeatures.reasonCodes.reverse();
@@ -125,7 +125,7 @@ for (const variant of ['order', 'length', 'object-instead-of-array']) {
 }
 
 test('a different existing observation time cannot be rewritten by completion replay', async () => {
-  const { reopened: h } = await interruptedCompletion('active-remove');
+  const { reopened: h } = await interruptedCompletion('active-tombstone');
   const rows = JSON.parse(h.storage.getItem(keys.pending));
   rows.find(value => value.tripId === originalId).observedAt = '2026-08-23T06:40:00.000Z';
   h.values.set(keys.pending, JSON.stringify(rows));
@@ -138,7 +138,7 @@ test('a different existing observation time cannot be rewritten by completion re
 
 for (const format of ['malformed-json', 'non-array', 'unknown-same-id-schema']) {
   test(`existing pending ${format} is retained on rejection`, async () => {
-    const { reopened: h } = await interruptedCompletion('active-remove');
+    const { reopened: h } = await interruptedCompletion('active-tombstone');
     if (format === 'malformed-json') h.values.set(keys.pending, '{');
     else if (format === 'non-array') h.values.set(keys.pending, '{}');
     else {
@@ -155,10 +155,10 @@ for (const format of ['malformed-json', 'non-array', 'unknown-same-id-schema']) 
 }
 
 test('interrupted identical cleanup preserves first error and queue without another write', async () => {
-  const { reopened: h } = await interruptedCompletion('active-remove');
+  const { reopened: h } = await interruptedCompletion('active-tombstone');
   const before = JSON.stringify([...h.values]);
   const firstError = new Error('synthetic-second-cleanup-interruption');
-  h.state.fail = { boundary: 'active-remove', error: firstError };
+  h.state.fail = { boundary: 'active-tombstone', error: firstError };
   await assert.rejects(h.controller(answer).resume(), value => value === firstError);
   assert.equal(JSON.stringify([...h.values]), before);
   assert.equal(h.writes.length, 0, 'The committed complete queue does not need a second write');

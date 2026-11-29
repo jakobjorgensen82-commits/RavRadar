@@ -1,4 +1,4 @@
-import { getLocalObservations } from './observation-service.js?v=4.0.603';
+import { getLocalObservations } from './observation-service.js?v=4.0.603&auth-tabs=20261129';
 import { ravScoreModelBinding } from '../core/ravscore-model-contract.js?v=4.0.603';
 import {
   observationOrigin,

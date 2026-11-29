@@ -1,6 +1,6 @@
 import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
 import { collectOwnTripExport } from './own-trip-export.js?v=4.0.603';
-import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603';
+import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
 import {
   TRIP_EVIDENCE_SCHEMA_VERSION,
   assertObservationTripQualityBinding,
@@ -21,7 +21,7 @@ import {
   ravScoreModelBinding
 } from '../core/ravscore-model-contract.js?v=4.0.603';
 import { ACCOUNT_TRIP_REPORT_SOURCE, HISTORICAL_SNAPSHOT_UNAVAILABLE } from './account-trip-report-contract.js?v=4.0.603';
-import { markTripEvidenceSubmitted, tripEvidenceStorageKeys } from './trip-evidence-store.js?v=4.0.603';
+import { markTripEvidenceSubmitted, tripEvidenceStorageKeys } from './trip-evidence-store.js?v=4.0.603&trip-owner=20261129';
 const enabled=Boolean(PUBLIC_CONFIG.supabaseUrl&&PUBLIC_CONFIG.supabasePublishableKey);
 const LOCAL_KEY='ravradar-observations-v2';
 const OUTBOX_KEY='ravradar-observation-outbox-v1';
@@ -78,6 +78,12 @@ function readStoredObservationRows(key){
 }
 function readMigratedRows(key,strict=true){const rows=strict?readStoredObservationRows(key):read(key,[]);if(!Array.isArray(rows))return [];const migrated=rows.map(migrateLegacyTripObservationRow);if(migrated.some((row,index)=>row!==rows[index]))write(key,migrated);return migrated;}
 export function getLocalObservations(){return readMigratedRows(LOCAL_KEY,false);}
+export function getTripsMissingOutbox(){
+  const queuedIds=new Set(readStoredObservationRows(OUTBOX_KEY).map(row=>row?.id));
+  return readStoredObservationRows(LOCAL_KEY).filter(row=>record(row)
+    &&row.schema_version===TRIP_EVIDENCE_SCHEMA_VERSION&&row.sync_status==='pending'
+    &&Object.hasOwn(row,'user_id')&&!queuedIds.has(row.id));
+}
 export function getObservationSyncStatus(){const rows=readMigratedRows(LOCAL_KEY),pending=readMigratedRows(OUTBOX_KEY);return {local:rows.length,pending:pending.length,synced:rows.filter(x=>x.sync_status==='synced').length,lastAttemptAt:localStorage.getItem('ravradar-observation-last-sync')};}
 export async function getOwnTripObservations({ limit = 100 } = {}) {
   if (!enabled) throw new Error('Login og turlog er ikke aktiveret endnu.');
@@ -210,6 +216,7 @@ function matchingOwnPendingTripEvidence(row){
     if(!Array.isArray(pending)||pending.some(item=>!record(item)||item.schemaVersion!==TRIP_EVIDENCE_SCHEMA_VERSION))return null;
     const matching=pending.filter(item=>item.tripId===row.trip_id);
     if(!matching.length||matching.some(item=>!sameObservationValue(item,matching[0])))return null;
+    if(Object.hasOwn(matching[0],'localDraftOwnerId')&&matching[0].localDraftOwnerId!==row.user_id)return null;
     const columns=toObservationTripColumns(matching[0]);
     if(Object.entries(columns).some(([key,item])=>!sameObservationValue(row[key],item)))return null;
     return matching[0];
@@ -255,7 +262,7 @@ async function drainPendingObservations(){
     }catch(error){
       settleObservationSync(row,{sync_status:'pending',sync_error:error.message});
     }
-    // Only this direct, fresh, typed POST receipt may finish its exact v2.
+    // Only this direct, fresh, typed POST receipt may finish its exact queued draft.
     // A cleanup failure is local: never recast a stored row as upload failure.
     if(evidence&&receipt?.stored===true&&settled&&authIdentityEpoch()===identity
       &&currentSession()?.user?.id===row.user_id
@@ -294,7 +301,7 @@ function tripObservationReceipt(row,status){
     &&sameObservationValue(remoteObservationPayload(local),remoteObservationPayload(row))?'remote':'pending';
   return {stored,row,status};
 }
-export async function submitTripEvidenceObservation(columns){
+export async function submitTripEvidenceObservation(columns,{expectedOwnerId,requireExistingOwner=false}={}){
   assertAuthIdentitySettled();
   const identity=authIdentityEpoch();
   columns=structuredClone(columns||{});
@@ -312,6 +319,7 @@ export async function submitTripEvidenceObservation(columns){
       throw new Error('Kontoen blev ændret. Prøv igen fra den rigtige konto.');
   };
   assertOwner();
+  if(expectedOwnerId!==undefined&&userId!==expectedOwnerId)throw new Error('Kontoen blev ændret. Prøv igen fra den rigtige konto.');
   const existing=readMigratedRows(LOCAL_KEY).find(row=>row.trip_id===columns.trip_id);
   if(existing){
     if((existing.user_id||null)!==userId)throw new Error('Log ind med den konto, som turen tilhører, før den kan sendes.');
@@ -329,6 +337,7 @@ export async function submitTripEvidenceObservation(columns){
     assertOwner();
     return tripObservationReceipt(existing,status);
   }
+  if(requireExistingOwner)throw new Error('En tidligere gemt tur uden kendt ejer kan ikke sendes automatisk.');
   const features=columns.calibration_features||{};
   const row={
     ...observationOriginFields(columns),

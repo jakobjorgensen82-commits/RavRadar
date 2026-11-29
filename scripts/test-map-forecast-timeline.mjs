@@ -717,7 +717,7 @@ try{
     const state={conditions:{available:false,zones:{}},selectedZone:zone,mode:'waders',currentScores:new Map(),
       zones:{features:[{properties:zone}],coastalParts:{zones:{Z1:[{partId:'P1',name:'Testkyst'}]}}}};
     const observations=[],activity=[];
-    let active=null,weatherReads=0,zoneReads=0,finishFull;
+    let active=null,weatherReads=0,zoneReads=0,finishFull,loginEpoch=0;
     const ctx=vm.createContext({
       state,coreViewReady:true,activeManifest:{detailDelivery:{mapHoursLandingSchema:1}},activeLandingView:{generation:'g1',time,
         compact:{untrusted:true}},fullEvidencePending:null,runtimeGeneration:1,assistantTurn:0,assistantTopicState:null,
@@ -735,6 +735,7 @@ try{
       async askRavRadar(q,context){observations.push({q,context});return 'svar';},
       loadConditions(){weatherReads++;return new Promise(resolve=>{finishFull=()=>resolve(full);});},
       ensureLandingZoneDetails:async()=>{zoneReads++;return null;},
+      authIdentityEpoch:()=>loginEpoch,currentSession:()=>({user:{id:loginEpoch?'second-owner':'first-owner'}}),
       tripButton:{addEventListener(_event,handler){this.click=handler;}},
       publicTripEvidenceRuntime:{active:()=>active,stop:async()=>{activity.push(['stop',ctx.publicTripEvidenceContext()]);return {status:'submitted'};},
         resume:async()=>{activity.push(['resume',ctx.publicTripEvidenceContext()]);return {status:'started'};},
@@ -788,6 +789,48 @@ try{
     await ctx.submitAssistantQuestion('bedste tidspunkt');
     assert.equal(weatherReads,1);
     assert.equal(zoneReads,1,'Existing zone evidence requested only by a zone horizon question');
+    state.conditions={available:false,zones:{}};
+    const starts=activity.length;
+    const staleClick=ctx.tripButton.click();
+    assert.equal(weatherReads,2);
+    loginEpoch++;
+    finishFull();
+    await staleClick;
+    assert.equal(activity.length,starts,'A click waiting for weather must not start a trip under the new login');
+    await ctx.tripButton.click();
+    assert.equal(activity.length,starts+1,'A new click belongs to the current login');
+    cases++;
+  }
+
+  // An open form belongs to the login that opened it. Closing the view
+  // leaves the original owner's draft available for a later sign-in.
+  {
+    let identity = 0, notify, queued = 0;
+    const closed = [];
+    const dialogs = ['start', 'report'].map(form => ({
+      close(reason) { closed.push([form, reason]); }
+    }));
+    vm.runInNewContext(fragment('let tripDialogIdentity =', '\nupdateTripUi();\nrecoverTripEvidence();'), {
+      authIdentityEpoch: () => identity,
+      onAuthChange(listener) { notify = listener; },
+      queueMicrotask() { queued++; },
+      document: {
+        querySelectorAll(selector) {
+          assert.equal(selector, 'dialog.trip-evidence-dialog[open]');
+          return dialogs.filter(dialog => !dialog.closed).map(dialog => ({
+            close(reason) { dialog.closed = true; dialog.close(reason); }
+          }));
+        }
+      }
+    }, { filename: 'actual-trip-auth-change.js' });
+    notify();
+    assert.deepEqual(closed, [], 'Token renewal in the same login leaves open forms alone');
+    identity++;
+    notify();
+    assert.deepEqual(closed, [['start', 'account-changed'], ['report', 'account-changed']]);
+    notify();
+    assert.equal(closed.length, 2);
+    assert.equal(queued, 3, 'Normal trip UI recovery stays scheduled');
     cases++;
   }
   class Button {

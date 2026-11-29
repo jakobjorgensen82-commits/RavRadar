@@ -61,6 +61,9 @@ const DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND='node --test '+DMI_ORIGINAL_DEPEN
 const SAVED_WEATHER_INPUTS_SOURCE_COMMAND='node --test scripts/test-audit-saved-weather-inputs.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
 const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
+const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-upload-receipt.mjs'
+  + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
+  + ' scripts/test-public-page-resume-4.0.292.mjs';
 const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
@@ -94,7 +97,12 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   accountActivityHookRead:['node --test scripts/test-fixed-account-activity-hook.mjs'],
   accountSchemaFixture:[ACCOUNT_SCHEMA_SOURCE_TEST],
   accountInactivityNotice:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-inactivity-notice-webhook.mjs'],
-  accountTripUI:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-trip-evidence-upload-receipt.mjs'],
+  accountTripUI:[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
+  accountSession:[
+    'node scripts/test-auth-bootstrap-4.0.66.mjs',
+    'node scripts/test-profile-permission-owner-epoch.mjs',
+    'node scripts/test-public-cold-start-4.0.303.mjs',
+  ],
   assistantPublic:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
@@ -315,13 +323,28 @@ const PATH_AREAS=freeze({
     'supabase/functions/_shared/inactivity-notice-mail.mjs',
     'scripts/test-inactivity-notice-webhook.mjs',
   ],
+  accountSession:[
+    'js/services/auth-service.js',
+    'js/services/permissions-service.js',
+    'scripts/test-auth-bootstrap-4.0.66.mjs',
+    'scripts/test-profile-permission-owner-epoch.mjs',
+  ],
   accountTripUI:[
+    'js/services/observation-service.js',
+    'js/services/historical-analysis.js',
+    'js/services/learning-analysis.js',
     'js/services/trip-evidence-controller.js',
+    'js/services/trip-evidence-store.js',
+    'js/services/trip-evidence-upload.js',
+    'js/ui/developer-panel.js',
     'js/services/trip-evidence-runtime.js',
     'js/ui/account-panel.js',
     'js/ui/trip-evidence-dialog.js',
     'scripts/test-user-account-trip-log-4.0.264.mjs',
     'scripts/test-trip-evidence-upload-receipt.mjs',
+    'scripts/test-trip-evidence-contract.mjs',
+    'scripts/test-trip-evidence-storage-interruption.mjs',
+    'scripts/test-public-page-resume-4.0.292.mjs',
   ],
   assistantPublic:[
     'js/services/rav-assistant.js',
@@ -346,8 +369,11 @@ const PATH_AREAS=freeze({
     'scripts/test-public-cold-start-4.0.303.mjs',
   ],
   adminUI:[
-    'admin.html','js/ui/admin-dashboard.js',
+    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-private-trip-study.js',
     'js/services/admin-document-store.js','js/services/visitor-report-service.js',
+    'js/services/admin-account-categories.js','js/services/admin-trip-count.js',
+    'js/services/private-trip-study.js',
+    'js/services/persistence-test-service.js','js/services/site-function-test-service.js',
     'scripts/test-admin-initial-dashboard-4.0.77.mjs',
     'scripts/test-admin-direction-audit.mjs',
     'scripts/test-admin-active-ravscore-runtime.mjs',
@@ -357,6 +383,7 @@ const PATH_AREAS=freeze({
   ],
   documentation:[
     'AGENTS.md','CHANGELOG.md','HANDBOOK-RAVRADAR.md','docs/handbook/content.json',INSTALLER,
+    'handbook.html','js/ui/handbook.js','js/services/handbook-review-store.js',
     'scripts/sync-handbook-installation-copy.mjs',
     'scripts/validate-rdks.mjs','scripts/test-handbook-plain-language-4.0.70.mjs',
     'scripts/test-handbook-review-archive-4.0.91.mjs','scripts/test-protected-handbook-merge-4.0.270.mjs',
@@ -593,7 +620,7 @@ const RELEASE_METADATA_PATHS=new Set(PATH_AREAS.releaseMetadata);
 const WEATHER_PROGRESS_RECOVERY_PATHS=new Set(PATH_AREAS.weatherProgressRecovery);
 const SMALL_USER_CONTRACT_PATHS=new Set([...PATH_AREAS.sharing,...PATH_AREAS.ownerErasure,
   ...PATH_AREAS.privateStudy,...PATH_AREAS.tripRecovery,...PATH_AREAS.accountActivityHookRead,...PATH_AREAS.accountSchemaFixture,
-  ...PATH_AREAS.accountInactivityNotice,...PATH_AREAS.accountTripUI]);
+  ...PATH_AREAS.accountInactivityNotice,...PATH_AREAS.accountTripUI,...PATH_AREAS.accountSession]);
 const sourceControlPaths=new Set(PATH_AREAS.sourceControls);
 // The same actual owner/target catalog serves current CI and historical input admission.
 // This is only a lookup; it does not run a producer, read Git or qualify a receipt.

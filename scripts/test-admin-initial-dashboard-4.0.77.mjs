@@ -108,6 +108,41 @@ function normalCaller({coastlineRead=null,initialPublicReject=true}={}){
  };
 }
 
+{
+  const stale = normalCaller(), authorization = deferred();
+  stale.context.myAccess = () => authorization.promise;
+  const attempt = stale.context.ops.boot();
+  await settle();
+  stale.switchIdentity();
+  authorization.resolve({ profile: { id: 'synthetic-owner', is_active: true, role: 'owner' } });
+  await attempt;
+  assert.equal(stale.stats().renders, 0, 'A late owner result cannot unlock admin after another tab changes the login');
+}
+
+{
+  let identity = 1, notify;
+  const shown = { cleared: false }, access = { access: 'prior owner' };
+  const classes = new Set(['admin-unlocked']), navigations = [];
+  const start = admin.indexOf('const adminSessionIdentity ='), end = admin.lastIndexOf('\nboot();');
+  assert(start >= 0 && end > start);
+  runInNewContext(admin.slice(start, end), {
+    authIdentityEpoch: () => identity,
+    onAuthChange(listener) { notify = listener; },
+    state: access,
+    content: { replaceChildren() { shown.cleared = true; } },
+    document: { body: { classList: { add: value => classes.add(value), remove: value => classes.delete(value) } } },
+    location: { replace: url => navigations.push(url) }
+  });
+  notify();
+  assert.equal(shown.cleared, false, 'A token rotation leaves the current admin view open');
+  identity++;
+  notify();
+  assert.equal(access.access, null);
+  assert.equal(shown.cleared, true);
+  assert.deepEqual([...classes], ['admin-locked']);
+  assert.deepEqual(navigations, ['./']);
+}
+
 const run=normalCaller(),boot=run.context.ops.boot();
 await settle();
 assert.equal(run.stats().renders,1,'normal authenticated bootstrap must reach its actual first render');
@@ -478,10 +513,13 @@ console.log('OK: Actual System owner action sends one fixed request and discards
 
 const serviceWorker=fs.readFileSync('service-worker.js','utf8');
 const cacheSource=html.match(/src="(js\/ui\/admin-dashboard\.js\?[^"]+)"/)?.[1];
-assert.ok(cacheSource?.endsWith('&probe=owner-notice-20261109&visits=scope-20261108'));
-assert.equal(new URL(cacheSource,'https://synthetic.invalid/').searchParams.get('ui'),'admin-read-surfaces-20261112');
-assert.equal(new URL(cacheSource,'https://synthetic.invalid/').searchParams.get('points'),'visible-status-20261126');
-assert.equal(new URL(cacheSource,'https://synthetic.invalid/').searchParams.get('observations'),'local-scope-20261129');
+assert.ok(cacheSource);
+const adminAssetParams = new URL(cacheSource, 'https://synthetic.invalid/').searchParams;
+assert.equal(adminAssetParams.get('probe'), 'owner-notice-20261109');
+assert.equal(adminAssetParams.get('visits'), 'scope-20261108');
+assert.equal(adminAssetParams.get('ui'), 'admin-read-surfaces-20261112');
+assert.equal(adminAssetParams.get('points'), 'visible-status-20261126');
+assert.equal(adminAssetParams.get('observations'), 'local-scope-20261129');
 assert.ok(serviceWorker.includes('./'+cacheSource.replace('v='+pkg.version,'v=${APP_VERSION}')
   .replace('map=plain-map-v3-20261104','map=${COMPACT_MAP}')));
 assert.match(serviceWorker,/const CACHE = [^\n]*-owner-notice-20261109/);
