@@ -32,6 +32,10 @@
 - [x] Tilføj **Testtur** i kortets startdialog. Afprøv, at markeringen følger turen frem til upload, og at en almindelig tur stadig gemmes som selvrapporteret.
 - [ ] Få kildekontrollen godkendt, udgiv appkoden med den eksisterende vejrgeneration, og efterprøv turstart på RavRadar.
 
+## 29. november — samme beskyttelse ved gemning før vejrhentning
+
+De godkendte genoptagelsesveje bruger nu samme afgrænsede håndtering af HTTP 520 som den sene prognosegemning. Det omfatter den almindelige vej og vejen for en allerede gemt beregning. Hvis gemningen får HTTP 520, venter koden 15 sekunder og læser den beskyttede version. Den må kun sende den samme gemning en gang til, hvis den forventede forgænger stadig står i databasen. En ny version kræver bekræftet indhold, og det normale forløb genlæser fortsat hele det gemte checkpoint og kontrollerer den private beregning før vejrhentning. Ændringen er en lokal kildekandidat og afventer kvalifikation i GitHub og drift.
+
 ## 28. november — kontrol ved udskiftning af turlagerets Worker
 
 - [x] Brug de eksisterende driftslåse og kontroller af version, D1-bindinger og gendannelsesspærring i den lokale reparationsvej.
