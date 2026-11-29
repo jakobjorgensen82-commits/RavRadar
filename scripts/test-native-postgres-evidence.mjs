@@ -3374,8 +3374,10 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const distinctPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+privacy.filename]).length!==0;
   const boundedPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+bounded.filename]).length!==0;
   const noticeDelivery=readGit(['ls-tree',realHead,'--','supabase/migrations/'+delivery.filename]).length!==0;
+  const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert}=await import('./lib/account-erasure-expert-address-source.mjs');
+  const expertAddress=readGit(['ls-tree',realHead,'--','supabase/migrations/'+expert.filename]).length!==0;
   assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount
-    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery));
+    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress));
   const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
     migrationSha256:hasTripErasure?cryptoHash('sha256').update(readGit(['cat-file','blob',realHead+':'+tripSql])).digest('hex'):null,
     actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,accountClaimCommitRefusesHold:true,
@@ -3397,12 +3399,16 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const accountNoticeWebhookDelivery={sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,
     recipientAndGenerationBound:true,duplicateDeadlinePreserved:true,activityCancels:true,
     anonymousCannotConfirm:true,actualMail:false,activationAuthority:false};
+  const accountErasureExpertAddress={migrationSha256:expert.sha256,sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,
+    designationChanged:true,otherPolicyHoldsPreserved:true,functionIdentityAndAccessPreserved:true,
+    automationFlagsUnchanged:true,activationAuthority:false};
   const issued={...receipt,current:exactCurrent};
   const v2={...issued,schemaVersion:2,kind:native.ASSISTANT_AFTER601_EXECUTED_V2_KIND,
     nativeInput:input,report:{...report,...(scalarWalk?{checkpointScalarWalk}:{}),
       ...(hasTripErasure?{tripErasureRecovery}:{}),
       ...(boundedPrivacy?{checkpointBoundedPrivacy}:distinctPrivacy?{checkpointDistinctPrivacy}:{}),
-      ...(noticeDelivery?{accountNoticeWebhookDelivery}:{})}};
+      ...(noticeDelivery?{accountNoticeWebhookDelivery}:{}),
+      ...(expertAddress?{accountErasureExpertAddress}:{})}};
   assert.equal(await native.verifyAssistantAfter601ExecutedV2Receipt(v2,exactCurrent,readGit),v2);
   if(automaticOffCount){
     assert.deepEqual(v2.nativeInput.automaticAccountOffMigrationSha256,ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(({sha256})=>sha256));
@@ -3447,6 +3453,15 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     const unverified=copy(v2);unverified.report.accountNoticeWebhookDelivery.activityCancels=false;
     await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(unverified,exactCurrent,readGit),
       /Missing exact account notice delivery execution proof/);
+  }
+  if(expertAddress){
+    assert.equal(v2.nativeInput.accountErasureExpertAddressMigrationSha256,expert.sha256);
+    const missing=copy(v2);delete missing.report.accountErasureExpertAddress;
+    await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(missing,exactCurrent,readGit),
+      /Missing exact account erasure expert address execution proof/);
+    const drift=copy(v2);drift.report.accountErasureExpertAddress.functionIdentityAndAccessPreserved=false;
+    await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(drift,exactCurrent,readGit),
+      /Missing exact account erasure expert address execution proof/);
   }
   if(scalarWalk){
     assert.throws(()=>native.verifyAssistantAfter601PhaseReceipt(issued,exactCurrent,readGit),/requires exact native V2 execution/);
@@ -3827,8 +3842,11 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const boundedPrivacy=treeFor(head).paths.has(boundedPrivacyFile);
   const noticeDeliveryFile='supabase/migrations/'+delivery.filename;
   const noticeDelivery=treeFor(head).paths.has(noticeDeliveryFile);
+  const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert}=await import('./lib/account-erasure-expert-address-source.mjs');
+  const expertFile='supabase/migrations/'+expert.filename;
+  const expertAddress=treeFor(head).paths.has(expertFile);
   assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount
-    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery));
+    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress));
   assert.equal(current.complete,true);
   assert.ok(current.frozenGitTrees.some(({head,tree})=>head===SOURCE601_ORIGINAL_DATA_PROFILE.head
     &&tree===SOURCE601_ORIGINAL_DATA_PROFILE.tree));
@@ -3899,10 +3917,23 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
     assert.equal(current.accountNoticeWebhookMigrationSha256,delivery.sha256);
     await assert.rejects(capture(variant(noticeDeliveryFile,appendTo(noticeDeliveryFile,'\n-- changed notification SQL\n'))),
       /Account notice delivery SQL input changed/);
-    const previous=await capture(variant(noticeDeliveryFile,null));
-    assert.equal(previous.sqlFiles,87);
-    assert.equal(previous.checkpointBoundedPrivacyMigrationSha256,bounded.sha256);
-    assert.equal(previous.accountNoticeWebhookMigrationSha256,undefined);
+    const predecessor=capture(variant(noticeDeliveryFile,null));
+    if(expertAddress) await assert.rejects(predecessor,/requires the exact SQL88 predecessor/);
+    else{
+      const previous=await predecessor;
+      assert.equal(previous.sqlFiles,87);
+      assert.equal(previous.checkpointBoundedPrivacyMigrationSha256,bounded.sha256);
+      assert.equal(previous.accountNoticeWebhookMigrationSha256,undefined);
+    }
+  }
+  if(expertAddress){
+    assert.equal(current.accountErasureExpertAddressMigrationSha256,expert.sha256);
+    await assert.rejects(capture(variant(expertFile,appendTo(expertFile,'\n-- changed expert SQL\n'))),
+      /Account erasure expert address SQL input changed/);
+    const previous=await capture(variant(expertFile,null));
+    assert.equal(previous.sqlFiles,88);
+    assert.equal(previous.accountNoticeWebhookMigrationSha256,delivery.sha256);
+    assert.equal(previous.accountErasureExpertAddressMigrationSha256,undefined);
   }
 
   const scope='js/core/package.json';

@@ -1852,7 +1852,7 @@ test('origin: canonical remote payload/readback preserves marker; origin change 
   } finally { h.finish(); }
 });
 
-function publicRuntime(h, { cancelled = false } = {}) {
+function publicRuntime(h, { cancelled = false, selectionOrigin, confirm, prepareStart, now = () => '2026-08-21T04:10:00.000Z' } = {}) {
   const scope = { ...quality, ...model, ...publicContract, ...weatherAge, resolvePublicRavScoreProfile,
     Date, createTripStartFromPublicState, createTripEvidenceController: h.createController,
     openTripEvidenceStartDialog() {} };
@@ -1861,26 +1861,73 @@ function publicRuntime(h, { cancelled = false } = {}) {
   scope.context = Function(...Object.keys(scope), publicFixture + '\nreturn publicStartInput;')(...Object.values(scope));
   vm.runInNewContext(runtimeBody + '\nthis.create=createPublicTripEvidenceRuntime;', scope);
   return scope.create({ getContext: () => scope.context, storage: h.storage,
-    persist: h.service.submitTripEvidenceObservation, now: () => '2026-08-21T04:10:00.000Z',
-    openStartDialog: async () => cancelled ? null : { mode: 'waders', zoneId: 'zone-42', coastalPartId: 'zone-42-part-2' },
+    persist: h.service.submitTripEvidenceObservation, now, prepareStart,
+    openStartDialog: async () => {
+      if (cancelled) return null;
+      confirm?.();
+      return { mode: 'waders', zoneId: 'zone-42', coastalPartId: 'zone-42-part-2', observationOrigin: selectionOrigin };
+    },
     openDialog: async () => ({ ...answer, zoneId: 'zone-42', coastalPartId: 'zone-42-part-2' }) });
 }
 for (const prompted of [false, true]) test('origin: actual public runtime/adapter→controller→service carries explicit origin: prompt=' + prompted, async () => {
   const h = harness();
   try {
-    const runtime = publicRuntime(h), options = { tripId: firstTrip, startedAt: '2026-08-21T03:10:00.000Z', observationOrigin: 'synthetic-test' };
+    const runtime = publicRuntime(h, { prepareStart: () => assert.fail('Explicit trip time must be preserved.') });
+    const options = { tripId: firstTrip, startedAt: '2026-08-21T03:10:00.000Z', observationOrigin: 'synthetic-test' };
     if (prompted) assert.equal((await runtime.startWithPrompt(options)).status, 'started');
     else runtime.start(null, options);
     assert.equal(runtime.active().observationOrigin, 'synthetic-test');
+    assert.equal(runtime.active().startedAt, options.startedAt);
     assert.equal((await runtime.stop()).status, 'queued');
     assert.equal(JSON.parse(h.state.submits[0]).observation_origin, 'synthetic-test');
     assert.equal(normalAnalysis(h).learning.sampleSize, 0);
   } finally { h.finish(); }
 });
+test('public trip confirmation prepares the new forecast hour before creating the start record', async () => {
+  const h = harness();
+  try {
+    const atConfirmation = '2026-08-21T03:10:00.000Z';
+    let clock = '2026-08-21T02:55:00.000Z', prepared = 0;
+    const runtime = publicRuntime(h, {
+      now: () => clock,
+      confirm: () => { clock = atConfirmation; },
+      prepareStart: async () => {
+        await Promise.resolve();
+        assert.equal(clock, atConfirmation);
+        assert.equal(h.state.writes.length, 0);
+        prepared += 1;
+        return clock;
+      },
+    });
+    assert.equal((await runtime.startWithPrompt({ tripId: firstTrip, observationOrigin: 'synthetic-test' })).status, 'started');
+    assert.equal(prepared, 1);
+    assert.equal(runtime.active().startedAt, atConfirmation);
+    assert.equal(runtime.active().forecastSnapshot.validAt, '2026-08-21T03:00:00.000Z');
+    assert.equal(h.state.submits.length, 0);
+  } finally { h.finish(); }
+});
+for (const selectionOrigin of [undefined, 'synthetic-test']) test('normal map start preserves the selected test marker through submit: ' + (selectionOrigin ?? 'unchecked'), async () => {
+  const h = harness();
+  try {
+    const runtime = publicRuntime(h, { selectionOrigin });
+    const options = { tripId: firstTrip, startedAt: '2026-08-21T03:10:00.000Z', observationOrigin: 'self-reported' };
+    assert.equal((await runtime.startWithPrompt(options)).status, 'started');
+    const expectedOrigin = selectionOrigin ?? options.observationOrigin;
+    assert.equal(runtime.active().observationOrigin, expectedOrigin);
+    assert.equal((await runtime.stop()).status, 'queued');
+    assert.equal(JSON.parse(h.state.submits[0]).observation_origin, expectedOrigin);
+    if (selectionOrigin) assert.equal(normalAnalysis(h).learning.sampleSize, 0);
+  } finally { h.finish(); }
+});
 test('origin: cancelled public prompt does not write a marked or invented unmarked trip', async () => {
   const h = harness();
   try {
-    assert.equal((await publicRuntime(h, { cancelled: true }).startWithPrompt({ observationOrigin: 'synthetic-test' })).status, 'cancelled');
+    const runtime = publicRuntime(h, {
+      cancelled: true,
+      prepareStart: () => assert.fail('Cancelled prompt must not load forecast evidence.'),
+      now: () => assert.fail('Cancelled prompt must not sample a trip time.'),
+    });
+    assert.equal((await runtime.startWithPrompt({ observationOrigin: 'synthetic-test' })).status, 'cancelled');
     assert.equal(h.state.writes.length, 0); assert.equal(h.state.submits.length, 0);
   } finally { h.finish(); }
 });

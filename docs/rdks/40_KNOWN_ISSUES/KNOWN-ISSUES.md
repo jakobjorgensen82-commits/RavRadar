@@ -1,3 +1,7 @@
+## 29. november — turstart afviste opdelte timefiler ved ukendt kildealder
+
+Turstart krævede den tidligere detaljepakke og en særskilt kopi af vejret for hver jagtform. Den offentliggjorte timefil fra #420 indeholder samme kystdels vejr én gang. Afslaget blev reproduceret med den normale indlæsning for begge jagtformer i alle 673 kystdele. Apprettelsen læser den lokale vejrrække fra samme verificerede timefil som scoren og anvender den eksisterende kvalitetsmarkering. GitHub-kontrol, offentlig kodeudgivelse og offentlig turstart afventer.
+
 ## 29. november — gendannelsesprøve efter fejl i den isolerede database
 
 Den automatiske gendannelsesprøve #123 stoppede før lagring af en kvittering. Den isolerede database manglede en kolonne i Auth-skemaet. Klargøringen bruger nu den kompatible Auth-version. Ved en lignende fejl før kvitteringen registrerer det almindelige GitHub-job dette i et særskilt trin. Næste vedligeholdelsesvindue kan genkende trinnet i jobbets metadata uden at hente råloggen. Et uafklaret udfald efter forsøg på at gemme kvitteringen holder fortsat automatisk rotation tilbage.

@@ -1,3 +1,13 @@
+## 89.358 — Start ravtur fra den senest komplette prognose
+
+Når RavRadar viser den senest komplette prognose, kan du starte en tur på en kystdel, hvor samme verificerede time indeholder vejr og en score for den valgte jagtform.
+
+RavRadar knytter turen til kystdelen og timen. Turen kan gemmes i historikken. Vejrgrundlaget får sin kvalitetsmarkering, som udelukker det fra kalibrering.
+
+Hvis startdialogen står åben hen over et timeskifte, bruger turen den verificerede prognosetime, når turen startes.
+
+Vælg **Testtur**, hvis du afprøver turloggen. Markeringen kan bruges ved turstart og ved efterregistrering. Turen kan ses i turloggen og udelades fra den samlede statistik.
+
 ## 89.356 — To gendannelige råvejrkopier i GitHub
 
 Behold de to nyeste verificerede råvejrkopier, og mål den samlede GitHub-cache før en ny upload.

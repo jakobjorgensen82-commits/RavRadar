@@ -111,6 +111,7 @@ export const TRIP_ERASURE_RECOVERY_SQL = Object.freeze({
   filename: '20261127095500_trip_owner_erasure_intents.sql',
   sha256: 'a642ed82053544f48be7de53867d846736feb6c8d6e0862c029f0493d7b0c59a',
 });
+import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION,readAccountErasureExpertAddressSql} from './lib/account-erasure-expert-address-source.mjs';
 export const ACCOUNT_NOTICE_DELIVERY_MIGRATION = Object.freeze({
   version: '20261128142000',
   filename: '20261128142000_account_notice_webhook_delivery.sql',
@@ -851,7 +852,7 @@ function assistantLaterH0Rows(migrationListText){
 }
 function fixedAssistantRows(migrationListText,profile,{
   allowPendingTripRecovery=false,allowPendingAutomaticOff=false,allowPendingDistinctPrivacy=false,
-  allowPendingNoticeDelivery=false,
+  allowPendingNoticeDelivery=false,allowPendingExpertAddress=false,
 }={}){
   assert(profile===ISSUED_ASSISTANT587_ROWS||profile===PUBLIC587_SUCCESSOR_ROWS||profile===PUBLIC588_SUCCESSOR_ROWS||profile===PUBLIC590_SUCCESSOR_ROWS||profile===PUBLIC591_SUCCESSOR_ROWS||profile===INSTALLED593_ORIGINAL591_ROWS||profile===SCALAR597_LATER_H0_ROWS||profile===ASSISTANT_AFTER597_ROWS||profile===ASSISTANT_AFTER598_ROWS||profile===ASSISTANT_AFTER599_ROWS||profile===ASSISTANT_AFTER601_ROWS);
   const required=profile.required();
@@ -900,6 +901,13 @@ function fixedAssistantRows(migrationListText,profile,{
       assert(local.has(noticeDeliveryVersion) && remote.has(CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version)
         && (remote.has(noticeDeliveryVersion) || allowPendingNoticeDelivery),
         'Account notice delivery requires its exact source and installed predecessors');
+    }
+    const {version:expertAddressVersion} = ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION;
+    offVersions.add(expertAddressVersion);
+    if (local.has(expertAddressVersion) || remote.has(expertAddressVersion)) {
+      assert(local.has(expertAddressVersion) && remote.has(noticeDeliveryVersion)
+        && (remote.has(expertAddressVersion) || allowPendingExpertAddress),
+        'Expert address requires the exact source and installed account notice predecessor');
     }
   }
   if(profile===ASSISTANT_AFTER599_ROWS){
@@ -1190,14 +1198,16 @@ export async function assertAutomaticAccountOffMigrationPlan({migrationListText,
   return Object.freeze({pendingVersions: Object.freeze(pendingVersions)});
 }
 
-export async function assertAccountNoticeDeliveryMigrationPlan({migrationListText, dryRunText, migrationsDirectory}) {
+export async function assertAccountNoticeDeliveryMigrationPlan({migrationListText, dryRunText, migrationsDirectory, expertAddress=false}) {
+  assert(typeof expertAddress === 'boolean');
   assert(ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR);
   ACTIVE.requireOutput();
   assert(typeof migrationsDirectory === 'string' && migrationsDirectory.length > 0);
   const {local, remote} = fixedAssistantRows(migrationListText, ASSISTANT_AFTER601_ROWS, {
-    allowPendingNoticeDelivery: true,
+    allowPendingNoticeDelivery: !expertAddress,
+    allowPendingExpertAddress: expertAddress,
   });
-  const {version, filename} = ACCOUNT_NOTICE_DELIVERY_MIGRATION;
+  const {version, filename} = expertAddress ? ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION : ACCOUNT_NOTICE_DELIVERY_MIGRATION;
   const staged = await inspectMigrationSources({migrationsDirectory});
   assert(local.has(version) && staged.versionToFilename.get(version) === filename);
   const bounded = CHECKPOINT_BOUNDED_PRIVACY_MIGRATION;
@@ -1205,7 +1215,7 @@ export async function assertAccountNoticeDeliveryMigrationPlan({migrationListTex
     'Account notice delivery requires the exact installed bounded checkpoint privacy source');
   const pendingVersions = remote.has(version) ? [] : [version];
   assert.deepEqual([...local].filter(item => !remote.has(item)), pendingVersions,
-    'Only the exact account notice delivery migration may be pending');
+    'Only the selected exact account migration may be pending');
   assert.deepEqual(parseSupabaseDryRunMigrationFilenames(dryRunText), pendingVersions.length ? [filename] : []);
   return Object.freeze({pendingVersions:Object.freeze(pendingVersions)});
 }
@@ -1717,6 +1727,10 @@ export async function inspectMigrationSources({ migrationsDirectory = MIGRATIONS
       assert.equal(versionToFilename.get(noticeDelivery.version), noticeDelivery.filename);
       await readAccountNoticeDeliverySql(migrationsDirectory);
     }
+    if (versionToFilename.has(ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.version)) {
+      assert.equal(versionToFilename.get(ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.version), ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.filename);
+      await readAccountErasureExpertAddressSql(migrationsDirectory);
+    }
   }
   return Object.freeze({
     filenames: Object.freeze(filenames),
@@ -1736,7 +1750,7 @@ function assertTemporaryCutoverWorkdir(value) {
 export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWorkdir, includeStatisticsPreferenceRevisionSource = false,
   includeAccountErasureSource = false, includeAccountNativeReceiptSource = false, includeTripErasureRecoverySource = false,
   includeAutomaticAccountOffSource = false, includeCheckpointDistinctPrivacySource = false,
-  includeAccountNoticeDeliverySource = false,
+  includeAccountNoticeDeliverySource = false, includeAccountErasureExpertAddressSource = false,
   sourcePhase = DEFAULT_CUTOVER_SOURCE_PHASE } = {}) {
   assert.equal(typeof includeAccountErasureSource,'boolean');
   assert.equal(typeof includeAccountNativeReceiptSource,'boolean');
@@ -1744,7 +1758,8 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
   assert.equal(typeof includeAutomaticAccountOffSource, 'boolean');
   assert.equal(typeof includeCheckpointDistinctPrivacySource, 'boolean');
   assert.equal(typeof includeAccountNoticeDeliverySource, 'boolean');
-  if (includeAccountNoticeDeliverySource) {
+  assert.equal(typeof includeAccountErasureExpertAddressSource, 'boolean');
+  if (includeAccountNoticeDeliverySource || includeAccountErasureExpertAddressSource) {
     assert.equal(sourcePhase, 'assistant-after601-successor');
     assert(!includeAutomaticAccountOffSource && !includeTripErasureRecoverySource
       && !includeAccountErasureSource && !includeAccountNativeReceiptSource
@@ -1813,9 +1828,13 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
     const sql = await readCheckpointPrivacySource(MIGRATIONS_DIRECTORY, latest, 'Checkpoint privacy');
     await fs.writeFile(path.join(migrationsDirectory, latest.filename), sql, {flag:'wx'});
   }
-  if (includeAccountNoticeDeliverySource) {
+  if (includeAccountNoticeDeliverySource || includeAccountErasureExpertAddressSource) {
     const sql = await readAccountNoticeDeliverySql();
     await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_NOTICE_DELIVERY_MIGRATION.filename), sql, {flag:'wx'});
+  }
+  if (includeAccountErasureExpertAddressSource) {
+    const sql = await readAccountErasureExpertAddressSql();
+    await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.filename), sql, {flag:'wx'});
   }
   if (includeAutomaticAccountOffSource) {
     for (const migration of ACCOUNT_AUTOMATIC_OFF_MIGRATIONS) {
@@ -2030,6 +2049,12 @@ export async function hydrateTemporaryRemoteMigrationHistory({
         'Installed account notice delivery requires installed predecessors');
       const sql = await readAccountNoticeDeliverySql();
       await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_NOTICE_DELIVERY_MIGRATION.filename), sql, {flag:'wx'});
+      continue;
+    }
+    if (sourcePhase === 'assistant-after601-successor' && version === ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.version) {
+      assert(remote.has(ACCOUNT_NOTICE_DELIVERY_MIGRATION.version), 'Installed expert address requires installed account notice delivery');
+      const sql = await readAccountErasureExpertAddressSql();
+      await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.filename), sql, {flag:'wx'});
       continue;
     }
     assert.ok(migrationChronologicalKey(version) < firstUniqueCutoverVersion,
@@ -2966,7 +2991,8 @@ async function runCli() {
       includeTripErasureRecoverySource:process.argv.includes('--trip-erasure-recovery-source'),
       includeCheckpointDistinctPrivacySource:process.argv.includes('--checkpoint-distinct-privacy-source'),
       includeAutomaticAccountOffSource:process.argv.includes('--automatic-account-off-source'),
-      includeAccountNoticeDeliverySource:process.argv.includes('--account-notice-delivery-source') });
+      includeAccountNoticeDeliverySource:process.argv.includes('--account-notice-delivery-source'),
+      includeAccountErasureExpertAddressSource:process.argv.includes('--account-erasure-expert-address-source') });
     console.log(`Temporary Supabase cutover view prepared with ${REQUIRED_CUTOVER_MIGRATIONS.length} exact source migrations.`);
     assert.ok(prepared.migrationsDirectory);
     return;
@@ -2980,8 +3006,9 @@ async function runCli() {
     console.log(`Temporary migration view normalized with ${result.placeholders.length} already-applied remote history marker(s).`);
     return;
   }
-  if (command === 'account-notice-delivery-plan') {
+  if (command === 'account-notice-delivery-plan' || command === 'account-erasure-expert-address-plan') {
     const plan = await assertAccountNoticeDeliveryMigrationPlan({
+      expertAddress:command === 'account-erasure-expert-address-plan',
       migrationListText:await fs.readFile(argumentValue('--migration-list'), 'utf8'),
       dryRunText:await fs.readFile(argumentValue('--dry-run'), 'utf8'),
       migrationsDirectory:argumentValue('--migrations-directory'),

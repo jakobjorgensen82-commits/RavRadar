@@ -105,13 +105,15 @@ const previousCareTripTestSuffix = `${previousCareSuffix}${tripTestTag}`;
 const previousRamanEntrySuffix = previousCareTripTestSuffix.replace('assistant-help=20261126-cracked-amber-care', 'assistant-help=20261127-beach-signs')
   .replace('assistant-locale=topic-tab-20261125', 'assistant-locale=topic-tab-raman-20261127');
 const waterLevelCardTag = '&water-level-card=20261128';
-const suffix = previousRamanEntrySuffix + waterLevelCardTag;
+const tripHourTag = '&trip-hour=20261129';
+const previousWaterLevelCardSuffix = previousRamanEntrySuffix + waterLevelCardTag;
+const suffix = previousWaterLevelCardSuffix + tripHourTag;
 assert.ok(index.includes(`src="bootstrap.js${suffix}"`));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
-const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag;
-const tripModuleSuffix = oldTripModuleSuffix + tripTestTag;
+const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag;
+const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
@@ -133,6 +135,7 @@ const previousProbeEntrypointSuffix = `${previousStudyEntrypointSuffix}&probe=ow
 const previousVisitEntrypointSuffix = `${previousProbeEntrypointSuffix}&visits=scope-20261108`;
 const adminEntrypointSuffix = previousVisitEntrypointSuffix
   .replace('ui=admin-model-startup-20261101', 'ui=admin-read-surfaces-20261112')
+  .replace('observations=local-scope-20261106', 'observations=local-scope-20261129')
   .replace('&probe=', '&points=visible-status-20261126&probe=');
 assert.ok(admin.includes(`src="js/ui/admin-dashboard.js${adminEntrypointSuffix}"`));
 assert.ok(dashboard.includes(`../services/data-service.js${adminDependencySuffix}`));
@@ -191,6 +194,7 @@ const previousDeliveredAssets = [
   [previousTopicTabSuffix, 'previous-topic-tab'],
   [previousCareSuffix, 'previous-care'], [previousTripTestSuffix, 'previous-trip-test'],
   [previousCareTripTestSuffix, 'previous-care-trip-test'], [previousRamanEntrySuffix, 'previous-raman-entry'],
+  [previousWaterLevelCardSuffix, 'previous-water-level-card'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
