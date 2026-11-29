@@ -100,6 +100,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   accountSession:[
     'node scripts/test-auth-bootstrap-4.0.66.mjs',
     'node scripts/test-profile-permission-owner-epoch.mjs',
+    'node scripts/test-public-cold-start-4.0.303.mjs',
   ],
   assistantPublic:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
@@ -322,11 +323,14 @@ const PATH_AREAS=freeze({
   ],
   accountSession:[
     'js/services/auth-service.js',
+    'js/services/permissions-service.js',
     'scripts/test-auth-bootstrap-4.0.66.mjs',
     'scripts/test-profile-permission-owner-epoch.mjs',
   ],
   accountTripUI:[
     'js/services/observation-service.js',
+    'js/services/historical-analysis.js',
+    'js/services/learning-analysis.js',
     'js/services/trip-evidence-controller.js',
     'js/services/trip-evidence-store.js',
     'js/services/trip-evidence-upload.js',
@@ -363,8 +367,11 @@ const PATH_AREAS=freeze({
     'scripts/test-public-cold-start-4.0.303.mjs',
   ],
   adminUI:[
-    'admin.html','js/ui/admin-dashboard.js',
+    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-private-trip-study.js',
     'js/services/admin-document-store.js','js/services/visitor-report-service.js',
+    'js/services/admin-account-categories.js','js/services/admin-trip-count.js',
+    'js/services/private-trip-study.js',
+    'js/services/persistence-test-service.js','js/services/site-function-test-service.js',
     'scripts/test-admin-initial-dashboard-4.0.77.mjs',
     'scripts/test-admin-direction-audit.mjs',
     'scripts/test-admin-active-ravscore-runtime.mjs',
@@ -374,6 +381,7 @@ const PATH_AREAS=freeze({
   ],
   documentation:[
     'AGENTS.md','CHANGELOG.md','HANDBOOK-RAVRADAR.md','docs/handbook/content.json',INSTALLER,
+    'handbook.html','js/ui/handbook.js','js/services/handbook-review-store.js',
     'scripts/sync-handbook-installation-copy.mjs',
     'scripts/validate-rdks.mjs','scripts/test-handbook-plain-language-4.0.70.mjs',
     'scripts/test-handbook-review-archive-4.0.91.mjs','scripts/test-protected-handbook-merge-4.0.270.mjs',

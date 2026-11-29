@@ -207,16 +207,27 @@ if(pagesCommandSelectionOnly){
   process.exit(0);
 }
 
-for (const file of ['js/services/auth-service.js', 'scripts/test-auth-bootstrap-4.0.66.mjs',
+for (const file of ['js/services/auth-service.js', 'js/services/permissions-service.js', 'scripts/test-auth-bootstrap-4.0.66.mjs',
   'scripts/test-profile-permission-owner-epoch.mjs']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountSession',commands:[
     'node scripts/test-auth-bootstrap-4.0.66.mjs',
     'node scripts/test-profile-permission-owner-epoch.mjs',
+    'node scripts/test-public-cold-start-4.0.303.mjs',
   ]}]);
 }
 
+for (const file of ['js/ui/admin-private-trip-study.js', 'js/services/admin-account-categories.js',
+  'js/services/admin-trip-count.js', 'js/services/persistence-test-service.js',
+  'js/services/private-trip-study.js', 'js/services/site-function-test-service.js']) {
+  assert.deepEqual(currentSourceTargets(file).owners,[{area:'adminUI',commands:CURRENT_CONTRACT_COMMANDS.adminUI}]);
+}
+for (const file of ['handbook.html', 'js/ui/handbook.js', 'js/services/handbook-review-store.js']) {
+  assert.deepEqual(currentSourceTargets(file).owners,[{area:'documentation',commands:CURRENT_CONTRACT_COMMANDS.documentation}]);
+}
+
 // Account UI changes select its normal callers without widening backend or weather scope.
-for (const file of ['js/services/observation-service.js', 'js/services/trip-evidence-controller.js',
+for (const file of ['js/services/observation-service.js', 'js/services/historical-analysis.js',
+  'js/services/learning-analysis.js', 'js/services/trip-evidence-controller.js',
   'js/services/trip-evidence-runtime.js', 'js/services/trip-evidence-store.js', 'js/services/trip-evidence-upload.js',
   'js/ui/account-panel.js', 'js/ui/developer-panel.js', 'js/ui/trip-evidence-dialog.js',
   'scripts/test-user-account-trip-log-4.0.264.mjs', 'scripts/test-trip-evidence-upload-receipt.mjs',
