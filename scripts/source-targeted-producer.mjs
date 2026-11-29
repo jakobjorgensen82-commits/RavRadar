@@ -383,9 +383,10 @@ export async function coordinateTargetedSourceProducer(){
   assert(isDeepStrictEqual(finalPlan,impactPlan)&&isDeepStrictEqual(finalContinuity,cumulativeImpactPlan),
     'SOURCE_TARGETED_PRODUCER_DIFF_MOVED');
   const frontierFresh=sourceImpactEvidenceAccess();
+  const {remaining:remainingFresh}=sourceImpactEvidenceBudget(frontierFresh.getJson,frontierFresh.getArtifactZip);
   const negative=await finishLaterMainSourceInspection({env:baseContext,
     proofTime:frontier.mode==='MAIN'?frontier.sourceProofTime:0,
-    record:frontier.sourceRecord??{runId:String(current.runId)},getJson:frontierFresh.getJson});
+    record:frontier.sourceRecord??{runId:String(current.runId)},getJson:frontierFresh.getJson,remaining:remainingFresh});
   if(negative)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',negative.reason);
   // Fresh post-test transport, exactly two reads, irrespective of test duration.
   const finalGet=freshPostTargetReader(),freshPull=await finalGet('PULL',pullRoute);
