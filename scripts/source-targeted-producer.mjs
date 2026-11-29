@@ -11,8 +11,8 @@ import {buildCurrentChangeSourceReceipt,readCurrentChangeReview,readCurrentChang
   from './source-current-contract-receipt.mjs';
 import {discoverTargetedSourceGate,decideTargetedPrFrontier,verifiedMainSourceFrontier}
   from './source-targeted-consumer.mjs';
-import {assistantPublic591Reader,sourceImpactEvidenceAccess,ORIGIN} from './native-postgres-evidence.mjs';
-import {discoverPullRequestSourceGate,finishLaterMainSourceInspection,inspectLaterMainEvidence,
+import {assistantPublic591Reader,sourceImpactEvidenceAccess,sourceImpactEvidenceBudget,ORIGIN} from './native-postgres-evidence.mjs';
+import {discoverPullRequestSourceGate,finishLaterMainSourceInspection,
   PULL_REQUEST_SOURCE_JOB,PULL_REQUEST_SOURCE_WORKFLOW}
   from './lib/weather-source-gate.mjs';
 import {sourceTreeContentSha256,sourceTreeProofArtifactName} from './lib/source-tree-content.mjs';
@@ -317,8 +317,9 @@ export async function coordinateTargetedSourceProducer(){
     if(!['MISSING','EXPIRED'].includes(found.frontierAvailability))throw frontierRefused('UNPROVED',found.reason);
     // No typed frontier supplies a temporal exemption: inspect all bounded
     // exact-base source history before choosing fresh cumulative targets.
-    const history=await inspectLaterMainEvidence({env:baseContext,proofTime:0,
-      record:{runId:String(current.runId)},getJson:access.getJson});
+    const {remaining}=sourceImpactEvidenceBudget(access.getJson,access.getArtifactZip);
+    const history=await finishLaterMainSourceInspection({env:baseContext,proofTime:0,
+      record:{runId:String(current.runId)},getJson:access.getJson,remaining});
     if(history)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',history.reason);
     frontier={schemaVersion:1,kind:'QUALIFIED_CHANGE_FRONTIER',mode:'FULL',repository:current.repository,
       commit:baseline.mergeCommit,gitTree:baseline.gitTree,sourceTreeSha256:baseline.sourceTreeSha256,

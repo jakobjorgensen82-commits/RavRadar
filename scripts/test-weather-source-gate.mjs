@@ -244,7 +244,7 @@ for (const [stepStatus, stepConclusion, expectedReason, wrongJob] of [
 
 console.log('Source gate reuses only live-verified, SHA-256-identical PR or exact-main content.');
 
-for (const [outcomes, expected, expectedWaits, laterListing, remaining] of [
+for (const [outcomes, expected, expectedWaits, laterListing, remaining, inspectedSince] of [
   [[null, 'skipped'], null, 1, 'success'],
   [[null, 'failure'], 'later-source-not-green', 1],
   [['failure'], 'later-source-not-green', 0],
@@ -258,6 +258,8 @@ for (const [outcomes, expected, expectedWaits, laterListing, remaining] of [
   [['unprojected', 'skipped'], 'later-source-inspection-changed', 1, 'another-job'],
   [['unprojected'], 'later-source-inspection-changed', 1, 'another-attempt'],
   [['unprojected'], 'later-source-unresolved', 0, null, () => 9_000],
+  [['unprojected', 'success'], null, 1, 'success', () => 28_000, 0],
+  [['unprojected', 'failure'], 'later-source-not-green', 1, null, () => 28_000, 0],
 ]) {
   const runId = 351;
   let reads = 0;
@@ -285,7 +287,7 @@ for (const [outcomes, expected, expectedWaits, laterListing, remaining] of [
     return { total_count: rows.length, workflow_runs: rows };
   };
   const result = await finishLaterMainSourceInspection({
-    env, proofTime: Date.parse(proofTime), record: proof, getJson: jobs, remaining,
+    env, proofTime: inspectedSince ?? Date.parse(proofTime), record: proof, getJson: jobs, remaining,
   }, async milliseconds => {
     waits.push(milliseconds);
   });
