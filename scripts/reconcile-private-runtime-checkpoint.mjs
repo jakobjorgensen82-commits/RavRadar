@@ -14,8 +14,8 @@ import { createProtectedPrivateRuntimeClients, validateProtectedPrivateRuntimePo
 import { verifyPrivateProductionRuntimeBundle } from './private-production-runtime-bundle.mjs';
 import { buildPrivateRuntimeExpectation } from './private-production-runtime-workflow.mjs';
 import { saveRavScoreContinuationCheckpoint } from './ravscore-continuation-checkpoint.mjs';
+import { createCheckpointPublicationRpcRequester } from './publish-checkpoint-with-raw-receipt.mjs';
 import { createProtectedRavScoreCheckpointRequester, createProtectedRavScoreCheckpointVersionRequester,
-  createProtectedRavScoreCheckpointRpcRequester,
   publishProtectedRavScoreContinuationCheckpoint, restoreProtectedRavScoreContinuationCheckpoint }
   from './protected-ravscore-continuation-checkpoint.mjs';
 import { ESTABLISHED_NATIVE_CURRENT_ORIGIN_BINDING as FAMILY }
@@ -531,7 +531,7 @@ async function reconcileAuthenticatedPrivateRuntimeCheckpointObserved({ reposito
   request ??= createProtectedPrivateRuntimeClients({ storageBackend: 'supabase' }).documentRequest;
   checkpointRequest ??= createProtectedRavScoreCheckpointRequester();
   checkpointVersionRequest ??= createProtectedRavScoreCheckpointVersionRequester();
-  rpcRequest ??= createProtectedRavScoreCheckpointRpcRequester();
+  rpcRequest ??= createCheckpointPublicationRpcRequester();
   const counts = { pointerReads: 0, checkpointReads: 0, checkpointVersionReads: 0, checkpointPublishCalls: 0, storageDownloads: 0 };
   const pointerRequest = (...args) => { counts.pointerReads++; return request(...args); };
   const Srequest = (...args) => { counts.checkpointReads++; return checkpointRequest(...args); };
