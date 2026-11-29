@@ -986,7 +986,15 @@ function recoverTripEvidence() {
   if (navigator.onLine !== false) void publicTripEvidenceRuntime.flush().catch(() => {});
 }
 window.addEventListener('online', recoverTripEvidence);
+let tripDialogIdentity = authIdentityEpoch();
 onAuthChange(() => {
+  const identity = authIdentityEpoch();
+  if (identity !== tripDialogIdentity) {
+    tripDialogIdentity = identity;
+    for (const dialog of document.querySelectorAll('dialog.trip-evidence-dialog[open]')) {
+      dialog.close('account-changed');
+    }
+  }
   queueMicrotask(() => {
     updateTripUi();
     recoverTripEvidence();

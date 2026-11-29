@@ -801,6 +801,38 @@ try{
     assert.equal(activity.length,starts+1,'A new click belongs to the current login');
     cases++;
   }
+
+  // An open form belongs to the login that opened it. Closing the view
+  // leaves the original owner's draft available for a later sign-in.
+  {
+    let identity = 0, notify, queued = 0;
+    const closed = [];
+    const dialogs = ['start', 'report'].map(form => ({
+      close(reason) { closed.push([form, reason]); }
+    }));
+    vm.runInNewContext(fragment('let tripDialogIdentity =', '\nupdateTripUi();\nrecoverTripEvidence();'), {
+      authIdentityEpoch: () => identity,
+      onAuthChange(listener) { notify = listener; },
+      queueMicrotask() { queued++; },
+      document: {
+        querySelectorAll(selector) {
+          assert.equal(selector, 'dialog.trip-evidence-dialog[open]');
+          return dialogs.filter(dialog => !dialog.closed).map(dialog => ({
+            close(reason) { dialog.closed = true; dialog.close(reason); }
+          }));
+        }
+      }
+    }, { filename: 'actual-trip-auth-change.js' });
+    notify();
+    assert.deepEqual(closed, [], 'Token renewal in the same login leaves open forms alone');
+    identity++;
+    notify();
+    assert.deepEqual(closed, [['start', 'account-changed'], ['report', 'account-changed']]);
+    notify();
+    assert.equal(closed.length, 2);
+    assert.equal(queued, 3, 'Normal trip UI recovery stays scheduled');
+    cases++;
+  }
   class Button {
     constructor(dataset={}){this.dataset=dataset;this.events=new Map();this.classList={toggle(){}};}
     addEventListener(event,callback){this.events.set(event,callback);}
