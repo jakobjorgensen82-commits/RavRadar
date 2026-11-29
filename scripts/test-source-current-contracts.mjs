@@ -302,9 +302,11 @@ function assertPlannerAndSharingPlanScope({baselineCommit,baselineTree,rewriteTr
     'scripts/test-release-contract-metadata.mjs'];
   const releaseCommands=['node scripts/test-private-production-runtime-workflow.mjs',
     'node scripts/test-release-contract-metadata.mjs'];
+  const tripAudit=['scripts/audit-cloudflare-trip-storage.mjs','scripts/test-hybrid-trip-storage-4.0.287.mjs'];
+  const auditCommand='node scripts/test-hybrid-trip-storage-4.0.287.mjs';
   const narrow=sourceControlCommandsForChangedInputs(controls.map(modified)),results=[];
   assert.deepEqual(CURRENT_CONTRACT_COMMANDS.sharing,sharing);
-  const tree=rewriteTree(baselineTree,[...pages,...release,'scripts/validate-release-version.mjs']
+  const tree=rewriteTree(baselineTree,[...pages,...release,...tripAudit,'scripts/validate-release-version.mjs']
     .map(file=>[file,fixtureControlBytes(file)]));
   const prior=makeCommit(tree,[baselineCommit],'synthetic existing Pages controller and current controls');
   const before=file=>git(root,['cat-file','blob',prior+':'+file]);
@@ -323,6 +325,9 @@ function assertPlannerAndSharingPlanScope({baselineCommit,baselineTree,rewriteTr
     const all=select('planner-and-all-Pages-owners',[...controls,...pages]);positive(all);
     assert.deepEqual(all.areas.sourceControls.commands,narrow);assert.deepEqual(all.areas.sharing.commands,sharing);
     assert.deepEqual(all.commands,[...new Set([...CURRENT_CONTRACT_COMMANDS.core,...narrow,...sharing])]);
+    const monitoring=select('D1-capacity-monitor',tripAudit);positive(monitoring);
+    assert.deepEqual(monitoring.areas.tripStorageAudit.changedPaths,tripAudit);
+    assert.deepEqual(monitoring.commands,[...CURRENT_CONTRACT_COMMANDS.core,auditCommand]);
     const unknown=select('unknown-neighbour',[...controls,pages[1]],
       [['scripts/deploy-forecast-share-pages-extra.mjs',Buffer.from('// Unknown neighbouring source\n')]]);
     assert.equal(unknown.selection,'FULL');assert.deepEqual(unknown.reasonCodes,['CURRENT_UNCLASSIFIED_PATH']);

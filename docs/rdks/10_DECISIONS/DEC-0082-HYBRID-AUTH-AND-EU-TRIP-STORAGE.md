@@ -32,6 +32,8 @@ Cloudflare Workers Free/D1 giver aktuelt 5 GB samlet lager, højst 500 MB pr. da
 
 RavRadars egne globale Edge-grænser er smallere: højst 2.000 observationer og 5.000 turlogkald pr. dag. Et logkald læser alle ti shards, altså højst 50.000 D1-kald ved den nuværende gate. En insert skriver tabelrække og indeksrækker og ligger fortsat langt under D1's dagsgrænse. Det daglige, payloadfrie kapacitetsjob advarer ved 70 % og fejler ved 85 % af enten en shard eller den samlede pulje.
 
+Den daglige D1-kontrol tæller også kontoens databasepladser. De ti turlagerdatabaser fylder alle ti pladser på Free. Kontrollen afviser flere databaser, en ufuldstændig liste og en manglende lagerstørrelse. Den bruger den eksisterende læseadgang og læser højst én ekstra side, hvis første opslag ikke afgør antallet. Den konkrete rettelse afventer kildekvalifikation og næste normale kontrol.
+
 Supabase Free oplyser aktuelt 50.000 månedligt aktive brugere, 500.000 Edge-kald pr. måned, 500 MB database og 5 GB egress. Turlagerflytningen fjerner fremtidig turvækst fra Postgres, men ikke Auth-/Edge-egress eller varslet fra 9. september 2026. Supabase-forbrug og banner skal derfor fortsat overvåges.
 
 Officielle driftskilder:

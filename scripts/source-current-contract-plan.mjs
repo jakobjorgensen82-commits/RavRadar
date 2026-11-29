@@ -142,6 +142,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node --test scripts/test-admin-document-history-workflow.mjs',
     'node --test scripts/test-admin-document-history-maintenance.mjs',
   ],
+  tripStorageAudit:['node scripts/test-hybrid-trip-storage-4.0.287.mjs'],
   backupConfirmation:['node --test scripts/test-monitor-database-backup-confirmation.mjs'],
   backupRestore:[
     LOCAL_RESTORE_SELF_TEST,
@@ -427,6 +428,10 @@ const PATH_AREAS=freeze({
     'scripts/admin-document-history-maintenance.mjs',
     'scripts/test-admin-document-history-maintenance.mjs',
   ],
+  tripStorageAudit:[
+    'scripts/audit-cloudflare-trip-storage.mjs',
+    'scripts/test-hybrid-trip-storage-4.0.287.mjs',
+  ],
   backupConfirmation:[
     '.github/workflows/monitor-trip-storage.yml',
     'scripts/monitor-database-backup-confirmation.mjs',
@@ -685,7 +690,6 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   '.github/workflows/process-due-account-erasures.yml':[...COMMANDS.ownerErasure],
   'scripts/verify-code-only-migration-plan.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
   'supabase/functions/_shared/admin-account-categories.ts':['node scripts/test-hybrid-trip-storage-4.0.287.mjs'],
-  'scripts/audit-cloudflare-trip-storage.mjs':['node scripts/test-hybrid-trip-storage-4.0.287.mjs'],
   'cloudflare/trip-gateway/worker.js':[TRIP_HYBRID_SOURCE_TEST,TRIP_RECOVERY_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST],
   'scripts/lib/reconcile-held-trip-erasures.mjs':[TRIP_RECOVERY_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/lib/trip-erasure-recovery-native-fixture.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST,'node --test scripts/test-native-postgres-evidence.mjs'],
