@@ -65,6 +65,52 @@ test('unresolved capture or receipt writer stops a fresh action; authenticated o
   run.run_attempt=2;assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}),{code:'DATABASE_BACKUP_CAPTURE_ATTEMPT_UNKNOWN'});
   data.total_count=2;assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}),{code:'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND'});
 });
+test('only a verified pre-receipt witness releases a failed restore in the next weather window',()=>{
+  const current={completedAt:'2026-11-29T03:12:21.000Z',context:{runId:'90'},restoreRunIds:[]};
+  const run={id:150,path:'.github/workflows/maintain-admin-document-history.yml',run_attempt:1,repository:repo,
+    head_repository:repo,head_branch:'main',head_sha:head,event:'workflow_dispatch',actor:{login:'github-actions[bot]'},
+    status:'completed',conclusion:'failure'};
+  const restore={name:'Restore and seal current private Supabase archive',number:9,status:'completed',conclusion:'failure',
+    started_at:'2026-11-29T06:52:03Z',completed_at:'2026-11-29T06:54:01Z'};
+  const marker={name:'Confirm isolated restore stopped before storing a receipt',number:10,status:'completed',
+    conclusion:'success',started_at:'2026-11-29T06:54:01Z'};
+  const job={id:151,name:'Maintain one due private database backup after document history',run_id:150,run_attempt:1,
+    head_sha:head,status:'completed',conclusion:'failure',steps:[restore,marker]};
+  const check=({prior=run,priorJob=job,archive=current}={})=>requireNoUnresolvedDatabaseCapture(archive,{
+    env,
+    read:route=>{
+      assert(!route.endsWith('/logs'));
+      if(route.startsWith('workflows/maintain-admin-document-history.yml'))return {total_count:1,workflow_runs:[prior]};
+      if(route.startsWith('workflows/'))return {total_count:0,workflow_runs:[]};
+      return {total_count:1,jobs:[priorJob]};
+    },
+  });
+  assert.doesNotThrow(()=>check());
+
+  const unresolved={code:'DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED'};
+  for(const priorJob of [
+    {...job,conclusion:'cancelled'},
+    {...job,steps:[restore]},
+    {...job,steps:[restore,marker,marker]},
+    {...job,steps:[restore,{...marker,conclusion:'skipped'}]},
+    {...job,steps:[restore,{...marker,number:8}]},
+    {...job,steps:[restore,{...marker,started_at:'2026-11-29T06:54:00Z'}]},
+    {...job,steps:[{...restore,name:'Capture private Supabase database'},marker]},
+    {...job,steps:[restore,{...restore,name:'Rotate one expired private Supabase archive'},marker]},
+    {...job,steps:[{...restore,conclusion:'timed_out'},marker]},
+  ]) assert.throws(()=>check({priorJob}),unresolved);
+  assert.throws(()=>check({prior:{...run,actor:{login:'other'}}}),unresolved);
+
+  const legacyRun={...run,id:46234761589,head_sha:'1641e81845deafa50d3c74c0cec0f9f8b3c0339a'};
+  const legacyJob={...job,id:141260022925,run_id:legacyRun.id,head_sha:legacyRun.head_sha,steps:[restore]};
+  const legacyArchive={...current,context:{runId:'46218529134'}};
+  const legacy={prior:legacyRun,priorJob:legacyJob,archive:legacyArchive};
+  assert.doesNotThrow(()=>check(legacy));
+  assert.doesNotThrow(()=>check({...legacy,archive:{...legacyArchive,restoreVerified:true}}));
+  assert.throws(()=>check({...legacy,archive:current}),unresolved);
+  assert.throws(()=>check({...legacy,priorJob:{...legacyJob,id:151}}),unresolved);
+  assert.throws(()=>check({...legacy,priorJob:{...legacyJob,steps:[{...restore,completed_at:'2026-11-29T06:54:02Z'}]}}),unresolved);
+});
 test('a due backup that loses its weather window during setup leaves exact proof of no private access', async () => {
   const source=fixture();
   let clock=Date.parse('2026-11-10T03:44:00Z'), privateCalls=0;
@@ -202,6 +248,17 @@ test('normal coordinator is disabled before IO, restores before rotation and cap
   assert.equal(databaseBackupWorkflowOutputs('plan',restorePlan),'proceed=true\naction=restore\nplan_outcome=due\n');
   assert.deepEqual(restorePlan.backupBucketStock,{usedBytes:250_000_000,policyLimitBytes:2_000_000_000});
   assert.equal(captures+restores+rotations+receipts,0);
+  const restoreFailure=()=>Object.assign(new Error('restore failed'),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED'});
+  await assert.rejects(()=>runAutonomousDatabaseBackup({phase:'execute'},{...dependencies,restore:()=>{throw restoreFailure();}}),error=>{
+    assert.equal(databaseBackupWorkflowOutputs('execute',error),'restore_stopped_before_receipt=true\n');
+    assert.equal(receipts,0);
+    return true;
+  });
+  await assert.rejects(()=>runAutonomousDatabaseBackup({phase:'execute'},{...dependencies,restore:()=>report(),
+    persistRestore:()=>{throw restoreFailure();}}),error=>{
+    assert.equal(databaseBackupWorkflowOutputs('execute',error),'');
+    return true;
+  });
   assert.equal((await runAutonomousDatabaseBackup({phase:'execute'},dependencies)).action,'restore');
   assert.equal(captures,0);assert.equal(restores,1);assert.equal(receipts,1);
   assert.equal((await runAutonomousDatabaseBackup({phase:'execute'},dependencies)).action,'rotate');assert.equal(captures,0);
@@ -246,6 +303,33 @@ test('fixed normal restore child uses the original CLI and excludes unrelated cr
   assert.equal(runCurrentDatabaseArchiveRestore(at,{execute,execPath:'fixed-node'}).status,'PASS');assert.equal(calls,1);
   assert.throws(()=>runCurrentDatabaseArchiveRestore(at,{execute:()=>{throw Error('private child output');}}),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED'});
 });
+test('normal restore preserves only safe archive failure labels on a nonzero child exit',()=>{
+  const scope='authenticated-archive-isolated-sql-restore';
+  const firstFailure={stage:'RESTORE_ARCHIVE_ROLES_SCHEMA_DATA',code:'SQLSTATE_23514',inputOwner:'DATA',
+    privateDetail:'must not escape'};
+  const failed={status:'FAILED_CLOSED',scope,firstFailure,ownedDockerClosed:true,privatePayload:'must not escape'};
+  const wrapped=(stdout,status=1,signal=null)=>()=>{
+    throw Object.assign(new Error('private error message'),{status,signal,stdout,stderr:Buffer.from('private stderr')});
+  };
+  const run=execute=>runCurrentDatabaseArchiveRestore(env,{execute});
+  assert.throws(()=>run(wrapped(Buffer.from(JSON.stringify(failed)))),{
+    code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED',
+    restoreFailure:{stage:firstFailure.stage,code:firstFailure.code,inputOwner:'DATA',ownedDockerClosed:true},
+  });
+  const outcomes=[
+    [Buffer.from('private report'),1,null],
+    [Buffer.alloc(65_537),1,null],
+    [Buffer.from(JSON.stringify({...failed,scope:'synthetic-standard-cli-local-restore'})),1,null],
+    [Buffer.from(JSON.stringify({...failed,firstFailure:{...firstFailure,stage:'private content'}})),1,null],
+    [Buffer.from(JSON.stringify(failed)),null,'SIGTERM'],
+    [Buffer.from(JSON.stringify(report())),1,null],
+  ];
+  for(const [stdout,status,signal] of outcomes){
+    assert.throws(()=>run(wrapped(stdout,status,signal)),{
+      code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED',restoreFailure:undefined,
+    });
+  }
+});
 test('existing maintenance owns the subsequent backup job with original weather authority and no new dispatch',()=>{
   const maintenance=fs.readFileSync(new URL('../.github/workflows/maintain-admin-document-history.yml',import.meta.url),'utf8');
   const weather=fs.readFileSync(new URL('../.github/workflows/run-current-weather-once.yml',import.meta.url),'utf8');
@@ -262,6 +346,9 @@ test('existing maintenance owns the subsequent backup job with original weather 
   assert(job.indexOf('Reject missing backup source proof')<job.indexOf('run-autonomous-supabase-backup.mjs --plan'));
   assert.match(job,/SUPABASE_BACKUP_SOURCE_WEATHER_RUN_ID: \$\{\{ needs\.admin-document-history\.outputs\.backup_source_weather_run_id \}\}/);
   assert.equal((job.match(/--plan/g)??[]).length,1);assert.equal((job.match(/--execute/g)??[]).length,1);
+  assert(job.includes("failure() && steps.backup-plan.outputs.action == 'restore'"));
+  assert(job.includes("steps.backup-execute.conclusion == 'failure'"));
+  assert(job.includes("steps.backup-execute.outputs.restore_stopped_before_receipt == 'true'"));
   assert(!/gh api --method POST|workflow_run:|schedule:|Bind database backup recipient/.test(job));
   assert(!weather.includes('handoff-supabase-database-backup:'));
   assert(!manual.includes('source_weather_run_id:')&&!manual.includes('run-autonomous-supabase-backup'));

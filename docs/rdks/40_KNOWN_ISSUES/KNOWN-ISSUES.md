@@ -1,3 +1,9 @@
+## 29. november — gendannelsesprøve efter fejl i den isolerede database
+
+Den automatiske gendannelsesprøve #123 stoppede før lagring af en kvittering. Den isolerede database manglede en kolonne i Auth-skemaet. Klargøringen bruger nu den kompatible Auth-version. Ved en lignende fejl før kvitteringen registrerer det almindelige GitHub-job dette i et særskilt trin. Næste vedligeholdelsesvindue kan genkende trinnet i jobbets metadata uden at hente råloggen. Et uafklaret udfald efter forsøg på at gemme kvitteringen holder fortsat automatisk rotation tilbage.
+
+Den observerede fejl i #123 er bundet til dens oprindelige backup #122. Læsetesten med aktuelle GitHub-metadata viste, at den nye kode slipper præcis denne backup igennem til en ny prøve, mens den fortsat stopper for en anden backup. Kildekontrol og faktisk automatisk gendannelse af #122 udestår.
+
 ## 28. november — Worker-udskiftning og gendannelseslås
 
 Den lokale rettelse lader de tre vedligeholdelsesvalg i turlagerets
