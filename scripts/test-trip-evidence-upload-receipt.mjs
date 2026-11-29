@@ -97,9 +97,9 @@ function harness(owner = A, hydrated = true, clock = null) {
     PUBLIC_CONFIG: config, localStorage: storage, fetch, crypto, structuredClone, performance, setTimeout,
     Date: class extends Date { constructor(...args) { super(...(args.length || state.clockMs === undefined ? args : [state.clockMs++])); } },
     window: { addEventListener(name, listener) { (state.listeners ??= new Map()).set(name, listener); } } };
-  vm.runInNewContext(`${serviceBody}\nthis.api={getOwnTripExport,reserveTripEvidenceUpload,submitObservation,submitTripEvidenceObservation,syncPendingObservations,getLocalObservations,getObservationSyncStatus,remoteObservationPayload,submitAccountTripReportObservation,getOwnTripObservations};`, serviceScope);
+  vm.runInNewContext(`${serviceBody}\nthis.api={getOwnTripExport,reserveTripEvidenceUpload,getTripsMissingOutbox,submitObservation,submitTripEvidenceObservation,syncPendingObservations,getLocalObservations,getObservationSyncStatus,remoteObservationPayload,submitAccountTripReportObservation,getOwnTripObservations};`, serviceScope);
   const service = serviceScope.api;
-  const uploaderScope = { ...trip, ...store, ...auth, getLocalObservations: service.getLocalObservations, reserveTripEvidenceUpload: service.reserveTripEvidenceUpload, submitTripEvidenceObservation: service.submitTripEvidenceObservation };
+  const uploaderScope = { ...trip, ...store, ...auth, getLocalObservations: service.getLocalObservations, getTripsMissingOutbox: service.getTripsMissingOutbox, reserveTripEvidenceUpload: service.reserveTripEvidenceUpload, submitTripEvidenceObservation: service.submitTripEvidenceObservation };
   vm.runInNewContext(`${uploaderBody}\nthis.api={currentTripDraftIdentity,requireSameTripDraftIdentity,uploadPendingTripEvidence};`, uploaderScope);
   const controllerScope = { ...store, ...auth, ...uploaderScope.api, t, openTripEvidenceDialog };
   vm.runInNewContext(`${controllerBody}\nthis.api={createTripEvidenceController};`, controllerScope);
@@ -397,6 +397,40 @@ test('old tabs and rollbacks never see a newer owner-bound draft in their storag
     assert.equal(h.storage.getItem(oldPendingKey), oldQueue);
     assert.equal(listPendingTripEvidence(h.storage)[0].tripId, secondTrip);
     assert.equal(h.state.submits.length, 0);
+  } finally { h.finish(); }
+});
+
+test('owner can recover interrupted v2 outbox creation while original draft bytes stay untouched', async () => {
+  const h = harness();
+  const oldPendingKey = 'ravradar-trip-evidence-v2-pending';
+  try {
+    const rows = [firstTrip, secondTrip].map(id =>
+      trip.completeTripEvidence(trip.createTripStartRecord(start(id)), { ...answer, ...stop }));
+    const originalQueue = JSON.stringify(rows);
+    h.storage.setItem(oldPendingKey, originalQueue);
+    const error = new Error('Stop before old outbox write');
+    h.state.failWrite = { key: 'ravradar-observation-outbox-v1', error };
+    await assert.rejects(h.service.submitTripEvidenceObservation(payload(firstTrip)), value => value === error);
+    const original = h.service.getLocalObservations()[0];
+    assert.equal(original.user_id, A);
+    assert.equal(original.sync_status, 'pending');
+    assert.equal(h.storage.getItem('ravradar-observation-outbox-v1'), null);
+    h.state.failWrite = null;
+    h.state.failSubmit = false;
+    const controller = h.controller();
+    await h.login(B);
+    assert.equal((await controller.flush()).attempted, 0);
+    assert.equal(h.state.submits.length, 0);
+    await h.login(A);
+    assert.equal((await controller.flush()).submitted, 1);
+    assert.deepEqual(h.state.submits.map(body => {
+      const row = JSON.parse(body);
+      return [row.trip_id, row.user_id, row.submitted_at];
+    }), [[firstTrip, A, original.submitted_at]]);
+    assert.equal(h.storage.getItem(oldPendingKey), originalQueue);
+    assert.equal(h.service.getLocalObservations()[0].sync_status, 'synced');
+    assert.equal((await controller.flush()).attempted, 0);
+    assert.equal(h.state.submits.length, 1);
   } finally { h.finish(); }
 });
 

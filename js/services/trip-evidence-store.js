@@ -10,6 +10,7 @@ import {
 // An already open older page still reads and writes the v2 keys.
 const ACTIVE_KEY = 'ravradar-trip-evidence-v3-active';
 const PENDING_KEY = 'ravradar-trip-evidence-v3-pending';
+const PRIOR_PENDING_KEY = 'ravradar-trip-evidence-v2-pending';
 
 function resolveStorage(storage) {
   const resolved = storage || globalThis.localStorage;
@@ -51,6 +52,13 @@ export function listPendingTripEvidence(storage = null) {
     target.setItem(PENDING_KEY, JSON.stringify(migrated));
   }
   return migrated;
+}
+
+export function readPriorPendingTripEvidence(storage = null) {
+  try {
+    const pending = readJson(resolveStorage(storage), PRIOR_PENDING_KEY, []);
+    return Array.isArray(pending) ? pending : [];
+  } catch { return []; }
 }
 
 export function beginTripEvidence(input, storage = null, ownerId) {

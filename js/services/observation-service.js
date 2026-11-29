@@ -78,6 +78,12 @@ function readStoredObservationRows(key){
 }
 function readMigratedRows(key,strict=true){const rows=strict?readStoredObservationRows(key):read(key,[]);if(!Array.isArray(rows))return [];const migrated=rows.map(migrateLegacyTripObservationRow);if(migrated.some((row,index)=>row!==rows[index]))write(key,migrated);return migrated;}
 export function getLocalObservations(){return readMigratedRows(LOCAL_KEY,false);}
+export function getTripsMissingOutbox(){
+  const queuedIds=new Set(readStoredObservationRows(OUTBOX_KEY).map(row=>row?.id));
+  return readStoredObservationRows(LOCAL_KEY).filter(row=>record(row)
+    &&row.schema_version===TRIP_EVIDENCE_SCHEMA_VERSION&&row.sync_status==='pending'
+    &&Object.hasOwn(row,'user_id')&&!queuedIds.has(row.id));
+}
 export function getObservationSyncStatus(){const rows=readMigratedRows(LOCAL_KEY),pending=readMigratedRows(OUTBOX_KEY);return {local:rows.length,pending:pending.length,synced:rows.filter(x=>x.sync_status==='synced').length,lastAttemptAt:localStorage.getItem('ravradar-observation-last-sync')};}
 export async function getOwnTripObservations({ limit = 100 } = {}) {
   if (!enabled) throw new Error('Login og turlog er ikke aktiveret endnu.');
@@ -256,7 +262,7 @@ async function drainPendingObservations(){
     }catch(error){
       settleObservationSync(row,{sync_status:'pending',sync_error:error.message});
     }
-    // Only this direct, fresh, typed POST receipt may finish its exact v2.
+    // Only this direct, fresh, typed POST receipt may finish its exact queued draft.
     // A cleanup failure is local: never recast a stored row as upload failure.
     if(evidence&&receipt?.stored===true&&settled&&authIdentityEpoch()===identity
       &&currentSession()?.user?.id===row.user_id

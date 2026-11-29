@@ -1,8 +1,8 @@
 import { assertTripEvidencePrivacy, toObservationTripColumns } from './trip-evidence-contract.js?v=4.0.603';
-import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted } from './trip-evidence-store.js?v=4.0.603&trip-owner=20261129';
+import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted, readPriorPendingTripEvidence } from './trip-evidence-store.js?v=4.0.603&trip-owner=20261129';
 
 import { assertAuthIdentitySettled, authIdentityEpoch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603';
-import { getLocalObservations, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.603&trip-owner=20261129';
+import { getLocalObservations, getTripsMissingOutbox, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.603&trip-owner=20261129';
 
 function sameUploadedTripValue(left, right) {
   if (left === right) return true;
@@ -53,13 +53,32 @@ export async function uploadPendingTripEvidence({ persist, storage = null } = {}
     : new Map();
   const candidates = queued.filter(evidence => evidence?.tripId
     && (Object.hasOwn(evidence, 'localDraftOwnerId') || existingOwners.has(evidence.tripId)));
+
+  // The old blind reader can still use its v2 bytes. The new page only
+  // retries a previously saved, explicitly owned row whose outbox write failed.
+  const priorQueue = persist === submitTripEvidenceObservation ? readPriorPendingTripEvidence(storage) : [];
+  const priorOwners = priorQueue.length
+    ? new Map(getTripsMissingOutbox().map(row => [row.trip_id, row.user_id]))
+    : new Map();
+  const queuedIds = new Set(queued.map(evidence => evidence?.tripId));
+  const priorCandidates = new Map();
+  for (const evidence of priorQueue) {
+    const id = evidence?.tripId;
+    if (id && priorOwners.has(id) && !queuedIds.has(id)) {
+      priorCandidates.set(id, priorCandidates.has(id) ? null : evidence);
+    }
+  }
+  const priorRetries = new Set([...priorCandidates.values()].filter(Boolean));
+  candidates.push(...priorRetries);
   const result = { attempted: 0, submitted: 0, failed: 0, failures: [] };
   if (!candidates.length) return result;
 
   const session = currentSession();
   const ownerUnknown = Boolean(session?.access_token && !session?.user?.id);
-  const matchesOwner = (evidence, ownerId) => evidence.localDraftOwnerId === ownerId
-    || (!Object.hasOwn(evidence, 'localDraftOwnerId') && existingOwners.get(evidence.tripId) === ownerId);
+  const matchesOwner = (evidence, ownerId) => priorRetries.has(evidence)
+    ? priorOwners.get(evidence.tripId) === ownerId
+    : evidence.localDraftOwnerId === ownerId
+      || (!Object.hasOwn(evidence, 'localDraftOwnerId') && existingOwners.get(evidence.tripId) === ownerId);
   const reserved = ownerUnknown ? candidates : candidates.filter(evidence => matchesOwner(evidence, session?.user?.id ?? null));
   const release = reserveTripEvidenceUpload(reserved);
   try {
@@ -75,16 +94,17 @@ export async function uploadPendingTripEvidence({ persist, storage = null } = {}
         const payload = toObservationTripColumns(evidence);
         assertTripEvidencePrivacy(payload);
         requireSameTripDraftIdentity(identity);
+        const prior = priorRetries.has(evidence);
         const receipt = await persist(payload, {
           conflictTarget: 'trip_id',
           expectedOwnerId: identity.ownerId,
-          requireExistingOwner: !Object.hasOwn(evidence, 'localDraftOwnerId')
+          requireExistingOwner: prior || !Object.hasOwn(evidence, 'localDraftOwnerId')
         });
         if (receipt?.stored === 'pending' || receipt?.stored === 'local') {
           throw new Error('Turen er gemt på enheden og afventer afsendelse.');
         }
         requireSameTripDraftIdentity(identity);
-        if (!markTripEvidenceSubmitted(tripId, storage, evidence)
+        if ((prior || !markTripEvidenceSubmitted(tripId, storage, evidence))
           && !(persist === submitTripEvidenceObservation && exactRemoteTripReceipt(receipt, payload, identity.ownerId))) {
           throw new Error('Den bekræftede tur fandtes ikke længere i den lokale kø.');
         }
