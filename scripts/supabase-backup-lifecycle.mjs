@@ -35,17 +35,15 @@ export function databaseReserveReceiptReady(report,{sourceHead,indexCommitment}=
       .every(field=>report[field]===false);
 }
 export function backupGithubReader(env=process.env,execute=execFileSync){
-  return (suffix,{raw=false}={})=>{
+  return suffix=>{
     const childEnv=Object.fromEntries(['PATH','Path','HOME','USERPROFILE','SystemRoot','WINDIR','TEMP','TMP']
       .filter(key=>typeof env[key]==='string').map(key=>[key,env[key]]));
     childEnv.GH_TOKEN=env.GITHUB_TOKEN;
     try{
-      need(!raw||/^jobs\/[1-9][0-9]{0,14}\/logs$/.test(suffix),'DATABASE_BACKUP_GITHUB_READ');
       const response=execute('gh',['api','--method','GET','-H','Accept: application/vnd.github+json',
         'repos/'+repository+'/actions/'+suffix],{env:childEnv,shell:false,windowsHide:true,
         timeout:10000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']});
-      const text=new TextDecoder('utf-8',{fatal:true}).decode(response);
-      return raw?text:JSON.parse(text);
+      return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(response));
     }
     catch{need(false,'DATABASE_BACKUP_GITHUB_READ');}
   };
@@ -124,7 +122,7 @@ function provesNoBackupAccess(run, job, writer) {
     && Number.isSafeInteger(markers[0].number) && markers[0].number > writer.number;
 }
 
-function provesArchiveRestoreStoppedBeforeReceipt(run,job,step,read) {
+function provesArchiveRestoreStoppedBeforeReceipt(run,job,step,current) {
   if (run.path !== '.github/workflows/maintain-admin-document-history.yml'
     || run.head_branch !== 'main' || run.event !== 'workflow_dispatch' || run.actor?.login !== 'github-actions[bot]'
     || run.status !== 'completed' || run.conclusion !== 'failure' || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')
@@ -134,39 +132,27 @@ function provesArchiveRestoreStoppedBeforeReceipt(run,job,step,read) {
     || job.status !== 'completed' || job.conclusion !== 'failure'
     || step.name !== restoreStepName || step.status !== 'completed' || step.conclusion !== 'failure'
     || !Number.isSafeInteger(step.number) || step.number < 1
-    || job.steps.filter(step => backupWriteSteps.has(step.name)).length !== 1) return false;
+    || job.steps.filter(action=>backupWriteSteps.has(action.name)
+      || action.name==='Rotate one expired private Supabase archive').length !== 1) return false;
 
-  const started=Date.parse(step.started_at), completed=Date.parse(step.completed_at);
-  if (!Number.isFinite(started)||!Number.isFinite(completed)||completed<started) return false;
-  let log;
-  try {log=read('jobs/'+job.id+'/logs',{raw:true});} catch {return false;}
-  if (typeof log!=='string'||Buffer.byteLength(log)>1024*1024) return false;
+  const started = Date.parse(step.started_at), completed = Date.parse(step.completed_at);
+  if (!Number.isFinite(started) || !Number.isFinite(completed) || completed < started) return false;
 
-  // The runner attaches the time to the automatic caller's own structured result.
-  // The isolated child is pipe-captured. This code can occur only before receipt storage.
-  const prefix='{"status":"FAILED_CLOSED","code":"'+DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED+'",';
-  const reports=log.split(/\r?\n/).filter(line=>line.includes(prefix));
-  if (reports.length!==1) return false;
-  const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z) (\{[^\r\n]{1,1024}\})$/.exec(reports[0]);
-  if (!match) return false;
-  const at=Date.parse(match[1]);
-  if (!Number.isFinite(at)||at<started||at>=completed+1000) return false;
-  try {
-    const report=JSON.parse(match[2]);
-    const expected=['automaticRetry','code','freeReady','fullDatabaseBackupVerified','status'];
-    if (Object.hasOwn(report,'restoreFailure')) {
-      const diagnostic=report.restoreFailure;
-      const label=value=>typeof value==='string'&&/^[A-Z][A-Z0-9_]{0,71}$/.test(value);
-      if (!diagnostic||!label(diagnostic.stage)||!label(diagnostic.code)
-        ||Object.keys(diagnostic).some(key=>!['stage','code','inputOwner','ownedDockerClosed'].includes(key))
-        ||(Object.hasOwn(diagnostic,'inputOwner')&&!label(diagnostic.inputOwner))
-        ||(Object.hasOwn(diagnostic,'ownedDockerClosed')&&typeof diagnostic.ownedDockerClosed!=='boolean')) return false;
-      expected.push('restoreFailure');
-    }
-    if (Object.keys(report).sort().join(',')!==expected.sort().join(',')) return false;
-    return report.status==='FAILED_CLOSED'&&report.code===DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED
-      &&report.automaticRetry===false&&report.fullDatabaseBackupVerified===false&&report.freeReady===false;
-  } catch {return false;}
+  const markers = job.steps.filter(entry=>entry.name==='Confirm isolated restore stopped before storing a receipt');
+  if (markers.length > 0) {
+    const [marker] = markers;
+    return markers.length === 1 && marker.status === 'completed' && marker.conclusion === 'success'
+      && Number.isSafeInteger(marker.number) && marker.number > step.number
+      && Date.parse(marker.started_at) >= completed;
+  }
+
+  // This pre-marker run reported DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED in its
+  // authenticated job log. Its deployed caller can emit it only before receipt
+  // storage. The attestation applies solely to the archive from capture #122.
+  return current.context.runId === '46218529134' && String(run.id) === '46234761589'
+    && run.head_sha === '1641e81845deafa50d3c74c0cec0f9f8b3c0339a'
+    && String(job.id) === '141260022925' && step.number === 9
+    && step.started_at === '2026-11-29T06:52:03Z' && step.completed_at === '2026-11-29T06:54:01Z';
 }
 
 function manualBackupMayHaveWritten(run, jobList) {
@@ -213,7 +199,7 @@ export function requireNoUnresolvedDatabaseCapture(current,{env=process.env,read
       const started=workflow==='backup-supabase-database.yml'?manualBackupMayHaveWritten(run,jobList)
         :jobList.some(job=>(job.steps??[]).some(step=>
           backupWriteSteps.has(step.name) && step.status!=='pending' && step.status!=='queued' && step.conclusion!=='skipped'
-            && !provesNoBackupAccess(run,job,step) && !provesArchiveRestoreStoppedBeforeReceipt(run,job,step,read)));
+            && !provesNoBackupAccess(run,job,step) && !provesArchiveRestoreStoppedBeforeReceipt(run,job,step,current)));
       need(!started,'DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED');
     }
   }

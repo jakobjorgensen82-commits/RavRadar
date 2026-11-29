@@ -95,8 +95,14 @@ export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies
       RESTORE_ARCHIVE_CONFIRMATION:'RESTORE-PRIVATE-ARCHIVE-IN-ISOLATED-LOCAL-POSTGRES'};
     const untilNext=Date.parse(trigger.nextWeatherSlot)-now()-5*60_000;
     need(Number.isFinite(untilNext)&&untilNext>0,'DATABASE_BACKUP_RESTORE_DEADLINE');
-    const report=await (dependencies.restore??runCurrentDatabaseArchiveRestore)(restoreEnv,{
-      timeout:Math.min(23*60_000,untilNext)});
+    let report;
+    try {
+      report=await (dependencies.restore??runCurrentDatabaseArchiveRestore)(restoreEnv,{
+        timeout:Math.min(23*60_000,untilNext)});
+    } catch (error) {
+      if (error?.code===DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED) error.restoreStoppedBeforeReceipt=true;
+      throw error;
+    }
     need(databaseReserveReceiptReady(report,{sourceHead:env.GITHUB_SHA,
       indexCommitment:restoreEnv.RESTORE_ARCHIVE_INDEX_COMMITMENT}),'DATABASE_BACKUP_ARCHIVE_RESTORE_NOT_VERIFIED');
     const receipt=await (dependencies.persistRestore??persistSupabaseDatabaseRestoreReceipt)({report,indexSha256:current.indexSha256},own);
@@ -132,6 +138,8 @@ export function databaseBackupWorkflowOutputs(phase, result) {
     return 'proceed='+String(result.proceed)+'\n'+'action='+(result.action??'none')+'\n'
       +'plan_outcome='+backupPlanOutcomes[result.status]+'\n';
   }
+  if (phase === 'execute' && result.code === DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED
+    && result.restoreStoppedBeforeReceipt === true) return 'restore_stopped_before_receipt=true\n';
   if (phase === 'execute' && result.status === 'DATABASE_BACKUP_SKIPPED_ORIGINAL_WEATHER_WINDOW'
     && result.privateAccessStarted === false) return 'no_private_access=true\n';
   return '';
@@ -145,6 +153,8 @@ async function main(){const args=process.argv.slice(2);
   console.log(JSON.stringify(result));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)main().catch(error=>{
+  const outputs=process.argv[2]==='--execute' ? databaseBackupWorkflowOutputs('execute',error) : '';
+  if(outputs&&process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,outputs);
   console.error(JSON.stringify({status:'FAILED_CLOSED',code:/^[A-Z][A-Z0-9_]{0,95}$/.test(error.code??'')?error.code:'DATABASE_BACKUP_FAILED_CLOSED',
     ...(error.code===DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED&&error.restoreFailure?{restoreFailure:error.restoreFailure}:{}),
     automaticRetry:false,fullDatabaseBackupVerified:false,freeReady:false}));process.exitCode=1;
