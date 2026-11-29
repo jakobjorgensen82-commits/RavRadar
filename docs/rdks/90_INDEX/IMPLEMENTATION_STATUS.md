@@ -5,6 +5,9 @@
 - [x] Fjern den ekstra lokalt lagrede observationstæller fra oversigten. En ulæselig lokal liste kunne stoppe oversigten inden det centrale turtal. Fanen Observationer håndterer læsefejlen og bevarer dataene.
 - [ ] Kør den normale kilde- og PostgreSQL-kontrol. Installér kun den fremadrettede ekspertmigration og `trip-log`, og bekræft klassifikationen i administrationen. Kontrollér oversigten og fanen Observationer efter kodeudgivelsen.
 
+## 29. november — samme prognosetime i den vestlige strømhistorik
+
+Fire vestlige kystdele gik fra 37 til 34 dokumenterede strømtimer ved den samme prognosetime i #421 og #422. Det eksisterende Actions-spor kan lokalt vise dækningen ved den første time og fire timer frem for de fire dele og en DMI-kontrol fra samme zone. En senere kørsel kan dermed sammenlignes ved samme UTC-time. Sporet medtager kun intervalstatus, timeantal og kendte kildekategorier. En ukendt kilde og et ikke observeret interval forbliver ukendte. Afprøv den afgrænsede rapport i normale kørsler, før årsagen til forskellen konkluderes.
 
 ## 28. november — privatkontrol ved prognosegemning
 

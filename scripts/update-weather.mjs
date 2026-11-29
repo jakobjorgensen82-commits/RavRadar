@@ -111,7 +111,7 @@ import { buildOpenMeteoIndependentHourlyComponents, fetchOpenMeteoComponentRespo
 import { OPEN_METEO_PART_COMPONENTS, OPEN_METEO_NATIVE_NEAREST_POLICIES, openMeteoComponentRequestParts, openMeteoComponentGridMatches } from './lib/open-meteo-part-bank.mjs';
 import { preferQualifiedDmiComponentSource } from './lib/weather-component-selection.mjs';
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
-import { safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
+import { safeCurrentHistoryComparison, safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
 import {
   CANDIDATE_G_OPERATIONAL_ROLLBACK_ID,
@@ -267,6 +267,13 @@ const RAVSCORE_CURRENT_TRACE_PATH =
   process.env.RAVSCORE_CURRENT_TRACE_PATH?.trim() || null;
 const RAVSCORE_HISTORICAL_WAVE_TRANSITION_PATH =
   process.env.RAVSCORE_HISTORICAL_WAVE_TRANSITION_PATH?.trim() || null;
+const CURRENT_HISTORY_COMPARISON_PARTS = new Set([
+  'dk-b03-04-national-part-01',
+  'dk-b03-04-national-part-02',
+  'dk-b03-04-national-part-03',
+  'dk-b03-04-national-part-04',
+  'dk-b03-07-national-part-02',
+]);
 const RAVSCORE_CURRENT_TRACE_PART_IDS = new Set(
   (process.env.RAVSCORE_CURRENT_TRACE_PART_IDS ?? '')
     .split(',')
@@ -2132,6 +2139,7 @@ function scoreCoastalPartsRuntime(
   let furWaterRoutingTrace = null;
   const sourceAgeRows = [];
   const currentInputTraceRows = [];
+  const currentHistoryComparison = [];
   const protectedSameRunDmiRetentions = {
     current: { SAME_VALUES: 0, DIFFERENT_VALUES: 0 },
     wave: { SAME_VALUES: 0, DIFFERENT_VALUES: 0 },
@@ -2747,6 +2755,18 @@ function scoreCoastalPartsRuntime(
         { ...part, zoneId },
       );
       if (retainedCurrentTransition) currentSourceDomainTransitions[part.partId] = retainedCurrentTransition;
+      if (RAVSCORE_CURRENT_TRACE_PATH && CURRENT_HISTORY_COMPARISON_PARTS.has(part.partId)) {
+        currentHistoryComparison.push({
+          partId: part.partId,
+          windows: safeCurrentHistoryComparison({
+            referenceAt: partForecastStartAt,
+            stateRows: ravScoreState.rows,
+            previousEvidence: initialSelection.state?.currentEvidence,
+            recoveryHourly: recovery.hourly,
+            selectedHourly: hourly,
+          }),
+        });
+      }
       const sanitizedTraceHour = RAVSCORE_CURRENT_TRACE_PATH
         ? hourly.find(hour => hour?.time === partForecastStartAt) ?? null
         : null;
@@ -3099,6 +3119,7 @@ function scoreCoastalPartsRuntime(
       coordinatesIncluded: false,
       componentStageSummary,
       rows: currentInputTraceRows,
+      currentHistoryComparison,
     } : null,
     candidateGRollbackRuntime: rollbackReady ? candidateGRollbackRuntime : null,
     candidateGWarmupRuntime: rollbackReady
