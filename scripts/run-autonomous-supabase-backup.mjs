@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {runHostedSupabaseBackup} from './run-hosted-supabase-backup.mjs';
 import {inspectSupabaseDatabaseBackupLifecycle,rotateSupabaseDatabaseBackups,persistSupabaseDatabaseRestoreReceipt,
   DB_REMOTE_BACKUP_POLICY} from './archive-supabase-database-backup.mjs';
-import {verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,DATABASE_BACKUP_INTERVAL_MS,
+import {verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,DATABASE_BACKUP_INTERVAL_MS,DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED,
   databaseRestoreCommitment,databaseReserveReceiptReady} from './supabase-backup-lifecycle.mjs';
 import {DB_BACKUP_CIPHER_LIMITS} from './seal-supabase-database-export.mjs';
 
@@ -48,7 +48,7 @@ export function runCurrentDatabaseArchiveRestore(env,{execute=execFileSync,execP
   }catch(error){
     // The existing archive CLI emits a structured failure on stdout before exiting 1.
     // Project only labels and the cleanup flag, never stderr or the report payload.
-    const failure=new Error('DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED');
+    const failure=new Error(DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED);
     failure.code=failure.message;
     failure.restoreFailure=restoreFailureFromChild(error);
     throw failure;
@@ -146,6 +146,6 @@ async function main(){const args=process.argv.slice(2);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)main().catch(error=>{
   console.error(JSON.stringify({status:'FAILED_CLOSED',code:/^[A-Z][A-Z0-9_]{0,95}$/.test(error.code??'')?error.code:'DATABASE_BACKUP_FAILED_CLOSED',
-    ...(error.code==='DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED'&&error.restoreFailure?{restoreFailure:error.restoreFailure}:{}),
+    ...(error.code===DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED&&error.restoreFailure?{restoreFailure:error.restoreFailure}:{}),
     automaticRetry:false,fullDatabaseBackupVerified:false,freeReady:false}));process.exitCode=1;
 });

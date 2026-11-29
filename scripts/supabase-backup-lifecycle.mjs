@@ -5,6 +5,7 @@ const repository='jakobjorgensen82-commits/RavRadar',repositoryId=1306858343;
 const need=(ok,code)=>{if(!ok){const error=new Error(code);error.code=code;throw error;}};
 const id=value=>/^[1-9][0-9]{0,14}$/.test(String(value??''));
 export const DATABASE_BACKUP_INTERVAL_MS=7*24*60*60*1000;
+export const DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED='DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED';
 export const databaseRestoreCommitment=index=>crypto.createHash('sha256')
   .update(JSON.stringify(['RavRadar/SupabaseArchiveRestore/v1/selector',index])).digest('hex');
 export function confirmDatabaseBackupMain(env=process.env,{execute=execFileSync}={}){
@@ -34,13 +35,18 @@ export function databaseReserveReceiptReady(report,{sourceHead,indexCommitment}=
       .every(field=>report[field]===false);
 }
 export function backupGithubReader(env=process.env,execute=execFileSync){
-  return suffix=>{
+  return (suffix,{raw=false}={})=>{
     const childEnv=Object.fromEntries(['PATH','Path','HOME','USERPROFILE','SystemRoot','WINDIR','TEMP','TMP']
       .filter(key=>typeof env[key]==='string').map(key=>[key,env[key]]));
     childEnv.GH_TOKEN=env.GITHUB_TOKEN;
-    try{return JSON.parse(execute('gh',['api','--method','GET','-H','Accept: application/vnd.github+json',
-      'repos/'+repository+'/actions/'+suffix],{env:childEnv,shell:false,windowsHide:true,
-      timeout:10000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']}).toString('utf8'));}
+    try{
+      need(!raw||/^jobs\/[1-9][0-9]{0,14}\/logs$/.test(suffix),'DATABASE_BACKUP_GITHUB_READ');
+      const response=execute('gh',['api','--method','GET','-H','Accept: application/vnd.github+json',
+        'repos/'+repository+'/actions/'+suffix],{env:childEnv,shell:false,windowsHide:true,
+        timeout:10000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']});
+      const text=new TextDecoder('utf-8',{fatal:true}).decode(response);
+      return raw?text:JSON.parse(text);
+    }
     catch{need(false,'DATABASE_BACKUP_GITHUB_READ');}
   };
 }
@@ -97,7 +103,8 @@ export function verifyDatabaseBackupReserve({indexSha256,restoreRunId},
     'DATABASE_BACKUP_RESERVE_NOT_RECOVERY_VERIFIED');
   return {indexSha256,restoreRunId:String(restoreRunId),sourceHead:run.head_sha};
 }
-const backupWriteSteps = new Set(['Capture private Supabase database', 'Restore and seal current private Supabase archive']);
+const restoreStepName='Restore and seal current private Supabase archive';
+const backupWriteSteps = new Set(['Capture private Supabase database', restoreStepName]);
 const terminalStepConclusions = new Set(['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required']);
 const terminalRunOrJobConclusions = new Set([...terminalStepConclusions, 'startup_failure', 'stale']);
 
@@ -115,6 +122,40 @@ function provesNoBackupAccess(run, job, writer) {
   return job.steps.filter(step => backupWriteSteps.has(step.name)).length === 1
     && markers.length === 1 && markers[0].status === 'completed' && markers[0].conclusion === 'success'
     && Number.isSafeInteger(markers[0].number) && markers[0].number > writer.number;
+}
+
+function provesArchiveRestoreStoppedBeforeReceipt(run,job,step,read) {
+  if (run.path !== '.github/workflows/maintain-admin-document-history.yml'
+    || run.head_branch !== 'main' || run.event !== 'workflow_dispatch' || run.actor?.login !== 'github-actions[bot]'
+    || run.status !== 'completed' || run.conclusion !== 'failure' || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')
+    || run.repository?.full_name !== repository || run.head_repository?.full_name !== repository
+    || job.name !== 'Maintain one due private database backup after document history' || !id(job.id)
+    || String(job.run_id) !== String(run.id) || job.run_attempt !== 1 || job.head_sha !== run.head_sha
+    || job.status !== 'completed' || job.conclusion !== 'failure'
+    || step.name !== restoreStepName || step.status !== 'completed' || step.conclusion !== 'failure'
+    || !Number.isSafeInteger(step.number) || step.number < 1
+    || job.steps.filter(step => backupWriteSteps.has(step.name)).length !== 1) return false;
+
+  const started=Date.parse(step.started_at), completed=Date.parse(step.completed_at);
+  if (!Number.isFinite(started)||!Number.isFinite(completed)||completed<started) return false;
+  let log;
+  try {log=read('jobs/'+job.id+'/logs',{raw:true});} catch {return false;}
+  if (typeof log!=='string'||Buffer.byteLength(log)>1024*1024) return false;
+
+  // The runner attaches the time to the automatic caller's own structured result.
+  // The isolated child is pipe-captured. This code can occur only before receipt storage.
+  const prefix='{"status":"FAILED_CLOSED","code":"'+DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED+'",';
+  const reports=log.split(/\r?\n/).filter(line=>line.includes(prefix));
+  if (reports.length!==1) return false;
+  const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z) (\{[^\r\n]{1,1024}\})$/.exec(reports[0]);
+  if (!match) return false;
+  const at=Date.parse(match[1]);
+  if (!Number.isFinite(at)||at<started||at>=completed+1000) return false;
+  try {
+    const report=JSON.parse(match[2]);
+    return report.status==='FAILED_CLOSED'&&report.code===DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED
+      &&report.automaticRetry===false&&report.fullDatabaseBackupVerified===false&&report.freeReady===false;
+  } catch {return false;}
 }
 
 function manualBackupMayHaveWritten(run, jobList) {
@@ -161,7 +202,7 @@ export function requireNoUnresolvedDatabaseCapture(current,{env=process.env,read
       const started=workflow==='backup-supabase-database.yml'?manualBackupMayHaveWritten(run,jobList)
         :jobList.some(job=>(job.steps??[]).some(step=>
           backupWriteSteps.has(step.name) && step.status!=='pending' && step.status!=='queued' && step.conclusion!=='skipped'
-            && !provesNoBackupAccess(run,job,step)));
+            && !provesNoBackupAccess(run,job,step) && !provesArchiveRestoreStoppedBeforeReceipt(run,job,step,read)));
       need(!started,'DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED');
     }
   }

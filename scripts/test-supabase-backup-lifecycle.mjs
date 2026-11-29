@@ -65,6 +65,42 @@ test('unresolved capture or receipt writer stops a fresh action; authenticated o
   run.run_attempt=2;assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}),{code:'DATABASE_BACKUP_CAPTURE_ATTEMPT_UNKNOWN'});
   data.total_count=2;assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}),{code:'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND'});
 });
+test('a terminal isolated restore failure with a matching own receipt allows the next original backup window',()=>{
+  const current={completedAt:'2026-11-29T03:12:21.000Z',context:{runId:'90'},restoreRunIds:[]};
+  const run={id:150,path:'.github/workflows/maintain-admin-document-history.yml',run_attempt:1,repository:repo,
+    head_repository:repo,head_branch:'main',head_sha:head,event:'workflow_dispatch',actor:{login:'github-actions[bot]'},
+    status:'completed',conclusion:'failure'};
+  const job={id:151,name:'Maintain one due private database backup after document history',run_id:150,run_attempt:1,
+    head_sha:head,status:'completed',conclusion:'failure',steps:[
+      {name:'Restore and seal current private Supabase archive',number:9,status:'completed',conclusion:'failure',
+        started_at:'2026-11-29T06:52:03Z',completed_at:'2026-11-29T06:54:01Z'},
+    ]};
+  const report={status:'FAILED_CLOSED',code:'DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED',
+    automaticRetry:false,fullDatabaseBackupVerified:false,freeReady:false};
+  const line='2026-11-29T06:54:01.013Z '+JSON.stringify(report);
+  const check=({prior=run,priorJob=job,log=line}={})=>requireNoUnresolvedDatabaseCapture(current,{
+    env,
+    read:(route,options)=>route.startsWith('workflows/maintain-admin-document-history.yml')?{total_count:1,workflow_runs:[prior]}
+      :route.startsWith('workflows/')?{total_count:0,workflow_runs:[]}
+      :route==='jobs/151/logs'&&options?.raw===true?log:{total_count:1,jobs:[priorJob]},
+  });
+  assert.doesNotThrow(()=>check());
+  const future={...report,restoreFailure:{stage:'RESTORE_ARCHIVE_ROLES_SCHEMA_DATA',code:'SQLSTATE_42703'}};
+  assert.doesNotThrow(()=>check({log:'2026-11-29T06:54:01.013Z '+JSON.stringify(future)}));
+
+  const variants=[
+    {log:''},
+    {log:line+'\n'+line},
+    {log:line.replace('06:54:01.013','06:54:02.013')},
+    {log:line.replace('ARCHIVE_RESTORE_FAILED','RESTORE_RECEIPT_READBACK')},
+    {prior:{...run,actor:{login:'other'}}},
+    {priorJob:{...job,conclusion:'cancelled'}},
+    {priorJob:{...job,steps:[{...job.steps[0],name:'Capture private Supabase database'}]}},
+    {priorJob:{...job,steps:[{...job.steps[0],conclusion:'timed_out'}]}},
+  ];
+  for(const variant of variants)
+    assert.throws(()=>check(variant),{code:'DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED'});
+});
 test('a due backup that loses its weather window during setup leaves exact proof of no private access', async () => {
   const source=fixture();
   let clock=Date.parse('2026-11-10T03:44:00Z'), privateCalls=0;
