@@ -399,6 +399,8 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
         'node scripts/test-forecast-share-pages-deploy.mjs']},
     {area:'ownerErasure',paths:['supabase/functions/_shared/trip-owner-erasure.js','scripts/test-delete-trip-owner-data-readback.mjs'],
       commands:['node --test scripts/test-delete-trip-owner-data-readback.mjs']},
+    {area:'tripRecovery',paths:['scripts/lib/reconcile-held-trip-erasures.mjs','scripts/test-reconcile-held-trip-erasures.mjs'],
+      commands:['node --test scripts/test-reconcile-held-trip-erasures.mjs','node --test scripts/test-account-erasure-outbox.mjs']},
     {area:'accountSchemaFixture',paths:['scripts/test-account-erasure-outbox.mjs'],
       commands:['node --test scripts/test-account-erasure-outbox.mjs']},
   ];

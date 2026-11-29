@@ -1,3 +1,8 @@
+## 29. november — skrivefri gendannelsesprøve for den nuværende turlog
+
+- [x] Afprøv to ens læsninger af de ti turlagre og en lokal gendannelse i hukommelsen. Medtag observationsrækker, register og slettemarkører. Publicér status og summer.
+- [ ] Kvalificér kildeændringen og kør én skrivefri prøve på de faktiske turrækker. Verificér fortsat historisk gendannelse og genafspilning af sletninger særskilt.
+
 ## 29. november — Ekspertkontoens filter og slettebeskyttelse
 
 - [x] Administrationen viste fem gemte ture og observationer. Ejerfilteret viste den forventede konto. Ekspertfilteret var tomt, fordi den eksisterende ekspertkonto og den konfigurerede adresse var stavet forskelligt.
