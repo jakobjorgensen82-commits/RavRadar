@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { assertOwnerTripErasureReadback, deleteOwnerTrips } from '../../cloudflare/trip-gateway/worker.js';
 import { canonicalJson, normalizeCloudflareGatewayUrl } from '../../supabase/functions/_shared/trip-storage.js';
 import {
@@ -427,6 +428,166 @@ async function restoreRetainedRows(shards, work, requireHold) {
     }
   }
   return work.length;
+}
+
+const currentTripSnapshotError = () => new Error('TRIP_CURRENT_ROWS_UNVERIFIED');
+// A single statement sees the three tables and the size manifest at one
+// consistent moment per shard. No control or statistics tables are read.
+const currentTripSnapshotSelect = `with projected as (
+  ${retainedTables.map(({ name, key, columns }, index) => `
+    select ${index} as table_index, ${key} as row_key,
+      json_object(${columns.map(column => `'${column}', ${column}`).join(', ')}) as row_json
+    from ${name}`).join('\n    union all')}
+), manifest as (
+  select count(*) as row_count, coalesce(sum(length(cast(row_json as blob))), 0) as row_bytes
+  from projected
+)
+select -1 as table_index, null as row_key, null as row_json, row_count, row_bytes from manifest
+union all
+select table_index, row_key, row_json, null, null from projected, manifest where row_bytes <= cast(? as integer)
+order by table_index, row_key collate binary`;
+
+async function readCurrentTripSnapshotResponse(response) {
+  const maximumBytes = 2 * maximumSnapshotBytes;
+  const length = response.headers.get('content-length');
+  if (!response.body || (length !== null && (!/^\d+$/.test(length) || Number(length) > maximumBytes))) {
+    void response.body?.cancel().catch(() => {});
+    throw currentTripSnapshotError();
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maximumBytes) throw currentTripSnapshotError();
+      chunks.push(value);
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total)));
+  } catch {
+    void reader.cancel().catch(() => {});
+    throw currentTripSnapshotError();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function captureCurrentTripSnapshot({ accountId, cloudflareToken, fetchImpl }, bindings) {
+  const rows = bindings.map(() => retainedTables.map(() => []));
+  let remainingBytes = maximumSnapshotBytes - Buffer.byteLength(canonicalJson(rows));
+  for (const [index, { database_id }] of bindings.entries()) {
+    const response = await boundedFetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${database_id}/query`, {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        headers: { Authorization: `Bearer ${cloudflareToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sql: currentTripSnapshotSelect, params: [String(remainingBytes)] }),
+      }, { fetchImpl },
+    );
+    if (!response.ok || response.redirected) {
+      void response.body?.cancel().catch(() => {});
+      throw currentTripSnapshotError();
+    }
+    const body = await readCurrentTripSnapshotResponse(response);
+    const reply = body?.result?.[0];
+    if (body?.success !== true || !Array.isArray(body.result) || body.result.length !== 1
+      || reply?.success !== true || reply.meta?.served_by_primary !== true
+      || reply.meta?.changed_db !== false || reply.meta?.rows_written !== 0
+      || !Array.isArray(reply.results) || reply.results.length === 0) throw currentTripSnapshotError();
+    const [manifest, ...entries] = reply.results;
+    if (manifest?.table_index !== -1 || manifest.row_key !== null || manifest.row_json !== null
+      || manifest.row_count !== entries.length || !Number.isSafeInteger(manifest.row_bytes)
+      || manifest.row_bytes < 0 || manifest.row_bytes > remainingBytes) throw currentTripSnapshotError();
+
+    let tableIndex = -1;
+    let cursor = '';
+    let projectedBytes = 0;
+    for (const entry of entries) {
+      const table = retainedTables[entry?.table_index];
+      if (!Number.isInteger(entry?.table_index) || !table || entry.table_index < tableIndex
+        || entry.row_count !== null || entry.row_bytes !== null || typeof entry.row_json !== 'string') {
+        throw currentTripSnapshotError();
+      }
+      projectedBytes += Buffer.byteLength(entry.row_json);
+      if (projectedBytes > manifest.row_bytes) throw currentTripSnapshotError();
+      if (entry.table_index !== tableIndex) {
+        tableIndex = entry.table_index;
+        cursor = '';
+      }
+      const row = JSON.parse(entry.row_json);
+      cursor = verifyRetainedRow(row, table, cursor);
+      if (entry.row_key !== cursor) throw currentTripSnapshotError();
+      const tableRows = rows[index][tableIndex];
+      remainingBytes -= Buffer.byteLength(canonicalJson(row)) + (tableRows.length ? 1 : 0);
+      if (remainingBytes < 0) throw currentTripSnapshotError();
+      tableRows.push(row);
+    }
+    if (projectedBytes !== manifest.row_bytes) throw currentTripSnapshotError();
+  }
+  verifyRetainedIdentities(rows);
+  return { rows, sha256: retainedDigest(rows, new Set()) };
+}
+
+// The normal plan already checks the complete ordinary schema. Its two
+// management locks exclude restore, direct writes and schema changes. Normal
+// trip submissions and erasures remain open; two matching passes are required.
+export async function verifyCloudflarePortableTripReplay({
+  accountId, cloudflareToken, expectedBindings, expectedVersion, verifyRecoveryLock, fetchImpl = fetch,
+}) {
+  let snapshot;
+  try {
+    const workerOptions = { accountId, apiToken: cloudflareToken, workerName: 'ravradar-trip-gateway',
+      expectedBindings, expectedVersion, requireUnheld: true, fetchImpl };
+    if (!databaseIdPattern.test(expectedVersion ?? '') || await verifyRecoveryLock() !== true) {
+      throw currentTripSnapshotError();
+    }
+    const before = await verifyExistingWorkerBindings(workerOptions);
+    const connection = { accountId, cloudflareToken, fetchImpl };
+    const first = await captureCurrentTripSnapshot(connection, before.bindings);
+    snapshot = await captureCurrentTripSnapshot(connection, before.bindings);
+    const after = await verifyExistingWorkerBindings(workerOptions);
+    if (after.deploymentId !== before.deploymentId || await verifyRecoveryLock() !== true) {
+      throw currentTripSnapshotError();
+    }
+    if (first.sha256 !== snapshot.sha256) throw currentTripSnapshotError();
+  } catch {
+    throw currentTripSnapshotError();
+  }
+
+  const databases = [];
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const migrations = ['001_trip_observations', '002_owner_export_keyset', '003_owner_erasure_insert_guard']
+      .map(name => readFileSync(new URL(`../../cloudflare/trip-gateway/migrations/${name}.sql`, import.meta.url), 'utf8'));
+    for (let index = 0; index < snapshot.rows.length; index += 1) {
+      const database = new DatabaseSync(':memory:');
+      databases.push(database);
+      database.exec('PRAGMA temp_store=MEMORY');
+      for (const migration of migrations) database.exec(migration);
+    }
+    const shards = databases.map(database => ({ prepare(sql) {
+      const statement = database.prepare(sql);
+      return { bind(...values) {
+        return {
+          async all() { return { success: true, results: statement.all(...values) }; },
+          async run() { return { success: true, meta: { changes: statement.run(...values).changes } }; },
+        };
+      } };
+    } }));
+    const work = await planRetainedRows(shards, snapshot.rows, []);
+    await restoreRetainedRows(shards, work, () => {});
+    const restored = await prepareRetainedTripSnapshot(shards, []);
+    if (restored.sha256 !== snapshot.sha256) throw currentTripSnapshotError();
+    const counts = [0, 0, 0];
+    for (const tables of restored.rows) tables.forEach((rows, index) => { counts[index] += rows.length; });
+    return Object.freeze({ kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', databases: shards.length,
+      observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2] });
+  } catch {
+    throw new Error('TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED');
+  } finally {
+    for (const database of databases) database.close();
+  }
 }
 
 // The management caller owns the production lock. It binds the epoch to the

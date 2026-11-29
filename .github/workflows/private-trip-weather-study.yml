@@ -48,6 +48,11 @@ on:
         type: boolean
         default: false
 
+      verify_portable_recovery:
+        description: Læs de nuværende ture og afprøv en kopi i hukommelsen
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   actions: read
@@ -65,6 +70,7 @@ jobs:
     env:
       PRIVATE_STUDY_OPERATION: ${{ github.event_name == 'schedule' && 'export' || inputs.operation }}
       PRIVATE_STUDY_EVENT_NAME: ${{ github.event_name }}
+      PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
       PRIVATE_STUDY_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
       PRIVATE_STUDY_ENABLE_CONFIRMATION: ${{ inputs.enable_confirmation }}
       PRIVATE_STUDY_EXPORT_MODE: ${{ github.event_name == 'schedule' && 'ordinary' || inputs.export_mode }}
@@ -80,6 +86,10 @@ jobs:
             test "$PRIVATE_STUDY_OPERATION" = export
             test "${PRIVATE_STUDY_EXPORT_MODE:-ordinary}" = ordinary
             test -z "$PRIVATE_STUDY_ENABLE_CONFIRMATION$PRIVATE_STUDY_FROZEN_MONTH$PRIVATE_STUDY_FROZEN_BINDING_SHA256$PRIVATE_STUDY_FROZEN_REPORT_SHA256"
+          fi
+          if [[ "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" == true ]]; then
+            test "$PRIVATE_STUDY_EVENT_NAME" = workflow_dispatch
+            test "$PRIVATE_STUDY_OPERATION" = plan
           fi
           case "$PRIVATE_STUDY_OPERATION" in
             plan|deliver|export) ;;
@@ -121,6 +131,7 @@ jobs:
       TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED: ${{ inputs.allow_005 && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED: ${{ inputs.allow_006 && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED: ${{ inputs.allow_007 && 'true' || 'false' }}
+      TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
         with:
