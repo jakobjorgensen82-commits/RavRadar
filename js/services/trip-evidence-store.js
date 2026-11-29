@@ -7,9 +7,9 @@ import {
   migrateLegacyUnattestedTripStart
 } from './trip-evidence-contract.js?v=4.0.603';
 
-const ACTIVE_KEY = 'ravradar-trip-evidence-v2-active';
-const PENDING_KEY = 'ravradar-trip-evidence-v2-pending';
-const UNATTRIBUTED_ACTIVE_KEY = 'ravradar-trip-evidence-v2-unattributed-active';
+// An already open older page still reads and writes the v2 keys.
+const ACTIVE_KEY = 'ravradar-trip-evidence-v3-active';
+const PENDING_KEY = 'ravradar-trip-evidence-v3-pending';
 
 function resolveStorage(storage) {
   const resolved = storage || globalThis.localStorage;
@@ -58,17 +58,7 @@ export function beginTripEvidence(input, storage = null, ownerId) {
   const active = readJson(target, ACTIVE_KEY, null);
   const start = createTripStartRecord(input);
   const record = ownerId === undefined ? start : { ...start, localDraftOwnerId: ownerId };
-  if (active) {
-    if (ownerId === undefined || Object.hasOwn(active, 'localDraftOwnerId')
-      || ![LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION].includes(active.schemaVersion)) {
-      throw new Error('Der er allerede en aktiv eller uafsluttet ravtur på enheden.');
-    }
-    // Keep pre-upgrade drafts intact without letting any current account claim them.
-    const original = target.getItem(ACTIVE_KEY);
-    const held = target.getItem(UNATTRIBUTED_ACTIVE_KEY);
-    if (held !== null && held !== original) throw new Error('Der er allerede gemt en tidligere uafsluttet ravtur på enheden.');
-    target.setItem(UNATTRIBUTED_ACTIVE_KEY, original);
-  }
+  if (active) throw new Error('Der er allerede en aktiv eller uafsluttet ravtur på enheden.');
   target.setItem(ACTIVE_KEY, JSON.stringify(record));
   return record;
 }

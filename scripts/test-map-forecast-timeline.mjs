@@ -717,7 +717,7 @@ try{
     const state={conditions:{available:false,zones:{}},selectedZone:zone,mode:'waders',currentScores:new Map(),
       zones:{features:[{properties:zone}],coastalParts:{zones:{Z1:[{partId:'P1',name:'Testkyst'}]}}}};
     const observations=[],activity=[];
-    let active=null,weatherReads=0,zoneReads=0,finishFull;
+    let active=null,weatherReads=0,zoneReads=0,finishFull,loginEpoch=0;
     const ctx=vm.createContext({
       state,coreViewReady:true,activeManifest:{detailDelivery:{mapHoursLandingSchema:1}},activeLandingView:{generation:'g1',time,
         compact:{untrusted:true}},fullEvidencePending:null,runtimeGeneration:1,assistantTurn:0,assistantTopicState:null,
@@ -735,6 +735,7 @@ try{
       async askRavRadar(q,context){observations.push({q,context});return 'svar';},
       loadConditions(){weatherReads++;return new Promise(resolve=>{finishFull=()=>resolve(full);});},
       ensureLandingZoneDetails:async()=>{zoneReads++;return null;},
+      authIdentityEpoch:()=>loginEpoch,currentSession:()=>({user:{id:loginEpoch?'second-owner':'first-owner'}}),
       tripButton:{addEventListener(_event,handler){this.click=handler;}},
       publicTripEvidenceRuntime:{active:()=>active,stop:async()=>{activity.push(['stop',ctx.publicTripEvidenceContext()]);return {status:'submitted'};},
         resume:async()=>{activity.push(['resume',ctx.publicTripEvidenceContext()]);return {status:'started'};},
@@ -788,6 +789,16 @@ try{
     await ctx.submitAssistantQuestion('bedste tidspunkt');
     assert.equal(weatherReads,1);
     assert.equal(zoneReads,1,'Existing zone evidence requested only by a zone horizon question');
+    state.conditions={available:false,zones:{}};
+    const starts=activity.length;
+    const staleClick=ctx.tripButton.click();
+    assert.equal(weatherReads,2);
+    loginEpoch++;
+    finishFull();
+    await staleClick;
+    assert.equal(activity.length,starts,'A click waiting for weather must not start a trip under the new login');
+    await ctx.tripButton.click();
+    assert.equal(activity.length,starts+1,'A new click belongs to the current login');
     cases++;
   }
   class Button {

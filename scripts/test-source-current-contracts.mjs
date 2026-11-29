@@ -211,9 +211,9 @@ for (const file of ['js/services/observation-service.js', 'js/services/trip-evid
   'js/services/trip-evidence-runtime.js', 'js/services/trip-evidence-store.js', 'js/services/trip-evidence-upload.js',
   'js/ui/account-panel.js', 'js/ui/developer-panel.js', 'js/ui/trip-evidence-dialog.js',
   'scripts/test-user-account-trip-log-4.0.264.mjs', 'scripts/test-trip-evidence-upload-receipt.mjs',
-  'scripts/test-trip-evidence-contract.mjs', 'scripts/test-trip-evidence-storage-interruption.mjs']) {
+  'scripts/test-trip-evidence-contract.mjs', 'scripts/test-trip-evidence-storage-interruption.mjs', 'scripts/test-public-page-resume-4.0.292.mjs']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountTripUI',commands:[
-    'node --test scripts/test-user-account-trip-log-4.0.264.mjs scripts/test-trip-evidence-upload-receipt.mjs scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs',
+    'node --test scripts/test-user-account-trip-log-4.0.264.mjs scripts/test-trip-evidence-upload-receipt.mjs scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs scripts/test-public-page-resume-4.0.292.mjs',
   ]}]);
 }
 

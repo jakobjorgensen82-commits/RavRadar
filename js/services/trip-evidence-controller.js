@@ -1,5 +1,6 @@
 import { openTripEvidenceDialog } from '../ui/trip-evidence-dialog.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 import { t } from '../i18n.js?v=4.0.603';
+import { authIdentityEpoch, currentSession } from './auth-service.js?v=4.0.603';
 import {
   beginTripEvidence,
   discardActiveTripEvidence,
@@ -13,11 +14,28 @@ import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTr
 export function createTripEvidenceController({ storage = null, openDialog = openTripEvidenceDialog, persist = null } = {}) {
   if (typeof openDialog !== 'function') throw new Error('Turformularen mangler.');
 
-  let flushPromise;
+  let runningUpload;
   const flush = () => {
     if (typeof persist !== 'function') throw new Error('Databasefunktionen mangler.');
-    flushPromise ??= uploadPendingTripEvidence({ persist, storage }).finally(() => { flushPromise = null; });
-    return flushPromise;
+    const epoch = authIdentityEpoch();
+    const session = currentSession();
+    const ownerId = session?.user?.id ?? null;
+    const hydrating = Boolean(session?.access_token && ownerId === null);
+    if (runningUpload) {
+      if (runningUpload.epoch === epoch && (runningUpload.ownerId === ownerId || runningUpload.hydrating)) {
+        return runningUpload.promise;
+      }
+      const retryCurrentLogin = () => {
+        if (authIdentityEpoch() !== epoch || (currentSession()?.user?.id ?? null) !== ownerId) {
+          throw new Error('Kontoen blev ændret. Prøv igen fra den rigtige konto.');
+        }
+        return flush();
+      };
+      return runningUpload.promise.then(retryCurrentLogin, retryCurrentLogin);
+    }
+    const promise = uploadPendingTripEvidence({ persist, storage }).finally(() => { runningUpload = null; });
+    runningUpload = { epoch, ownerId, hydrating, promise };
+    return promise;
   };
 
   const showCompletion = async ({ zones, coastalParts } = {}) => {
@@ -48,7 +66,7 @@ export function createTripEvidenceController({ storage = null, openDialog = open
     if (typeof persist !== 'function') {
       return { status: 'queued', tripId: evidence.tripId, calibrationEligible: evidence.calibrationEligible, answer: { found: evidence.found, grams: evidence.grams, zoneId: evidence.zoneId, observedDate: evidence.observedAt.slice(0, 10) } };
     }
-    if (flushPromise) await flushPromise;
+    if (runningUpload) await runningUpload.promise;
     const sameIdentity = () => {
       try { requireSameTripDraftIdentity(identity); return true; } catch { return false; }
     };

@@ -7,7 +7,7 @@ import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.603&trip-owner=20261129";
-import { consumeAuthCallback, onAuthChange } from "./js/services/auth-service.js?v=4.0.603";
+import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.603";
 import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.603";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.603";
 import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.603&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128";
@@ -778,17 +778,22 @@ document.querySelectorAll(".mode-button").forEach(button=>button.addEventListene
 document.querySelector("#accountButton").addEventListener("click",async()=>{if(!activeLandingView)await ensureConditionDetails().catch(()=>{});openAccountDialog(accountDialog,userDataContext());});
 tripButton.addEventListener('click',async()=>{
   if(!publicTripEvidenceRuntime)return;
+  const epoch=authIdentityEpoch();
+  const ownerId=currentSession()?.user?.id??null;
+  const sameLogin=()=>authIdentityEpoch()===epoch&&(currentSession()?.user?.id??null)===ownerId;
   tripButton.disabled=true;
   try{
     const active=publicTripEvidenceRuntime.active();
     if(!active||activeManifest?.detailDelivery?.mapHoursLandingSchema!==1)await ensureFullEvidence();
+    if(!sameLogin())return;
     const result=active?.stoppedAt?await publicTripEvidenceRuntime.resume():active?await publicTripEvidenceRuntime.stop():await publicTripEvidenceRuntime.startWithPrompt({observationOrigin:'self-reported'});
+    if(!sameLogin())return;
     if(result?.status==='started')updateTripUi(t('trip.status.started'));
     else if(result?.status==='submitted')updateTripUi(t('trip.status.submitted'));
     else if(result?.status==='queued')updateTripUi(t('trip.status.queued'));
     else if(result?.status==='discarded')updateTripUi(t('trip.status.discarded'));
     else updateTripUi();
-  }catch(error){updateTripUi(error?.message||t('trip.status.failed'));}
+  }catch(error){if(sameLogin())updateTripUi(error?.message||t('trip.status.failed'));}
   finally{tripButton.disabled=false;}
 });
 let logoTaps=0,tapTimer=null;document.querySelector("#logoButton").addEventListener("click",()=>{logoTaps+=1;clearTimeout(tapTimer);tapTimer=setTimeout(()=>{logoTaps=0;},5000);if(logoTaps>=10){logoTaps=0;pinDialog.showModal();pinDialog.querySelector("input").focus();}});

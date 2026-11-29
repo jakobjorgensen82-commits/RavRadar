@@ -340,7 +340,8 @@ const start = (tripId, startedAt = '2026-08-23T06:00:00.000Z') => ({
   },
 });
 
-const discardKey = 'ravradar-trip-evidence-v2-active';
+const { tripEvidenceStorageKeys } = await import('../js/services/trip-evidence-store.js');
+const discardKey = tripEvidenceStorageKeys.active;
 const discardId = '11111111-1111-4111-8111-111111111111';
 const discardStop = { endedAt: '2026-08-23T07:00:00.000Z' };
 
@@ -349,7 +350,7 @@ await test('discard restore: an explicitly discarded trip cannot return from the
     const { values, previous, transactions } = context;
     const pending = '[{"id":"synthetic-other-pending"}]';
     const outbox = '[{"id":"synthetic-other-outbox"}]';
-    values.set('ravradar-trip-evidence-v2-pending', pending);
+    values.set(tripEvidenceStorageKeys.pending, pending);
     values.set('ravradar-observation-outbox-v1', outbox);
     const controller = createTripEvidenceController({ storage: localStorage,
       openDialog: async () => { previous.values = Object.fromEntries(values); return { action: 'discard' }; },
@@ -361,7 +362,7 @@ await test('discard restore: an explicitly discarded trip cannot return from the
     assert.equal(controller.active(), null);
     await completeSnapshotInitialization(context);
     assert.equal(controller.active(), null, 'The committed old backup must not resurrect a discarded trip');
-    assert.equal(values.get('ravradar-trip-evidence-v2-pending'), pending);
+    assert.equal(values.get(tripEvidenceStorageKeys.pending), pending);
     assert.equal(values.get('ravradar-observation-outbox-v1'), outbox);
     assert.equal(transactions[1].snapshot.values[discardKey], 'null');
     const fresh = createTripEvidenceController({ storage: localStorage, openDialog: async () => null });
@@ -388,7 +389,7 @@ await test('discard restore: a failed empty-value write preserves the actual ori
       await assert.rejects(controller.stop(discardStop), error => error === failure);
       assert.equal(values.get(discardKey), stoppedOriginal);
       assert.equal(controller.active().tripId, discardId);
-      assert.equal(values.has('ravradar-trip-evidence-v2-pending'), false);
+      assert.equal(values.has(tripEvidenceStorageKeys.pending), false);
     } finally { localStorage.setItem = originalSet; }
   });
 });

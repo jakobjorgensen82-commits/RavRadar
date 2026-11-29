@@ -1,6 +1,6 @@
 ## 29. november — ejerskab ved turstart
 
-En ny lokal turkladde fastholder den konto, den startes med, også mens en formular, prognoselæsning eller upload er i gang. Ved kontoskift skjules den anden kontos kladde. En ny anonym kladde fastholder anonym status. Ældre kladder med ukendt ejer bevares lokalt. En allerede gemt observation kan kun genforsøges med den oprindelige ejer og uændret indhold. Lokal prøve er gennemført. Den præcise GitHub-kontrol og en prøvetur på RavRadar afventer.
+En ny lokal turkladde fastholder den konto, den startes med, også mens en formular, prognoselæsning eller upload er i gang. Ved kontoskift skjules den anden kontos kladde. En ny anonym kladde fastholder anonym status. Nye kladder bruger et særskilt browserlager, som ældre åbne faner ikke læser. Ældre kladder med ukendt ejer bevares på deres oprindelige plads. Et nyt logins afsendelse venter på en allerede igangværende afsendelse og fortsætter derefter for den aktuelle konto. En allerede gemt observation kan kun genforsøges med den oprindelige ejer og uændret indhold. Lokal prøve er gennemført. Den præcise GitHub-kontrol og en prøvetur på RavRadar afventer.
 
 ## 29. november — turstart fra en verificeret timefil
 

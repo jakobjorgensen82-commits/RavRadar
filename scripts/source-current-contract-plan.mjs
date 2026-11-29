@@ -57,7 +57,7 @@ const RAW_CACHE_ROTATION_SOURCE_COMMAND = 'node --test scripts/test-terminal-dmi
 const WEATHER_CADENCE_SOURCE_COMMAND = 'node scripts/test-weather-cadence-watchdog.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
 const ACCOUNT_TRIP_UI_SOURCE_TEST = TRIP_LOG_SOURCE_TEST+' scripts/test-trip-evidence-upload-receipt.mjs'
-  + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs';
+  + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs scripts/test-public-page-resume-4.0.292.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
 
@@ -318,6 +318,7 @@ const PATH_AREAS=freeze({
     'scripts/test-trip-evidence-upload-receipt.mjs',
     'scripts/test-trip-evidence-contract.mjs',
     'scripts/test-trip-evidence-storage-interruption.mjs',
+    'scripts/test-public-page-resume-4.0.292.mjs',
   ],
   assistantPublic:[
     'js/services/rav-assistant.js',
