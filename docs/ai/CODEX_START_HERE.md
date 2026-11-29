@@ -65,7 +65,7 @@ Dette forklarer en allerede afvist operation; det ændrer ingen rolle, grant, SQ
 
 Læs denne korte indgang og de fire aktive indgange nedenfor før arbejde. Stop den obligatoriske startlæsning ved deres historikmarkør. De uændrede daterede afsnit er opslagsmateriale; deres tidligere ord som »aktuel«, »næste« og »færdig« er ikke en ny opgave eller en beskrivelse af nuværende drift.
 
-Målet er færdiggørelse og selvstændig drift senest **18. november 2026**. Den gældende ejer-målfil bevarer alle fem hovedområder. Denne indgang erstatter ikke målet, AGENTS eller opgaverelevante aktive krav og beslutninger.
+Målet er stabil, dokumenteret RavRadar-drift uden Codex. Læs den gældende ejer-målfil og det seneste private checkpoint ved hver genoptagelse. Målfilen bevarer alle fem hovedområder og har forrang for tidligere frister og planer.
 
 1. [Læsevej og kildehierarki](../rdks/00_READ_FIRST.md).
 2. [Stabil arbejdsform og ufravigelige grænser](../rdks/01_AI_OPERATING_RULES.md).

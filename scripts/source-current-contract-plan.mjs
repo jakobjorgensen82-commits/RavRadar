@@ -55,8 +55,12 @@ const LOCAL_RESTORE_INVENTORY_DISPATCH=[
 // Rækkefølgen er også den normale kommandorækkefølge. Ingen imports-/ressourcelexer.
 const RAW_CACHE_ROTATION_SOURCE_COMMAND = 'node --test scripts/test-terminal-dmi-cache.mjs scripts/test-find-raw-rotation-artifact.mjs scripts/test-github-actions-cache-stock.mjs scripts/test-weather-acquisition-workflows.mjs scripts/test-committed-raw-current-capture-union.mjs';
 const WEATHER_CADENCE_SOURCE_COMMAND = 'node scripts/test-weather-cadence-watchdog.mjs';
+const RAVSCORE_CONTINUITY_SOURCE_COMMAND='node --test scripts/test-ravscore-integrated-generator.mjs scripts/test-ravscore-recovery-replay.mjs scripts/test-score-prognosis-plain-copy.mjs scripts/test-ravscore-initial-current-window-audit.mjs scripts/test-saved-current-window-scratch.mjs scripts/test-saved-current-forward-original-plan.mjs';
+const DMI_ORIGINAL_DEPENDENCIES_TEST='scripts/test-post-h0-dmi-original-dependencies.mjs';
+const DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND='node --test '+DMI_ORIGINAL_DEPENDENCIES_TEST;
+const SAVED_WEATHER_INPUTS_SOURCE_COMMAND='node --test scripts/test-audit-saved-weather-inputs.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
-const ACCOUNT_TRIP_UI_SOURCE_TEST = TRIP_LOG_SOURCE_TEST+' scripts/test-trip-evidence-upload-receipt.mjs';
+const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
 
@@ -89,20 +93,21 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   accountActivityHookRead:['node --test scripts/test-fixed-account-activity-hook.mjs'],
   accountSchemaFixture:[ACCOUNT_SCHEMA_SOURCE_TEST],
   accountInactivityNotice:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-inactivity-notice-webhook.mjs'],
-  accountTripUI:[ACCOUNT_TRIP_UI_SOURCE_TEST],
+  accountTripUI:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-trip-evidence-upload-receipt.mjs'],
   assistantPublic:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
     'node scripts/test-rav-assistant-main-edge-roundtrip.mjs',
     'node scripts/test-ravscore-public-browser-closure.mjs',
   ],
-  zoneInfoPanel:['node --test scripts/test-map-forecast-panel.mjs'],
+  zoneInfoPanel:[MAP_FORECAST_PANEL_SOURCE_TEST],
   publicUI:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-ravscore-public-data-service-binding.mjs',
     'node scripts/test-ravscore-public-browser-closure.mjs',
     'node scripts/test-map-forecast-timeline.mjs',
-    'node --test scripts/test-map-forecast-panel.mjs scripts/test-map-timeline-generation.mjs',
+    MAP_FORECAST_PANEL_SOURCE_TEST,
+    'node --test scripts/test-map-timeline-generation.mjs',
     'node scripts/test-rav-assistant-main-edge-roundtrip.mjs',
   ],
   adminUI:[
@@ -199,7 +204,8 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     "node scripts/test-bounded-conditions-predecessor-transition.mjs",
     "node --test scripts/test-public-hour-delivery-pack.mjs scripts/test-progressive-public-conditions-4.0.216.mjs scripts/test-public-nonblocking-forecast-4.0.83.mjs scripts/test-map-zoom-refresh-4.0.88.mjs scripts/test-public-search-pages.mjs",
     "node --test scripts/test-current-provenance-sealing.mjs",
-    "node --test scripts/test-ravscore-integrated-generator.mjs scripts/test-ravscore-recovery-replay.mjs scripts/test-score-prognosis-plain-copy.mjs scripts/test-ravscore-initial-current-window-audit.mjs scripts/test-saved-current-window-scratch.mjs scripts/test-post-h0-dmi-original-dependencies.mjs scripts/test-saved-current-forward-original-plan.mjs",
+    RAVSCORE_CONTINUITY_SOURCE_COMMAND,
+    DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND,
     "node scripts/test-ravscore-production-adapters.mjs",
     "node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs",
     "node scripts/test-admin-config-production-contract-4.0.94.mjs",
@@ -233,14 +239,16 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-github-action-versions.mjs',
   ],
   savedWeatherAudit:[
-    'node --test scripts/test-audit-saved-weather-inputs.mjs scripts/test-post-h0-dmi-original-dependencies.mjs',
+    SAVED_WEATHER_INPUTS_SOURCE_COMMAND,
+    DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND,
     'node --test scripts/test-saved-weather-audit-workflow.mjs',
   ],
   historicalUpdaterOracles:[
-    'node --test scripts/test-ravscore-integrated-generator.mjs scripts/test-ravscore-recovery-replay.mjs scripts/test-score-prognosis-plain-copy.mjs scripts/test-ravscore-initial-current-window-audit.mjs scripts/test-saved-current-window-scratch.mjs scripts/test-post-h0-dmi-original-dependencies.mjs scripts/test-saved-current-forward-original-plan.mjs',
+    RAVSCORE_CONTINUITY_SOURCE_COMMAND,
+    DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND,
     'node --test scripts/test-weather-update-entrypoint.mjs',
     'node scripts/test-weather-history-retention-4.0.209.mjs',
-    'node --test scripts/test-audit-saved-weather-inputs.mjs',
+    SAVED_WEATHER_INPUTS_SOURCE_COMMAND,
   ],
   historicalTests:[],
 });
@@ -768,9 +776,10 @@ function historicalUpdaterCommandsForChangedInputs(changes){
   const files=changes.filter(row=>HISTORICAL_UPDATER_PATHS.has(row.path)).map(row=>row.path);
   const commands=COMMANDS.historicalUpdaterOracles;
   if(files.includes('scripts/lib/archived-weather-restart-updater-test-input.mjs'))return commands;
-  return commands.filter((command,index)=>files.some(file=>index===0
-    ?!['scripts/test-weather-update-entrypoint.mjs','scripts/test-weather-history-retention-4.0.209.mjs'].includes(file)
-    :command.split(' ').includes(file)));
+  // The forward-plan test executes a fixture taken from the DMI dependency test.
+  const changedDmiFixture=files.includes(DMI_ORIGINAL_DEPENDENCIES_TEST);
+  return commands.filter(command=>files.some(file=>command.split(' ').includes(file))
+    || (changedDmiFixture&&command===RAVSCORE_CONTINUITY_SOURCE_COMMAND));
 }
 const historicalPaths=new Set(PATH_AREAS.historicalTests);
 const pathAreas=new Map();
