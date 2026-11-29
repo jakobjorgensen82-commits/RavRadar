@@ -605,6 +605,12 @@ jobs:
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
           SUPABASE_DB_PASSWORD: ${{ steps.backup-plan.outputs.action == 'capture' && secrets.SUPABASE_DB_PASSWORD || '' }}
+      - name: Confirm isolated restore stopped before storing a receipt
+        if: >-
+          failure() && steps.backup-plan.outputs.action == 'restore' &&
+          steps.backup-execute.conclusion == 'failure' &&
+          steps.backup-execute.outputs.restore_stopped_before_receipt == 'true'
+        run: echo 'Isolated restore failed before the archive receipt could be stored.'
       - name: Confirm backup stopped before private access
         if: steps.backup-execute.outputs.no_private_access == 'true'
         run: echo 'The original weather window closed before private backup access.'
