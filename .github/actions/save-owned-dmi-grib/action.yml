@@ -1,8 +1,8 @@
 name: Save owned DMI GRIB cache
-description: Fixed raw-cache SAVE or sealed-cipher upload under its own acquisition owner and official cache API.
+description: Fixed raw-cache SAVE, sealed-cipher upload or read-only compact progress through the official cache API.
 inputs:
   operation:
-    description: Fixed save or upload-encrypted-progress operation; never a caller-selected path.
+    description: Fixed save, upload-encrypted-progress or restore-older-encrypted-progress operation; never a caller-selected path.
     default: save
   path:
     description: Existing raw DMI cache path; no other input path is accepted.
@@ -22,6 +22,8 @@ outputs:
     description: True only after the local RAW archive exceeded its configured budget before any cache write.
   uploaded:
     description: True only after fixed cipher byte checks, v2 finalization, physical cohort closure and own claim release.
+  compact_readback:
+    description: True after one older exact cache was read into isolated scratch.
 runs:
   using: node24
   main: index.cjs

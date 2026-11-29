@@ -133,6 +133,9 @@ on:
       raw_saved_coverage_uploaded:
         description: "A same-run DMI RAW coverage receipt was uploaded"
         value: ${{ jobs.build-and-prepare.outputs.raw_saved_coverage_uploaded }}
+      compact_retire_proof:
+        description: "Bound exact-state proof for the older compact weather cache"
+        value: ${{ jobs.build-and-prepare.outputs.compact_retire_proof }}
       should_deploy:
         description: "Forwarded build-and-prepare should_deploy contract"
         value: ${{ jobs.build-and-prepare.outputs.should_deploy }}
@@ -304,6 +307,7 @@ jobs:
       pages_artifact_seal_outcome: ${{ steps.current-grid-edge-route.outputs.required == 'true' && steps.current-grid-pages-artifact-seal.outcome || steps.pages-artifact-seal.outcome }}
       handoff_upload_outcome: ${{ steps.handoff-upload.outcome }}
       raw_saved_coverage_uploaded: ${{ steps.raw-saved-coverage-upload.outcome == 'success' }}
+      compact_retire_proof: ${{ steps.compact-retirement-readback.outputs.compact_retire_proof }}
       checkpoint_disposition: ${{ steps.checkpoint-disposition.outputs.disposition }}
       checkpoint_disposition_sha256: ${{ steps.checkpoint-disposition.outputs.disposition_sha256 }}
       checkpoint_dataset_id: ${{ steps.checkpoint-disposition.outputs.dataset_id }}
@@ -1772,8 +1776,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .cache/weather-private-progress.encrypted
-          key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ inputs.quick_progress_source || format('{0}-{1}', github.run_id, github.run_attempt) }}
-          restore-keys: ${{ !inputs.quick_confirmation && inputs.quick_progress_source == '' && format('weather-private-progress-encrypted-v2-{0}-main-', runner.os) || '' }}
+          key: ${{ format('weather-private-progress-encrypted-v{0}-{1}-main-{2}', env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && 3 || 2, runner.os, inputs.quick_progress_source || format('{0}-{1}', github.run_id, github.run_attempt)) }}
+          restore-keys: |
+            ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && format('weather-private-progress-encrypted-v3-{0}-main-', runner.os) || '' }}
+            ${{ !inputs.quick_confirmation && inputs.quick_progress_source == '' && format('weather-private-progress-encrypted-v2-{0}-main-', runner.os) || '' }}
 
       - name: Bind optional progress to the exact protected baseline
         id: component-progress-restore
@@ -1787,6 +1793,8 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ inputs.weather_state_epoch_bootstrap && secrets.SUPABASE_SERVICE_ROLE_KEY || '' }}
           WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           QUICK_PROTECTED_BASELINE: ${{ inputs.quick_confirmation && inputs.quick_progress_source == 'protected-current' }}
+          MATCHED_PROGRESS_KEY: ${{ steps.component-progress-cache.outputs.cache-matched-key }}
+          ORDINARY_PROGRESS: ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
           CHECKPOINT_ONLY: ${{ inputs.checkpoint_only }}
         run: |
           set -euo pipefail
@@ -1821,7 +1829,16 @@ jobs:
             import path from "node:path";
             import { privateRuntimeBundleContentSha256 } from "./scripts/private-production-runtime-bundle.mjs";
             const manifest = JSON.parse(await fs.readFile(path.join(process.env.RAVRADAR_PRIVATE_RUNTIME_BUNDLE, "manifest.json"), "utf8"));
-            process.stdout.write(privateRuntimeBundleContentSha256(manifest));
+            const digest = privateRuntimeBundleContentSha256(manifest);
+            if (process.env.ORDINARY_PROGRESS === "true" && manifest.bundleContentSha256 === digest) {
+              try {
+                const root = process.env.RUNNER_TEMP;
+                if (!path.isAbsolute(root) || await fs.realpath(root) !== root) throw new Error("RUNNER_TEMP_INVALID");
+                await fs.writeFile(path.join(root, "compact-progress-predecessor-manifest.json"),
+                  JSON.stringify(manifest), { flag: "wx", mode: 0o600 });
+              } catch { console.warn("COMPACT_PREDECESSOR_INDEX_UNAVAILABLE"); }
+            }
+            process.stdout.write(digest);
           ')"
           node scripts/weather-component-progress-cache.mjs capture-base \
             --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
@@ -1840,9 +1857,33 @@ jobs:
             if test "$CHECKPOINT_ONLY" = true; then
               restore_arguments=(--resume-original-target true)
             fi
+            if [[ "$MATCHED_PROGRESS_KEY" =~ ^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+              test "$ORDINARY_PROGRESS" = true
+              restore_arguments=(--snapshot-version 3 --snapshot-key "$MATCHED_PROGRESS_KEY")
+            fi
             node scripts/weather-component-progress-cache.mjs restore \
               --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
               --report "$RUNNER_TEMP/weather-progress-restore-report.json" "${restore_arguments[@]}"
+            # A rejected frame can be replaced by legacy input. An unclassified failure
+            # or an uncertain installation must keep the first result.
+            if [[ "$MATCHED_PROGRESS_KEY" =~ ^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$ ]] \
+              && jq -e '.status == "CACHE_MISS" and .restored == false and .requiresProtectedRestore == false
+                and (.code | IN("BASELINE_MISMATCH", "SNAPSHOT_ABSENT", "SNAPSHOT_INVALID",
+                  "SNAPSHOT_SCOPE_MISMATCH", "SNAPSHOT_KEY_MISMATCH",
+                  "SNAPSHOT_AUTHENTICATION_FAILED", "SNAPSHOT_COMPACT_LAYOUT_INVALID"))' \
+                "$RUNNER_TEMP/weather-progress-restore-report.json" >/dev/null; then
+              cipher=.cache/weather-private-progress.encrypted
+              test -d .cache
+              test ! -L .cache
+              if test -e "$cipher" || test -L "$cipher"; then
+                test -f "$cipher"
+                test ! -L "$cipher"
+                rm -- "$cipher"
+              fi
+              mv -- "$RUNNER_TEMP/weather-progress-restore-report.json" "$RUNNER_TEMP/weather-progress-v3-miss-report.json"
+              echo 'retry_legacy=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             # A successful outer restore must also have usable DMI input.
             # Ordinary non-mutating misses keep the protected baseline.
             node --input-type=module <<'NODE'
@@ -1864,6 +1905,38 @@ jobs:
           # Ordinary misses return success without touching the baseline.
           # Failed filesystem rollback stops this runner before weather use;
           # the next scheduled run begins again from protected storage.
+
+      - name: Look up legacy progress after a rejected compact frame
+        id: compact-legacy-cache
+        if: steps.component-progress-restore.outcome == 'success' && steps.component-progress-restore.outputs.retry_legacy == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/weather-private-progress.encrypted
+          key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: weather-private-progress-encrypted-v2-${{ runner.os }}-main-
+
+      - name: Recover optional legacy progress with the same baseline
+        if: steps.compact-legacy-cache.outcome == 'success' && steps.compact-legacy-cache.outputs.cache-matched-key != ''
+        shell: bash
+        env:
+          MATCHED_LEGACY_KEY: ${{ steps.compact-legacy-cache.outputs.cache-matched-key }}
+          WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$MATCHED_LEGACY_KEY" =~ ^weather-private-progress-encrypted-v2-Linux-main-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          node scripts/weather-component-progress-cache.mjs restore \
+            --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
+            --report "$RUNNER_TEMP/weather-progress-restore-report.json"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs/promises';
+          import path from 'node:path';
+          import { assertUsableDmiProgressRecovery } from './scripts/lib/verified-dmi-progress-inputs.mjs';
+          const report = JSON.parse(await fs.readFile(path.join(process.env.RUNNER_TEMP, 'weather-progress-restore-report.json'), 'utf8'));
+          if (report.status === 'RESTORED' && report.restored === true) {
+            assertUsableDmiProgressRecovery(report.dmiProgress, { allowAbsent: true });
+          }
+          NODE
 
       - name: Require recovered progress before short confirmation
         if: inputs.current_family_cold_start != true && inputs.completed_private_runtime != true && (inputs.quick_confirmation == true || inputs.quick_progress_source != '')
@@ -3274,33 +3347,50 @@ jobs:
           WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           # Nonterminal DMI fallback continues with a successful job status.
           TERMINAL_PROGRESS_SAVE: ${{ job.status == 'failure' && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
+          ORDINARY_PROGRESS: ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
         run: |
           set -euo pipefail
           if test "$TERMINAL_PROGRESS_SAVE" = true; then
             exec python -B scripts/run-ordinary-provider-cgroup.py terminal-progress-seal 240 --
           fi
+          archive_args=()
+          if test "$ORDINARY_PROGRESS" = true; then
+            archive_args=(--snapshot-version 3)
+          fi
           node scripts/weather-component-progress-cache.mjs save \
             --root "$GITHUB_WORKSPACE" --base "$RUNNER_TEMP/weather-progress-base.json" \
-            --report "$RUNNER_TEMP/weather-progress-save-report.json"
+            --report "$RUNNER_TEMP/weather-progress-save-report.json" "${archive_args[@]}"
+          echo "snapshot_version=$(jq -r 'if .snapshotVersion == 3 then 3 else 2 end' "$RUNNER_TEMP/weather-progress-save-report.json")" >> "$GITHUB_OUTPUT"
           echo "saved=$(jq -r '.saved == true' "$RUNNER_TEMP/weather-progress-save-report.json")" >> "$GITHUB_OUTPUT"
 
+      - name: Measure room for the compact weather checkpoint
+        id: terminal-progress-stock
+        if: ${{ always() && steps.component-progress-seal.outcome == 'success' && (steps.component-progress-seal.outputs.snapshot_version == '3' || (steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion == 3)) }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RAVRADAR_TERMINAL_CIPHER_HANDOFF: ${{ steps.component-progress-seal.outputs.terminal_cipher_handoff }}
+          RAVRADAR_EXPECTED_PROGRESS_SAVE_KEY: weather-private-progress-encrypted-v3-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/observe-github-raw-cache-stock.mjs --admit-progress-upload
+
       - name: Save only the authenticated encrypted private weather snapshot
-        if: inputs.completed_private_runtime != true && (always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.saved == 'true')
+        if: ${{ inputs.completed_private_runtime != true && always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.saved == 'true' && (steps.component-progress-seal.outputs.snapshot_version != '3' || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
         continue-on-error: true
         uses: ./.github/actions/save-owned-dmi-grib
         with:
           operation: upload-encrypted-progress
-          key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
+          key: weather-private-progress-encrypted-v${{ steps.component-progress-seal.outputs.snapshot_version || 2 }}-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload the physically closed terminal encrypted weather stage
-        if: inputs.completed_private_runtime != true && (always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '')
+        if: ${{ always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && (fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion != 3 || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
         continue-on-error: true
         uses: ./.github/actions/save-owned-dmi-grib
         env:
           RAVRADAR_TERMINAL_CIPHER_HANDOFF: ${{ steps.component-progress-seal.outputs.terminal_cipher_handoff }}
         with:
           operation: upload-encrypted-progress
-          key: weather-private-progress-encrypted-v2-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
+          key: weather-private-progress-encrypted-v${{ fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion || 2 }}-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Refuse a point activation without a successful exact-point weather rebuild
         if: inputs.completed_private_runtime != true && (steps.preflight.outputs.should_run == 'true')
@@ -5070,3 +5160,43 @@ jobs:
           path: ${{ runner.temp }}/ravradar-raw-after-publish/coverage.json
           if-no-files-found: error
           retention-days: 1
+
+      - name: Locate the older compact weather checkpoint after protected publication
+        id: compact-retirement-plan
+        if: ${{ steps.raw-saved-coverage-upload.outcome == 'success' && inputs.enforce_raw_cache_rotation == true && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RAW_BUILD_STARTED_AT" =~ ^[0-9]{10}$ ]] && (( $(date +%s) - RAW_BUILD_STARTED_AT < 215 * 60 )); then
+            node scripts/observe-github-raw-cache-stock.mjs --plan-progress-readback
+          fi
+
+      - name: Read only the older compact weather checkpoint in scratch
+        id: compact-retirement-archive
+        if: ${{ steps.compact-retirement-plan.outcome == 'success' && steps.compact-retirement-plan.outputs.compact_readback_key != '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/save-owned-dmi-grib
+        with:
+          operation: restore-older-encrypted-progress
+          key: ${{ steps.compact-retirement-plan.outputs.compact_readback_key }}
+
+      - name: Confirm every older compact original in the protected checkpoint
+        id: compact-retirement-readback
+        if: ${{ steps.compact-retirement-archive.outcome == 'success' && steps.compact-retirement-archive.outputs.compact_readback == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RAVRADAR_COMPACT_READBACK_PLAN: ${{ steps.compact-retirement-plan.outputs.compact_readback_plan }}
+          RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
+          RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}
+          OPERATIONAL_ACTION: ${{ steps.operational-action.outputs.action }}
+          RAW_POWERED_BY_ORDINARY_PUBLICATION: 'true'
+          RAW_PRIOR_CONTINUITY_SCHEMA: ${{ steps.dmi-part-continuity-donor.outputs.continuity_schema }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/prove-post-publish-saved-raw.mjs --compare-compact-progress

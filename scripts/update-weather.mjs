@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   ACCEPTED_FORECAST_HOURS,
   SHORT_DMI_WATER_GAP_HOURS,
@@ -75,7 +76,7 @@ import { dmiWaveDirectionMatchesSource } from './lib/dmi-wave-tuple-proof.mjs';
 import { originalContextForProtectedDmiCurrent, verifiedProtectedDmiPartHourly } from './lib/protected-dmi-current-context.mjs';
 import { mergeProtectedLiveCurrentPilotIntoRecord,
   mergeActiveNativeLiveCurrentPilotIntoRecord } from './lib/protected-live-current-assembly.mjs';
-import { createProtectedDmiNativeCurrentInspector, buildProtectedDmiNativeCurrentProofs } from './lib/protected-dmi-native-current-proofs.mjs';
+import { createProtectedDmiNativeCurrentInspector, buildProtectedDmiNativeCurrentProofs, verifyProtectedDmiNativeCurrentProof } from './lib/protected-dmi-native-current-proofs.mjs';
 import { readDmiLegacyCurrentOriginals } from './lib/dmi-legacy-current-originals.mjs';
 import { packDmiPartContinuity, unpackDmiPartContinuity } from './lib/dmi-part-continuity.mjs';
 import { countDmiBackedZones, createPersistentDmiStore, prioritizeDmiFeatures, summarizeAvailableCoverage } from './lib/dmi-acquisition-state.mjs';
@@ -134,6 +135,7 @@ import {
   RAVSCORE_LOCAL_MARGIN_POINTS,
   buildIntegratedPartPublicProjection,
   buildIntegratedZoneHourlyProjection,
+  coastNormalSpeedMpsFromUv,
   dmiExpectedIdentityForPart,
   eligibleDmiForecastComponentSource as verifiedDmiForecastComponentSource,
   eligibleDmiNativeComponentSource as verifiedDmiNativeComponentSource,
@@ -1980,6 +1982,34 @@ function assertSelectedDmiNativeOriginalsBeforeScore({ part, publicHourly, publi
 }
 // END normal PART native-original continuity
 
+// Payload-free observation of one actual model input. This result neither
+// selects the input nor replaces the normal native-current admission check.
+function archivedDirectDmiCurrentReachedModel({ part, archiveRow, inputRow, scoreRow, bank } = {}) {
+  const source = archiveRow?.sources?.current;
+  const time = archiveRow?.time;
+  const context = scoreRow?.ravScoreModel?.publicContext;
+  if (typeof time !== 'string' || inputRow?.time !== time || scoreRow?.time !== time
+    || source?.provider !== 'dmi' || source.vectorSemanticsVersion !== 3
+    || source.temporalResolution !== 'native' || source.nativeSteps?.length !== 1
+    || archiveRow.currentStateOnlyHold != null || inputRow.currentStateOnlyHold != null
+    || context?.currentVerified !== true || context.currentReferenceAt !== time
+    || context.currentTransition === 'NATIVE_CADENCE_HOLD') return false;
+
+  const { currentUMps, currentVMps } = archiveRow;
+  if (!Number.isFinite(currentUMps) || !Number.isFinite(currentVMps)
+    || currentUMps !== inputRow.currentUMps || currentVMps !== inputRow.currentVMps) return false;
+  const coastNormal = coastNormalSpeedMpsFromUv(currentUMps, currentVMps, part?.onshoreDirectionDeg);
+  if (coastNormal === null || coastNormal !== inputRow.currentCoastNormalSpeedMps
+    || !isDeepStrictEqual(inputRow.currentProvenance, {
+      ...source, status: 'verified', sourceClass: source.sourceClass ?? 'local-model-grid',
+    })) return false;
+
+  const identity = dmiExpectedIdentityForPart(part);
+  return Boolean(identity)
+    && inspectDmiForecastGridSampling(source, 'current', time, identity).status === 'coherent'
+    && verifyProtectedDmiNativeCurrentProof(bank, { part, row: archiveRow }).ok;
+}
+
 function scoreCoastalPartsRuntime(
   contract,
   parentFeatures,
@@ -2847,6 +2877,13 @@ function scoreCoastalPartsRuntime(
         const publicContext = scoreTraceHour?.ravScoreModel?.publicContext ?? null;
         currentInputTraceRows.push({
           partId: part.partId,
+          archiveModelInputMatch: archivedDirectDmiCurrentReachedModel({
+            part: { ...part, zoneId },
+            archiveRow: dmiRecord.hourly.find(row => row.time === partForecastStartAt),
+            inputRow: recovery.hourly.find(row => row.time === partForecastStartAt),
+            scoreRow: scoreTraceHour,
+            bank: selectedDmiPartNativeBank,
+          }),
           declaredSource: {
             classification: declaredSupplementalEntry?.classification
               ?? (rawBulkCurrentAccepted ? 'DMI_VERIFIED' : null),

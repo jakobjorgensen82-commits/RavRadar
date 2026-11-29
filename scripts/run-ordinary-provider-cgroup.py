@@ -288,6 +288,10 @@ def terminal_upload_deadline(environment):
     handoff = json.loads(raw)
     run, attempt = environment.get("GITHUB_RUN_ID", ""), environment.get("GITHUB_RUN_ATTEMPT", "")
     boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    snapshot_version = handoff.get("snapshotVersion") if isinstance(handoff, dict) else None
+    require(isinstance(handoff, dict) and ("snapshotVersion" not in handoff
+            or (type(snapshot_version) is int and snapshot_version == 3)), "TERMINAL_UPLOAD_HANDOFF_REFUSED")
+    version = 3 if snapshot_version == 3 else 2
     require(isinstance(handoff, dict) and handoff.get("schemaVersion") == 1
             and re.fullmatch(r"[1-9][0-9]{0,18}", run)
             and re.fullmatch(r"[1-9][0-9]{0,9}", attempt)
@@ -296,7 +300,7 @@ def terminal_upload_deadline(environment):
             and environment.get("GITHUB_WORKSPACE") == str(ROOT)
             and environment.get("INPUT_OPERATION") == "upload-encrypted-progress"
             and not environment.get("INPUT_PATH")
-            and environment.get("INPUT_KEY") == f"weather-private-progress-encrypted-v2-Linux-main-{run}-{attempt}"
+            and environment.get("INPUT_KEY") == f"weather-private-progress-encrypted-v{version}-Linux-main-{run}-{attempt}"
             and all(environment.get(name) for name in (
                 "ACTIONS_CACHE_SERVICE_V2", "ACTIONS_RESULTS_URL", "ACTIONS_RUNTIME_TOKEN")),
             "TERMINAL_UPLOAD_HANDOFF_REFUSED")
@@ -328,9 +332,10 @@ def terminal_cipher_handoff(window, outputs):
     runner_temp, run, attempt, boot, started = window
     deadline = started + TERMINAL_SECONDS * 1000
     require(terminal_boot_ms() < deadline - 2_000, "TERMINAL_SEAL_DEADLINE")
-    receipt = re.fullmatch(rb"terminal_stage_sha256=([a-f0-9]{64})\nterminal_stage_bytes=([1-9][0-9]{0,8})\n", outputs)
+    receipt = re.fullmatch(rb"(terminal_stage_version=3\n)?terminal_stage_sha256=([a-f0-9]{64})\n"
+                           rb"terminal_stage_bytes=([1-9][0-9]{0,8})\n", outputs)
     require(receipt is not None, "TERMINAL_SEAL_RECEIPT_REFUSED")
-    digest, size = receipt.groups()
+    compact, digest, size = receipt.groups()
     root = runner_temp / f"ravradar-terminal-weather-progress-{run}-{attempt}"
     cache = root / ".cache"
     def directory_identity(directory):
@@ -345,12 +350,16 @@ def terminal_cipher_handoff(window, outputs):
         selected = os.fstat(member.fileno())
         require(stat.S_IMODE(selected.st_mode) == 0o600 and selected.st_ino > 0
                 and selected.st_size == int(size) <= 384 * 1024 * 1024, "TERMINAL_SEAL_FILE_REFUSED")
+        magic = b"RR-WEATHER-PRIVATE-PROGRESS-3\n"
+        require((member.read(len(magic)) == magic) == bool(compact), "TERMINAL_SEAL_FILE_REFUSED")
     handoff = {"schemaVersion": 1, "runId": run, "runAttempt": attempt, "bootId": boot,
                "startedAt": started, "deadline": deadline, "bytes": selected.st_size,
                "sha256": digest.decode("ascii"), "device": str(selected.st_dev), "inode": str(selected.st_ino),
                "mtimeNs": str(selected.st_mtime_ns), "ctimeNs": str(selected.st_ctime_ns),
                "stageDevice": str(stage_identity.st_dev), "stageInode": str(stage_identity.st_ino),
                "cacheDevice": str(cache_identity.st_dev), "cacheInode": str(cache_identity.st_ino)}
+    if compact:
+        handoff["snapshotVersion"] = 3
     return b"terminal_cipher_handoff=" + json.dumps(handoff, separators=(",", ":")).encode("ascii") + b"\n"
 
 

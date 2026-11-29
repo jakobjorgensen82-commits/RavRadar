@@ -1,3 +1,17 @@
+## 28. november — Worker-udskiftning og gendannelseslås
+
+Den lokale rettelse lader de tre vedligeholdelsesvalg i turlagerets
+reparationsjob dele produktionslåsen med vejret og derefter turlagerlåsen
+med andre turlagerforløb. Før hver Worker-udskiftning kontrolleres de ti
+D1-bindinger og fraværet af gendannelsesspærringen. Efter udskiftning og ved
+genåbning kontrolleres den aktive Worker-version og samme bindingskrav.
+GitHub godkendte ændringen. Den første udgivelse stoppede i Supabases
+migrationskontrol før vedligeholdelse. Udgivelsesjobbet læste den midlertidige
+migrationsliste, før allerede installerede konto- og gendannelsesmigrationer
+var indlæst. Reparationsvejen bruger nu den eksisterende historikindlæsning
+og kontrollerer en frisk liste. Den udfører ingen SQL-installation.
+Kildekontrol og ny afprøvning af udgivelsen udestår.
+
 ## 28. november — fjern feltet for vandstandsændring over tre timer
 
 Ejerens beslutning prioriterer den timevise vandstandsprognose. Den lokale ændring skjuler det særskilte felt i zonevisningen, i kortets forhåndsvisning og i den valgte prognosedag. Vandstandstallene vises fortsat time for time. Interne vandstandsdata, RavScore og de eksisterende kriterier for bedste tidspunkt bevares. Kildekontrol og offentlig levering udestår.
@@ -11,6 +25,26 @@ samme kvittering ved midlertidige transportfejl og viser en fast fase og
 HTTP-status ved afslag. Ejerens eksisterende, beskyttede genforsøg bruger nu den
 faktiske læser, når den kontrollerer samtidige kildeprøver. Det skal prøves
 gennem den normale ejervej før driftsverifikation.
+
+## 27. november — store checkpoints skal kunne gemmes og ryddes op
+
+Vejrkørsel #412 udgav en verificeret prognose, mens gemningen af dens
+arbejdscheckpoint ramte loftet på 768 MiB før komprimering. Den lokale
+kandidat lægger de to store DMI-filer med deres originale bytes i en
+særskilt krypteret checkpointpakke. Den beskyttede prognosepakke beholder
+sine almindelige filgrænser. Checkpointet har fortsat maksimalt 384 MiB
+krypteret og arbejdet ved stop deler den eksisterende fireminuttersfrist.
+Ved et entydigt afslag før installation kan den ordinære kørsel afprøve
+den tidligere pakke efter samme kontrol af baselinen. Et uafklaret
+installationsudfald kræver beskyttet gendannelse. Den præcise manuelle
+genoptagelse bruger fortsat det tidligere snapshotformat.
+
+Oprydning kræver bekræftet offentlig udgivelse og præcist bevis for, at
+alle filer fra den ældre checkpointkopi findes med samme størrelse og
+kontrolsum blandt de to bevarede, beskyttede prognosepakker. Den tidligere
+pakke genbruges fra de filer, kørslen allerede har hentet. Hvis beviset
+mangler, bevares kopien. Kildekontrol, faktisk gemning og genlæsning i
+GitHub samt målt automatisk oprydning udestår.
 
 ## 27. november — et spørgsmål om både vind og strøm fik kun et svar om strøm
 

@@ -613,6 +613,41 @@ console.log('DMI PART continuity codec: roundtrip, tamper, time and size limits 
     'Fresh corrected originals alone do not authenticate the old different projection');
   const publicSelected = publicFrom(corrected, savedPublic.nativeCurrentOriginals);
   assert.equal(statusAt(publicSelected), 'coherent');
+  const { verifiedIntegratedPartHourly, coastNormalSpeedMpsFromUv } = await import('./lib/ravscore-production-adapters.mjs');
+  const { verifyProtectedDmiNativeCurrentProof } = await import('./lib/protected-dmi-native-current-proofs.mjs');
+  const traceStart = updater.indexOf('function archivedDirectDmiCurrentReachedModel(');
+  const traceEnd = updater.indexOf('\nfunction scoreCoastalPartsRuntime(', traceStart);
+  assert(traceStart >= 0 && traceEnd > traceStart);
+  const archivedDirectDmiCurrentReachedModel = new Function('isDeepStrictEqual', 'verifyProtectedDmiNativeCurrentProof',
+    'coastNormalSpeedMpsFromUv', 'dmiExpectedIdentityForPart', 'inspectDmiForecastGridSampling',
+    updater.slice(traceStart, traceEnd) + '\nreturn archivedDirectDmiCurrentReachedModel;')(
+    isDeepStrictEqual, verifyProtectedDmiNativeCurrentProof, coastNormalSpeedMpsFromUv,
+    dmiExpectedIdentityForPart, inspectDmiForecastGridSampling,
+  );
+  const tracePart = { ...part, onshoreDirectionDeg: 0 };
+  const archiveRow = publicSelected.hourly[0];
+  const admittedBank = buildProtectedDmiNativeCurrentProofs({
+    selections: [{ part: tracePart, row: archiveRow }], contexts: [corrected],
+  });
+  const [inputRow] = verifiedIntegratedPartHourly(
+    { hourly: [archiveRow] }, corrected, identity.entityId, tracePart,
+  );
+  const scoreRow = { time: archiveRow.time, ravScoreModel: {
+    publicContext: { currentVerified: true, currentReferenceAt: archiveRow.time },
+  } };
+  const trace = { part: tracePart, archiveRow, inputRow, scoreRow, bank: admittedBank };
+  assert.equal(archivedDirectDmiCurrentReachedModel(trace), true);
+  assert.equal(archivedDirectDmiCurrentReachedModel({ ...trace, bank: oldPublicBank }), false);
+  for (const patch of [
+    { currentUMps: inputRow.currentUMps + 0.01 },
+    { currentCoastNormalSpeedMps: inputRow.currentCoastNormalSpeedMps + 0.01 },
+    { currentProvenance: { ...inputRow.currentProvenance, contentSha256: sha('other-capture') } },
+    { currentStateOnlyHold: { fixtureOnly: true } },
+  ]) assert.equal(archivedDirectDmiCurrentReachedModel({ ...trace, inputRow: { ...inputRow, ...patch } }), false);
+  const holdScore = clone(scoreRow);
+  holdScore.ravScoreModel.publicContext.currentTransition = 'NATIVE_CADENCE_HOLD';
+  assert.equal(archivedDirectDmiCurrentReachedModel({ ...trace, scoreRow: holdScore }), false);
+
   assert.notEqual(currentAt(publicSelected).currentUMps, currentAt(oldPublic).currentUMps);
   assert.equal(publicSelected.hourly.length, 121);
   assert.deepEqual(publicSelected.hourly.map(row => row.time), oldPublic.hourly.map(row => row.time));

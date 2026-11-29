@@ -1485,3 +1485,14 @@ test('B412 verifies selected bank bytes and only the existing read-only archive 
   assert.ok(proof >= 0 && proof < call && call < block.indexOf('WEATHER_PROGRESS_MASTER_SECRET:'));
   assert.ok(block.includes(`['${confirmation}', '46032811869']`));
 });
+
+test('accepted DMI original audit only publishes after its final live main check', async () => {
+  const source = await fs.promises.readFile(
+    new URL('../.github/workflows/audit-saved-weather-inputs.yml', import.meta.url), 'utf8');
+  const job = source.split(/\r?\n  accepted-current-original:\r?\n/)[1]?.split(/\r?\n  [\w-]+:\r?\n/)[0];
+  assert.ok(job);
+  const check = job.indexOf('id: main-current');
+  const upload = job.indexOf('uses: actions/upload-artifact@v7');
+  assert.ok(check > 0 && upload > check);
+  assert.match(job.slice(check, upload), /if: always\(\) && steps\.main-current\.outcome == 'success'/);
+});

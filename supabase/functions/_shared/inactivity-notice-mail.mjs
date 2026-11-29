@@ -6,16 +6,23 @@ const MAILBOX = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const MAX_RETRY_AGE_MS = 23 * 60 * 60 * 1000;
 
 const MAX_PROVIDER_RECEIPT_BYTES = 1_024;
+const MAX_PROVIDER_DELIVERY_BYTES = 8_192;
 
-async function readProviderId(response) {
+async function readProviderJson(response, maxBytes) {
   const mediaType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   if (mediaType !== "application/json" || !response.body) {
     void response.body?.cancel().catch(() => {});
     return null;
   }
 
+  const raw = await readProviderBytes(response, maxBytes);
+  if (!raw) return null;
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+}
+
+async function readProviderBytes(response, maxBytes) {
   const reader = response.body.getReader();
-  const buffer = new Uint8Array(MAX_PROVIDER_RECEIPT_BYTES);
+  const buffer = new Uint8Array(maxBytes);
   let size = 0;
   try {
     for (;;) {
@@ -25,9 +32,7 @@ async function readProviderId(response) {
       buffer.set(value, size);
       size += value.byteLength;
     }
-    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size));
-    const id = JSON.parse(decoded)?.id;
-    return typeof id === "string" && UUID.test(id) ? id.toLowerCase() : null;
+    return buffer.subarray(0, size);
   } finally {
     void reader.cancel().catch(() => {});
     reader.releaseLock();
@@ -88,9 +93,95 @@ export async function sendInactivityNotice({
       }
       return { state: "unknown" };
     }
-    const providerId = await readProviderId(response);
-    return providerId ? { state: "accepted", providerId } : { state: "unknown" };
+    const id = (await readProviderJson(response, MAX_PROVIDER_RECEIPT_BYTES))?.id;
+    return typeof id === "string" && UUID.test(id)
+      ? { state: "accepted", providerId: id.toLowerCase() } : { state: "unknown" };
   } catch {
     return { state: "unknown" };
+  }
+}
+
+export async function readInactivityNoticeDelivery({
+  key, providerId, recipient, probe = false, fetchImpl = fetch, signal = AbortSignal.timeout(8_000),
+}) {
+  if (typeof key !== "string" || !/^re_[A-Za-z0-9_-]+$/.test(key)
+      || typeof providerId !== "string" || !UUID.test(providerId)
+      || typeof recipient !== "string" || recipient.length > 254 || !MAILBOX.test(recipient)
+      || typeof probe !== "boolean") return "unavailable";
+  const body = inactivityNoticeBody(recipient, probe);
+  try {
+    const response = await fetchImpl(RESEND_EMAILS + "/" + providerId, {
+      method: "GET", redirect: "error", cache: "no-store", signal,
+      headers: { Authorization: "Bearer " + key },
+    });
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      return [401, 403].includes(response.status) ? "permission-denied" : "unavailable";
+    }
+    const data = await readProviderJson(response, MAX_PROVIDER_DELIVERY_BYTES);
+    if (data?.id !== providerId || data.from !== body.from
+        || JSON.stringify(data.to) !== JSON.stringify(body.to) || data.subject !== body.subject
+        || data.text !== body.text || JSON.stringify(data.reply_to) !== JSON.stringify([body.reply_to])) {
+      return "unmatched";
+    }
+    return data.last_event === "delivered" ? "delivered" : "pending";
+  } catch {
+    return "unavailable";
+  }
+}
+
+// Returns bounded receipt metadata only. The caller must still match the
+// accepted notice and its current account generation before advancing it.
+export async function verifyResendInactivityDelivery(request, signingSecret, now = Date.now()) {
+  const messageId = request.headers.get("svix-id");
+  const timestamp = request.headers.get("svix-timestamp");
+  const signature = request.headers.get("svix-signature");
+  if (request.method !== "POST" || !request.body
+    || !/^[A-Za-z0-9_-]{1,128}$/.test(messageId ?? "")
+    || !/^\d{1,12}$/.test(timestamp ?? "") || !Number.isFinite(now)
+    || Math.abs(Number(timestamp) * 1_000 - now) > 300_000
+    || !signature || signature.length > 1_024
+    || typeof signingSecret !== "string" || !/^whsec_[A-Za-z0-9+/=]{24,128}$/.test(signingSecret)) return null;
+
+  const raw = await readProviderBytes(request, MAX_PROVIDER_DELIVERY_BYTES).catch(() => null);
+  if (!raw) return null;
+  try {
+    const secret = Uint8Array.from(atob(signingSecret.slice(6)), char => char.charCodeAt(0));
+    const prefix = new TextEncoder().encode(messageId + "." + timestamp + ".");
+    const signed = new Uint8Array(prefix.length + raw.length);
+    signed.set(prefix);
+    signed.set(raw, prefix.length);
+    const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    let verified = false;
+    for (const proof of signature.split(/ +/)) {
+      if (!/^v1,[A-Za-z0-9+/]{43}=$/.test(proof)) continue;
+      const candidate = Uint8Array.from(atob(proof.slice(3)), char => char.charCodeAt(0));
+      if (await crypto.subtle.verify("HMAC", key, candidate, signed)) {
+        verified = true;
+        break;
+      }
+    }
+    if (!verified) return null;
+
+    const event = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+    const data = event?.data;
+    if (event?.type !== "email.delivered" || typeof data?.email_id !== "string" || !UUID.test(data.email_id)
+      || !Array.isArray(data.to) || data.to.length !== 1) return { ignored: true };
+    const [recipient] = data.to;
+    if (typeof recipient !== "string" || recipient.length > 254 || !MAILBOX.test(recipient)) return { ignored: true };
+    const body = inactivityNoticeBody(recipient, false);
+    if (data.from !== body.from || data.subject !== body.subject) return { ignored: true };
+    const toSha256 = async text => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    };
+    const recipientDigest = await toSha256(JSON.stringify(body));
+    return {
+      providerId: data.email_id.toLowerCase(),
+      recipientDigest,
+      recipientAddressSha256: await toSha256(recipient),
+    };
+  } catch {
+    return null;
   }
 }

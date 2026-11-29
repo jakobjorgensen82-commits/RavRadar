@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Bekræft den ønskede binding, kontoændring eller APPLY-TRIP-RECOVERY-SCHEMA"
+        description: "Bekræft den ønskede binding, kontoændring, APPLY-TRIP-RECOVERY-SCHEMA, APPLY-AUTOMATIC-ACCOUNT-OFF, APPLY-ACCOUNT-NOTICE-DELIVERY eller APPLY-CHECKPOINT-PRIVACY"
         required: true
         type: string
       install_account_erasure:
@@ -24,6 +24,11 @@ on:
         type: string
       trip_erasure_recovery_source_reference:
         description: "Kun APPLY-TRIP-RECOVERY-SCHEMA: FULL-reference fra den eksakt mergede og PostgreSQL-kvalificerede kilde"
+        required: false
+        default: ""
+        type: string
+      automatic_account_off_source_reference:
+        description: "Kun APPLY-AUTOMATIC-ACCOUNT-OFF eller APPLY-ACCOUNT-NOTICE-DELIVERY: FULL-reference fra den eksakt mergede kilde"
         required: false
         default: ""
         type: string
@@ -59,7 +64,7 @@ concurrency:
 
 jobs:
   apply-binding:
-    if: inputs.confirmation != 'APPLY-TRIP-RECOVERY-SCHEMA'
+    if: inputs.confirmation != 'APPLY-TRIP-RECOVERY-SCHEMA' && inputs.confirmation != 'APPLY-AUTOMATIC-ACCOUNT-OFF' && inputs.confirmation != 'APPLY-ACCOUNT-NOTICE-DELIVERY'
     name: Apply exact database and assistant bindings without touching saved weather
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -72,6 +77,7 @@ jobs:
       RAVRADAR_CURRENT_GRID_UPGRADE_OPT_IN: ${{ inputs.upgrade_current_grid_original }}
       RAVRADAR_CURRENT_GRID_DIAGNOSE_ONLY: ${{ inputs.diagnose_current_grid_original }}
       RAVRADAR_ASSISTANT_LATER_H0_ORIGINAL_OPT_IN: ${{ inputs.upgrade_assistant_later_h0_original }}
+      RAVRADAR_CHECKPOINT_DISTINCT_PRIVACY_OPT_IN: ${{ inputs.confirmation == 'APPLY-CHECKPOINT-PRIVACY' }}
       RAVRADAR_ASSISTANT_LATER_H0_BINDING_CONFIRMATION: ${{ inputs.confirmation }}
     steps:
       - uses: actions/checkout@v7
@@ -93,7 +99,14 @@ jobs:
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REF" = refs/heads/main
           test -z "$TRIP_RECOVERY_REFERENCE"
-          if test "$RAVRADAR_ACCOUNT_NATIVE_RECEIPT_OPT_IN" = true; then
+          if test "$RAVRADAR_CHECKPOINT_DISTINCT_PRIVACY_OPT_IN" = true; then
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            test "$RAVRADAR_ACCOUNT_NATIVE_RECEIPT_OPT_IN" != true
+            test "$RAVRADAR_ACCOUNT_ERASURE_OPT_IN" != true
+            test "$RAVRADAR_CURRENT_GRID_UPGRADE_OPT_IN" != true
+            test "$RAVRADAR_CURRENT_GRID_DIAGNOSE_ONLY" != true
+            test "$RAVRADAR_ASSISTANT_LATER_H0_ORIGINAL_OPT_IN" != true
+          elif test "$RAVRADAR_ACCOUNT_NATIVE_RECEIPT_OPT_IN" = true; then
             test "$GITHUB_RUN_ATTEMPT" = 1
             test "$RAVRADAR_ACCOUNT_ERASURE_OPT_IN" != true
             test "$RAVRADAR_CURRENT_GRID_UPGRADE_OPT_IN" != true
@@ -191,6 +204,8 @@ jobs:
             extra_app_source+=(--account-native-receipt-source)
           elif test "$RAVRADAR_ACCOUNT_ERASURE_OPT_IN" = true; then
             extra_app_source+=(--account-erasure-source)
+          elif test "$RAVRADAR_CHECKPOINT_DISTINCT_PRIVACY_OPT_IN" = true; then
+            extra_app_source+=(--checkpoint-distinct-privacy-source)
           fi
           node scripts/integrated-cutover-readiness.mjs prepare-workdir \
             --statistics-preference-revision-source --output "$migration_workdir" "${extra_app_source[@]}"
@@ -295,7 +310,11 @@ jobs:
           elif test "${RAVRADAR_ASSISTANT_LATER_H0_ORIGINAL_OPT_IN:-false}" = true; then
             node scripts/assistant-later-h0-binding-prewrite.mjs plan
           else
-            node scripts/verify-code-only-migration-plan.mjs --checkpoint-scalar-walk-plan \
+            checkpoint_plan=--checkpoint-scalar-walk-plan
+            if test "$RAVRADAR_CHECKPOINT_DISTINCT_PRIVACY_OPT_IN" = true; then
+              checkpoint_plan=--checkpoint-distinct-privacy-plan
+            fi
+            node scripts/verify-code-only-migration-plan.mjs "$checkpoint_plan" \
               --migration-list "$RUNNER_TEMP/weather-binding-migrations-plan.txt" \
               --dry-run "$RUNNER_TEMP/weather-binding-migrations-dry-run.txt" \
               --migrations-directory "${{ steps.migration-view.outputs.workdir }}/supabase/migrations"
@@ -384,7 +403,11 @@ jobs:
           fi
           node scripts/integrated-cutover-readiness.mjs applied \
             --migration-list "$RUNNER_TEMP/weather-binding-migrations-applied.txt" "${extra_app_readback[@]}"
-          node scripts/integrated-cutover-readiness.mjs verify-db
+          if test "$RAVRADAR_CHECKPOINT_DISTINCT_PRIVACY_OPT_IN" = true; then
+            node scripts/integrated-cutover-readiness.mjs verify-db --checkpoint-distinct-privacy-installed
+          else
+            node scripts/integrated-cutover-readiness.mjs verify-db
+          fi
 
       - name: Read back the manual account-erasure app schema
         if: inputs.install_account_erasure == true
@@ -403,7 +426,7 @@ jobs:
         run: node scripts/verify-code-only-migration-plan.mjs --read-account-native-receipt-installed
 
       - name: Reconfirm exact main before assistant Edge deployment
-        if: inputs.install_account_erasure != true && inputs.install_account_native_receipt != true && inputs.diagnose_current_grid_original != true && steps.integrated-implementation.outputs.defer_edges != 'true'
+        if: inputs.confirmation != 'APPLY-CHECKPOINT-PRIVACY' && inputs.install_account_erasure != true && inputs.install_account_native_receipt != true && inputs.diagnose_current_grid_original != true && steps.integrated-implementation.outputs.defer_edges != 'true'
         shell: bash
         env:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
@@ -414,7 +437,7 @@ jobs:
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
       - name: Deploy only the exact RavRadar assistant Edge function
-        if: inputs.install_account_erasure != true && inputs.install_account_native_receipt != true && inputs.diagnose_current_grid_original != true && steps.integrated-implementation.outputs.defer_edges != 'true'
+        if: inputs.confirmation != 'APPLY-CHECKPOINT-PRIVACY' && inputs.install_account_erasure != true && inputs.install_account_native_receipt != true && inputs.diagnose_current_grid_original != true && steps.integrated-implementation.outputs.defer_edges != 'true'
         timeout-minutes: 5
         shell: bash
         env:
@@ -434,7 +457,7 @@ jobs:
           exit 1
 
       - name: Verify exact backend and assistant readback without weather or Pages
-        if: inputs.install_account_erasure != true && inputs.install_account_native_receipt != true && inputs.diagnose_current_grid_original != true && steps.integrated-implementation.outputs.defer_edges != 'true'
+        if: inputs.confirmation != 'APPLY-CHECKPOINT-PRIVACY' && inputs.install_account_erasure != true && inputs.install_account_native_receipt != true && inputs.diagnose_current_grid_original != true && steps.integrated-implementation.outputs.defer_edges != 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -467,7 +490,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RAVRADAR_TRIP_RECOVERY_SOURCE_REFERENCE: ${{ inputs.trip_erasure_recovery_source_reference }}
-          MIXED_MODE: ${{ inputs.install_account_erasure || inputs.install_account_native_receipt || inputs.upgrade_current_grid_original || inputs.diagnose_current_grid_original || inputs.upgrade_assistant_later_h0_original || inputs.account_erasure_source_reference != '' }}
+          MIXED_MODE: ${{ inputs.install_account_erasure || inputs.install_account_native_receipt || inputs.upgrade_current_grid_original || inputs.diagnose_current_grid_original || inputs.upgrade_assistant_later_h0_original || inputs.account_erasure_source_reference != '' || inputs.automatic_account_off_source_reference != '' }}
         run: |
           set -euo pipefail
           test "$MIXED_MODE" = false
@@ -516,3 +539,122 @@ jobs:
           jq -e '.pendingVersions == []' <<< "$plan" > /dev/null
           node scripts/integrated-cutover-readiness.mjs applied --migration-list "$list"
           node scripts/verify-code-only-migration-plan.mjs --read-trip-erasure-recovery-installed
+
+  apply-automatic-account-off:
+    if: inputs.confirmation == 'APPLY-AUTOMATIC-ACCOUNT-OFF' || inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY'
+    name: Install automatic account schema with automation off
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: ravradar-trip-storage-production
+      cancel-in-progress: false
+    env:
+      RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Require the current merged source and isolated account PostgreSQL proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE: ${{ inputs.automatic_account_off_source_reference }}
+          MIXED_MODE: ${{ inputs.install_account_erasure || inputs.install_account_native_receipt || inputs.upgrade_current_grid_original || inputs.diagnose_current_grid_original || inputs.upgrade_assistant_later_h0_original || inputs.account_erasure_source_reference != '' || inputs.trip_erasure_recovery_source_reference != '' }}
+          AUTOMATION_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled' }}
+        run: |
+          set -euo pipefail
+          test "$MIXED_MODE" = false
+          test "$AUTOMATION_ENABLED" = false
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
+          if test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-NOTICE-DELIVERY; then
+            node scripts/verify-code-only-migration-plan.mjs --qualify-account-notice-delivery-source
+          else
+            node scripts/verify-code-only-migration-plan.mjs --qualify-automatic-account-off-source
+          fi
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+        with:
+          version: 2.117.0
+      - name: Install only the admitted account schema and verify both switches are off
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_PROJECT_ID: afqhhdrkjfjtpadntdzo
+        run: |
+          set -euo pipefail
+          umask 077
+          view="$(mktemp -d "$RUNNER_TEMP/automatic-account-off.XXXXXX")"
+          list="$view/migration-list.txt"
+          dry="$view/migration-dry-run.txt"
+          if test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-NOTICE-DELIVERY; then
+            node scripts/verify-code-only-migration-plan.mjs --read-account-notice-delivery-predecessor
+            plan_command=account-notice-delivery-plan
+            source_option=--account-notice-delivery-source
+          else
+            node scripts/verify-code-only-migration-plan.mjs --read-automatic-account-off-predecessor
+            source_option=--automatic-account-off-source
+            plan_command=automatic-account-off-plan
+          fi
+          node scripts/integrated-cutover-readiness.mjs prepare-workdir --output "$view" "$source_option"
+          (cd "$view" && supabase link --project-ref "$SUPABASE_PROJECT_ID" --password "$SUPABASE_DB_PASSWORD")
+          (cd "$view" && supabase migration list --linked) > "$list"
+          node scripts/integrated-cutover-readiness.mjs hydrate-history --workdir "$view" --migration-list "$list"
+          read_plan() {
+            (cd "$view" && supabase migration list --linked) > "$list" || return 1
+            (cd "$view" && supabase db push --linked --dry-run --skip-vault) > "$dry" 2>&1 || return 1
+            node scripts/integrated-cutover-readiness.mjs "$plan_command" \
+              --migration-list "$list" --dry-run "$dry" --migrations-directory "$view/supabase/migrations"
+          }
+          plan="$(read_plan)"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
+          if ! jq -e '.pendingVersions == []' <<< "$plan" > /dev/null; then
+            if ! (cd "$view" && supabase db push --linked --skip-vault) > "$view/migration-push.txt" 2>&1; then
+              echo 'Automatic account migration acknowledgment uncertain; checking installed state.'
+            fi
+            plan="$(read_plan)"
+          fi
+          jq -e '.pendingVersions == []' <<< "$plan" > /dev/null
+          node scripts/integrated-cutover-readiness.mjs applied --migration-list "$list"
+          if test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-NOTICE-DELIVERY; then
+            node scripts/verify-code-only-migration-plan.mjs --read-account-notice-delivery-installed
+          else
+            node scripts/verify-code-only-migration-plan.mjs --read-automatic-account-off-installed
+          fi
+
+      - name: Deploy only the trip-log callback and verify the normal Edge route
+        if: inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY'
+        timeout-minutes: 6
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_ID: afqhhdrkjfjtpadntdzo
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          TRIP_GATEWAY_SHARED_SECRET: ${{ secrets.TRIP_GATEWAY_SHARED_SECRET }}
+          EXPECTED_TRIP_STORAGE_MODE: d1
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
+          supabase functions deploy trip-log --project-ref "$SUPABASE_PROJECT_ID"
+          node scripts/verify-trip-storage-edge.mjs
+          node --input-type=module <<'NODE'
+          const response = await fetch('https://afqhhdrkjfjtpadntdzo.supabase.co/functions/v1/trip-log', {
+            method:'POST', redirect:'error', signal:AbortSignal.timeout(15000),
+            headers:{'content-type':'application/json', 'svix-id':'ravradar-install-readback'},
+            body:'{}',
+          });
+          if (response.status !== 401 || response.headers.get('cache-control') !== 'private, no-store'
+            || await response.text() !== '') throw new Error('ACCOUNT_NOTICE_DELIVERY_EDGE_READBACK_REQUIRED');
+          console.log('Trip-log callback rejected an unsigned request without admitting delivery.');
+          NODE

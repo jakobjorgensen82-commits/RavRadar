@@ -20,6 +20,7 @@ on:
           - fixed-account-activity-hook-enable
           - fixed-account-activity-hook-disable
           - fixed-account-activity-receipt-arm
+          - fixed-account-activity-coverage-start
           - fixed-public-rate-log-read
           - fixed-public-rate-log-read-20261013
           - fixed-public-rate-console-read-20261015
@@ -29,7 +30,7 @@ on:
           - fixed-storage-upload-log-read-20261013
 
       activity_hook_confirmation:
-        description: Exact confirmation for the separately selected fixed activity hook action
+        description: Exact confirmation for the chosen activity action. For coverage start, attest a successful ordinary Auth login or refresh.
         type: string
         required: false
         default: ''
@@ -40,7 +41,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ${{ (inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm') && 'ravradar-weather-production-v2' || 'ravradar-trip-storage-production' }}
+  group: ${{ contains(fromJSON('["fixed-account-activity-hook-enable","fixed-account-activity-hook-disable","fixed-account-activity-receipt-arm","fixed-account-activity-coverage-start","existing-worker-repair","existing-owner-export-upgrade","existing-owner-erasure-guard"]'), inputs.operation) && 'ravradar-weather-production-v2' || 'ravradar-trip-storage-production' }}
   queue: max
   cancel-in-progress: false
 
@@ -1154,7 +1155,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
 
   reject-unknown-operation:
-    if: ${{ inputs.operation != '' && inputs.operation != 'full-install' && inputs.operation != 'existing-worker-repair' && inputs.operation != 'existing-owner-export-upgrade' && inputs.operation != 'existing-owner-erasure-guard' && inputs.operation != 'typed-trip-catalog-read' && inputs.operation != 'fixed-account-activity-hook-read' && inputs.operation != 'fixed-account-activity-hook-catalog-read' && inputs.operation != 'fixed-account-erasure-catalog-diagnose' && inputs.operation != 'fixed-account-activity-hook-enable' && inputs.operation != 'fixed-account-activity-hook-disable' && inputs.operation != 'fixed-account-activity-receipt-arm' && inputs.operation != 'fixed-public-rate-log-read' && inputs.operation != 'fixed-public-rate-log-read-20261013' && inputs.operation != 'fixed-public-rate-console-read-20261015' && inputs.operation != 'fixed-assistant-failure-log-read-20261101' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-1712' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-2344' && inputs.operation != 'fixed-storage-upload-log-read-20261013' }}
+    if: ${{ inputs.operation != '' && inputs.operation != 'full-install' && inputs.operation != 'existing-worker-repair' && inputs.operation != 'existing-owner-export-upgrade' && inputs.operation != 'existing-owner-erasure-guard' && inputs.operation != 'typed-trip-catalog-read' && inputs.operation != 'fixed-account-activity-hook-read' && inputs.operation != 'fixed-account-activity-hook-catalog-read' && inputs.operation != 'fixed-account-erasure-catalog-diagnose' && inputs.operation != 'fixed-account-activity-hook-enable' && inputs.operation != 'fixed-account-activity-hook-disable' && inputs.operation != 'fixed-account-activity-receipt-arm' && inputs.operation != 'fixed-account-activity-coverage-start' && inputs.operation != 'fixed-public-rate-log-read' && inputs.operation != 'fixed-public-rate-log-read-20261013' && inputs.operation != 'fixed-public-rate-console-read-20261015' && inputs.operation != 'fixed-assistant-failure-log-read-20261101' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-1712' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-2344' && inputs.operation != 'fixed-storage-upload-log-read-20261013' }}
     runs-on: ubuntu-latest
     steps:
       - run: exit 1
@@ -1162,6 +1163,10 @@ jobs:
   repair-existing-worker:
     if: ${{ inputs.operation == 'existing-worker-repair' || inputs.operation == 'existing-owner-export-upgrade' || inputs.operation == 'existing-owner-erasure-guard' }}
     name: Bounded existing-D1 Worker repair
+    concurrency:
+      group: ravradar-trip-storage-production
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -1176,6 +1181,7 @@ jobs:
       CLOUDFLARE_TRIP_GATEWAY_URL: ${{ secrets.CLOUDFLARE_TRIP_GATEWAY_URL }}
       TRIP_GATEWAY_SHARED_SECRET: ${{ secrets.TRIP_GATEWAY_SHARED_SECRET }}
       TRIP_WRANGLER_CONFIG_PATH: /tmp/ravradar-trip-repair-wrangler.json
+      TRIP_STORAGE_REQUIRE_UNHELD_BINDINGS: '1'
       TRIP_OWNER_EXPORT_PLAN_PATH: /tmp/ravradar-owner-export-upgrade.json
       TRIP_STORAGE_OWNER_EXPORT_UPGRADE: ${{ inputs.operation == 'existing-owner-export-upgrade' && '1' || '0' }}
       TRIP_STORAGE_OWNER_ERASURE_GUARD: ${{ inputs.operation == 'existing-owner-erasure-guard' && '1' || '0' }}
@@ -1296,13 +1302,17 @@ jobs:
           RAVRADAR_EXPECTED_SOURCE_HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
-          node scripts/integrated-cutover-readiness.mjs prepare-workdir --statistics-preference-revision-source --output "${{ steps.integrated_cutover.outputs.workdir }}"
+          view="${{ steps.integrated_cutover.outputs.workdir }}"
+          list="$RUNNER_TEMP/trip-repair-applied.txt"
+          node scripts/integrated-cutover-readiness.mjs prepare-workdir --statistics-preference-revision-source --output "$view"
           (
-            cd "${{ steps.integrated_cutover.outputs.workdir }}"
+            cd "$view"
             supabase link --project-ref "$SUPABASE_PROJECT_ID" --password "$SUPABASE_DB_PASSWORD"
-            supabase migration list --linked > "$RUNNER_TEMP/trip-repair-applied.txt"
+            supabase migration list --linked > "$list"
           )
-          node scripts/integrated-cutover-readiness.mjs applied --migration-list "$RUNNER_TEMP/trip-repair-applied.txt"
+          node scripts/integrated-cutover-readiness.mjs hydrate-history --workdir "$view" --migration-list "$list"
+          (cd "$view" && supabase migration list --linked) > "$list"
+          node scripts/integrated-cutover-readiness.mjs applied --migration-list "$list"
           node scripts/integrated-cutover-readiness.mjs verify-db
           node scripts/apply-candidate-g-trip-quality-migration.mjs --verify-only
 
@@ -1321,6 +1331,7 @@ jobs:
           fi
           node scripts/audit-cloudflare-trip-storage.mjs
           node scripts/verify-trip-storage-edge.mjs
+          node scripts/verify-cloudflare-trip-gateway.mjs --before-replace
           node scripts/verify-cloudflare-trip-gateway.mjs
 
       # Metadata snapshot only: atomicWriterLease=false, not physical drain.
@@ -1452,6 +1463,7 @@ jobs:
           if (env.TRIP_STORAGE_OWNER_EXPORT_UPGRADE === '1') {
             run('UPGRADE_READBACK', 'node', ['scripts/prepare-cloudflare-trip-storage.mjs', '--existing-owner-export-upgrade-check']);
           }
+          run('WORKER_BINDING_FENCE', 'node', ['scripts/verify-cloudflare-trip-gateway.mjs', '--before-replace']);
           exactMain();
           lease(600);
           import { deployTripWorker } from './scripts/lib/trip-worker-deploy-process.mjs';
@@ -1609,6 +1621,7 @@ jobs:
           }
           function output(name, value) { fs.appendFileSync(env.GITHUB_OUTPUT, name + '=' + value + '\n'); }
           worker();
+          run('WORKER_BINDING_FENCE', 'node', ['scripts/verify-cloudflare-trip-gateway.mjs', '--before-replace']);
           exactMain();
           lease(600);
           import { deployTripWorker } from './scripts/lib/trip-worker-deploy-process.mjs';
@@ -1677,7 +1690,7 @@ jobs:
           REPAIR_NODE
 
   configure-fixed-account-activity-hook:
-    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' }}
+    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' }}
     name: Configure only the fixed account activity token hook
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1710,6 +1723,10 @@ jobs:
             fixed-account-activity-receipt-arm)
               test "$HOOK_CONFIRMATION" = ARM-FIXED-ACCOUNT-ACTIVITY-RECEIPT
               echo "operation=arm" >> "$GITHUB_OUTPUT"
+              ;;
+            fixed-account-activity-coverage-start)
+              test "$HOOK_CONFIRMATION" = START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN
+              echo "operation=coverage-start" >> "$GITHUB_OUTPUT"
               ;;
             *) exit 1 ;;
           esac
@@ -1756,4 +1773,5 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: ${{ inputs.activity_hook_confirmation }}
+          RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' }}
         run: node scripts/read-fixed-account-activity-hook.mjs --"$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION"

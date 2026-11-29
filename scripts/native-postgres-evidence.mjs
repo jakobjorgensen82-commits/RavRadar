@@ -7,6 +7,8 @@ import path from 'node:path';
 import {execFileSync, spawnSync, spawn} from 'node:child_process';
 import {nativePrograms,nativePostgresProgramIdentity} from './lib/checkpoint-cas-native-postgres.mjs';
 import {TRIP_ERASURE_RECOVERY_MIGRATION} from './lib/trip-erasure-recovery-native-fixture.mjs';
+import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} from './lib/account-automatic-off-source.mjs';
+import {ACCOUNT_NOTICE_WEBHOOK_SQL,ACCOUNT_NOTICE_WEBHOOK_SHA256} from './source-impact-domain-inputs.mjs';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {requireAssistantLaterH0Release,requireAssistantPublic587SuccessorRelease,
@@ -22,7 +24,7 @@ import {requireAssistantLaterH0Release,requireAssistantPublic587SuccessorRelease
 import {SOURCE601_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
 
 import {assistantAfter597RequiredMigrations,assistantAfter598RequiredMigrations,assistantAfter599RequiredMigrations,
-  CHECKPOINT_SCALAR_WALK_MIGRATION} from './integrated-cutover-readiness.mjs';
+  CHECKPOINT_SCALAR_WALK_MIGRATION,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION} from './integrated-cutover-readiness.mjs';
 import * as accountErasureSchema from './verify-account-assistant-schema.mjs';
 import {ASSISTANT_AFTER599_DATABASE_LEDGER} from './lib/assistant-later-h0-successor-source.mjs';
 import {FROZEN597_NATIVE_SOURCE,FROZEN598_NATIVE_SOURCE,FROZEN599_NATIVE_SOURCE} from './run-frozen586-assistant-later-h0-postgres-source.mjs';
@@ -2236,8 +2238,17 @@ export async function captureAssistantAfter601PgInput(options){
 }
 
 const checkpointScalarWalkPath='supabase/migrations/'+CHECKPOINT_SCALAR_WALK_MIGRATION.filename;
+const checkpointDistinctPrivacyPath='supabase/migrations/'+CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.filename;
+const checkpointBoundedPrivacyPath='supabase/migrations/'+CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.filename;
 const tripErasureMigrationPath='supabase/migrations/'+TRIP_ERASURE_RECOVERY_MIGRATION;
 const tripErasureFixturePath='scripts/lib/trip-erasure-recovery-native-fixture.mjs';
+const automaticAccountOffSourcePath='scripts/lib/account-automatic-off-source.mjs';
+const automaticAccountOffSourceSha256='022d3f0bb6d9123aaf4001000e26d182bcbfafbb155cd41ff4807f4c6d9c33cc';
+const automaticAccountOffSql=ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(migration=>({
+  file:'supabase/migrations/'+migration.filename,sha256:migration.sha256,
+}));
+const automaticAccountOffInputs=[{file:automaticAccountOffSourcePath,sha256:automaticAccountOffSourceSha256},
+  ...automaticAccountOffSql];
 function hasNativeMigration(readGit,head,file){
   assert.match(head,/^[a-f0-9]{40}$/);
   const output=readGit(['ls-tree',head,'--',file]);
@@ -2245,6 +2256,7 @@ function hasNativeMigration(readGit,head,file){
   return output.toString('utf8').trim()!=='';
 }
 const hasCheckpointScalarWalk=(readGit,head)=>hasNativeMigration(readGit,head,checkpointScalarWalkPath);
+const hasAutomaticAccountOffInput=(readGit,head)=>automaticAccountOffInputs.some(({file})=>hasNativeMigration(readGit,head,file));
 
 async function captureAssistantNativePgInput(options,after601){
   options??={};assert(options&&Object.getPrototypeOf(options)===Object.prototype);
@@ -2293,10 +2305,45 @@ async function captureAssistantNativePgInput(options,after601){
   assert.equal(index.has(receiptSource),receiptPresent,'Incomplete current80 source dependency');
   const tripErasureRecovery=after601&&index.has(tripErasureMigrationPath);
   const tripErasureFixture=after601&&index.has(tripErasureFixturePath);
+  const automaticAccountOff=automaticAccountOffInputs.some(({file})=>index.has(file));
+  if(automaticAccountOff){
+    assert(after601&&tripErasureRecovery&&automaticAccountOffInputs.every(({file})=>index.has(file)),
+      'Automatic account OFF inputs require SQL83, both exact SQL files and the source helper');
+    load(automaticAccountOffInputs.map(({file})=>file));
+    for(const {file,sha256:expected} of automaticAccountOffInputs){
+      const source=await read(file);
+      assert(source.mode==='100644'&&source.sha256===expected,'Automatic account OFF input changed: '+file);
+    }
+  }
+  const distinctPrivacy=index.has(checkpointDistinctPrivacyPath);
+  if(distinctPrivacy){
+    assert(automaticAccountOff,'Checkpoint distinct privacy requires the exact SQL85 source');
+    load([checkpointDistinctPrivacyPath]);
+    const source=await read(checkpointDistinctPrivacyPath);
+    assert(source.mode==='100644'&&source.sha256===CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.sha256,
+      'Checkpoint distinct privacy SQL input changed');
+  }
+  const boundedPrivacy=index.has(checkpointBoundedPrivacyPath);
+  if(boundedPrivacy){
+    assert(distinctPrivacy,'Checkpoint bounded privacy requires the exact SQL86 source');
+    load([checkpointBoundedPrivacyPath]);
+    const source=await read(checkpointBoundedPrivacyPath);
+    assert(source.mode==='100644'&&source.sha256===CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.sha256,
+      'Checkpoint bounded privacy SQL input changed');
+  }
+  const noticeWebhook=index.has(ACCOUNT_NOTICE_WEBHOOK_SQL);
+  if(noticeWebhook){
+    assert(after601&&boundedPrivacy,'Account notice delivery requires the exact SQL87 source');
+    load([ACCOUNT_NOTICE_WEBHOOK_SQL]);
+    const source=await read(ACCOUNT_NOTICE_WEBHOOK_SQL);
+    assert(source.mode==='100644'&&source.sha256===ACCOUNT_NOTICE_WEBHOOK_SHA256,
+      'Account notice delivery SQL input changed');
+  }
   if(after601){
     const scalarWalk=sql.includes(checkpointScalarWalkPath);
     assert(!tripErasureRecovery||(scalarWalk&&tripErasureFixture),'Trip erasure recovery requires its fixture and current82 predecessor');
-    const expectedSqlFiles=(scalarWalk?82:81)+Number(tripErasureRecovery);
+    const expectedSqlFiles=(scalarWalk?82:81)+Number(tripErasureRecovery)
+      +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeWebhook);
     assert(receiptPresent&&sql.length===expectedSqlFiles,'After601 requires the complete current'+expectedSqlFiles+' source');
     assert(sql.includes('supabase/migrations/'+INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration().filename),
       'After601 migration is missing');
@@ -2309,7 +2356,8 @@ async function captureAssistantNativePgInput(options,after601){
     }
   }else if(receiptPresent)assert.equal(sql.length,80,'Receipt input requires the complete current80 source');
   const modules=new Set([...profile.postgresModules,'scripts/verify-account-erasure-schema.mjs','scripts/lib/account-erasure-outbox-native-fixture.mjs',
-    ...(receiptPresent?[receiptSource]:[]),...(tripErasureFixture?[tripErasureFixturePath]:[])]);
+    ...(receiptPresent?[receiptSource]:[]),...(tripErasureFixture?[tripErasureFixturePath]:[]),
+    ...(automaticAccountOff?[automaticAccountOffSourcePath]:[])]);
   const setup=profile.setupInputs.filter(file=>file!==WORKFLOW&&file!=='package.json');
   const selected=new Set([...modules,...profile.postgresData,...setup,...profile.continuation.files,profile.continuation.file,...sql]);
   if(tripErasureRecovery)selected.add('supabase/schema.sql');
@@ -2367,7 +2415,16 @@ async function captureAssistantNativePgInput(options,after601){
   return {schemaVersion:1,kind:after601?'AFTER601_ACTUAL_PG_INPUT_V1':'AFTER599_ACTUAL_PG_INPUT_V1',
     files:files.length,sqlFiles:sql.length,
     complete:files.every(row=>row.present!==false),inputSha256:sha(JSON.stringify(files)),packageScopes:scopes,frozenGitTrees,
-    ...(tripErasureRecovery?{tripErasureRecoveryMigrationSha256:rows.get(tripErasureMigrationPath).sha256}:{})};
+    ...(tripErasureRecovery?{tripErasureRecoveryMigrationSha256:rows.get(tripErasureMigrationPath).sha256}:{}),
+    // This app suffix is bound as source input. Its PostgreSQL execution is a
+    // separate isolated account fixture, outside the numeric phase report.
+    ...(automaticAccountOff?{
+      automaticAccountOffMigrationSha256:automaticAccountOffSql.map(({file})=>rows.get(file).sha256),
+      automaticAccountOffSourceSha256:rows.get(automaticAccountOffSourcePath).sha256,
+    }:{}),
+    ...(distinctPrivacy?{checkpointDistinctPrivacyMigrationSha256:rows.get(checkpointDistinctPrivacyPath).sha256}:{}),
+    ...(boundedPrivacy?{checkpointBoundedPrivacyMigrationSha256:rows.get(checkpointBoundedPrivacyPath).sha256}:{}),
+    ...(noticeWebhook?{accountNoticeWebhookMigrationSha256:rows.get(ACCOUNT_NOTICE_WEBHOOK_SQL).sha256}:{})};
 }
 export function verifyAssistantAfter599PgInput(value,prior=value){
   requireAssistantAfter599Output();
@@ -2581,9 +2638,16 @@ async function decideAssistantNativeReuse(options,after601){
       assert.deepEqual(steps.map(step=>[step.name,step.number]),stepNames.map((name,index)=>[name,index+1]));
       const sourceIndex=steps.findIndex(step=>step.conclusion===row.conclusion);
       const source=steps[sourceIndex];
-      assert(terminalCancellation?source?.name==='Install source-gate dependencies'
-        :source?.name==='Build deterministic source-tree content identity'
+      if(terminalCancellation){
+        // The exact same workflow first binds the Git input, then runs
+        // preparation and isolated fixtures before source/SQL validation.
+        const identityIndex=stepNames.indexOf('Build deterministic source-tree content identity');
+        const sourceGateIndex=stepNames.indexOf('Validate source contracts and release governance');
+        assert(identityIndex>=0&&sourceIndex>identityIndex&&sourceIndex<sourceGateIndex);
+      }else{
+        assert(source?.name==='Build deterministic source-tree content identity'
           ||source?.name==='Validate source contracts and release governance');
+      }
       assert(sourceIndex<nativeUploadNumber-2);
       assert.equal(steps[nativeUploadNumber-2],pg);
       assert.equal(steps[nativeUploadNumber-1].name,CURRENT586_PHASE_UPLOAD);
@@ -2831,8 +2895,9 @@ function after601PhaseReceipt(current,runtime,report){
   };
 }
 export function verifyAssistantAfter601PhaseReceipt(native,current,readGit){
-  if(readGit)assert(!hasCheckpointScalarWalk(readGit,current.head)&&!hasNativeMigration(readGit,current.head,tripErasureMigrationPath),
-    'Checkpoint scalar-walk or trip erasure recovery requires exact native V2 execution');
+  if(readGit)assert(!hasCheckpointScalarWalk(readGit,current.head)&&!hasNativeMigration(readGit,current.head,tripErasureMigrationPath)
+    &&!hasAutomaticAccountOffInput(readGit,current.head)&&!hasNativeMigration(readGit,current.head,checkpointDistinctPrivacyPath),
+    'The checkpoint and account append requires exact native V2 execution');
   assert.deepEqual(native,after601PhaseReceipt(current,native.runtime,native.report));
   return native;
 }
@@ -2849,7 +2914,7 @@ function after601ExecutedV2Receipt(current,runtime,report,nativeInput){
     assert.deepEqual(report.checkpointScalarWalk,scalarWalk,'Missing exact checkpoint scalar-walk execution proof');
     receipt.report.checkpointScalarWalk=scalarWalk;
   }else assert.equal(report.checkpointScalarWalk,undefined);
-  if(nativeInput.sqlFiles===83){
+  if(nativeInput.sqlFiles>=83){
     const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
       migrationSha256:nativeInput.tripErasureRecoveryMigrationSha256,
       actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,
@@ -2859,6 +2924,31 @@ function after601ExecutedV2Receipt(current,runtime,report,nativeInput){
     assert.deepEqual(report.tripErasureRecovery,tripErasureRecovery,'Missing exact trip erasure recovery execution proof');
     receipt.report.tripErasureRecovery=tripErasureRecovery;
   }else assert.equal(report.tripErasureRecovery,undefined);
+  if(nativeInput.checkpointDistinctPrivacyMigrationSha256 && !nativeInput.checkpointBoundedPrivacyMigrationSha256){
+    const append=CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
+    const distinctPrivacy={migrationVersion:append.version,migrationSha256:nativeInput.checkpointDistinctPrivacyMigrationSha256,
+      installedLedgerBeforeRows:71,installedLedgerAfterRows:72,
+      sqlExecuted:true,checkpointContractExact:true,helperOnlyCatalogChange:true,priorDataPreserved:true,
+      forbiddenKeysUnchanged:true,normalCasUnchanged:true,integratedPartCount:673,companionPartCount:673};
+    assert.deepEqual(report.checkpointDistinctPrivacy,distinctPrivacy,'Missing exact checkpoint distinct privacy execution proof');
+    receipt.report.checkpointDistinctPrivacy=distinctPrivacy;
+  }else assert.equal(report.checkpointDistinctPrivacy,undefined);
+  if(nativeInput.checkpointBoundedPrivacyMigrationSha256){
+    const append=CHECKPOINT_BOUNDED_PRIVACY_MIGRATION;
+    const boundedPrivacy={migrationVersion:append.version,migrationSha256:nativeInput.checkpointBoundedPrivacyMigrationSha256,
+      installedLedgerBeforeRows:72,installedLedgerAfterRows:73,
+      sqlExecuted:true,checkpointContractExact:true,validatorOnlyCatalogChange:true,priorDataPreserved:true,
+      precedingDistinctContractExact:true,forbiddenKeysUnchanged:true,normalCasUnchanged:true,
+      integratedPartCount:673,companionPartCount:673};
+    assert.deepEqual(report.checkpointBoundedPrivacy,boundedPrivacy,'Missing exact checkpoint bounded privacy execution proof');
+    receipt.report.checkpointBoundedPrivacy=boundedPrivacy;
+  }else assert.equal(report.checkpointBoundedPrivacy,undefined);
+  if(nativeInput.accountNoticeWebhookMigrationSha256){
+    const webhook={sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,recipientAndGenerationBound:true,
+      duplicateDeadlinePreserved:true,activityCancels:true,anonymousCannotConfirm:true,actualMail:false,activationAuthority:false};
+    assert.deepEqual(report.accountNoticeWebhookDelivery,webhook,'Missing exact account notice delivery execution proof');
+    receipt.report.accountNoticeWebhookDelivery=webhook;
+  }else assert.equal(report.accountNoticeWebhookDelivery,undefined);
   return {...receipt,schemaVersion:2,kind:ASSISTANT_AFTER601_EXECUTED_V2_KIND,nativeInput};
 }
 
@@ -2886,13 +2976,30 @@ export function verifyAssistantAfter601PgInput(value,prior=value){
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.requireOutput();
   assert.deepEqual(value,prior,'Actual SQL/native/model/frozen inputs changed');
   const keys=['schemaVersion','kind','files','sqlFiles','complete','inputSha256','packageScopes','frozenGitTrees'];
-  if(value.sqlFiles===83){
+  if(value.sqlFiles>=83){
     keys.push('tripErasureRecoveryMigrationSha256');
     assert.match(value.tripErasureRecoveryMigrationSha256,hashPattern);
   }
+  if(value.sqlFiles>=85){
+    keys.push('automaticAccountOffMigrationSha256','automaticAccountOffSourceSha256');
+    assert.deepEqual(value.automaticAccountOffMigrationSha256,automaticAccountOffSql.map(({sha256})=>sha256));
+    assert.equal(value.automaticAccountOffSourceSha256,automaticAccountOffSourceSha256);
+  }
+  if(value.sqlFiles>=86){
+    keys.push('checkpointDistinctPrivacyMigrationSha256');
+    assert.equal(value.checkpointDistinctPrivacyMigrationSha256,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.sha256);
+  }
+  if(value.sqlFiles>=87){
+    keys.push('checkpointBoundedPrivacyMigrationSha256');
+    assert.equal(value.checkpointBoundedPrivacyMigrationSha256,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.sha256);
+  }
+  if(value.sqlFiles===88){
+    keys.push('accountNoticeWebhookMigrationSha256');
+    assert.equal(value.accountNoticeWebhookMigrationSha256,ACCOUNT_NOTICE_WEBHOOK_SHA256);
+  }
   assert.deepEqual(Object.keys(value).sort(),keys.sort());
   assert.equal(value.schemaVersion,1);assert.equal(value.kind,'AFTER601_ACTUAL_PG_INPUT_V1');
-  assert.equal(value.complete,true);assert([81,82,83].includes(value.sqlFiles));
+  assert.equal(value.complete,true);assert([81,82,83,85,86,87,88].includes(value.sqlFiles));
   assert(Number.isSafeInteger(value.files)&&value.files>0&&value.files<=512);assert.match(value.inputSha256,hashPattern);
   assert(Array.isArray(value.packageScopes)&&value.packageScopes.length>0&&value.packageScopes.length<=128);
   assert(Array.isArray(value.frozenGitTrees)&&value.frozenGitTrees.length>0&&value.frozenGitTrees.length<=64);
@@ -2952,13 +3059,18 @@ async function executeAssistantAfter601Native(){
   const runtime=await assistantPublic591Runtime();
   const scalarWalk=hasCheckpointScalarWalk(git,head);
   const tripErasureRecovery=hasNativeMigration(git,head,tripErasureMigrationPath);
+  const automaticAccountOff=hasAutomaticAccountOffInput(git,head);
+  const distinctPrivacy=hasNativeMigration(git,head,checkpointDistinctPrivacyPath);
+  const boundedPrivacy=hasNativeMigration(git,head,checkpointBoundedPrivacyPath);
+  const noticeWebhook=hasNativeMigration(git,head,ACCOUNT_NOTICE_WEBHOOK_SQL);
   let nativeInput;
   try{
     nativeInput=await captureAssistantAfter601PgInput({ref:head});
     assert.equal(nativeInput.complete,true);
-    assert.equal(nativeInput.sqlFiles,(scalarWalk?82:81)+Number(tripErasureRecovery));
+    assert.equal(nativeInput.sqlFiles,(scalarWalk?82:81)+Number(tripErasureRecovery)
+      +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeWebhook));
   }catch(error){
-    if(scalarWalk||tripErasureRecovery)throw error;
+    if(scalarWalk||tripErasureRecovery||automaticAccountOff||distinctPrivacy||boundedPrivacy||noticeWebhook)throw error;
     // Unknown historical source projection still requires the original SQL test.
     nativeInput=null;
     console.log('AFTER601_PG_INPUT_ATTESTATION_UNAVAILABLE');

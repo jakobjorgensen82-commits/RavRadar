@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -19,13 +19,17 @@ const RESULT_JOB = 'Retire verified older DMI RAW archives';
 const RESULT_UPLOAD = 'Publish the RAW rotation decision';
 const SAVED_OBSERVATION = 'Prove that this run saved the required DMI originals';
 const SAVED_UPLOAD = 'Publish same-run DMI RAW coverage receipt';
+const TRACE_OBSERVATION = 'Update central weather cache';
+const TRACE_UPLOAD = 'Upload the payload-free current input-stage trace for every weather build';
 const TERMINAL_JOB = 'Require a verified current-weather deployment';
 const TERMINAL_STEP = 'Summarize and require the complete normal production path';
 const SHA40 = /^[a-f0-9]{40}$/;
 const ARTIFACT_DIGEST = /^sha256:[a-f0-9]{64}$/;
 const MAX_ARTIFACT_BYTES = 16 * 1024;
 const MAX_RECEIPT_BYTES = 1024;
-const RECEIPT_FILES = Object.freeze({ proof: 'handoff.json', result: 'decision.json', 'saved-coverage': 'coverage.json' });
+const MODEL_TRACE_MAX_BYTES = 64 * 1024;
+const RECEIPT_FILES = Object.freeze({ proof: 'handoff.json', result: 'decision.json', 'saved-coverage': 'coverage.json',
+  'model-input-trace': 'ravscore-current-input-stage-trace.json' });
 const POLL_MS = 3000;
 const RETRYABLE_RESULT_OBSERVATIONS = new Set([
   'artifact-inventory-incomplete', 'incomplete-jobs', 'result-publication-incomplete',
@@ -128,7 +132,8 @@ function publicationStep(response, { kind, runId, attempt, head }) {
   }
 
   const saved = kind === 'saved-coverage';
-  const uploadName = saved ? SAVED_UPLOAD : result ? RESULT_UPLOAD : PROOF_UPLOAD;
+  const modelTrace = kind === 'model-input-trace';
+  const uploadName = modelTrace ? TRACE_UPLOAD : saved ? SAVED_UPLOAD : result ? RESULT_UPLOAD : PROOF_UPLOAD;
   const upload = successfulStep(job, uploadName);
   if (!upload) {
     const rows = job.steps.filter(step => step?.name === uploadName);
@@ -143,7 +148,7 @@ function publicationStep(response, { kind, runId, attempt, head }) {
       ? hold('upload-not-successful') : null;
   }
   if (result) return upload;
-  const observed = successfulStep(job, saved ? SAVED_OBSERVATION : OBSERVE);
+  const observed = successfulStep(job, modelTrace ? TRACE_OBSERVATION : saved ? SAVED_OBSERVATION : OBSERVE);
   if (!observed || observed.number >= upload.number || observed.completedAt > upload.startedAt) {
     return hold('observation-not-successful');
   }
@@ -159,7 +164,13 @@ function publicationStep(response, { kind, runId, attempt, head }) {
       return hold('producer-not-waiting');
     }
   }
-  if (saved) {
+  if (modelTrace) {
+    const rawPublished = successfulStep(job, SAVED_UPLOAD);
+    if (!rawPublished || rawPublished.number <= upload.number || rawPublished.startedAt < upload.completedAt) {
+      return hold('trace-before-raw-unproved');
+    }
+  }
+  if (saved || modelTrace) {
     const terminal = response.jobs.filter(row => row?.name === TERMINAL_JOB);
     const [completion] = terminal;
     const finalized = successfulStep(completion ?? {}, TERMINAL_STEP);
@@ -239,6 +250,52 @@ export async function readRawRotationArtifactOnce({ kind, repositoryId, runId, a
         ? `http-${status}` : temporary ? 'transport' : 'unreadable',
       retryDelayMs: temporary && positive(cause?.retryDelayMs) ? cause.retryDelayMs : 0,
     };
+  }
+}
+
+// Separate admission for an audit of completed ordinary weather. The active
+// rotation handshake above continues to require its in-progress owner.
+export async function readTerminalWeatherArtifactOnce({ repositoryId, runId, attempt, head, getJson,
+  kind = 'saved-coverage', expectedArtifactId, expectedDigest, now = Date.now } = {}) {
+  if (!['saved-coverage', 'model-input-trace'].includes(kind) || !positive(repositoryId) || !positive(runId) || attempt !== 1 || typeof head !== 'string' || !SHA40.test(head)
+    || typeof getJson !== 'function' || typeof now !== 'function'
+    || (expectedArtifactId !== undefined && !positive(expectedArtifactId))
+    || (expectedDigest !== undefined && (typeof expectedDigest !== 'string' || !ARTIFACT_DIGEST.test(expectedDigest)))) {
+    return hold('invalid-context');
+  }
+
+  const prefix = kind === 'model-input-trace' ? 'ravscore-current-input-stage-trace-' : 'raw-saved-coverage-';
+  const name = prefix + runId + '-' + attempt;
+  const context = { kind, name, repositoryId, runId, attempt, head };
+  const runPath = '/repos/' + REPOSITORY + '/actions/runs/' + runId;
+  const attemptPath = runPath + '/attempts/' + attempt;
+  try {
+    const run = await getJson(attemptPath);
+    if (run?.status !== 'completed' || run.conclusion !== 'success' || run.id !== runId || run.run_attempt !== attempt
+      || run.head_sha !== head || run.head_branch !== 'main' || run.repository?.id !== repositoryId
+      || run.repository.full_name !== REPOSITORY || run.head_repository?.id !== repositoryId || run.path !== WORKFLOW
+      || run.event !== 'workflow_dispatch' || run.actor?.login !== 'github-actions[bot]'
+      || run.triggering_actor?.login !== 'github-actions[bot]') return hold('terminal-run-unproved');
+
+    const listing = await getJson(runPath + '/artifacts?name=' + name + '&per_page=2');
+    if (listing?.total_count !== 1 || !Array.isArray(listing.artifacts) || listing.artifacts.length !== 1) {
+      return hold('artifact-not-unique');
+    }
+    const [artifact] = listing.artifacts;
+    if (!exactArtifact(artifact, context, now())
+      || (expectedArtifactId !== undefined && artifact.id !== expectedArtifactId)
+      || (expectedDigest !== undefined && artifact.digest !== expectedDigest)) return hold('artifact-identity-unproved');
+
+    const upload = publicationStep(await getJson(attemptPath + '/jobs?per_page=100'), context);
+    if (!upload) return hold('upload-not-successful');
+    if (upload.status === 'HOLD') return upload;
+    const created = timestamp(artifact.created_at), updated = timestamp(artifact.updated_at);
+    if (!(created >= upload.startedAt - 1000 && updated >= created && updated <= upload.completedAt + 2000)) {
+      return hold('artifact-outside-upload-step');
+    }
+    return { status: 'FOUND', artifactId: artifact.id, digest: artifact.digest };
+  } catch {
+    return hold('metadata-unavailable');
   }
 }
 
@@ -364,6 +421,7 @@ export async function downloadRawRotationReceipt({ kind, artifactId, digest, tok
   }
 
   const name = RECEIPT_FILES[kind];
+  const maximumBytes = kind === 'model-input-trace' ? MODEL_TRACE_MAX_BYTES : MAX_RECEIPT_BYTES;
   const extractor = [
     'import io, sys, zipfile',
     'archive = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))',
@@ -375,13 +433,74 @@ export async function downloadRawRotationReceipt({ kind, artifactId, digest, tok
     'sys.stdout.buffer.write(data)',
   ].join('\n');
   try {
-    const bytes = execFileSync(python, ['-I', '-c', extractor, name, String(MAX_RECEIPT_BYTES)],
-      { input: zip, timeout: 3000, maxBuffer: 4096, windowsHide: true,
+    const bytes = execFileSync(python, ['-I', '-c', extractor, name, String(maximumBytes)],
+      { input: zip, timeout: 3000, maxBuffer: Math.max(4096, maximumBytes), windowsHide: true,
         env: { PATH: process.env.PATH }, stdio: ['pipe', 'pipe', 'pipe'] });
-    if (!bytes.length || bytes.length > MAX_RECEIPT_BYTES) throw new Error();
+    if (!bytes.length || bytes.length > maximumBytes) throw new Error();
     return { name, bytes };
   } catch {
     throw new Error('RAW_RECEIPT_ZIP');
+  }
+}
+
+// The exact terminal artifact was located above and read through the SHA-bound
+// ZIP reader. Older traces without the comparison remain archive-only evidence.
+export function readModelInputTraceParts(bytes, productionReferenceAt) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MODEL_TRACE_MAX_BYTES) return [];
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  if (value?.schemaVersion !== 1 || value.kind !== 'RAVSCORE_CURRENT_INPUT_STAGE_TRACE'
+    || value.productionReferenceAt !== productionReferenceAt
+    || value.rawVectorsIncluded !== false || value.coordinatesIncluded !== false
+    || !Array.isArray(value.rows) || value.rows.length < 1 || value.rows.length > 32
+    || value.requestedPartCount !== value.rows.length || value.tracedPartCount !== value.rows.length) return [];
+
+  const seen = new Set();
+  const matched = [];
+  for (const row of value.rows) {
+    if (typeof row?.partId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(row.partId)
+      || seen.has(row.partId) || typeof row.archiveModelInputMatch !== 'boolean') return [];
+    seen.add(row.partId);
+    if (!row.archiveModelInputMatch) continue;
+    if (row.model?.currentVerified !== true || row.model.currentTransition === 'NATIVE_CADENCE_HOLD'
+      || row.sanitized?.stateOnlyHoldPresent !== false) return [];
+    matched.push(row.partId);
+  }
+  return matched;
+}
+
+// Only the source run of the already qualified saved generation is eligible.
+// Transport failure leaves the original archive-only comparison available.
+export async function readPublishedModelInputParts({ runId, head, productionReferenceAt }, env = process.env) {
+  const token = env.GH_TOKEN;
+  if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
+    || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
+    || env.GITHUB_WORKFLOW_REF !== REPOSITORY + '/.github/workflows/audit-saved-weather-inputs.yml@refs/heads/main'
+    || env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted'
+    || !/^\S{1,4096}$/.test(token ?? '')) return [];
+  try {
+    const { inputs } = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
+    if (inputs?.confirmation !== 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL'
+      || inputs.expected_main_head !== env.GITHUB_SHA || !SHA40.test(env.GITHUB_SHA ?? '')
+      || inputs.progress_source_run_id !== String(runId) || inputs.progress_source_attempt !== '1'
+      || inputs.component_summary_reference_at !== productionReferenceAt) return [];
+    const artifact = await readTerminalWeatherArtifactOnce({
+      kind: 'model-input-trace', runId, head, attempt: 1, repositoryId: Number(env.GITHUB_REPOSITORY_ID),
+      getJson: async route => {
+        const response = await fetch('https://api.github.com' + route, {
+          redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(6000),
+          headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+        });
+        if (response.status !== 200) throw new Error('MODEL_INPUT_TRACE_METADATA');
+        return JSON.parse(await readBoundedPublicManifest(response));
+      },
+    });
+    if (artifact.status !== 'FOUND') return [];
+    const { bytes } = await downloadRawRotationReceipt({
+      kind: 'model-input-trace', artifactId: artifact.artifactId, digest: artifact.digest, token,
+    });
+    return readModelInputTraceParts(bytes, productionReferenceAt);
+  } catch {
+    return [];
   }
 }
 

@@ -1250,6 +1250,13 @@ select public.native_checkpoint_attempt(${baseline},${version},(select payload f
         const { exerciseAccountErasureOutbox } = await import('./account-erasure-outbox-native-fixture.mjs');
         const tripErasureRecovery = await exerciseAccountErasureOutbox({ psql, runSql, repositoryRoot, tripRecoveryOnly: true });
         assistantAfter601Successor = { ...assistantAfter601Successor, tripErasureRecovery };
+        if (files.includes('20261128142000_account_notice_webhook_delivery.sql')) {
+          nativePhase = 'ACCOUNT_NOTICE_WEBHOOK_FIXTURE';
+          const accountNoticeWebhookDelivery = await exerciseAccountErasureOutbox({
+            psql, runSql, repositoryRoot, noticeWebhookOnly: true,
+          });
+          assistantAfter601Successor = { ...assistantAfter601Successor, accountNoticeWebhookDelivery };
+        }
       }
     }
     let assistantAfter598Successor,accountErasure,accountInactivity,accountNativeReceipt;
