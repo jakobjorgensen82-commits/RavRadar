@@ -3,8 +3,9 @@ import {appendFile, lstat, readFile, realpath, writeFile} from 'node:fs/promises
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readRawRotationArtifactOnce} from './find-raw-rotation-artifact.mjs';
-import {projectRawRotationDecision, requireRawRotationDecision} from './lib/raw-rotation-handoff.mjs';
-import {closeRawCacheOverlapFromHandoff} from './lib/verified-raw-cache-rotation.mjs';
+import {authenticateSavedRawRotationHandoff, projectRawRotationDecision, requireRawRotationDecision} from './lib/raw-rotation-handoff.mjs';
+import {closeRawCacheOverlapFromHandoff, verifyRawCacheRotationOwner} from './lib/verified-raw-cache-rotation.mjs';
+import {retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
 import {createProtectedPrivateRuntimeClients, describeCurrentProtectedPrivateProductionRuntime}
   from './protected-private-production-runtime.mjs';
 import {createProtectedRavScoreCheckpointVersionRequester, PROTECTED_RAVSCORE_CHECKPOINT_DOCUMENT_KEY}
@@ -113,6 +114,25 @@ async function main(mode, env) {
   const protectedReaders = createRawRotationProtectedMetadataReaders();
   const decision = await closeRawCacheOverlapFromHandoff({bytes, scope, githubToken, getJson,
     verifyArtifactProducer, savedCoverage, ...protectedReaders});
+  if (savedCoverage && decision.status === 'READY' && env.RAVRADAR_COMPACT_RETIRE_PROOF) {
+    try {
+      requireScope(Buffer.byteLength(env.RAVRADAR_COMPACT_RETIRE_PROOF) <= 2048);
+      const receipt = JSON.parse(env.RAVRADAR_COMPACT_RETIRE_PROOF);
+      const successor = await authenticateSavedRawRotationHandoff({ bytes, scope, verifyArtifactProducer, ...protectedReaders });
+      const { boundary, published } = successor;
+      const verifyOwner = async () => {
+        await verifyArtifactProducer();
+        await verifyRawCacheRotationOwner({ sourceHead: scope.sourceHead, ownerRunId: Number(scope.runId),
+          publishedSourceHead: published.bSourceHead, boundary, bVersion: published.bVersion, sVersion: published.sVersion,
+          restoredSuccessor: successor, getJson, ...protectedReaders });
+      };
+      const compact = await retireVerifiedCompactProgress({ receipt, scope,
+        pairSha256: successor.receipt.protectedPairSha256, githubToken, getJson, verifyOwner });
+      console.log('COMPACT_PROGRESS_ROTATION_' + compact.status + (compact.reason ? ' ' + compact.reason : ''));
+    } catch {
+      console.log('COMPACT_PROGRESS_ROTATION_EVIDENCE_UNAVAILABLE');
+    }
+  }
   if (writeDecision) {
     const untrusted = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     const receipt = projectRawRotationDecision(scope, untrusted.privateProofSha256, decision);

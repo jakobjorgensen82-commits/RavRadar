@@ -364,6 +364,7 @@ const PATH_AREAS=freeze({
     'scripts/lib/raw-rotation-handoff.mjs',
     'scripts/lib/terminal-dmi-cache.mjs',
     'scripts/lib/verify-saved-raw-capture-coverage.mjs',
+    'scripts/lib/verified-compact-progress-rotation.mjs',
     'scripts/lib/verified-raw-cache-rotation.mjs',
     'scripts/observe-github-raw-cache-stock.mjs',
     'scripts/prove-post-publish-saved-raw.mjs',
@@ -514,6 +515,9 @@ const PATH_AREAS=freeze({
     "scripts/lib/water-source-forecast-routing.mjs"
   ],
   weatherProgressRecovery:[
+    'scripts/lib/build-operational-weather-progress-pack.mjs',
+    'scripts/lib/compact-weather-progress-pack.mjs',
+    'scripts/test-build-operational-weather-progress-pack.mjs',
     'scripts/weather-component-progress-cache.mjs',
     'scripts/test-weather-component-progress-cache.mjs',
   ],
