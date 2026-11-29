@@ -175,6 +175,7 @@ export async function coordinateTargetedSourceProducer(){
   assert.equal(arguments.length,0,'SOURCE_TARGETED_PRODUCER_NO_OVERRIDES');
   const env=process.env,head=env.SOURCE_GATE_HEAD_SHA;
   let current,content,impactPlan,cumulativeImpactPlan,changeBase,baseline,get,jobRoute,pullRoute,pull,eventMergeSha,frontierDiscovery,frontierAccess;
+  let preflightStage='LOCAL_CONTEXT';
   try{
     assert.equal(env.GITHUB_EVENT_NAME,'pull_request');assert.equal(env.GITHUB_REPOSITORY,ORIGIN.repository);
     assert(oid(head));clean(head);
@@ -182,22 +183,28 @@ export async function coordinateTargetedSourceProducer(){
     for(const id of [pullRequest,runId,runAttempt])assert(positive(id));
     assert.equal(runAttempt,1);assert.equal(env.GITHUB_JOB,'validate');
     get=assistantPublic591Reader();const repo='/repos/'+env.GITHUB_REPOSITORY;
+    preflightStage='PULL_REQUEST_READ';
     pullRoute=repo+'/pulls/'+pullRequest;pull=await get(pullRoute);
+    preflightStage='PULL_REQUEST_BINDING';
     assert.equal(pull.number,pullRequest);assert.equal(pull.state,'open');
     assert.equal(pull.head?.sha,head);assert.equal(pull.head?.repo?.full_name,env.GITHUB_REPOSITORY);
     assert.equal(pull.base?.ref,'main');assert.equal(pull.base?.repo?.full_name,env.GITHUB_REPOSITORY);
     // This is the immutable merge commit supplied to the pull_request job.
     // The PR API can still project the base from when the PR was opened.
+    preflightStage='EVENT_MERGE_BINDING';
     eventMergeSha=env.GITHUB_SHA;
     assert.equal(env.GITHUB_REF,`refs/pull/${pullRequest}/merge`);
     assert(oid(eventMergeSha));
     assert.equal(pull.merge_commit_sha,eventMergeSha);
+    preflightStage='EVENT_MERGE_READ';
     const eventMerge=await get(repo+'/git/commits/'+eventMergeSha);
+    preflightStage='EVENT_MERGE_PARENTS';
     assert.equal(eventMerge.sha,eventMergeSha);
     assert(Array.isArray(eventMerge.parents)&&eventMerge.parents.length===2);
     const [pullBaseCommit,eventHead]=eventMerge.parents.map(parent=>parent.sha);
     assert(oid(pullBaseCommit)&&pullBaseCommit!==head);
     assert.equal(eventHead,head);
+    preflightStage='CURRENT_SOURCE_PLAN';
     const mergeBase=text(['merge-base','--all',pullBaseCommit,head]);assert(oid(mergeBase));
     changeBase={commit:mergeBase,gitTree:text(['rev-parse',mergeBase+'^{tree}']),pullBaseCommit};
     impactPlan=await selectImpactPlan(mergeBase,head);
@@ -212,15 +219,18 @@ export async function coordinateTargetedSourceProducer(){
     }
     content=sourceTreeContentSha256(head,{git});current={repository:env.GITHUB_REPOSITORY,head,
       sourceTreeSha256:content,pullRequest,runId,runAttempt,jobId:0};
+    preflightStage='RUN_IDENTITY';
     const runRoute=repo+'/actions/runs/'+runId,run=await get(runRoute);
     assert.equal(run.id,runId);assert.equal(run.run_attempt,runAttempt);assert.equal(run.head_sha,head);
     assert.equal(run.event,'pull_request');assert.equal(run.path,PULL_REQUEST_SOURCE_WORKFLOW);
     assert.equal(run.status,'in_progress');assert.equal(run.repository?.full_name,current.repository);
     assert.equal(run.head_repository?.full_name,current.repository);
+    preflightStage='JOB_IDENTITY';
     jobRoute=runRoute+'/attempts/'+runAttempt+'/jobs?per_page=100';current.jobId=currentJob(await get(jobRoute),current);
     // At most one untrusted ROOT-marker locator precedes the unchanged bounded
     // first-parent fallback. Both use the same cumulative plan and normal FULL
     // discovery/qualification; a TARGETED namespace never becomes FULL.
+    preflightStage='BASELINE_EVIDENCE';
     const fallback=text(['rev-list','--first-parent','--max-count=6',mergeBase]).split('\n');
     assert(fallback.length>0&&fallback.length<=6&&fallback.every(oid));
     // The latest source receipt supplies an untrusted FULL locator, never test
@@ -286,9 +296,12 @@ export async function coordinateTargetedSourceProducer(){
       baseline=qualified;cumulativeImpactPlan=plan;break;
     }
     if(!baseline)return full('NO_QUALIFIED_FULL_ANCESTOR');
+    preflightStage='CANDIDATE_READBACK';
     clean(head);assert.equal(sourceTreeContentSha256(head,{git}),content);
   }catch(error){
     if(error?.code==='SOURCE_TARGETED_FRONTIER_REFUSED')throw error;
+    try{console.error('SOURCE_TARGETED_PREFLIGHT '+JSON.stringify({stage:preflightStage}));}
+    catch{ /* A failed diagnostic must preserve the original fallback. */ }
     return full('TARGETED_PRECONDITION_UNAVAILABLE');
   }
 
