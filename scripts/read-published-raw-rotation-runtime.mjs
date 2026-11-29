@@ -5,9 +5,10 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
-import {verifyPrivateProductionRuntimeBundle} from './private-production-runtime-bundle.mjs';
+import {privateRuntimeBundleContentSha256, verifyPrivateProductionRuntimeBundle} from './private-production-runtime-bundle.mjs';
 import {buildPrivateRuntimeExpectation} from './private-production-runtime-workflow.mjs';
-import {createProtectedPrivateRuntimeClients, describeCurrentProtectedPrivateProductionRuntime}
+import {createProtectedPrivateRuntimeClients, describeCurrentProtectedPrivateProductionRuntime,
+  describeTargetProtectedPrivateProductionRuntime}
   from './protected-private-production-runtime.mjs';
 import {createProtectedRavScoreCheckpointVersionRequester,
   PROTECTED_RAVSCORE_CHECKPOINT_DOCUMENT_KEY}
@@ -19,8 +20,9 @@ import {RAVSCORE_CONTINUATION_CHECKPOINT_POLICY, saveRavScoreContinuationCheckpo
 import {requireAssistantAfter601Binding} from './lib/assistant-later-h0-successor-source.mjs';
 import {assertPrivateConditionsHourly} from './lib/private-conditions-hourly.mjs';
 import {PRIVATE_CONDITIONS_MAX_BYTES} from './lib/bounded-json-writer.mjs';
-import {PRIVATE_WEATHER_COMPONENT_FILES, PRIVATE_WEATHER_COMPONENT_PACK_FILE, privateWeatherComponentMarker}
+import {assertPrivateRuntimeInventory, PRIVATE_WEATHER_COMPONENT_FILES, PRIVATE_WEATHER_COMPONENT_PACK_FILE, privateWeatherComponentMarker}
   from './lib/private-weather-component-inventory.mjs';
+import { PRIVATE_WEATHER_PROGRESS_ONLY_FILES } from './lib/private-weather-progress-files.mjs';
 import {readDmiBulkDocument} from './lib/dmi-bulk-storage.mjs';
 import {inspectDmiForecastFile} from './lib/dmi-forecast-file.mjs';
 import {readCurrentPrivateRuntimeCompanionInput, readAuthenticatedCurrentCompanions}
@@ -207,15 +209,23 @@ async function readExact(handle, bytes, position) {
 // The normal B reader has already checked the entire sealed pack. Its closing
 // verify() checks the file identity before returning the proof. This lookup
 // selects only the original file identities for the three fixed working roles.
-async function componentRoleBindings(verified, conditions) {
+export async function readComponentPackInventory(verified, conditions, payloadRoot = path.join(verified.bundlePath, 'payload')) {
   const entry = verified.files.find(file => file.id === PRIVATE_WEATHER_COMPONENT_PACK_FILE.id);
   requireProof(entry?.relativePath === PRIVATE_WEATHER_COMPONENT_PACK_FILE.relativePath, 'PACK_REQUIRED');
-  const file = path.join(verified.bundlePath, 'payload', entry.relativePath);
+  const file = path.join(payloadRoot, entry.relativePath);
+  requireProof(await fs.realpath(file) === file, 'PACK_CHANGED');
   const handle = await fs.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {
     const stat = await handle.stat({bigint: true});
     requireProof(stat.isFile() && stat.nlink === 1n && stat.size === BigInt(entry.bytes)
       && sameBoundFile(stat, await fs.lstat(file, {bigint: true})), 'PACK_CHANGED');
+    // The previous B's nested index is authenticated by checking the
+    // entire already-restored component archive against its own manifest.
+    if (conditions === null) {
+      const hash = crypto.createHash('sha256');
+      for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
+      requireProof(hash.digest('hex') === entry.sha256, 'PREVIOUS_PACK_CHANGED');
+    }
     const prefix = await readExact(handle, PACK_MAGIC.length + 4, 0);
     requireProof(prefix.subarray(0, PACK_MAGIC.length).equals(PACK_MAGIC), 'PACK_HEADER');
     const bytes = prefix.readUInt32BE(PACK_MAGIC.length);
@@ -223,24 +233,61 @@ async function componentRoleBindings(verified, conditions) {
     const manifest = JSON.parse((await readExact(handle, bytes, prefix.length)).toString('utf8'));
     requireProof(manifest.kind === 'PRIVATE_WEATHER_COMPONENT_PACK' && manifest.schemaVersion === 1
       && Array.isArray(manifest.files) && manifest.files.length <= 65536
-      && isDeepStrictEqual(manifest.marker, privateWeatherComponentMarker(conditions)), 'PACK_HEADER');
+      && (conditions === null || isDeepStrictEqual(manifest.marker, privateWeatherComponentMarker(conditions))), 'PACK_HEADER');
     let total = prefix.length + bytes;
-    const seen = new Set();
+    const files = new Map();
     const selected = new Map();
     for (const row of manifest.files) {
-      requireProof(typeof row.relativePath === 'string' && !seen.has(row.relativePath)
+      requireProof(typeof row.relativePath === 'string' && !files.has(row.relativePath)
         && Number.isSafeInteger(row.bytes) && row.bytes > 0 && SHA256.test(row.sha256)
         && row.bytes <= entry.bytes - total, 'PACK_ENTRY');
-      seen.add(row.relativePath);
+      files.set(row.relativePath, row);
       total += row.bytes;
       if (ROLES.includes(row.relativePath)) selected.set(row.relativePath, row);
     }
     requireProof(total === entry.bytes && sameBoundFile(stat, await handle.stat({bigint: true}))
       && sameBoundFile(stat, await fs.lstat(file, {bigint: true})), 'PACK_CHANGED');
-    return selected;
+    return { files, roles: selected };
   } finally {
     await handle.close();
   }
+}
+
+const PROGRESS_MEMBER_PATHS = new Set([
+  ...Object.values(PRIVATE_WEATHER_COMPONENT_FILES), ...Object.values(PRIVATE_WEATHER_PROGRESS_ONLY_FILES),
+]);
+const CP_PROGRESS_PATH = /^\.cache\/copernicus-components\/(?:objects\/[0-9a-f]{64}\.nc|receipts\/[0-9a-f]{64}-[0-9a-f]{64}\.json|static\/[0-9a-f]{64}\.json)$/;
+
+function sameMemberBytes(left, right) {
+  return left.bytes === right.bytes && left.sha256 === right.sha256;
+}
+
+export function compareProtectedProgressMembers(members, topLevel, packed, previous = null) {
+  requireProof(Array.isArray(members) && members.length > 0 && members.length <= 65_536, 'PROGRESS_INVENTORY');
+  const counts = { total: members.length, identical: 0, different: 0, absent: 0 };
+  const seen = new Set();
+  for (const member of members) {
+    requireProof(member && Object.getPrototypeOf(member) === Object.prototype
+      && Object.keys(member).sort().join(',') === 'bytes,relativePath,sha256', 'PROGRESS_INVENTORY');
+    const { relativePath, bytes, sha256 } = member;
+    requireProof(typeof relativePath === 'string' && !seen.has(relativePath)
+      && (PROGRESS_MEMBER_PATHS.has(relativePath) || CP_PROGRESS_PATH.test(relativePath))
+      && Number.isSafeInteger(bytes) && bytes > 0 && bytes <= 768 * 1024 * 1024
+      && typeof sha256 === 'string' && SHA256.test(sha256), 'PROGRESS_INVENTORY');
+    seen.add(relativePath);
+    const retained = (outer, inner) => {
+      const top = outer.get(relativePath);
+      const nested = inner.get(relativePath);
+      requireProof(!top || !nested || sameMemberBytes(top, nested), 'PROGRESS_RETAINED_MEMBER_AMBIGUOUS');
+      return top ?? nested;
+    };
+    const current = retained(topLevel, packed);
+    const predecessor = previous && retained(previous.topLevel, previous.packed);
+    if ((current && sameMemberBytes(member, current)) || (predecessor && sameMemberBytes(member, predecessor))) counts.identical += 1;
+    else if (current || predecessor) counts.different += 1;
+    else counts.absent += 1;
+  }
+  return Object.freeze(counts);
 }
 
 async function readStableJson(file, maximum) {
@@ -254,6 +301,39 @@ async function readStableJson(file, maximum) {
   await verify();
   requireProof(BigInt(bytes.length) === stat.size, 'JSON_CHANGED');
   return {bytes, verify};
+}
+
+async function readRetainedPredecessor(currentReferenceAt, currentVersion) {
+  const runnerTemp = process.env.RUNNER_TEMP;
+  const restored = path.join(PRIVATE_ROOT, 'restored');
+  requireProof(path.isAbsolute(runnerTemp ?? '') && await fs.realpath(runnerTemp) === runnerTemp
+    && await fs.realpath(restored) === restored, 'PREVIOUS_LOCAL_SCOPE');
+  const saved = await readStableJson(path.join(runnerTemp, 'compact-progress-predecessor-manifest.json'), 128 * 1024);
+  const manifest = JSON.parse(saved.bytes);
+  requireProof(manifest.kind === 'RAVRADAR_PRIVATE_PRODUCTION_RUNTIME_BUNDLE' && manifest.schemaVersion === '1.0.0'
+    && manifest.zoneCount === 210 && manifest.partCount === 673 && Array.isArray(manifest.files)
+    && manifest.files.length > 0 && manifest.files.length <= 64
+    && Date.parse(manifest.productionReferenceAt) < Date.parse(currentReferenceAt)
+    && manifest.bundleContentSha256 === privateRuntimeBundleContentSha256(manifest), 'PREVIOUS_MANIFEST');
+  assertPrivateRuntimeInventory(manifest.files);
+  const { documentRequest } = createProtectedPrivateRuntimeClients({ storageBackend: 'supabase' });
+  const verifyPrevious = async () => {
+    const request = async (...args) => {
+      const rows = await documentRequest(...args);
+      requireProof(rows.length === 1 && Number(rows[0].version) === currentVersion, 'PREVIOUS_POINTER_MOVED');
+      return rows;
+    };
+    const descriptor = await describeTargetProtectedPrivateProductionRuntime({ request,
+      targetReferenceAt: manifest.productionReferenceAt, datasetId: manifest.datasetId,
+      bundleContentSha256: manifest.bundleContentSha256 });
+    requireProof(descriptor.bundleContentSha256 === manifest.bundleContentSha256
+      && descriptor.generatedAt === manifest.generatedAt, 'PREVIOUS_NO_LONGER_RETAINED');
+  };
+  await verifyPrevious();
+  const { files } = await readComponentPackInventory(manifest, null, restored);
+  await saved.verify();
+  await verifyPrevious();
+  return { topLevel: new Map(manifest.files.map(file => [file.relativePath, file])), packed: files };
 }
 
 async function readBoundJson(file, expected, maximum) {
@@ -308,7 +388,7 @@ export async function readPublishedRawRotationInputs() {
     verified.files.find(file => file.relativePath === 'data/live/conditions.json'), PRIVATE_CONDITIONS_MAX_BYTES);
   const conditions = contents.data;
   assertPrivateConditionsHourly(conditions);
-  const roles = await componentRoleBindings(verified, conditions);
+  const { roles } = await readComponentPackInventory(verified, conditions);
   const workingChecks = [contents.verify];
   for (const relative of ROLES) workingChecks.push(await verifyWorkingWeatherFile(relative, roles.get(relative)));
 
@@ -336,6 +416,29 @@ export async function readPublishedRawRotationInputs() {
   });
 }
 
+
+// The compact copy comparison requires the authenticated B/S, its two
+// retained inventories and their byte identities. It does not need a new
+// RAW capture plan, public map read or decode of the current DMI banks.
+export async function readPublishedProgressPreservationInputs() {
+  const { verified, conditionsPath, boundary, published, verify } = await readPublishedRawRotationRuntime();
+  const conditions = await readBoundJson(conditionsPath,
+    verified.files.find(file => file.relativePath === 'data/live/conditions.json'), PRIVATE_CONDITIONS_MAX_BYTES);
+  const { files: packed } = await readComponentPackInventory(verified, conditions.data);
+  const topLevel = new Map(verified.files.map(file => [file.relativePath, file]));
+  return Object.freeze({
+    boundary, published,
+    compareProgressMembers: async members => {
+      await verify();
+      await conditions.verify();
+      const counts = compareProtectedProgressMembers(members, topLevel, packed);
+      const result = counts.identical === counts.total ? counts : compareProtectedProgressMembers(members, topLevel, packed,
+        await readRetainedPredecessor(boundary.productionReferenceAt, published.bVersion));
+      await verify();
+      return result;
+    },
+  });
+}
 
 async function readRawRotationWeatherInputs({verified, boundary, manifestPath}) {
   const manifestStat = await fs.lstat(manifestPath, {bigint: true});

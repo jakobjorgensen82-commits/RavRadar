@@ -5,7 +5,9 @@ import { pathToFileURL } from 'node:url';
 import { collectPublishedRawCurrentCaptureUnion } from './lib/committed-raw-current-capture-union.mjs';
 import { rawRotationPairDigest } from './lib/raw-rotation-handoff.mjs';
 import { verifySavedRawCaptureCoverage } from './lib/verify-saved-raw-capture-coverage.mjs';
-import { readPublishedRawRotationInputs } from './read-published-raw-rotation-runtime.mjs';
+import { readPublishedRawRotationInputs, readPublishedProgressPreservationInputs } from './read-published-raw-rotation-runtime.mjs';
+import { compareAuthenticatedCompactProgress } from './weather-component-progress-cache.mjs';
+import { projectCompactProgressPreservation } from './lib/verified-compact-progress-rotation.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const HEAD = /^[a-f0-9]{40}$/;
@@ -69,10 +71,34 @@ async function main(env) {
   console.log('DMI_RAW_POST_PUBLISH_PROOF_COMPLETE');
 }
 
+async function compareCompactProgress(env) {
+  const rawPlan = env.RAVRADAR_COMPACT_READBACK_PLAN ?? '';
+  requireProof(Buffer.byteLength(rawPlan) > 0 && Buffer.byteLength(rawPlan) <= 1024
+    && path.isAbsolute(env.RUNNER_TEMP ?? '') && await fs.realpath(env.RUNNER_TEMP) === env.RUNNER_TEMP
+    && path.isAbsolute(env.GITHUB_OUTPUT ?? ''));
+  const plan = JSON.parse(rawPlan);
+  requireProof(plan.status === 'READ_EXACT' && typeof plan.older?.key === 'string' && plan.keeper);
+  const view = await readPublishedProgressPreservationInputs();
+  const comparison = await compareAuthenticatedCompactProgress({
+    archiveRoot: path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive'), snapshotKey: plan.older.key,
+    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY,
+  }, view.compareProgressMembers);
+  const scope = { runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
+    targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
+  const receipt = projectCompactProgressPreservation({ scope, plan, comparison,
+    pairSha256: rawRotationPairDigest({ ...view.boundary, ...view.published }) });
+  if (receipt) await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
+  else console.log('COMPACT_PROGRESS_HAS_UNPROVED_ORIGINALS');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    requireProof(process.argv.length === 2);
-    await main(process.env);
+    if (process.argv.length === 3 && process.argv[2] === '--compare-compact-progress') {
+      await compareCompactProgress(process.env);
+    } else {
+      requireProof(process.argv.length === 2);
+      await main(process.env);
+    }
   } catch (error) {
     const safe = /^(?:DMI_(?:SAVED_RAW|RAW_POST_PUBLISH)|RAW_(?:CAPTURE_UNION|ROTATION_PUBLISHED_PAIR))_[A-Z_]+$/;
     console.error(safe.test(error?.message ?? '') ? error.message : 'DMI_RAW_POST_PUBLISH_PROOF_REFUSED');

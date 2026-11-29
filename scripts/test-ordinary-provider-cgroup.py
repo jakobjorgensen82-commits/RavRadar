@@ -40,6 +40,27 @@ class ProviderLaunchTests(unittest.TestCase):
             with self.assertRaisesRegex(LAUNCH["ProviderRefused"], "TERMINAL_SEAL_ARGUMENTS_REFUSED"):
                 LAUNCH["main"](arguments)
 
+    def test_terminal_upload_binds_legacy_and_compact_keys_to_the_same_clock(self):
+        deadline = LAUNCH["terminal_upload_deadline"]
+        boot_id = "01234567-89ab-cdef-0123-456789abcdef"
+        handoff = {"schemaVersion": 1, "runId": "17", "runAttempt": "2", "bootId": boot_id,
+                   "startedAt": 5_000, "deadline": 245_000}
+        environment = {"GITHUB_RUN_ID": "17", "GITHUB_RUN_ATTEMPT": "2",
+                       "GITHUB_WORKSPACE": str(LAUNCH["ROOT"]), "INPUT_OPERATION": "upload-encrypted-progress",
+                       "ACTIONS_CACHE_SERVICE_V2": "synthetic", "ACTIONS_RESULTS_URL": "synthetic",
+                       "ACTIONS_RUNTIME_TOKEN": "synthetic"}
+        with patch.object(Path, "read_text", return_value=boot_id + "\n"), \
+                patch.dict(deadline.__globals__, {"terminal_boot_ms": Mock(return_value=6_000)}):
+            for version, receipt in [(2, handoff), (3, {**handoff, "snapshotVersion": 3})]:
+                environment["RAVRADAR_TERMINAL_CIPHER_HANDOFF"] = json.dumps(receipt)
+                environment["INPUT_KEY"] = f"weather-private-progress-encrypted-v{version}-Linux-main-17-2"
+                self.assertEqual(deadline(environment), 245_000)
+                for invalid_key in (f"weather-private-progress-encrypted-v{5-version}-Linux-main-17-2",
+                                    f"weather-private-progress-encrypted-v{version}-Linux-main-17-1"):
+                    environment["INPUT_KEY"] = invalid_key
+                    with self.assertRaisesRegex(LAUNCH["ProviderRefused"], "TERMINAL_UPLOAD_HANDOFF_REFUSED"):
+                        deadline(environment)
+
     def test_terminal_setup_cannot_start_a_unit_after_the_boot_marker_deadline(self):
         controller = LAUNCH["hosted_controller"]
         clock = Mock(side_effect=[5_000, 15_000])
@@ -281,6 +302,8 @@ class HostedProviderLaunchTests(unittest.TestCase):
             for name in ("check-production-target-freshness.mjs", "lib/dmi-bulk-storage.mjs",
                          "lib/copernicus-offline-environment.mjs", "lib/private-weather-component-pack.mjs",
                          "lib/private-weather-component-inventory.mjs", "lib/private-weather-progress-files.mjs",
+                         "lib/build-operational-weather-progress-pack.mjs",
+                         "lib/compact-weather-progress-pack.mjs",
                          "lib/verified-protected-progress-components.mjs"):
                 (scripts / name).symlink_to(originals / name)
             (root / ".cache").mkdir()

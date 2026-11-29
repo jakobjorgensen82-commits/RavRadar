@@ -26,6 +26,26 @@ HTTP-status ved afslag. Ejerens eksisterende, beskyttede genforsøg bruger nu de
 faktiske læser, når den kontrollerer samtidige kildeprøver. Det skal prøves
 gennem den normale ejervej før driftsverifikation.
 
+## 27. november — store checkpoints skal kunne gemmes og ryddes op
+
+Vejrkørsel #412 udgav en verificeret prognose, mens gemningen af dens
+arbejdscheckpoint ramte loftet på 768 MiB før komprimering. Den lokale
+kandidat lægger de to store DMI-filer med deres originale bytes i en
+særskilt krypteret checkpointpakke. Den beskyttede prognosepakke beholder
+sine almindelige filgrænser. Checkpointet har fortsat maksimalt 384 MiB
+krypteret og arbejdet ved stop deler den eksisterende fireminuttersfrist.
+Ved et entydigt afslag før installation kan den ordinære kørsel afprøve
+den tidligere pakke efter samme kontrol af baselinen. Et uafklaret
+installationsudfald kræver beskyttet gendannelse. Den præcise manuelle
+genoptagelse bruger fortsat det tidligere snapshotformat.
+
+Oprydning kræver bekræftet offentlig udgivelse og præcist bevis for, at
+alle filer fra den ældre checkpointkopi findes med samme størrelse og
+kontrolsum blandt de to bevarede, beskyttede prognosepakker. Den tidligere
+pakke genbruges fra de filer, kørslen allerede har hentet. Hvis beviset
+mangler, bevares kopien. Kildekontrol, faktisk gemning og genlæsning i
+GitHub samt målt automatisk oprydning udestår.
+
 ## 27. november — et spørgsmål om både vind og strøm fik kun et svar om strøm
 
 På den offentlige side fik spørgsmålet »Hvad ændrer sig, hvis vinden vender, mens
