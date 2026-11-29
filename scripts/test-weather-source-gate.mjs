@@ -314,7 +314,8 @@ assert.ok(PULL_REQUEST_SOURCE_STEPS.includes(nativeSqlStep));
 // Reject source-contract regressions before the native database matrix.
 // This is ordering only: every original gate stays mandatory before proof.
 const {verifyCurrentSourceWorkflow}=await import('./lib/source-impact-workflow-review.mjs');
-const prValidation = await readFile(new URL('../.github/workflows/validate-pull-request.yml', import.meta.url),'utf8');
+const prValidation = (await readFile(new URL('../.github/workflows/validate-pull-request.yml', import.meta.url), 'utf8'))
+  .replaceAll('\r\n', '\n');
 function assertSourceBeforeNativeSql(source) {
   verifyCurrentSourceWorkflow(source);
 }
