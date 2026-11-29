@@ -111,7 +111,9 @@ import { buildOpenMeteoIndependentHourlyComponents, fetchOpenMeteoComponentRespo
 import { OPEN_METEO_PART_COMPONENTS, OPEN_METEO_NATIVE_NEAREST_POLICIES, openMeteoComponentRequestParts, openMeteoComponentGridMatches } from './lib/open-meteo-part-bank.mjs';
 import { preferQualifiedDmiComponentSource } from './lib/weather-component-selection.mjs';
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
-import { safeCurrentHistoryComparison, safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
+import {
+  safeCurrentHistoryComparison, safeWeatherComponentSummary, safeWeatherSourceAgeComparison,
+} from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
 import {
   CANDIDATE_G_OPERATIONAL_ROLLBACK_ID,
@@ -3121,6 +3123,7 @@ function scoreCoastalPartsRuntime(
       componentStageSummary,
       rows: currentInputTraceRows,
       currentHistoryComparison,
+      sourceAgeComparison: safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRows: sourceAgeRows }),
     } : null,
     candidateGRollbackRuntime: rollbackReady ? candidateGRollbackRuntime : null,
     candidateGWarmupRuntime: rollbackReady

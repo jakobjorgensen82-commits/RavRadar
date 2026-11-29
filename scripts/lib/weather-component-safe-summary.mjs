@@ -1,4 +1,7 @@
 import { buildCurrentSupplyScoreBounds } from '../../js/core/ravscore-current-supply-memory.js';
+import {
+  buildPublicWeatherSourceAge, RAVSCORE_PUBLIC_WEATHER_SOURCE_COMPONENTS,
+} from '../../js/core/ravscore-public-weather-source-age.js';
 
 // Log-only projection. Never copy runtime objects, provider messages, keys,
 // coordinates, cursor identities, hashes or provenance into a public log.
@@ -116,6 +119,58 @@ export function safeWeatherComponentSummary(summary) {
         ['wind', 'wave', 'waterTemperature']) } } };
 }
 
+
+const SOURCE_AGE_PROVIDERS = ['dmi', 'copernicus', 'open-meteo'];
+function sourceAgeProvider(provenance) {
+  if (!record(provenance)) return 'missing';
+  const provider = field(provenance, 'provider');
+  if (provider === 'ravradar-derived' && field(provenance, 'upstreamProvider') === 'dmi') {
+    return 'dmi-derived';
+  }
+  return choice(provider, SOURCE_AGE_PROVIDERS) ?? 'other';
+}
+
+// Use the public age comparison on each group before provider proof is removed.
+// Diagnostics return only counts and a marker for the already-public oldest age.
+export function safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRows }) {
+  try {
+    const { productionReferenceAt, oldestKnownSourceReferenceAt } = weatherSourceAge;
+    const identities = partSourceRows.map(({ partId, selectedReferenceAt }) =>
+      ({ partId, selectedReferenceAt }));
+    const groups = [];
+    for (const component of RAVSCORE_PUBLIC_WEATHER_SOURCE_COMPONENTS) {
+      const byProvider = new Map();
+      for (const [index, row] of partSourceRows.entries()) {
+        const provider = sourceAgeProvider(row[component]);
+        if (!byProvider.has(provider)) byProvider.set(provider, new Map());
+        byProvider.get(provider).set(index, row[component]);
+      }
+      for (const [provider, selected] of byProvider) {
+        const partRows = identities.map((identity, index) => selected.has(index)
+          ? { ...identity, [component]: selected.get(index) } : identity);
+        const { knownCount, oldestKnownSourceReferenceAt: oldest } = buildPublicWeatherSourceAge({
+          productionReferenceAt, partSourceRows: partRows,
+        });
+        groups.push({
+          component: component.slice(0, -'Provenance'.length),
+          provider,
+          knownCount,
+          unknownComparableAgeCount: selected.size - knownCount,
+          includesOldestKnown: oldest !== null && oldest === oldestKnownSourceReferenceAt,
+        });
+      }
+    }
+    for (const key of ['knownCount', 'unknownComparableAgeCount']) {
+      if (groups.reduce((total, group) => total + group[key], 0) !== weatherSourceAge[key]) return null;
+    }
+    if (groups.some(group => group.includesOldestKnown) !== (oldestKnownSourceReferenceAt !== null)) {
+      return null;
+    }
+    return groups;
+  } catch {
+    return null;
+  }
+}
 
 // Use the model's interval calculation and project only its evidence status.
 // Each slot ends on the next hour after windowStartAt. V = verified, U = unknown,
