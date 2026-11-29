@@ -1,3 +1,5 @@
+import { buildCurrentSupplyScoreBounds } from '../../js/core/ravscore-current-supply-memory.js';
+
 // Log-only projection. Never copy runtime objects, provider messages, keys,
 // coordinates, cursor identities, hashes or provenance into a public log.
 // Missing evidence stays null, not an invented zero. This describes the four
@@ -112,4 +114,83 @@ export function safeWeatherComponentSummary(summary) {
         'firstHttpStartAfterMs', 'totalElapsedMs']),
       httpAttemptsByComponent: counts(field(field(om, 'transport'), 'httpAttemptsByComponent'),
         ['wind', 'wave', 'waterTemperature']) } } };
+}
+
+
+// Use the model's interval calculation and project only its evidence status.
+// Each slot ends on the next hour after windowStartAt. V = verified, U = unknown,
+// H = authorised native hold, D/C/O = DMI/Copernicus/Open-Meteo, - = no input row.
+const HOUR_MS = 3600000;
+function selectedCurrentInput(row) {
+  if (!row) return '-';
+  if (row.currentStateOnlyHold?.status === 'verified-derived-state-only') return 'H';
+  const provenance = row.currentProvenance ?? row.sources?.current;
+  if (provenance?.status !== 'verified') return 'U';
+  return provenance.provider === 'dmi' ? 'D'
+    : provenance.provider === 'copernicus' ? 'C'
+      : provenance.provider === 'open-meteo' ? 'O' : 'V';
+}
+
+export function safeCurrentHistoryComparison({
+  referenceAt, stateRows, previousEvidence, recoveryHourly, selectedHourly,
+}) {
+  const referenceMs = Date.parse(referenceAt);
+  if (!Number.isFinite(referenceMs)) return [];
+  const rows = value => Array.isArray(value) ? value : [];
+  const previous = new Map(rows(previousEvidence).map(row => [
+    row?.time, Number.isFinite(row?.strength) ? 'V' : 'U',
+  ]));
+  const recovery = new Map(rows(recoveryHourly).map(row => [row?.time, row]));
+  const selected = new Map(rows(selectedHourly).map(row => [row?.time, row]));
+  return [0, 4].map(offset => {
+    const validAt = new Date(referenceMs + offset * HOUR_MS).toISOString();
+    const unobserved = { validAt, status: 'UNOBSERVED' };
+    const row = rows(stateRows).find(item => item?.time === validAt);
+    const state = row?.continuationState;
+    if (!state || row.historyScoreView?.available !== true) return unobserved;
+
+    try {
+      const nativeHold = state.currentReferenceAt !== validAt
+        && state.currentNativeHoldAuthorization != null;
+      const bounds = buildCurrentSupplyScoreBounds(state.currentEvidence, {
+        referenceTime: validAt,
+        nativeHold,
+        nativeHoldIntervalEnds: state.currentNativeHoldIntervalEnds,
+        nativeHoldReferenceTime: nativeHold ? state.currentReferenceAt : null,
+      });
+      const start = Date.parse(bounds.boundaryTime);
+      const slots = Array(48).fill('-');
+      if (!bounds.available || bounds.windowHours !== slots.length || !Number.isFinite(start)
+        || bounds.coverageHours !== row.historyScoreView.coverageHours) return unobserved;
+      for (const interval of bounds.intervals) {
+        const from = (Date.parse(interval.intervalStart) - start) / HOUR_MS;
+        const to = (Date.parse(interval.intervalEnd) - start) / HOUR_MS;
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= to
+          || to > slots.length) return unobserved;
+        const label = interval.evidenceStatus === 'VERIFIED'
+          ? interval.nativeHoldAttested ? 'H' : 'V'
+          : 'U';
+        for (let index = from; index < to; index++) {
+          if (slots[index] !== '-') return unobserved;
+          slots[index] = label;
+        }
+      }
+      if (slots.includes('-') || slots.filter(label => label !== 'U').length !== bounds.coverageHours) {
+        return unobserved;
+      }
+      const times = slots.map((_, index) => new Date(start + (index + 1) * HOUR_MS).toISOString());
+      return {
+        validAt,
+        status: 'OBSERVED',
+        windowStartAt: new Date(start).toISOString(),
+        coverageHours: bounds.coverageHours,
+        evidence: slots.join(''),
+        previous: times.map(time => previous.get(time) ?? '-').join(''),
+        recovery: times.map(time => selectedCurrentInput(recovery.get(time))).join(''),
+        selected: times.map(time => selectedCurrentInput(selected.get(time))).join(''),
+      };
+    } catch {
+      return unobserved;
+    }
+  });
 }

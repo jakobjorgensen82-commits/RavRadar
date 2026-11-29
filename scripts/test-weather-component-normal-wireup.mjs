@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { mergeActiveNativeLiveCurrentPilotIntoRecord } from './lib/protected-live-current-assembly.mjs';
 import { copernicusLiveRecordProjectionSha256 } from './lib/live-current-pilot.mjs';
 import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
-import { safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
+import { safeCurrentHistoryComparison, safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
 import { PRIVATE_RUNTIME_PRODUCER_SOURCE_FILES } from './private-production-runtime-workflow.mjs';
 import { createDmiForecastRecord, DMI_FORECAST_HOURS, normalizeForecastHourly }
   from './lib/dmi-forecast-store.mjs';
@@ -886,4 +886,50 @@ print('NORMAL_PHYSICAL_DMI_READER_PASS')
       await io.rm(root,{recursive:true,force:false});
     }
   }
+});
+
+
+test('normal current history comparison uses the same UTC hour and reports only bounded evidence', () => {
+  const step = 3600000;
+  const time = offset => new Date(Date.parse(reference) + offset * step).toISOString();
+  const state = (offset, missingOffset, coverageHours) => ({
+    time: time(offset),
+    historyScoreView: { available: true, coverageHours },
+    continuationState: {
+      currentReferenceAt: time(offset),
+      currentNativeHoldAuthorization: null,
+      currentNativeHoldIntervalEnds: [],
+      currentEvidence: Array.from({ length: 49 }, (_, index) => ({
+        time: time(offset - 48 + index),
+        strength: index === missingOffset ? null : 0.123456789,
+      })),
+    },
+  });
+  const rows = [state(0, 9, 47), state(4, -1, 48)];
+  const previousEvidence = [{ time: time(-39), strength: 0.123456789, coordinate: 'private-point' }];
+  const recoveryHourly = [
+    { time: time(-39), currentProvenance: { status: 'verified', provider: 'dmi', nativeCell: 'private-point' } },
+    { time: time(-38), currentProvenance: { status: 'verified', provider: 'private-provider-name' } },
+  ];
+  const selectedHourly = [{ time: time(0), currentProvenance: { status: 'verified', provider: 'copernicus' } }];
+  const data = { referenceAt: reference, stateRows: rows, previousEvidence, recoveryHourly, selectedHourly };
+  const [first, nextSlot] = safeCurrentHistoryComparison(data);
+  assert.deepEqual(first, {
+    validAt: time(0), status: 'OBSERVED', windowStartAt: time(-48), coverageHours: 47,
+    evidence: 'V'.repeat(8) + 'U' + 'V'.repeat(39),
+    previous: '-'.repeat(8) + 'V' + '-'.repeat(39),
+    recovery: '-'.repeat(8) + 'DV' + '-'.repeat(38),
+    selected: '-'.repeat(47) + 'C',
+  });
+  assert.equal(nextSlot.validAt, time(4));
+  assert.equal(nextSlot.windowStartAt, time(-44));
+  assert.equal(nextSlot.coverageHours, 48);
+  assert.equal(nextSlot.evidence, 'V'.repeat(48));
+  assert.deepEqual(safeCurrentHistoryComparison({ ...data, referenceAt: time(4) })[0], nextSlot);
+  assert.doesNotMatch(JSON.stringify([first, nextSlot]), /0\.123456789|private-point|private-provider-name|strength|coordinate/);
+  const corrupt = state(0, 9, 48);
+  assert.deepEqual(safeCurrentHistoryComparison({ ...data, stateRows: [corrupt] }), [
+    { validAt: time(0), status: 'UNOBSERVED' },
+    { validAt: time(4), status: 'UNOBSERVED' },
+  ]);
 });
