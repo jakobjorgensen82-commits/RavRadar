@@ -35,8 +35,10 @@ async function readDatabasePage(page) {
       || (info !== undefined && (!info || typeof info !== 'object' || Array.isArray(info)))
       || (info?.count !== undefined && info.count !== rows.length)
       || (info?.page !== undefined && info.page !== page)
-      || (perPage !== undefined && (!Number.isSafeInteger(perPage) || perPage < 1 || rows.length > perPage))
-      || (totalPages !== undefined && (!Number.isSafeInteger(totalPages) || totalPages < 0))
+      || (perPage !== undefined && (!Number.isSafeInteger(perPage) || perPage < 1
+        || perPage > databasePageSize || rows.length > perPage))
+      || (totalPages !== undefined && (!Number.isSafeInteger(totalPages) || totalPages < 0
+        || (rows.length > 0 && page > totalPages)))
       || (total !== undefined && (!Number.isSafeInteger(total) || total < rows.length))) {
     throw new Error('Cloudflare D1-listen er ugyldig.');
   }
@@ -45,7 +47,7 @@ async function readDatabasePage(page) {
       || new Set(rows.map(row => row.uuid.toLowerCase())).size !== rows.length) {
     throw new Error('Cloudflare D1-listen indeholder en ugyldig eller gentaget database.');
   }
-  return { rows, total, perPage, morePages: totalPages > page };
+  return { rows, total, perPage, totalPages };
 }
 
 function requireWithinFree(count) {
@@ -59,7 +61,7 @@ async function listDatabases() {
   requireWithinFree(first.total ?? first.rows.length);
   const shortFirstPage = first.perPage !== undefined && first.rows.length < first.perPage;
   if (first.total === first.rows.length || shortFirstPage) {
-    if (first.morePages || (first.total !== undefined && first.total !== first.rows.length)) {
+    if (first.totalPages > 1 || (first.total !== undefined && first.total !== first.rows.length)) {
       throw incompleteInventory();
     }
     return first.rows;
@@ -70,17 +72,21 @@ async function listDatabases() {
   const second = await readDatabasePage(2).catch(() => { throw incompleteInventory(); });
   const total = second.total ?? first.total;
   const perPage = second.perPage ?? first.perPage;
+  const totalPages = second.totalPages ?? first.totalPages;
   const rows = [...first.rows, ...second.rows];
   if ((first.total !== undefined && first.total !== total)
       || (first.perPage !== undefined && first.perPage !== perPage)
-      || (perPage !== undefined && (first.rows.length > perPage || second.rows.length > perPage))
-      || (first.morePages && !second.rows.length)
+      || (perPage !== undefined && (first.rows.length > perPage || second.rows.length > perPage
+        || (second.rows.length > 0 && first.rows.length !== perPage)))
+      || (first.totalPages !== undefined && first.totalPages !== totalPages)
       || (!first.rows.length && second.rows.length)
       || new Set(rows.map(row => row.uuid.toLowerCase())).size !== rows.length) {
     throw incompleteInventory();
   }
   requireWithinFree(Math.max(total ?? 0, rows.length));
-  if ((total !== undefined && total !== rows.length) || second.morePages
+  const inspectedPages = second.rows.length > 0 ? 2 : 1;
+  if ((total !== undefined && total !== rows.length)
+      || (rows.length > 0 && totalPages !== undefined && totalPages !== inspectedPages)
       || (total === undefined && second.rows.length > 0
       && (perPage === undefined || second.rows.length >= perPage))) {
     throw incompleteInventory();

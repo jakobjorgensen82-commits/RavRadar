@@ -2041,7 +2041,7 @@ assert.match(activationMarker, /d1_activation_attempted=true/);
 assert.doesNotMatch(activationMarker, /payload_json|weather_snapshot|owner_subject|user_id|anonymous_id/);
 assert.doesNotMatch(capacityAudit, /file_size\s*\|\|\s*0/);
 const { spawnSync: runCapacityAuditProcess } = await import('node:child_process');
-function checkCapacityAudit({ pagination, size = 100_000, nextPage, stopBeforeDetails = false }) {
+function checkCapacityAudit({ pagination, size = 100_000, firstPageSize = 10, nextPage, stopBeforeDetails = false }) {
   const fixtureDatabases = Array.from({ length: 10 }, (_, index) => ({
     name: 'ravradar-trips-' + index, jurisdiction: 'eu',
     uuid: '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'),
@@ -2057,7 +2057,7 @@ function checkCapacityAudit({ pagination, size = 100_000, nextPage, stopBeforeDe
           || (options?.method ?? 'GET') !== 'GET') throw Error('Unexpected request in D1 monitor fixture');
       if (url.pathname === prefix) {
         if (url.searchParams.get('page') === '1') {
-          return Response.json({ success: true, result: databases, result_info: ${JSON.stringify(pagination)} });
+          return Response.json({ success: true, result: databases.slice(0, ${firstPageSize}), result_info: ${JSON.stringify(pagination)} });
         }
         if (url.searchParams.get('page') === '2' && !secondPageRead && nextPage !== undefined) {
           secondPageRead = true;
@@ -2104,6 +2104,18 @@ const extraDatabase = { name: 'another-database', uuid: '00000000-0000-4000-8000
 for (const [fixture, reason] of [
   [{ pagination: { page: 1, per_page: 10, total_count: 11 }, stopBeforeDetails: true }, /over Free-grænsen/],
   [{ pagination: { page: 1, count: 9, total_count: 10 }, stopBeforeDetails: true }, /listen er ugyldig/],
+  [{ pagination: { page: 1, count: 10, total_count: 10, total_pages: 0 }, stopBeforeDetails: true }, /listen er ugyldig/],
+  [{ pagination: { page: 1, per_page: 101 }, stopBeforeDetails: true }, /listen er ugyldig/],
+  [{ firstPageSize: 9, pagination: { page: 1, total_pages: 1 }, stopBeforeDetails: true,
+    nextPage: { body: { success: true, result: [{ ...extraDatabase, name: 'ravradar-trips-9' }],
+      result_info: { page: 2, total_pages: 1 } } } }, /dækker ikke hele kontoen/],
+  [{ firstPageSize: 9, stopBeforeDetails: true,
+    nextPage: { body: { success: true, result: [{ ...extraDatabase, name: 'ravradar-trips-9' }],
+      result_info: { page: 2, per_page: 100 } } } }, /dækker ikke hele kontoen/],
+  [{ pagination: { page: 1, total_pages: 1 }, stopBeforeDetails: true,
+    nextPage: { body: { success: true, result: [], result_info: { page: 2, total_pages: 2 } } } }, /dækker ikke hele kontoen/],
+  [{ stopBeforeDetails: true,
+    nextPage: { body: { success: true, result: [], result_info: { page: 2, total_pages: 0 } } } }, /dækker ikke hele kontoen/],
   [{ nextPage: { status: 503, body: { success: false } }, stopBeforeDetails: true }, /dækker ikke hele kontoen/],
   [{ nextPage: { body: { success: true, result: [], result_info: { page: 1 } } }, stopBeforeDetails: true }, /dækker ikke hele kontoen/],
   [{ pagination: { page: 1, per_page: 10 }, stopBeforeDetails: true,
