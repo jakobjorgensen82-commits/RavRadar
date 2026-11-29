@@ -1,3 +1,14 @@
+## Ejervejledning til den automatiske databasebackup
+
+Åbn [Maintain RavRadar admin document history](https://github.com/jakobjorgensen82-commits/RavRadar/actions/workflows/maintain-admin-document-history.yml) i GitHub Actions, og vælg kørslen efter den seneste verificerede vejrudgivelse. Jobbet **Maintain one due private database backup after document history** viser den konkrete handling og dens resultat.
+
+1. **Afvent næste egnede vejrslutning, hvis jobbet sprang over.** Efter syv døgn kan en ny backup blive forfalden. Jobbet kræver mindst 35 minutter til næste planlagte vejrstart. En kortere pause udskyder handlingen. Planen kan også vise, at arkivet endnu ikke er forfaldent.
+2. **Se, hvor langt backupen er nået.** `DATABASE_BACKUP_WEEKLY_CAPTURE_CREATED_RESTORE_PENDING` betyder, at det krypterede arkiv ligger i det private lager og afventer prøven. `DATABASE_RESTORE_RECEIPT_DURABLE` eller `DATABASE_RESTORE_RECEIPT_ALREADY_DURABLE` bekræfter, at den samme backup er gendannet i et isoleret database- og Auth-miljø, og at kvitteringen ligger holdbart. `DATABASE_BACKUP_ONE_GROUP_RETIRED` viser, at én udløbet arkivgruppe er fjernet.
+3. **Find den første konkrete fejl.** `DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED` betyder, at gendannelsesprøven standsede. Den samme nye backup afventer fortsat en holdbar kvittering. Ved gentagne fejl gem kørslens link og den første fejlkategori fra jobbet. Ved `DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED` skal en vedligeholder først afklare, om det oprindelige forsøg skrev i lageret eller nåede den centrale registrering. Brug samme arkivindeks ved videre afklaring.
+4. **Behold de tidligere verificerede kopier ved en fejl.** Rotation afventer kvitteringen for den nyere backup, og arkiver slettes gennem den automatiske vedligeholdelse. Gem linket til den seneste bekræftede gendannelse sammen med fejlkørslen, hvis der er brug for hjælp.
+
+Gendannelsesprøvens kvittering gælder de arkiverede SQL-filer og Auth i det isolerede miljø. R2-filobjekter, Cloudflare-turlageret og en eventuel produktionsgendannelse har egne kontroller.
+
 ## 27. november — isoleret prøve fra den ordinære R2-genlæsning
 
 Efter den normale vejrkørsels nye centrale registrering og dens eksisterende R2-genlæsning kan de allerede validerede arkivfiler gendannes i en ny privat midlertidig mappe. Filantal, navne, størrelser og SHA-256 kontrolleres, og mappen fjernes før kvitteringen. Prøven bruger den resterende tid i den eksisterende 10-sekundersramme. En lokal fejl ændrer hverken udgivelsen eller kvitteringen for selve R2-kopien. Ingen ekstra tjenestekald medfølger.
