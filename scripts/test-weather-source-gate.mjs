@@ -5,6 +5,7 @@ import {
   discoverPullRequestSourceGate,
   discoverMainSourceGate,
   finishLaterMainSourceInspection,
+  inspectLaterMainEvidence,
   inspectSourceProofRenewalMetadata,
   MAIN_SOURCE_JOB,
   MAIN_SOURCE_STEP,
@@ -243,13 +244,22 @@ for (const [stepStatus, stepConclusion, expectedReason, wrongJob] of [
 
 console.log('Source gate reuses only live-verified, SHA-256-identical PR or exact-main content.');
 
-for (const [outcomes, expected, expectedWaits, laterListing] of [
+for (const [outcomes, expected, expectedWaits, laterListing, remaining, inspectedSince] of [
   [[null, 'skipped'], null, 1, 'success'],
   [[null, 'failure'], 'later-source-not-green', 1],
   [['failure'], 'later-source-not-green', 0],
   [[null, null, null, null], 'later-source-unresolved', 3],
   [[null], 'later-source-inspection-changed', 1, 'omitted'],
   [[null], 'later-source-inspection-changed', 1, 'another-attempt'],
+  [['unprojected', 'skipped'], null, 1, 'success'],
+  [['unprojected', null, 'success'], null, 2],
+  [['unprojected', 'failure'], 'later-source-not-green', 1],
+  [['unprojected', 'terminal-missing'], 'later-source-evidence-missing', 1],
+  [['unprojected', 'skipped'], 'later-source-inspection-changed', 1, 'another-job'],
+  [['unprojected'], 'later-source-inspection-changed', 1, 'another-attempt'],
+  [['unprojected'], 'later-source-unresolved', 0, null, () => 9_000],
+  [['unprojected', 'success'], null, 1, 'success', () => 28_000, 0],
+  [['unprojected', 'failure'], 'later-source-not-green', 1, null, () => 28_000, 0],
 ]) {
   const runId = 351;
   let reads = 0;
@@ -257,8 +267,12 @@ for (const [outcomes, expected, expectedWaits, laterListing] of [
   const jobs = async route => {
     if (route.includes('/actions/runs/351/attempts/1/jobs')) {
       const conclusion = outcomes[reads++];
-      return { total_count: 1, jobs: [makeMainJob(ordinaryContract, { id: 103, run_id: runId,
-        steps: [{ name: ordinaryContract.step, number: 24, conclusion,
+      const unprojected = conclusion === 'unprojected';
+      const jobId = waits.length > 0 && laterListing === 'another-job' ? 104 : 103;
+      return { total_count: 1, jobs: [makeMainJob(ordinaryContract, { id: jobId, run_id: runId,
+        ...(unprojected || conclusion === null ? { status: 'in_progress', conclusion: null } : {}),
+        steps: unprojected || conclusion === 'terminal-missing' ? []
+        : [{ name: ordinaryContract.step, number: 24, conclusion,
           status: conclusion === null ? 'pending' : 'completed',
           completed_at: conclusion === null ? null : '2026-09-12T02:00:00Z' }] })] };
     }
@@ -268,11 +282,12 @@ for (const [outcomes, expected, expectedWaits, laterListing] of [
       ? [makeMainRun(ordinaryContract, { id: runId,
         run_attempt: afterWait && laterListing === 'another-attempt' ? 2 : 1,
         conclusion: afterWait && laterListing === 'success' ? 'success' : null,
+        status: afterWait && laterListing === 'success' ? 'completed' : 'in_progress',
         updated_at: '2026-09-12T02:00:00Z' })] : [];
     return { total_count: rows.length, workflow_runs: rows };
   };
   const result = await finishLaterMainSourceInspection({
-    env, proofTime: Date.parse(proofTime), record: proof, getJson: jobs,
+    env, proofTime: inspectedSince ?? Date.parse(proofTime), record: proof, getJson: jobs, remaining,
   }, async milliseconds => {
     waits.push(milliseconds);
   });
@@ -281,6 +296,19 @@ for (const [outcomes, expected, expectedWaits, laterListing] of [
   assert.deepEqual(waits, [10_000, 15_000, 25_000].slice(0, expectedWaits));
 }
 
+const readUnprojectedGate = async route => route.includes('/actions/runs/351/attempts/1/jobs')
+  ? { total_count: 1, jobs: [makeMainJob(ordinaryContract, {
+    id: 103, run_id: 351, status: 'in_progress', conclusion: null, steps: [],
+  })] }
+  : route.includes('/actions/workflows/run-current-weather-once.yml/runs')
+    ? { total_count: 1, workflow_runs: [makeMainRun(ordinaryContract, {
+      id: 351, status: 'in_progress', conclusion: null, updated_at: '2026-09-12T02:00:00Z',
+    })] }
+    : { total_count: 0, workflow_runs: [] };
+assert.deepEqual(await inspectLaterMainEvidence({
+  env, proofTime: Date.parse(proofTime), record: proof, getJson: readUnprojectedGate,
+}), { required: true, reason: 'later-source-evidence-missing' });
+
 // The mandatory native SQL leaf is part of the live immutable PR proof.
 // Outer success, absence, pending or SKIP cannot substitute for its real run.
 const nativeSqlStep = 'Validate native PostgreSQL checkpoint CAS on artificial data only';
@@ -288,7 +316,8 @@ assert.ok(PULL_REQUEST_SOURCE_STEPS.includes(nativeSqlStep));
 // Reject source-contract regressions before the native database matrix.
 // This is ordering only: every original gate stays mandatory before proof.
 const {verifyCurrentSourceWorkflow}=await import('./lib/source-impact-workflow-review.mjs');
-const prValidation = await readFile(new URL('../.github/workflows/validate-pull-request.yml', import.meta.url),'utf8');
+const prValidation = (await readFile(new URL('../.github/workflows/validate-pull-request.yml', import.meta.url), 'utf8'))
+  .replaceAll('\r\n', '\n');
 function assertSourceBeforeNativeSql(source) {
   verifyCurrentSourceWorkflow(source);
 }

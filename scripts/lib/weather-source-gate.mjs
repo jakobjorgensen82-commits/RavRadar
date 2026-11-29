@@ -65,7 +65,7 @@ function completeJobs(result) {
 function inspectProducerJobs(jobs, gateProducer, identity) {
   const knownStepNames = new Set(gateProducer.gates.map(gate => gate.step));
   const matches = [];
-  let ranProducerJobWithoutGate = false;
+  const producerJobsWithoutGate = [];
   for (const job of jobs) {
     const jobContracts = gateProducer.gates.filter(gate => gate.job === job.name);
     const steps = Array.isArray(job.steps) ? job.steps : null;
@@ -88,10 +88,10 @@ function inspectProducerJobs(jobs, gateProducer, identity) {
       }
     }
     if (jobContracts.length > 0 && job.conclusion !== 'skipped' && matchesInJob === 0) {
-      ranProducerJobWithoutGate = true;
+      producerJobsWithoutGate.push(job);
     }
   }
-  return { matches, ranProducerJobWithoutGate };
+  return { matches, producerJobsWithoutGate };
 }
 
 function pullRequestIdentity(run, record, repository, pull) {
@@ -226,12 +226,32 @@ export async function inspectLaterMainEvidence({ env, proofTime, record, getJson
       runAttempt: item.run_attempt,
     });
     if (later.reason) return required(`later-${later.reason}`);
-    if (later.ranProducerJobWithoutGate) return required('later-source-evidence-missing');
+    if (later.producerJobsWithoutGate.length > 0) {
+      // An active job can appear before GitHub lists its gate. Pin the job
+      // now; the expected step must still be observed before accepting it.
+      const [job] = later.producerJobsWithoutGate;
+      const gates = laterProducer.gates.filter(gate => gate.job === job.name);
+      if (!awaited || later.producerJobsWithoutGate.length !== 1 || gates.length !== 1
+          || item.status !== 'in_progress' || item.conclusion !== null
+          || job.status !== 'in_progress' || job.conclusion !== null
+          || !validPositiveInteger(job.id)) return required('later-source-evidence-missing');
+      const stepName = gates[0].step;
+      if (awaited.runId && (item.id !== awaited.runId || job.id !== awaited.jobId
+          || stepName !== awaited.stepName || awaited.stepNumber !== null)) {
+        return required('later-source-inspection-changed');
+      }
+      Object.assign(awaited, { runId: item.id, runAttempt: item.run_attempt, producerPath,
+        jobId: job.id, stepNumber: null, stepName });
+      return required('later-source-unresolved');
+    }
     if (item.id === awaited?.runId) {
       const same = later.matches.filter(({ job, step }) => job.id === awaited.jobId
-        && step.number === awaited.stepNumber && step.name === awaited.stepName);
+        && step.name === awaited.stepName
+        && (awaited.stepNumber === null || step.number === awaited.stepNumber));
       if (same.length !== 1) return required('later-source-inspection-changed');
       const [{ step }] = same;
+      if (!validPositiveInteger(step.number)) return required('later-source-inspection-changed');
+      awaited.stepNumber = step.number;
       if (step.status === 'completed') {
         const completedAt = Date.parse(step.completed_at);
         if (!Number.isFinite(completedAt) || completedAt < proofTime) return required('later-source-time-unknown');
@@ -268,7 +288,8 @@ export async function finishLaterMainSourceInspection(input, pause = wait) {
   // Give a known unfinished gate time to settle before issuing a receipt.
   // Use the caller's existing request and time budget for every observation.
   for (const delayMs of [10_000, 15_000, 25_000]) {
-    if (evidence?.reason !== 'later-source-unresolved' || performance.now() + delayMs >= latestRecheck) break;
+    if (evidence?.reason !== 'later-source-unresolved' || performance.now() + delayMs >= latestRecheck
+        || (input.remaining && input.remaining() <= delayMs)) break;
     await pause(delayMs);
     evidence = await inspectLaterMainEvidence(input, awaited);
   }
@@ -450,7 +471,7 @@ export async function discoverMainSourceGate(env, sourceTreeSha256, getJson) {
           return unavailable('main-source-check-job-locator');
         const proof = inspectProducerJobs(evidence.jobs, producer,
           { headSha: env.GITHUB_SHA, runId: run.id, runAttempt: run.run_attempt });
-        if (proof.reason || proof.ranProducerJobWithoutGate || proof.matches.length !== 1)
+        if (proof.reason || proof.producerJobsWithoutGate.length > 0 || proof.matches.length !== 1)
           return unavailable('main-source-job-unproved');
         const step = proof.matches[0].step;
         if (step.status !== 'completed') return { required: true, reason: 'later-source-unresolved', mainAvailability: 'CONTRADICTION' };

@@ -1,3 +1,11 @@
+## 29. november — samtidig kildekontrol og almindelig vejrhentning
+
+Kildekontrollen i #1849 stoppede, mens #425 på samme hovedversion endnu ikke havde afgjort sit kildetrin. #425 bekræftede kort efter det eksisterende grønne bevis. Den lokale rettelse lader PR-kontrollen afvente det præcise job inden for den eksisterende tidsgrænse. Den godkender først kildetrinnet, når GitHub har registreret det som gennemført eller sprunget over efter den eksisterende kontrakt. Fejl, ændret jobidentitet og et manglende trin i et afsluttet job stopper fortsat kontrollen. GitHub-verifikation af rettelsen afventer.
+
+#1850 gik til fuld kontrol før det senere kildetrin. Den eksisterende log oplyste kun, at en forudsætning manglede. Den lokale diagnose registrerer nu, hvilket fast fortrin der stoppede den målrettede kontrol. Valget mellem fuld og målrettet kontrol følger samme krav.
+
+Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme afgrænsede ventefunktion inden for det eksisterende GitHub-opslagsbudget. Først derefter kan en verificeret grundkontrol danne grundlag for at køre de relevante prøver på ny. Den almindelige vejrkørsels kildekontrol beholder sin direkte kontrol.
+
 ## 29. november — skift af konto under en ravtur
 
 - [x] Fasthold en lokal kladdes ejer fra turstart. Bevar oprindelige kladder i browseren, og kontrollér ejer og indhold ved første afsendelse og ved genforsøg.
