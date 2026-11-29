@@ -440,7 +440,8 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
     const selected=select(prior,tree,changes,'mixed user and weather progress owners');
     assert.equal(selected.selection,'CURRENT_CONTRACTS',JSON.stringify(selected));
     assert.deepEqual(selected.commands,[...new Set([...CURRENT_CONTRACT_COMMANDS.core,...CURRENT_CONTRACT_COMMANDS.accountSchemaFixture,
-      ...CURRENT_CONTRACT_COMMANDS.sharing,...CURRENT_CONTRACT_COMMANDS.ownerErasure,...CURRENT_CONTRACT_COMMANDS.weatherProgressRecovery])]);
+      ...CURRENT_CONTRACT_COMMANDS.sharing,...CURRENT_CONTRACT_COMMANDS.tripRecovery,
+      ...CURRENT_CONTRACT_COMMANDS.ownerErasure,...CURRENT_CONTRACT_COMMANDS.weatherProgressRecovery])]);
     assert.equal(selected.controlQualificationRequired,true);passed++;
     for(const file of ['scripts/forecast-share/unclassified-handler.mjs','supabase/functions/_shared/unclassified-erasure.js'])
       refuse(select(prior,tree,[...changes,[file,Buffer.from('// Unknown neighbouring source\n')]],file),'CURRENT_UNCLASSIFIED_PATH');
