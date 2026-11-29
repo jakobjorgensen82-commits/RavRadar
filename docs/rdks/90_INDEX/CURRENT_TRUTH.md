@@ -1,6 +1,6 @@
 ## 29. november — turstart fra en verificeret timefil
 
-Apprettelsen til turstart anvender kystdelens fælles vejrrække fra den byteverificerede prognosetime og kontrollerer time og generation gennem den normale indlæsning. Den afgrænsede turvisning bruger den eksisterende kontrol af score og vejrkvalitet. En lokal afprøvning med #420's offentlige prognose kunne klargøre turstart i 1.346 af 1.346 kombinationer af kystdel og jagtform, hvor den eksisterende kode afviste alle. Alle klargjorte prøver blev mærket som senest komplette prognose og stod uden kalibreringsadgang. Ingen prøveture blev sendt. Offentlig levering afventer.
+Apprettelsen til turstart anvender kystdelens fælles vejrrække fra den byteverificerede prognosetime og kontrollerer time og generation gennem den normale indlæsning. Den afgrænsede turvisning bruger den eksisterende kontrol af score og vejrkvalitet. En lokal afprøvning med #420's offentlige prognose kunne klargøre turstart i 1.346 af 1.346 kombinationer af kystdel og jagtform, hvor den eksisterende kode afviste alle. Alle klargjorte prøver blev mærket som senest komplette prognose og stod uden kalibreringsadgang. Ingen prøveture blev sendt. En ny tur får nu sin starttid efter dialogens bekræftelse og kontrol af den aktuelle time. Offentlig levering afventer.
 
 ## 28. november — hurtigere privatkontrol ved prognosegemning
 

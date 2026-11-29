@@ -18,7 +18,7 @@ import { publicRavAssistantHelp, publicRavAssistantFindTopic, publicRavAssistant
 import { formatDateTime, formatNumber, getLanguage, getLocale, t, setLanguage, applyDocumentTranslations } from "./js/i18n.js?v=4.0.603";
 import { buildLocalZoneScore, isCurrentForecastHour, selectLocalBestForDay } from "./js/core/local-zone-score.js?v=4.0.603";
 import { addNationalRanking, compareNationalRankingRows } from "./js/core/zone-ranking.js?v=4.0.603";
-import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125';
+import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 import { createPublicPageResumeHandler } from './js/core/public-page-resume.js?v=4.0.603';
 import { forecastDateKeyInTimeZone, visibleForecastDays } from './js/core/forecast-calendar.js?v=4.0.603';
 import { assertRavScoreModelBinding } from './js/core/ravscore-model-contract.js?v=4.0.603';
@@ -899,6 +899,19 @@ function staticPublicCoastalParts(){
   return Object.fromEntries(Object.entries(state.zones?.coastalParts?.zones||{}).flatMap(([zoneId,parts])=>
     parts.map(part=>[part.partId,{zoneId,name:part.name||part.partId}])));
 }
+async function preparePublicTripStart() {
+  const hourMs = 3600000;
+  const visibleTime = activeLandingView?.time ?? state.conditions?.publicRuntimeAvailability?.selectedReferenceAt;
+  if (Date.parse(visibleTime) !== Math.floor(Date.now() / hourMs) * hourMs) {
+    await reevaluateConditionRuntime();
+  }
+  await ensureFullEvidence();
+  const startedAt = Date.now();
+  if (!state.conditions.available || Date.parse(state.conditions.publicRuntimeAvailability?.selectedReferenceAt)
+    !== Math.floor(startedAt / hourMs) * hourMs) throw new Error(t('data.loadError'));
+  return new Date(startedAt).toISOString();
+}
+
 function publicTripEvidenceContext(selection = null) {
   const continuing=activeManifest?.detailDelivery?.mapHoursLandingSchema===1
     &&publicTripEvidenceRuntime?.active()&&!state.conditions.available;
@@ -961,6 +974,7 @@ function userDataContext() {
 
 publicTripEvidenceRuntime = createPublicTripEvidenceRuntime({
   getContext: publicTripEvidenceContext,
+  prepareStart: preparePublicTripStart,
   persist: submitTripEvidenceObservation
 });
 updateTripUi();

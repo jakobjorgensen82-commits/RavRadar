@@ -18,6 +18,7 @@ export function createPublicTripEvidenceRuntime({
   storage = null,
   openDialog,
   openStartDialog = openTripEvidenceStartDialog,
+  prepareStart = null,
   now = () => new Date().toISOString(),
   createTripId = defaultTripId
 } = {}) {
@@ -60,7 +61,7 @@ export function createPublicTripEvidenceRuntime({
         dataQualityFlags: prepared.dataQualityFlags
       });
     },
-    async startWithPrompt({ tripId = createTripId(), startedAt = now(), observationOrigin } = {}) {
+    async startWithPrompt({ tripId = createTripId(), startedAt, observationOrigin } = {}) {
       const context = readContext();
       const selection = await openStartDialog({
         mode: context.mode,
@@ -70,7 +71,8 @@ export function createPublicTripEvidenceRuntime({
         coastalParts: context.coastalParts
       });
       if (!selection) return { status: 'cancelled' };
-      const record = this.start(selection, { tripId, startedAt, observationOrigin });
+      const startTime = startedAt === undefined && prepareStart ? await prepareStart() : startedAt;
+      const record = this.start(selection, { tripId, startedAt: startTime, observationOrigin });
       return { status: 'started', tripId: record.tripId };
     },
     stop() {
