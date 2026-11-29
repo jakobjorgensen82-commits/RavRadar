@@ -79,10 +79,10 @@ function saveSession(next, settledIdentityEpoch = null) {
   }
   next = normalizeSession(next);
   const value = next ? JSON.stringify(next) : null;
+  session = next;
   if (value !== null) localStorage.setItem(STORAGE_KEY, value);
   else localStorage.removeItem(STORAGE_KEY);
   storedSession = value;
-  session = next;
   if (settledIdentityEpoch !== null && pendingIdentityEpoch === settledIdentityEpoch) pendingIdentityEpoch = null;
   listeners.forEach(listener => listener(session));
 }
@@ -196,8 +196,9 @@ async function hydrateSessionUser(settledIdentityEpoch = null) {
   if (hydrationState?.session === active) return hydrationState.promise;
   const pending = authRequest("/user").then(user => {
     reconcileStoredSession();
+    if (identityEpoch !== epoch) throw authIdentityChanged();
     if (session !== active) {
-      if (identityEpoch === epoch && session?.user?.id && sameBrowserLogin(active, session)) return session;
+      if (session?.user?.id && sameBrowserLogin(active, session)) return session;
       throw authIdentityChanged();
     }
     saveSession({ ...active, user }, settledIdentityEpoch);
@@ -224,8 +225,9 @@ export async function refreshSession({ force = false } = {}) {
     body: JSON.stringify({ refresh_token: active.refresh_token })
   }, { useAuthorization: false }).then(next => {
     reconcileStoredSession();
+    if (identityEpoch !== epoch) throw authIdentityChanged();
     if (session !== active) {
-      if (identityEpoch === epoch && sameBrowserLogin(active, session)) return session;
+      if (sameBrowserLogin(active, session)) return session;
       throw authIdentityChanged();
     }
     if (!next.refresh_token) next.refresh_token = active.refresh_token;
@@ -234,8 +236,10 @@ export async function refreshSession({ force = false } = {}) {
     return session;
   }).catch(error => {
     reconcileStoredSession();
-    if (session !== active && identityEpoch === epoch && sameBrowserLogin(active, session)) return session;
-    if (session === active && (error.status === 400 || error.status === 401)) saveSession(null);
+    if (identityEpoch === epoch) {
+      if (session !== active && sameBrowserLogin(active, session)) return session;
+      if (session === active && (error.status === 400 || error.status === 401)) saveSession(null);
+    }
     throw error;
   }).finally(() => {
     if (refreshState?.promise === pending) refreshState = null;
@@ -375,7 +379,8 @@ export async function consumeAuthCallback() {
     saveSession({ access_token: accessToken, refresh_token: values.get("refresh_token"), expires_in: Number(values.get("expires_in") || 0), token_type: values.get("token_type") || "bearer", user: { email: values.get("email") || null } });
     history.replaceState(null, "", location.pathname + location.search);
     await hydrateSessionUser(startingEpoch).catch(() => {});
-    assertIdentityEpoch(startingEpoch);
+    reconcileStoredSession();
+    if (identityEpoch !== startingEpoch) return null;
     noteAccountActivity(session, startingEpoch);
     return session;
   } finally {

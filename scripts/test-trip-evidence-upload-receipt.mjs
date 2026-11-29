@@ -1129,12 +1129,14 @@ test('auth notification: late old callback hydration cannot release a newer pend
     h.authLocation.hash = '#access_token=synthetic-callback&refresh_token=synthetic-refresh';
     const callback = h.auth.consumeAuthCallback(); operations.push(callback); await reached[0].promise;
     const login = h.auth.signInWithPassword('synthetic@example.invalid', 'synthetic-only'); operations.push(login); await reached[1].promise;
-    release[0].resolve(); await callback;
-    assert.deepEqual(notifications.map(item => item.owner), [null, A]);
-    for (const notice of notifications) assert.match((await notice.fresh).error?.message ?? '', /Kontoen blev ændret/);
+    release[0].resolve();
+    assert.equal(await callback, null, 'A superseded callback must allow public startup to continue');
+    assert.deepEqual(notifications.map(item => item.owner), [null]);
+    assert.match((await notifications[0].fresh).error?.message ?? '', /Kontoen blev ændret/);
+    await assert.rejects(h.auth.requireFreshSession(), /Kontoen blev ændret/);
     release[1].resolve(); await login;
-    assert.equal(notifications.length, 3); assert.equal(notifications[2].owner, B);
-    assert.equal((await notifications[2].fresh).value?.user?.id, B);
+    assert.equal(notifications.length, 2); assert.equal(notifications[1].owner, B);
+    assert.equal((await notifications[1].fresh).value?.user?.id, B);
   } finally { for (const gate of release) gate.resolve(); unsubscribe(); await Promise.allSettled(operations); h.finish(); }
 });
 
@@ -1150,7 +1152,8 @@ for (const kind of ['renewal', 'hydration']) test(`auth notification: default ${
       .then(value => ({ value }), error => ({ error }));
     operations.push(ordinary); await reached[0].promise;
     const login = h.auth.signInWithPassword('synthetic@example.invalid', 'synthetic-only'); operations.push(login); await reached[1].promise;
-    release[0].resolve(); await ordinary;
+    release[0].resolve();
+    assert.match((await ordinary).error?.message ?? '', /Kontoen blev ændret/);
     const before = h.state.requests.length;
     await assert.rejects(h.auth.requireFreshSession(), /Kontoen blev ændret/);
     await assert.rejects(h.service.submitObservation({ zone: { id: 'DK-B04-12', name: 'synthetic-zone' }, huntMode: 'waders', result: 'none' }), /Kontoen blev ændret/);
@@ -1170,6 +1173,11 @@ for (const failure of ['storage', 'listener']) test(`auth notification: throwing
     assert.equal(notices, failure === 'storage' ? 0 : 1);
     assert.equal((await h.auth.requireFreshSession()).user.id, B, 'Preserve existing in-memory session semantics after commit failure');
     assert.equal(JSON.parse(h.storage.getItem('ravradar-auth-session')).user.id, failure === 'storage' ? A : B);
+    if (failure === 'storage') {
+      h.state.failWrite = null;
+      h.storage.setItem('ravradar-auth-session', JSON.stringify({ ...sessionFor(A), access_token: 'synthetic-external-login' }));
+      assert.equal(h.auth.currentSession().user.id, A, 'An actual subsequent change to shared storage supersedes memory');
+    }
   } finally { unsubscribe(); await Promise.allSettled(operations); h.finish(); }
 });
 
