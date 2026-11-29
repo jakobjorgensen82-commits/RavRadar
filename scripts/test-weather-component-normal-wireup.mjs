@@ -16,7 +16,8 @@ import { mergeActiveNativeLiveCurrentPilotIntoRecord } from './lib/protected-liv
 import { copernicusLiveRecordProjectionSha256 } from './lib/live-current-pilot.mjs';
 import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
 import {
-  safeCurrentHistoryComparison, safeWeatherComponentSummary, safeWeatherSourceAgeComparison,
+  safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
+  safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { buildPublicWeatherSourceAge } from '../js/core/ravscore-public-weather-source-age.js';
 import { PRIVATE_RUNTIME_PRODUCER_SOURCE_FILES } from './private-production-runtime-workflow.mjs';
@@ -937,6 +938,32 @@ test('normal current history comparison uses the same UTC hour and reports only 
   assert.equal(nextSlot.coverageHours, 48);
   assert.equal(nextSlot.evidence, 'V'.repeat(48));
   assert.deepEqual(safeCurrentHistoryComparison({ ...data, referenceAt: time(4) })[0], nextSlot);
+
+  const series = { ravScoreState: { rows }, recovery: { hourly: [
+    ...recoveryHourly,
+    { time: time(-37), currentProvenance: { status: 'verified', collection: 'dkss_idw' } },
+    { time: time(-36), currentStateOnlyHold: { status: 'verified-derived-state-only', collection: 'dkss_lf' } },
+    { time: time(0), currentProvenance: { status: 'verified', collection: 'dkss_lf' } },
+  ], coldStartHistoryLineage: { synthetic: true } } };
+  const common = { referenceAt: reference, productionSeries: series, hasOrigin: true };
+  const established = safeLf7CurrentHistoryPart({ ...common, priorSelection: 'EXISTING_INTEGRATED' });
+  const cold = safeLf7CurrentHistoryPart({ ...common, priorSelection: 'COLD_START' });
+  const expectedParts = new Set(['synthetic-part-one', 'synthetic-part-two']);
+  const observedParts = new Map([['synthetic-part-one', established], ['synthetic-part-two', cold]]);
+  const lf7 = summarizeLf7CurrentHistory(expectedParts, observedParts);
+  assert.equal(lf7.requiredHistoryHours, 96);
+  assert.equal(lf7.verifiedHistoryHours, 94);
+  assert.equal(lf7.unknownHistoryHours, 2);
+  assert.equal(lf7.replayCountsOnlyForObservedHistory, true);
+  assert.equal(lf7.establishedPairAccepted, 1);
+  assert.equal(lf7.coldReplayRecorded, 1);
+  assert.equal(lf7.replayedForbiddenCollectionReferences, 2);
+  assert.equal(lf7.replayedNamedOtherCollectionReferences, 2);
+  assert.equal(lf7.replayedUnresolvedCollectionReferences, 4);
+  assert.equal(lf7.replayedHoldRows, 2);
+  assert.doesNotMatch(JSON.stringify(lf7), /synthetic-part|dkss_idw|dkss_lf/);
+  observedParts.delete('synthetic-part-one');
+  assert.equal(summarizeLf7CurrentHistory(expectedParts, observedParts), null);
   assert.doesNotMatch(JSON.stringify([first, nextSlot]), /0\.123456789|private-point|private-provider-name|strength|coordinate/);
   const corrupt = state(0, 9, 48);
   assert.deepEqual(safeCurrentHistoryComparison({ ...data, stateRows: [corrupt] }), [

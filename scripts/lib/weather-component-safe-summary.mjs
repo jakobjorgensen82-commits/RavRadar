@@ -262,3 +262,66 @@ export function safeCurrentHistoryComparison({
     }
   });
 }
+
+
+function lf7InitializationPath(productionSeries, priorSelection, hasOrigin) {
+  if (hasOrigin && ['EXISTING_INTEGRATED', 'INTEGRATED_CHECKPOINT'].includes(priorSelection)) {
+    return 'establishedPairAccepted';
+  }
+  if (productionSeries.currentSourceDomainTransition?.kind === 'PRIVATE_OWNER_CURRENT_SOURCE_TRANSITION') {
+    return 'ownerHistoryRebuilt';
+  }
+  if (priorSelection === 'POINT_ACTIVATION') return 'pointActivation';
+  if (priorSelection === 'COLD_START' && productionSeries.recovery.coldStartHistoryLineage) {
+    return 'coldReplayRecorded';
+  }
+  return 'unclassifiedInitialization';
+}
+
+// The scorer has already checked the owner source policy. This observation
+// keeps collection names missing from compact history explicitly unresolved.
+export function safeLf7CurrentHistoryPart({ referenceAt, productionSeries, priorSelection, hasOrigin }) {
+  const counts = { [lf7InitializationPath(productionSeries, priorSelection, hasOrigin)]: 1 };
+  const [window] = safeCurrentHistoryComparison({ referenceAt, stateRows: productionSeries.ravScoreState.rows });
+  if (window?.status !== 'OBSERVED') return { ...counts, unobservedHistoryParts: 1 };
+  counts.observedHistoryParts = 1;
+  counts.verifiedHistoryHours = window.coverageHours;
+  counts.nativeHoldHistoryHours = [...window.evidence].filter(slot => slot === 'H').length;
+  counts.unknownHistoryHours = window.evidence.length - window.coverageHours;
+  const first = Date.parse(window.windowStartAt), stop = Date.parse(referenceAt);
+  for (const row of productionSeries.recovery.hourly) {
+    const time = Date.parse(row.time);
+    if (!Number.isFinite(time) || time <= first || time >= stop) continue;
+    const hold = row.currentStateOnlyHold?.status === 'verified-derived-state-only'
+      ? row.currentStateOnlyHold : null;
+    const verified = row.currentProvenance?.status === 'verified' ? row.currentProvenance : null;
+    const kind = hold ? 'replayedHoldRows' : verified ? 'replayedVerifiedRows' : 'replayedUnverifiedRows';
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    for (const source of [verified, hold].filter(Boolean)) {
+      const key = source.collection === 'dkss_lf' ? 'replayedForbiddenCollectionReferences'
+        : typeof source.collection === 'string' && source.collection.length > 0
+          ? 'replayedNamedOtherCollectionReferences'
+          : 'replayedUnresolvedCollectionReferences';
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+export function summarizeLf7CurrentHistory(expectedParts, observedParts) {
+  if (!expectedParts.size || observedParts.size !== expectedParts.size
+    || [...expectedParts].some(id => !observedParts.get(id))) return null;
+  const counts = {
+    establishedPairAccepted: 0, ownerHistoryRebuilt: 0, pointActivation: 0,
+    coldReplayRecorded: 0, unclassifiedInitialization: 0, observedHistoryParts: 0,
+    unobservedHistoryParts: 0, verifiedHistoryHours: 0, nativeHoldHistoryHours: 0,
+    unknownHistoryHours: 0, replayedHoldRows: 0, replayedVerifiedRows: 0,
+    replayedUnverifiedRows: 0, replayedForbiddenCollectionReferences: 0,
+    replayedNamedOtherCollectionReferences: 0, replayedUnresolvedCollectionReferences: 0,
+  };
+  for (const values of observedParts.values()) {
+    for (const key of Object.keys(counts)) counts[key] += values[key] ?? 0;
+  }
+  return { partCount: expectedParts.size, requiredHistoryHours: expectedParts.size * 48,
+    replayCountsOnlyForObservedHistory: true, ...counts };
+}
