@@ -56,7 +56,8 @@ const LOCAL_RESTORE_INVENTORY_DISPATCH=[
 const RAW_CACHE_ROTATION_SOURCE_COMMAND = 'node --test scripts/test-terminal-dmi-cache.mjs scripts/test-find-raw-rotation-artifact.mjs scripts/test-github-actions-cache-stock.mjs scripts/test-weather-acquisition-workflows.mjs scripts/test-committed-raw-current-capture-union.mjs';
 const WEATHER_CADENCE_SOURCE_COMMAND = 'node scripts/test-weather-cadence-watchdog.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
-const ACCOUNT_TRIP_UI_SOURCE_TEST = TRIP_LOG_SOURCE_TEST+' scripts/test-trip-evidence-upload-receipt.mjs';
+const ACCOUNT_TRIP_UI_SOURCE_TEST = TRIP_LOG_SOURCE_TEST+' scripts/test-trip-evidence-upload-receipt.mjs'
+  + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
 
@@ -305,12 +306,18 @@ const PATH_AREAS=freeze({
     'scripts/test-inactivity-notice-webhook.mjs',
   ],
   accountTripUI:[
+    'js/services/observation-service.js',
     'js/services/trip-evidence-controller.js',
+    'js/services/trip-evidence-store.js',
+    'js/services/trip-evidence-upload.js',
+    'js/ui/developer-panel.js',
     'js/services/trip-evidence-runtime.js',
     'js/ui/account-panel.js',
     'js/ui/trip-evidence-dialog.js',
     'scripts/test-user-account-trip-log-4.0.264.mjs',
     'scripts/test-trip-evidence-upload-receipt.mjs',
+    'scripts/test-trip-evidence-contract.mjs',
+    'scripts/test-trip-evidence-storage-interruption.mjs',
   ],
   assistantPublic:[
     'js/services/rav-assistant.js',
