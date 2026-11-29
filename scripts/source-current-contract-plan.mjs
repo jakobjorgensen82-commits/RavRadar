@@ -60,6 +60,7 @@ const DMI_ORIGINAL_DEPENDENCIES_TEST='scripts/test-post-h0-dmi-original-dependen
 const DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND='node --test '+DMI_ORIGINAL_DEPENDENCIES_TEST;
 const SAVED_WEATHER_INPUTS_SOURCE_COMMAND='node --test scripts/test-audit-saved-weather-inputs.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
+const OBSERVATION_MAPPING_SOURCE_TEST='node scripts/test-observation-production-mapping.mjs';
 const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
 const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-upload-receipt.mjs'
   + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
@@ -97,8 +98,9 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   accountActivityHookRead:['node --test scripts/test-fixed-account-activity-hook.mjs'],
   accountSchemaFixture:[ACCOUNT_SCHEMA_SOURCE_TEST],
   accountInactivityNotice:[TRIP_LOG_SOURCE_TEST,'node --test scripts/test-inactivity-notice-webhook.mjs'],
-  accountTripUI:[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
+  accountTripUI:[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST,OBSERVATION_MAPPING_SOURCE_TEST],
   accountSession:[
+    OBSERVATION_MAPPING_SOURCE_TEST,
     'node scripts/test-auth-bootstrap-4.0.66.mjs',
     'node scripts/test-profile-permission-owner-epoch.mjs',
     'node scripts/test-public-cold-start-4.0.303.mjs',
@@ -345,6 +347,7 @@ const PATH_AREAS=freeze({
     'scripts/test-trip-evidence-contract.mjs',
     'scripts/test-trip-evidence-storage-interruption.mjs',
     'scripts/test-public-page-resume-4.0.292.mjs',
+    'scripts/test-observation-production-mapping.mjs',
   ],
   assistantPublic:[
     'js/services/rav-assistant.js',
