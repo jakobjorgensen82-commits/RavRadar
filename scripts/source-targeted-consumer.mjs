@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {isDeepStrictEqual} from 'node:util';
-import {inspectLaterMainEvidence,PULL_REQUEST_SOURCE_JOB,PULL_REQUEST_SOURCE_WORKFLOW}
+import {finishLaterMainSourceInspection,inspectLaterMainEvidence,PULL_REQUEST_SOURCE_JOB,PULL_REQUEST_SOURCE_WORKFLOW}
   from './lib/weather-source-gate.mjs';
 import {sourceTreeContentSha256} from './lib/source-tree-content.mjs';
 import {qualifySourceImpactFullBaseline,SOURCE_IMPACT_FULL_BASELINE_KIND}
@@ -162,13 +162,21 @@ export function readCommittedCurrentSourcePlans(input,dependencies){
 // A dedicated fallback after the old FULL consumer. Callers provide bounded,
 // read-only GitHub/Git readers; no skip mode, different-head permission or
 // caller-verified baseline boolean exists. Nothing here writes production.
-export async function decideTargetedSourceGate(record,env,dependencies){
+export function decideTargetedSourceGate(record,env,dependencies){
+  return verifyTargetedSourceGate(record,env,dependencies,arguments.length,inspectLaterMainEvidence);
+}
+
+export function decideTargetedPrFrontier(record,env,dependencies){
+  return verifyTargetedSourceGate(record,env,dependencies,arguments.length,finishLaterMainSourceInspection);
+}
+
+async function verifyTargetedSourceGate(record,env,dependencies,argumentCount,inspectCurrentMain){
   const required=()=>({required:true,reason:'targeted-source-proof-unavailable'});
   const deadline=performance.now()+60000;
   let sharedBudget=null;
   const remaining=()=>{const n=sharedBudget?sharedBudget.remaining():deadline-performance.now();assert(n>0);return n;};
   try{
-    assert.equal(arguments.length,3);locatorIdentity(record,env);
+    assert.equal(argumentCount,3);locatorIdentity(record,env);
     assert.deepEqual(Object.keys(dependencies).sort(),['getArtifactZip','getJson','readGit']);
     const {getJson,getArtifactZip,readGit}=dependencies;
     for(const fn of [getJson,getArtifactZip,readGit])assert.equal(typeof fn,'function');
@@ -297,7 +305,7 @@ export async function decideTargetedSourceGate(record,env,dependencies){
     assert.equal(structural.validStructure,true);
     // Keep the original source gate's later-main evidence semantics. A later
     // red/unresolved source phase is never hidden by this narrower scope.
-    const later=await inspectLaterMainEvidence({env,proofTime:phase.proofTime,record,getJson:json});
+    const later=await inspectCurrentMain({env,proofTime:phase.proofTime,record,getJson:json,remaining});
     if(later)return later;
     assert.deepEqual(await json(runRoute),run);assert.deepEqual(await json(artifactRoute),metadata);
     if(((isCurrent||isChange)&&currentPlan.controlQualificationRequired)

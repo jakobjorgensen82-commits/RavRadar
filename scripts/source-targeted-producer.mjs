@@ -9,7 +9,7 @@ import {qualifySourceImpactFullBaseline,SOURCE_IMPACT_FULL_BASELINE_KIND} from '
 import {buildCurrentChangeSourceReceipt,readCurrentChangeReview,readCurrentChangeReviewBaselineHint,assertCurrentChangeReceiptCapacity,
   OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND}
   from './source-current-contract-receipt.mjs';
-import {discoverTargetedSourceGate,decideTargetedSourceGate,verifiedMainSourceFrontier}
+import {discoverTargetedSourceGate,decideTargetedPrFrontier,verifiedMainSourceFrontier}
   from './source-targeted-consumer.mjs';
 import {assistantPublic591Reader,sourceImpactEvidenceAccess,ORIGIN} from './native-postgres-evidence.mjs';
 import {discoverPullRequestSourceGate,finishLaterMainSourceInspection,inspectLaterMainEvidence,
@@ -40,8 +40,8 @@ function clean(head){
   assert.equal(text(['for-each-ref','refs/replace']),'');
   assert.equal(text(['rev-parse','--is-shallow-repository']),'false');
 }
-const frontierRefused=reason=>Object.assign(new Error('SOURCE_TARGETED_FRONTIER_'+reason),
-  {code:'SOURCE_TARGETED_FRONTIER_REFUSED'});
+const frontierRefused=(reason,frontierReason)=>Object.assign(new Error('SOURCE_TARGETED_FRONTIER_'+reason),
+  {code:'SOURCE_TARGETED_FRONTIER_REFUSED',frontierReason});
 const full=reasonCode=>({schemaVersion:1,selection:'FULL',reasonCode,targetedCommandsExecuted:0,
   receiptWritten:false,deliveryAuthority:false});
 // Hele det normale cache-native-mål; ingen fri Python-/SDK-kommando.
@@ -232,7 +232,7 @@ export async function coordinateTargetedSourceProducer(){
         GITHUB_SHA:mergeBase,GITHUB_RUN_ID:String(current.runId)},sourceTreeContentSha256(mergeBase,{git}),
         {...access,readGit:git});
       frontierDiscovery=found;
-      if(['CONTRADICTION','UNPROVED'].includes(found.frontierAvailability))throw frontierRefused('CONTRADICTION');
+      if(['CONTRADICTION','UNPROVED'].includes(found.frontierAvailability))throw frontierRefused('CONTRADICTION',found.reason);
       if(found.requiresVerification===true&&found.baselineReferenceLocator){
         const hint=found.baselineReferenceLocator;
         if(oid(hint.mergeCommit)){
@@ -301,12 +301,12 @@ export async function coordinateTargetedSourceProducer(){
     sourceTreeContentSha256(changeBase.commit,{git}),{...access,readGit:git});
   let frontier;
   if(found.requiresVerification!==true){
-    if(!['MISSING','EXPIRED'].includes(found.frontierAvailability))throw frontierRefused('UNPROVED');
+    if(!['MISSING','EXPIRED'].includes(found.frontierAvailability))throw frontierRefused('UNPROVED',found.reason);
     // No typed frontier supplies a temporal exemption: inspect all bounded
     // exact-base source history before choosing fresh cumulative targets.
     const history=await inspectLaterMainEvidence({env:baseContext,proofTime:0,
       record:{runId:String(current.runId)},getJson:access.getJson});
-    if(history)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN');
+    if(history)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',history.reason);
     frontier={schemaVersion:1,kind:'QUALIFIED_CHANGE_FRONTIER',mode:'FULL',repository:current.repository,
       commit:baseline.mergeCommit,gitTree:baseline.gitTree,sourceTreeSha256:baseline.sourceTreeSha256,
       sourceRecord:null,sourceProofTime:null,missingReason:found.frontierAvailability};
@@ -318,12 +318,12 @@ export async function coordinateTargetedSourceProducer(){
     let decision;
     try{
       clean(current.head);git(['checkout','--detach',changeBase.commit]);clean(changeBase.commit);
-      decision=await decideTargetedSourceGate(found.locator,baseContext,{...access,readGit:git});
+      decision=await decideTargetedPrFrontier(found.locator,baseContext,{...access,readGit:git});
     }finally{
       git(['checkout','--detach',current.head]);clean(current.head);
       assert.equal(sourceTreeContentSha256(current.head,{git}),content,'SOURCE_TARGETED_FRONTIER_RESTORE');
     }
-    if(decision?.required!==false)throw frontierRefused('CONTRADICTION');
+    if(decision?.required!==false)throw frontierRefused('CONTRADICTION',decision?.reason);
     frontier=verifiedMainSourceFrontier(decision);
     if(!frontier||frontier.commit!==changeBase.commit||frontier.gitTree!==changeBase.gitTree)
       throw frontierRefused('UNBRANDED_RESULT');
@@ -372,7 +372,7 @@ export async function coordinateTargetedSourceProducer(){
   const negative=await finishLaterMainSourceInspection({env:baseContext,
     proofTime:frontier.mode==='MAIN'?frontier.sourceProofTime:0,
     record:frontier.sourceRecord??{runId:String(current.runId)},getJson:frontierFresh.getJson});
-  if(negative)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN');
+  if(negative)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',negative.reason);
   // Fresh post-test transport, exactly two reads, irrespective of test duration.
   const finalGet=freshPostTargetReader(),freshPull=await finalGet('PULL',pullRoute);
   assert.equal(freshPull.number,current.pullRequest);assert.equal(freshPull.state,'open');
