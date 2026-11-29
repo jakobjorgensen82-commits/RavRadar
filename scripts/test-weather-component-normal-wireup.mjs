@@ -965,6 +965,19 @@ test('normal current history comparison uses the same UTC hour and reports only 
   observedParts.delete('synthetic-part-one');
   assert.equal(summarizeLf7CurrentHistory(expectedParts, observedParts), null);
   assert.doesNotMatch(JSON.stringify([first, nextSlot]), /0\.123456789|private-point|private-provider-name|strength|coordinate/);
+  const held = state(-3, -1, 48);
+  held.time = time(0);
+  held.continuationState.currentNativeHoldAuthorization = {};
+  const heldSeries = { ravScoreState: { rows: [held] }, recovery: { hourly: [
+    { time: time(-51), currentProvenance: { status: 'verified', collection: 'dkss_lf' } },
+    { time: time(-3), currentProvenance: { status: 'verified', collection: 'dkss_idw' } },
+    { time: time(-2), currentProvenance: { status: 'verified', collection: 'dkss_lf' } },
+  ] } };
+  const heldHistory = safeLf7CurrentHistoryPart({ ...common, productionSeries: heldSeries, priorSelection: 'EXISTING_INTEGRATED' });
+  assert.equal(heldHistory.verifiedHistoryHours, 48);
+  assert.equal(heldHistory.replayedVerifiedRows, 1, 'Only the observed interval may contribute replay rows');
+  assert.equal(heldHistory.replayedNamedOtherCollectionReferences, 1);
+  assert.equal(heldHistory.replayedForbiddenCollectionReferences, undefined);
   const corrupt = state(0, 9, 48);
   assert.deepEqual(safeCurrentHistoryComparison({ ...data, stateRows: [corrupt] }), [
     { validAt: time(0), status: 'UNOBSERVED' },

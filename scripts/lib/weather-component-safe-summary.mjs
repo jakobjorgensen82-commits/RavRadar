@@ -288,10 +288,12 @@ export function safeLf7CurrentHistoryPart({ referenceAt, productionSeries, prior
   counts.verifiedHistoryHours = window.coverageHours;
   counts.nativeHoldHistoryHours = [...window.evidence].filter(slot => slot === 'H').length;
   counts.unknownHistoryHours = window.evidence.length - window.coverageHours;
-  const first = Date.parse(window.windowStartAt), stop = Date.parse(referenceAt);
+  const windowStart = Date.parse(window.windowStartAt);
+  const windowEnd = windowStart + window.evidence.length * HOUR_MS;
+  const scoreAt = Date.parse(referenceAt);
   for (const row of productionSeries.recovery.hourly) {
     const time = Date.parse(row.time);
-    if (!Number.isFinite(time) || time <= first || time >= stop) continue;
+    if (!Number.isFinite(time) || time <= windowStart || time > windowEnd || time >= scoreAt) continue;
     const hold = row.currentStateOnlyHold?.status === 'verified-derived-state-only'
       ? row.currentStateOnlyHold : null;
     const verified = row.currentProvenance?.status === 'verified' ? row.currentProvenance : null;

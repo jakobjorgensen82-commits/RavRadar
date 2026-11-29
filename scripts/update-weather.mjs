@@ -2770,17 +2770,19 @@ function scoreCoastalPartsRuntime(
       );
       if (retainedCurrentTransition) currentSourceDomainTransitions[part.partId] = retainedCurrentTransition;
       if (RAVSCORE_CURRENT_TRACE_PATH && CURRENT_HISTORY_COMPARISON_PARTS.has(part.partId)) {
-        currentHistoryComparison.push({
-          partId: part.partId,
-          windows: safeCurrentHistoryComparison({
-            referenceAt: partForecastStartAt,
-            stateRows: ravScoreState.rows,
-            previousEvidence: initialSelection.state?.currentEvidence,
-            recoverySources,
-            recoveryHourly: recovery.hourly,
-            selectedHourly: hourly,
-          }),
-        });
+        try {
+          currentHistoryComparison.push({
+            partId: part.partId,
+            windows: safeCurrentHistoryComparison({
+              referenceAt: partForecastStartAt,
+              stateRows: ravScoreState.rows,
+              previousEvidence: initialSelection.state?.currentEvidence,
+              recoverySources,
+              recoveryHourly: recovery.hourly,
+              selectedHourly: hourly,
+            }),
+          });
+        } catch { /* Omit an invalid optional observation. */ }
       }
       if (lf7HistoryScopeKnown && lf7ExpectedHistoryParts.has(part.partId)) {
         let observation = null;
