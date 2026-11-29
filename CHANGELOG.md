@@ -3,6 +3,7 @@
 - Turstart kan læse den valgte kystdels vejr og score fra den verificerede timefil, også når prognosen vises med ukendt kildealder.
 
 - Hvis du bekræfter en ny tur efter et timeskifte, bruger turen den aktuelle verificerede prognosetime.
+- Vælg **Testtur** ved turstart for at gemme prøveturen i turloggen uden at medtage den i den samlede statistik.
 
 ## 4.0.603 — samtalens sprog i Spørg RavRadar
 

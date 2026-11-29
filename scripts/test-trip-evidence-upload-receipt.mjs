@@ -1852,7 +1852,7 @@ test('origin: canonical remote payload/readback preserves marker; origin change 
   } finally { h.finish(); }
 });
 
-function publicRuntime(h, { cancelled = false, confirm, prepareStart, now = () => '2026-08-21T04:10:00.000Z' } = {}) {
+function publicRuntime(h, { cancelled = false, selectionOrigin, confirm, prepareStart, now = () => '2026-08-21T04:10:00.000Z' } = {}) {
   const scope = { ...quality, ...model, ...publicContract, ...weatherAge, resolvePublicRavScoreProfile,
     Date, createTripStartFromPublicState, createTripEvidenceController: h.createController,
     openTripEvidenceStartDialog() {} };
@@ -1865,7 +1865,7 @@ function publicRuntime(h, { cancelled = false, confirm, prepareStart, now = () =
     openStartDialog: async () => {
       if (cancelled) return null;
       confirm?.();
-      return { mode: 'waders', zoneId: 'zone-42', coastalPartId: 'zone-42-part-2' };
+      return { mode: 'waders', zoneId: 'zone-42', coastalPartId: 'zone-42-part-2', observationOrigin: selectionOrigin };
     },
     openDialog: async () => ({ ...answer, zoneId: 'zone-42', coastalPartId: 'zone-42-part-2' }) });
 }
@@ -1904,6 +1904,19 @@ test('public trip confirmation prepares the new forecast hour before creating th
     assert.equal(runtime.active().startedAt, atConfirmation);
     assert.equal(runtime.active().forecastSnapshot.validAt, '2026-08-21T03:00:00.000Z');
     assert.equal(h.state.submits.length, 0);
+  } finally { h.finish(); }
+});
+for (const selectionOrigin of [undefined, 'synthetic-test']) test('normal map start preserves the selected test marker through submit: ' + (selectionOrigin ?? 'unchecked'), async () => {
+  const h = harness();
+  try {
+    const runtime = publicRuntime(h, { selectionOrigin });
+    const options = { tripId: firstTrip, startedAt: '2026-08-21T03:10:00.000Z', observationOrigin: 'self-reported' };
+    assert.equal((await runtime.startWithPrompt(options)).status, 'started');
+    const expectedOrigin = selectionOrigin ?? options.observationOrigin;
+    assert.equal(runtime.active().observationOrigin, expectedOrigin);
+    assert.equal((await runtime.stop()).status, 'queued');
+    assert.equal(JSON.parse(h.state.submits[0]).observation_origin, expectedOrigin);
+    if (selectionOrigin) assert.equal(normalAnalysis(h).learning.sampleSize, 0);
   } finally { h.finish(); }
 });
 test('origin: cancelled public prompt does not write a marked or invented unmarked trip', async () => {

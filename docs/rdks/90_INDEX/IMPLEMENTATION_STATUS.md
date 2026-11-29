@@ -3,6 +3,7 @@
 - [x] Reproducer afslaget via den faktiske offentlige prognose og den normale kode for indlæsning og turstart.
 - [x] Tilpas turstart til den verificerede lokale vejrrække, og bekræft den eksisterende kvalitetsmarkering med offentlige data.
 - [x] Kontrollér den aktuelle prognosetime ved bekræftelse af en ny tur. Afprøv også annullering og en tur med eksplicit tidligere starttid.
+- [x] Tilføj **Testtur** i kortets startdialog. Afprøv, at markeringen følger turen frem til upload, og at en almindelig tur stadig gemmes som selvrapporteret.
 - [ ] Få kildekontrollen godkendt, udgiv appkoden med den eksisterende vejrgeneration, og efterprøv turstart på RavRadar.
 
 ## 28. november — privatkontrol ved prognosegemning
