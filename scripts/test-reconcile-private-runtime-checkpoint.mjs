@@ -168,6 +168,83 @@ async function pairedFixture(t,{refs,now}){
   return {own,source,sourceHead,saved,publishB,publishS,paired,installed,run,conditions};
 }
 
+test('ordinary pre-DMI reconciliation reads back an HTTP 520 before retrying the exact checkpoint', async t => {
+  const refs = ['2026-10-16T10:00:00.000Z', '2026-10-17T05:00:00.000Z'];
+  const { paired, publishB, installed, saved } = await pairedFixture(t, { refs, now: '2026-10-17T06:00:00.000Z' });
+
+  for (const variant of ['committed', 'unchanged', 'unavailable']) await t.test(variant, async t => {
+    const backend = await paired(); await publishB(backend, 1);
+    const options = await installed(backend, 1);
+    const beforeB = clone(backend.documents.get(B)), beforeS = clone(backend.documents.get(S));
+    const checkpointPath = path.join(options.repositoryRoot, '.cache/ravscore-continuation-checkpoint/checkpoint.json');
+    const envNames = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'];
+    const previous = Object.fromEntries(envNames.map(name => [name, process.env[name]]));
+    const endpoint = 'https://paired-checkpoint-520.invalid';
+    const key = 'SYNTHETIC_TEST_ONLY';
+    Object.assign(process.env, { SUPABASE_URL: endpoint, SUPABASE_SERVICE_ROLE_KEY: key });
+    t.after(() => {
+      for (const name of envNames) {
+        if (previous[name] === undefined) delete process.env[name];
+        else process.env[name] = previous[name];
+      }
+    });
+
+    const delays = [], posts = [];
+    let gatewayVersionReads = 0;
+    const originalSetTimeout = globalThis.setTimeout;
+    t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+      if (ms === 15_000 || ms === 1_000) delays.push(ms);
+      return originalSetTimeout(callback, delays.at(-1) === ms ? 0 : ms, ...args);
+    });
+    t.mock.method(globalThis, 'fetch', async (input, request) => {
+      const url = new URL(input);
+      assert.equal(url.origin, endpoint);
+      const headers = new Headers(request.headers);
+      assert.equal(headers.get('apikey'), key);
+      assert.equal(headers.get('authorization'), 'Bearer ' + key);
+      if (request.method === 'GET') {
+        assert.equal(url.pathname, '/rest/v1/admin_documents');
+        assert.equal(request.cache, 'no-store');
+        if (url.searchParams.get('select') === 'document_key,version') {
+          gatewayVersionReads++;
+          if (variant === 'unavailable') return Response.json({ code: 'SYNTHETIC_GATEWAY_ERROR' }, { status: 503 });
+        }
+        return Response.json(await backend.documentRequest(url.search, request));
+      }
+      assert.equal(request.method, 'POST');
+      assert.equal(url.pathname, '/rest/v1/rpc/ravradar_ravscore_checkpoint_cas');
+      posts.push(request.body);
+      if (posts.length === 1) {
+        if (variant === 'committed') await backend.checkpointRpc(JSON.parse(request.body));
+        return new Response('Synthetic gateway response', { status: 520 });
+      }
+      assert(variant === 'unchanged' && posts.length === 2 && request.body === posts[0],
+        'Only an exact predecessor permits one identical CAS retry.');
+      return Response.json(await backend.checkpointRpc(JSON.parse(request.body)));
+    });
+
+    const { checkpointRequest, checkpointVersionRequest } = strictRequests(backend);
+    const reconciliation = reconcilePrivateRuntimeCheckpoint({ ...options, request: backend.documentRequest,
+      checkpointRequest, checkpointVersionRequest });
+    if (variant === 'unavailable') {
+      await assert.rejects(reconciliation, error => error.safeDiagnostic === 'HTTP_520_UNKNOWN_READBACK_UNRESOLVED');
+      assert.deepEqual(backend.documents.get(S), beforeS);
+      await assert.rejects(fs.lstat(checkpointPath), { code: 'ENOENT' });
+    } else {
+      const result = await reconciliation;
+      assert.equal(result.outcome, 'ADVANCED_READBACK_PROVED');
+      assert.equal(result.checkpointPublishCalls, 1);
+      assert.equal(backend.documents.get(S).version, beforeS.version + 1);
+      assert.deepEqual(JSON.parse(await fs.readFile(checkpointPath)),
+        JSON.parse(await fs.readFile(saved[1].checkpointPath)));
+    }
+    assert.deepEqual(backend.documents.get(B), beforeB);
+    assert(gatewayVersionReads >= 1);
+    assert.equal(posts.length, variant === 'unchanged' ? 2 : 1);
+    assert.equal(delays.filter(value => value === 15_000).length, 1);
+  });
+});
+
 test('normal CURRENT B/S interruption reconciliation preserves whole pairs and refuses ambiguity', async t => {
   const refs = ['2026-10-16T10:00:00.000Z', '2026-10-17T05:00:00.000Z'];
   const now = '2026-10-17T06:00:00.000Z';
