@@ -15,7 +15,11 @@ import crypto from 'node:crypto';
 import { mergeActiveNativeLiveCurrentPilotIntoRecord } from './lib/protected-live-current-assembly.mjs';
 import { copernicusLiveRecordProjectionSha256 } from './lib/live-current-pilot.mjs';
 import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
-import { safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
+import {
+  safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
+  safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
+} from './lib/weather-component-safe-summary.mjs';
+import { buildPublicWeatherSourceAge } from '../js/core/ravscore-public-weather-source-age.js';
 import { PRIVATE_RUNTIME_PRODUCER_SOURCE_FILES } from './private-production-runtime-workflow.mjs';
 import { createDmiForecastRecord, DMI_FORECAST_HOURS, normalizeForecastHourly }
   from './lib/dmi-forecast-store.mjs';
@@ -886,4 +890,124 @@ print('NORMAL_PHYSICAL_DMI_READER_PASS')
       await io.rm(root,{recursive:true,force:false});
     }
   }
+});
+
+
+test('normal current history comparison uses the same UTC hour and reports only bounded evidence', () => {
+  const step = 3600000;
+  const time = offset => new Date(Date.parse(reference) + offset * step).toISOString();
+  const state = (offset, missingOffset, coverageHours) => ({
+    time: time(offset),
+    historyScoreView: { available: true, coverageHours },
+    continuationState: {
+      currentReferenceAt: time(offset),
+      currentNativeHoldAuthorization: null,
+      currentNativeHoldIntervalEnds: [],
+      currentEvidence: Array.from({ length: 49 }, (_, index) => ({
+        time: time(offset - 48 + index),
+        strength: index === missingOffset ? null : 0.123456789,
+      })),
+    },
+  });
+  const rows = [state(0, 9, 47), state(4, -1, 48)];
+  const previousEvidence = [{ time: time(-39), strength: 0.123456789, coordinate: 'private-point' }];
+  const recoveryHourly = [time(-39), time(-38)].map(time => ({ time, currentProvenance: { status: 'verified' } }));
+  const recoverySources = [
+    { record: { hourly: [
+      { time: time(-39), currentProvenance: { status: 'verified', provider: 'dmi', nativeCell: 'private-point' } },
+      { time: time(-38), currentProvenance: { status: 'verified', provider: 'private-provider-name' } },
+      { time: time(-37), currentProvenance: { status: 'verified', provider: 'copernicus' } },
+    ] } },
+    { record: { hourly: [
+      { time: time(-38), currentProvenance: { status: 'verified', provider: 'copernicus' } },
+    ] } },
+  ];
+  const selectedHourly = [{ time: time(0), currentProvenance: { status: 'verified', provider: 'copernicus' } }];
+  const data = { referenceAt: reference, stateRows: rows, previousEvidence, recoverySources, recoveryHourly, selectedHourly };
+  const [first, nextSlot] = safeCurrentHistoryComparison(data);
+  assert.deepEqual(first, {
+    validAt: time(0), status: 'OBSERVED', windowStartAt: time(-48), coverageHours: 47,
+    evidence: 'V'.repeat(8) + 'U' + 'V'.repeat(39),
+    previous: '-'.repeat(8) + 'V' + '-'.repeat(39),
+    recovery: '-'.repeat(8) + 'VV' + '-'.repeat(38),
+    recoveryInputs: '-'.repeat(8) + 'DM' + '-'.repeat(38),
+    selected: '-'.repeat(47) + 'C',
+  });
+  assert.equal(nextSlot.validAt, time(4));
+  assert.equal(nextSlot.windowStartAt, time(-44));
+  assert.equal(nextSlot.coverageHours, 48);
+  assert.equal(nextSlot.evidence, 'V'.repeat(48));
+  assert.deepEqual(safeCurrentHistoryComparison({ ...data, referenceAt: time(4) })[0], nextSlot);
+
+  const series = { ravScoreState: { rows }, recovery: { hourly: [
+    ...recoveryHourly,
+    { time: time(-37), currentProvenance: { status: 'verified', collection: 'dkss_idw' } },
+    { time: time(-36), currentStateOnlyHold: { status: 'verified-derived-state-only', collection: 'dkss_lf' } },
+    { time: time(0), currentProvenance: { status: 'verified', collection: 'dkss_lf' } },
+  ], coldStartHistoryLineage: { synthetic: true } } };
+  const common = { referenceAt: reference, productionSeries: series, hasOrigin: true };
+  const established = safeLf7CurrentHistoryPart({ ...common, priorSelection: 'EXISTING_INTEGRATED' });
+  const cold = safeLf7CurrentHistoryPart({ ...common, priorSelection: 'COLD_START' });
+  const expectedParts = new Set(['synthetic-part-one', 'synthetic-part-two']);
+  const observedParts = new Map([['synthetic-part-one', established], ['synthetic-part-two', cold]]);
+  const lf7 = summarizeLf7CurrentHistory(expectedParts, observedParts);
+  assert.equal(lf7.requiredHistoryHours, 96);
+  assert.equal(lf7.verifiedHistoryHours, 94);
+  assert.equal(lf7.unknownHistoryHours, 2);
+  assert.equal(lf7.replayCountsOnlyForObservedHistory, true);
+  assert.equal(lf7.establishedPairAccepted, 1);
+  assert.equal(lf7.coldReplayRecorded, 1);
+  assert.equal(lf7.replayedForbiddenCollectionReferences, 2);
+  assert.equal(lf7.replayedNamedOtherCollectionReferences, 2);
+  assert.equal(lf7.replayedUnresolvedCollectionReferences, 4);
+  assert.equal(lf7.replayedHoldRows, 2);
+  assert.doesNotMatch(JSON.stringify(lf7), /synthetic-part|dkss_idw|dkss_lf/);
+  observedParts.delete('synthetic-part-one');
+  assert.equal(summarizeLf7CurrentHistory(expectedParts, observedParts), null);
+  assert.doesNotMatch(JSON.stringify([first, nextSlot]), /0\.123456789|private-point|private-provider-name|strength|coordinate/);
+  const held = state(-3, -1, 48);
+  held.time = time(0);
+  held.continuationState.currentNativeHoldAuthorization = {};
+  const heldSeries = { ravScoreState: { rows: [held] }, recovery: { hourly: [
+    { time: time(-51), currentProvenance: { status: 'verified', collection: 'dkss_lf' } },
+    { time: time(-3), currentProvenance: { status: 'verified', collection: 'dkss_idw' } },
+    { time: time(-2), currentProvenance: { status: 'verified', collection: 'dkss_lf' } },
+  ] } };
+  const heldHistory = safeLf7CurrentHistoryPart({ ...common, productionSeries: heldSeries, priorSelection: 'EXISTING_INTEGRATED' });
+  assert.equal(heldHistory.verifiedHistoryHours, 48);
+  assert.equal(heldHistory.replayedVerifiedRows, 1, 'Only the observed interval may contribute replay rows');
+  assert.equal(heldHistory.replayedNamedOtherCollectionReferences, 1);
+  assert.equal(heldHistory.replayedForbiddenCollectionReferences, undefined);
+  const corrupt = state(0, 9, 48);
+  assert.deepEqual(safeCurrentHistoryComparison({ ...data, stateRows: [corrupt] }), [
+    { validAt: time(0), status: 'UNOBSERVED' },
+    { validAt: time(4), status: 'UNOBSERVED' },
+  ]);
+});
+
+
+test('source age distinguishes unknown supplier issuance from verified weather and attributes the oldest group', () => {
+  const productionReferenceAt = '2026-11-29T08:00:00.000Z';
+  const rows = Array.from({ length: 673 }, (_, index) => ({
+    partId: `synthetic-${index}`, selectedReferenceAt: productionReferenceAt,
+    waveProvenance: { status: 'verified', provider: 'dmi', modelRun: productionReferenceAt },
+  }));
+  rows[0].waveProvenance.modelRun = '2026-11-24T06:00:00.000Z';
+  rows[0].currentProvenance = { status: 'verified', provider: 'open-meteo', internal: 'never-copy' };
+  rows[1].currentProvenance = { status: 'verified', provider: 'unknown-provider-do-not-copy' };
+  const age = buildPublicWeatherSourceAge({ productionReferenceAt, partSourceRows: rows });
+  const groups = safeWeatherSourceAgeComparison({ weatherSourceAge: age, partSourceRows: rows });
+  assert.deepEqual(groups.find(group => group.provider === 'open-meteo'), {
+    component: 'current', provider: 'open-meteo', knownCount: 0, unknownComparableAgeCount: 1,
+    includesOldestKnown: false,
+  });
+  assert.deepEqual(groups.filter(group => group.includesOldestKnown), [{
+    component: 'wave', provider: 'dmi', knownCount: 673, unknownComparableAgeCount: 0,
+    includesOldestKnown: true,
+  }]);
+  assert.equal(groups.find(group => group.provider === 'other').unknownComparableAgeCount, 1);
+  assert.doesNotMatch(JSON.stringify(groups), /synthetic-|never-copy|unknown-provider|2026-11-24/);
+  assert.equal(safeWeatherSourceAgeComparison({
+    weatherSourceAge: { ...age, knownCount: age.knownCount - 1 }, partSourceRows: rows,
+  }), null);
 });

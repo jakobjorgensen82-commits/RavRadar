@@ -1,3 +1,8 @@
+import { buildCurrentSupplyScoreBounds } from '../../js/core/ravscore-current-supply-memory.js';
+import {
+  buildPublicWeatherSourceAge, RAVSCORE_PUBLIC_WEATHER_SOURCE_COMPONENTS,
+} from '../../js/core/ravscore-public-weather-source-age.js';
+
 // Log-only projection. Never copy runtime objects, provider messages, keys,
 // coordinates, cursor identities, hashes or provenance into a public log.
 // Missing evidence stays null, not an invented zero. This describes the four
@@ -112,4 +117,213 @@ export function safeWeatherComponentSummary(summary) {
         'firstHttpStartAfterMs', 'totalElapsedMs']),
       httpAttemptsByComponent: counts(field(field(om, 'transport'), 'httpAttemptsByComponent'),
         ['wind', 'wave', 'waterTemperature']) } } };
+}
+
+
+const SOURCE_AGE_PROVIDERS = ['dmi', 'copernicus', 'open-meteo'];
+function sourceAgeProvider(provenance) {
+  if (!record(provenance)) return 'missing';
+  const provider = field(provenance, 'provider');
+  if (provider === 'ravradar-derived' && field(provenance, 'upstreamProvider') === 'dmi') {
+    return 'dmi-derived';
+  }
+  return choice(provider, SOURCE_AGE_PROVIDERS) ?? 'other';
+}
+
+// Use the public age comparison on each group before provider proof is removed.
+// Diagnostics return only counts and a marker for the already-public oldest age.
+export function safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRows }) {
+  try {
+    const { productionReferenceAt, oldestKnownSourceReferenceAt } = weatherSourceAge;
+    const identities = partSourceRows.map(({ partId, selectedReferenceAt }) =>
+      ({ partId, selectedReferenceAt }));
+    const groups = [];
+    for (const component of RAVSCORE_PUBLIC_WEATHER_SOURCE_COMPONENTS) {
+      const byProvider = new Map();
+      for (const [index, row] of partSourceRows.entries()) {
+        const provider = sourceAgeProvider(row[component]);
+        if (!byProvider.has(provider)) byProvider.set(provider, new Map());
+        byProvider.get(provider).set(index, row[component]);
+      }
+      for (const [provider, selected] of byProvider) {
+        const partRows = identities.map((identity, index) => selected.has(index)
+          ? { ...identity, [component]: selected.get(index) } : identity);
+        const { knownCount, oldestKnownSourceReferenceAt: oldest } = buildPublicWeatherSourceAge({
+          productionReferenceAt, partSourceRows: partRows,
+        });
+        groups.push({
+          component: component.slice(0, -'Provenance'.length),
+          provider,
+          knownCount,
+          unknownComparableAgeCount: selected.size - knownCount,
+          includesOldestKnown: oldest !== null && oldest === oldestKnownSourceReferenceAt,
+        });
+      }
+    }
+    for (const key of ['knownCount', 'unknownComparableAgeCount']) {
+      if (groups.reduce((total, group) => total + group[key], 0) !== weatherSourceAge[key]) return null;
+    }
+    if (groups.some(group => group.includesOldestKnown) !== (oldestKnownSourceReferenceAt !== null)) {
+      return null;
+    }
+    return groups;
+  } catch {
+    return null;
+  }
+}
+
+// Use the model's interval calculation and project only its evidence status.
+// Each slot ends on the next hour after windowStartAt. V = verified, U = unknown,
+// H = authorised native hold, D/C/O = DMI/Copernicus/Open-Meteo, - = no input row.
+// M in recoveryInputs means that multiple candidate categories were present.
+const HOUR_MS = 3600000;
+function selectedCurrentInput(row) {
+  if (!row) return '-';
+  if (row.currentStateOnlyHold?.status === 'verified-derived-state-only') return 'H';
+  const provenance = row.currentProvenance ?? row.sources?.current;
+  if (provenance?.status !== 'verified') return 'U';
+  return provenance.provider === 'dmi' ? 'D'
+    : provenance.provider === 'copernicus' ? 'C'
+      : provenance.provider === 'open-meteo' ? 'O' : 'V';
+}
+
+export function safeCurrentHistoryComparison({
+  referenceAt, stateRows, previousEvidence, recoverySources, recoveryHourly, selectedHourly,
+}) {
+  const referenceMs = Date.parse(referenceAt);
+  if (!Number.isFinite(referenceMs)) return [];
+  const rows = value => Array.isArray(value) ? value : [];
+  const previous = new Map(rows(previousEvidence).map(row => [
+    row?.time, Number.isFinite(row?.strength) ? 'V' : 'U',
+  ]));
+  const recovery = new Map(rows(recoveryHourly).map(row => [row?.time, row]));
+  const selected = new Map(rows(selectedHourly).map(row => [row?.time, row]));
+  const recoveryInputs = new Map();
+  for (const source of rows(recoverySources)) {
+    for (const row of rows(source?.record?.hourly)) {
+      if (!recovery.has(row?.time)) continue;
+      const label = selectedCurrentInput(row);
+      const old = recoveryInputs.get(row.time);
+      recoveryInputs.set(row.time, old && old !== label ? 'M' : label);
+    }
+  }
+  return [0, 4].map(offset => {
+    const validAt = new Date(referenceMs + offset * HOUR_MS).toISOString();
+    const unobserved = { validAt, status: 'UNOBSERVED' };
+    const row = rows(stateRows).find(item => item?.time === validAt);
+    const state = row?.continuationState;
+    if (!state || row.historyScoreView?.available !== true) return unobserved;
+
+    try {
+      const nativeHold = state.currentReferenceAt !== validAt
+        && state.currentNativeHoldAuthorization != null;
+      const bounds = buildCurrentSupplyScoreBounds(state.currentEvidence, {
+        referenceTime: validAt,
+        nativeHold,
+        nativeHoldIntervalEnds: state.currentNativeHoldIntervalEnds,
+        nativeHoldReferenceTime: nativeHold ? state.currentReferenceAt : null,
+      });
+      const start = Date.parse(bounds.boundaryTime);
+      const slots = Array(48).fill('-');
+      if (!bounds.available || bounds.windowHours !== slots.length || !Number.isFinite(start)
+        || bounds.coverageHours !== row.historyScoreView.coverageHours) return unobserved;
+      for (const interval of bounds.intervals) {
+        const from = (Date.parse(interval.intervalStart) - start) / HOUR_MS;
+        const to = (Date.parse(interval.intervalEnd) - start) / HOUR_MS;
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= to
+          || to > slots.length) return unobserved;
+        const label = interval.evidenceStatus === 'VERIFIED'
+          ? interval.nativeHoldAttested ? 'H' : 'V'
+          : 'U';
+        for (let index = from; index < to; index++) {
+          if (slots[index] !== '-') return unobserved;
+          slots[index] = label;
+        }
+      }
+      if (slots.includes('-') || slots.filter(label => label !== 'U').length !== bounds.coverageHours) {
+        return unobserved;
+      }
+      const times = slots.map((_, index) => new Date(start + (index + 1) * HOUR_MS).toISOString());
+      return {
+        validAt,
+        status: 'OBSERVED',
+        windowStartAt: new Date(start).toISOString(),
+        coverageHours: bounds.coverageHours,
+        evidence: slots.join(''),
+        previous: times.map(time => previous.get(time) ?? '-').join(''),
+        recovery: times.map(time => selectedCurrentInput(recovery.get(time))).join(''),
+        // Historical replay may compact its provider. Candidate categories
+        // cannot prove which source was ultimately admitted.
+        recoveryInputs: times.map(time => recoveryInputs.get(time) ?? '-').join(''),
+        selected: times.map(time => selectedCurrentInput(selected.get(time))).join(''),
+      };
+    } catch {
+      return unobserved;
+    }
+  });
+}
+
+
+function lf7InitializationPath(productionSeries, priorSelection, hasOrigin) {
+  if (hasOrigin && ['EXISTING_INTEGRATED', 'INTEGRATED_CHECKPOINT'].includes(priorSelection)) {
+    return 'establishedPairAccepted';
+  }
+  if (productionSeries.currentSourceDomainTransition?.kind === 'PRIVATE_OWNER_CURRENT_SOURCE_TRANSITION') {
+    return 'ownerHistoryRebuilt';
+  }
+  if (priorSelection === 'POINT_ACTIVATION') return 'pointActivation';
+  if (priorSelection === 'COLD_START' && productionSeries.recovery.coldStartHistoryLineage) {
+    return 'coldReplayRecorded';
+  }
+  return 'unclassifiedInitialization';
+}
+
+// The scorer has already checked the owner source policy. This observation
+// keeps collection names missing from compact history explicitly unresolved.
+export function safeLf7CurrentHistoryPart({ referenceAt, productionSeries, priorSelection, hasOrigin }) {
+  const counts = { [lf7InitializationPath(productionSeries, priorSelection, hasOrigin)]: 1 };
+  const [window] = safeCurrentHistoryComparison({ referenceAt, stateRows: productionSeries.ravScoreState.rows });
+  if (window?.status !== 'OBSERVED') return { ...counts, unobservedHistoryParts: 1 };
+  counts.observedHistoryParts = 1;
+  counts.verifiedHistoryHours = window.coverageHours;
+  counts.nativeHoldHistoryHours = [...window.evidence].filter(slot => slot === 'H').length;
+  counts.unknownHistoryHours = window.evidence.length - window.coverageHours;
+  const windowStart = Date.parse(window.windowStartAt);
+  const windowEnd = windowStart + window.evidence.length * HOUR_MS;
+  const scoreAt = Date.parse(referenceAt);
+  for (const row of productionSeries.recovery.hourly) {
+    const time = Date.parse(row.time);
+    if (!Number.isFinite(time) || time <= windowStart || time > windowEnd || time >= scoreAt) continue;
+    const hold = row.currentStateOnlyHold?.status === 'verified-derived-state-only'
+      ? row.currentStateOnlyHold : null;
+    const verified = row.currentProvenance?.status === 'verified' ? row.currentProvenance : null;
+    const kind = hold ? 'replayedHoldRows' : verified ? 'replayedVerifiedRows' : 'replayedUnverifiedRows';
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    for (const source of [verified, hold].filter(Boolean)) {
+      const key = source.collection === 'dkss_lf' ? 'replayedForbiddenCollectionReferences'
+        : typeof source.collection === 'string' && source.collection.length > 0
+          ? 'replayedNamedOtherCollectionReferences'
+          : 'replayedUnresolvedCollectionReferences';
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+export function summarizeLf7CurrentHistory(expectedParts, observedParts) {
+  if (!expectedParts.size || observedParts.size !== expectedParts.size
+    || [...expectedParts].some(id => !observedParts.get(id))) return null;
+  const counts = {
+    establishedPairAccepted: 0, ownerHistoryRebuilt: 0, pointActivation: 0,
+    coldReplayRecorded: 0, unclassifiedInitialization: 0, observedHistoryParts: 0,
+    unobservedHistoryParts: 0, verifiedHistoryHours: 0, nativeHoldHistoryHours: 0,
+    unknownHistoryHours: 0, replayedHoldRows: 0, replayedVerifiedRows: 0,
+    replayedUnverifiedRows: 0, replayedForbiddenCollectionReferences: 0,
+    replayedNamedOtherCollectionReferences: 0, replayedUnresolvedCollectionReferences: 0,
+  };
+  for (const values of observedParts.values()) {
+    for (const key of Object.keys(counts)) counts[key] += values[key] ?? 0;
+  }
+  return { partCount: expectedParts.size, requiredHistoryHours: expectedParts.size * 48,
+    replayCountsOnlyForObservedHistory: true, ...counts };
 }

@@ -210,6 +210,7 @@ if(pagesCommandSelectionOnly){
 for (const file of ['js/services/auth-service.js', 'js/services/permissions-service.js', 'scripts/test-auth-bootstrap-4.0.66.mjs',
   'scripts/test-profile-permission-owner-epoch.mjs']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountSession',commands:[
+    'node scripts/test-observation-production-mapping.mjs',
     'node scripts/test-auth-bootstrap-4.0.66.mjs',
     'node scripts/test-profile-permission-owner-epoch.mjs',
     'node scripts/test-public-cold-start-4.0.303.mjs',
@@ -231,16 +232,19 @@ for (const file of ['js/services/observation-service.js', 'js/services/historica
   'js/services/trip-evidence-runtime.js', 'js/services/trip-evidence-store.js', 'js/services/trip-evidence-upload.js',
   'js/ui/account-panel.js', 'js/ui/developer-panel.js', 'js/ui/trip-evidence-dialog.js',
   'scripts/test-user-account-trip-log-4.0.264.mjs', 'scripts/test-trip-evidence-upload-receipt.mjs',
-  'scripts/test-trip-evidence-contract.mjs', 'scripts/test-trip-evidence-storage-interruption.mjs', 'scripts/test-public-page-resume-4.0.292.mjs']) {
+  'scripts/test-trip-evidence-contract.mjs', 'scripts/test-trip-evidence-storage-interruption.mjs', 'scripts/test-public-page-resume-4.0.292.mjs',
+  'scripts/test-observation-production-mapping.mjs']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'accountTripUI',commands:[
     'node --test scripts/test-user-account-trip-log-4.0.264.mjs',
     'node --test scripts/test-trip-evidence-upload-receipt.mjs'
       + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
       + ' scripts/test-public-page-resume-4.0.292.mjs',
+    'node scripts/test-observation-production-mapping.mjs',
   ]}]);
 }
 for(const {paths,files} of [
   {paths:['js/ui/info-panel.js','app.js'],files:['scripts/test-map-forecast-panel.mjs','scripts/test-map-timeline-generation.mjs']},
+  {paths:['js/services/auth-service.js','js/services/observation-service.js'],files:['scripts/test-observation-production-mapping.mjs']},
   {paths:['js/ui/account-panel.js','supabase/functions/_shared/inactivity-notice-mail.mjs'],
     files:['scripts/test-user-account-trip-log-4.0.264.mjs','scripts/test-trip-evidence-upload-receipt.mjs',
       'scripts/test-inactivity-notice-webhook.mjs','scripts/test-owner-notice-probe-ci.mjs']},

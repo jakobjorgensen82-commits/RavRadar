@@ -80,7 +80,7 @@ import { createProtectedDmiNativeCurrentInspector, buildProtectedDmiNativeCurren
 import { readDmiLegacyCurrentOriginals } from './lib/dmi-legacy-current-originals.mjs';
 import { packDmiPartContinuity, unpackDmiPartContinuity } from './lib/dmi-part-continuity.mjs';
 import { countDmiBackedZones, createPersistentDmiStore, prioritizeDmiFeatures, summarizeAvailableCoverage } from './lib/dmi-acquisition-state.mjs';
-import { buildWaterSourceForecastIndex, applyWaterSourceForecastStatus, applyWaterSourceRouting, applyVerifiedWaterSourceRoutingToPartHourly, packWaterSourceForecastContinuity, unpackWaterSourceForecastContinuity, summarizeLf7WaterRouting, summarizeRomoWaterT3 } from './lib/water-source-forecast-routing.mjs';
+import { buildWaterSourceForecastIndex, applyWaterSourceForecastStatus, applyWaterSourceRouting, applyVerifiedWaterSourceRoutingToPartHourly, packWaterSourceForecastContinuity, unpackWaterSourceForecastContinuity, lf7WaterOnlyZone, summarizeLf7WaterRouting, summarizeRomoWaterT3 } from './lib/water-source-forecast-routing.mjs';
 import { buildFurWaterRoutingDiagnostic } from './lib/fur-water-routing-diagnostic.mjs';
 import { applyCurrentTransportToHistory } from './lib/current-transport-history.mjs';
 import { retainWeatherHistory, RESEARCH_HISTORY_HOURS } from './lib/weather-history-retention.mjs';
@@ -111,7 +111,10 @@ import { buildOpenMeteoIndependentHourlyComponents, fetchOpenMeteoComponentRespo
 import { OPEN_METEO_PART_COMPONENTS, OPEN_METEO_NATIVE_NEAREST_POLICIES, openMeteoComponentRequestParts, openMeteoComponentGridMatches } from './lib/open-meteo-part-bank.mjs';
 import { preferQualifiedDmiComponentSource } from './lib/weather-component-selection.mjs';
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
-import { safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
+import {
+  safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
+  safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
+} from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
 import {
   CANDIDATE_G_OPERATIONAL_ROLLBACK_ID,
@@ -267,6 +270,13 @@ const RAVSCORE_CURRENT_TRACE_PATH =
   process.env.RAVSCORE_CURRENT_TRACE_PATH?.trim() || null;
 const RAVSCORE_HISTORICAL_WAVE_TRANSITION_PATH =
   process.env.RAVSCORE_HISTORICAL_WAVE_TRANSITION_PATH?.trim() || null;
+const CURRENT_HISTORY_COMPARISON_PARTS = new Set([
+  'dk-b03-04-national-part-01',
+  'dk-b03-04-national-part-02',
+  'dk-b03-04-national-part-03',
+  'dk-b03-04-national-part-04',
+  'dk-b03-07-national-part-02',
+]);
 const RAVSCORE_CURRENT_TRACE_PART_IDS = new Set(
   (process.env.RAVSCORE_CURRENT_TRACE_PART_IDS ?? '')
     .split(',')
@@ -2132,6 +2142,18 @@ function scoreCoastalPartsRuntime(
   let furWaterRoutingTrace = null;
   const sourceAgeRows = [];
   const currentInputTraceRows = [];
+  const currentHistoryComparison = [];
+  const lf7HistoryZones = RAVSCORE_CURRENT_TRACE_PATH
+    ? Object.entries(contract?.zones ?? {}).filter(([zoneId]) => lf7WaterOnlyZone(zoneId))
+    : [];
+  const lf7HistoryIds = lf7HistoryZones.flatMap(([, parts]) =>
+    Array.isArray(parts) ? parts.map(part => part?.partId) : []);
+  const lf7ExpectedHistoryParts = new Set(lf7HistoryIds);
+  const lf7HistoryScopeKnown = lf7HistoryZones.length === 7
+    && lf7HistoryZones.every(([, parts]) => Array.isArray(parts) && parts.length > 0)
+    && lf7HistoryIds.length === 17 && lf7ExpectedHistoryParts.size === 17
+    && lf7HistoryIds.every(id => typeof id === 'string' && id.length > 0);
+  const lf7ObservedHistoryParts = new Map();
   const protectedSameRunDmiRetentions = {
     current: { SAME_VALUES: 0, DIFFERENT_VALUES: 0 },
     wave: { SAME_VALUES: 0, DIFFERENT_VALUES: 0 },
@@ -2747,6 +2769,33 @@ function scoreCoastalPartsRuntime(
         { ...part, zoneId },
       );
       if (retainedCurrentTransition) currentSourceDomainTransitions[part.partId] = retainedCurrentTransition;
+      if (RAVSCORE_CURRENT_TRACE_PATH && CURRENT_HISTORY_COMPARISON_PARTS.has(part.partId)) {
+        try {
+          currentHistoryComparison.push({
+            partId: part.partId,
+            windows: safeCurrentHistoryComparison({
+              referenceAt: partForecastStartAt,
+              stateRows: ravScoreState.rows,
+              previousEvidence: initialSelection.state?.currentEvidence,
+              recoverySources,
+              recoveryHourly: recovery.hourly,
+              selectedHourly: hourly,
+            }),
+          });
+        } catch { /* Omit an invalid optional observation. */ }
+      }
+      if (lf7HistoryScopeKnown && lf7ExpectedHistoryParts.has(part.partId)) {
+        let observation = null;
+        try {
+          observation = safeLf7CurrentHistoryPart({
+            referenceAt: partForecastStartAt,
+            productionSeries,
+            priorSelection: initialSelection.source,
+            hasOrigin: establishedNativeCurrentOrigin !== null,
+          });
+        } catch { /* An optional observation does not control forecast delivery. */ }
+        lf7ObservedHistoryParts.set(part.partId, observation);
+      }
       const sanitizedTraceHour = RAVSCORE_CURRENT_TRACE_PATH
         ? hourly.find(hour => hour?.time === partForecastStartAt) ?? null
         : null;
@@ -3099,6 +3148,9 @@ function scoreCoastalPartsRuntime(
       coordinatesIncluded: false,
       componentStageSummary,
       rows: currentInputTraceRows,
+      currentHistoryComparison,
+      sourceAgeComparison: safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRows: sourceAgeRows }),
+      lf7CurrentHistory: summarizeLf7CurrentHistory(lf7ExpectedHistoryParts, lf7ObservedHistoryParts),
     } : null,
     candidateGRollbackRuntime: rollbackReady ? candidateGRollbackRuntime : null,
     candidateGWarmupRuntime: rollbackReady

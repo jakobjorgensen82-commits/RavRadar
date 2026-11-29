@@ -17,6 +17,11 @@
 - [x] Fjern den ekstra lokalt lagrede observationstæller fra oversigten. En ulæselig lokal liste kunne stoppe oversigten inden det centrale turtal. Fanen Observationer håndterer læsefejlen og bevarer dataene.
 - [x] Kør den normale kilde- og PostgreSQL-kontrol. Installér ekspertmigrationen og `trip-log`. GitHub #224 og browserprøven bekræftede klassifikation, central turtælling og den lokale afgrænsning i Observationer.
 
+## 29. november — samme prognosetime i den vestlige strømhistorik
+
+Fire vestlige kystdele gik fra 37 til 34 dokumenterede strømtimer ved den samme prognosetime i #421 og #422. Det eksisterende Actions-spor kan lokalt vise dækningen ved den første time og fire timer frem for de fire dele og en DMI-kontrol fra samme zone. En senere kørsel kan dermed sammenlignes ved samme UTC-time. Sporet medtager intervalstatus, timeantal og kendte kildekategorier. Hvor historikken kun beholder bekræftelsen, vises de kendte kandidater særskilt fra den faktisk valgte historik. En ukendt kilde og et ikke observeret interval forbliver ukendte. Afprøv den afgrænsede rapport i normale kørsler, før årsagen til forskellen konkluderes.
+Normaldiagnosen kan også optælle den strømhistorik, som de syv vandstandszoner bruger. Den forventede dækning er 48 timer pr. kystdel, og timer med ukendt grundlag står særskilt. Kun genlæste timer inden for det målte historikvindue kan tælle med. Usikker oprindelse bliver ved med at være ukendt. Målingen ligger i den eksisterende GitHub-diagnose og ændrer ingen prognosedata. Den er afprøvet lokalt; den første ordinære driftsmåling udestår.
+
 
 ## 28. november — privatkontrol ved prognosegemning
 

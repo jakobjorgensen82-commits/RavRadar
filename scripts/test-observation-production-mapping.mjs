@@ -230,8 +230,11 @@ for (const outcome of ['changed-original', 'already-acknowledged', 'still-pendin
 
 // Keep the real observation/auth import graph. Fetch is only an in-memory
 // HTTP boundary: a private JSON body can finish after its response headers.
-const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-const auth = await import(`../js/services/auth-service.js?v=${version}`);
+const observationModule = new URL('../js/services/observation-service.js', import.meta.url);
+const observationSource = await readFile(observationModule, 'utf8');
+const authImports = [...observationSource.matchAll(/\bfrom\s+["'](\.\/auth-service\.js(?:\?[^"'\r\n]+)?)["']/g)];
+assert.equal(authImports.length, 1, 'The observation service must use one login module.');
+const auth = await import(new URL(authImports[0][1], observationModule).href);
 const { PUBLIC_CONFIG } = await import('../config.js');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 let privateReadCases = 0;
