@@ -93,6 +93,8 @@ test('a terminal isolated restore failure with a matching own receipt allows the
     {log:line+'\n'+line},
     {log:line.replace('06:54:01.013','06:54:02.013')},
     {log:line.replace('ARCHIVE_RESTORE_FAILED','RESTORE_RECEIPT_READBACK')},
+    {log:'2026-11-29T06:54:01.8775772Z '+JSON.stringify({...report,receiptWritten:true})},
+    {log:'2026-11-29T06:54:01.8775772Z '+JSON.stringify({...report,restoreFailure:{...future.restoreFailure,rawOutput:'private'}})},
     {prior:{...run,actor:{login:'other'}}},
     {priorJob:{...job,conclusion:'cancelled'}},
     {priorJob:{...job,steps:[{...job.steps[0],name:'Capture private Supabase database'}]}},

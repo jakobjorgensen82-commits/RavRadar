@@ -153,6 +153,17 @@ function provesArchiveRestoreStoppedBeforeReceipt(run,job,step,read) {
   if (!Number.isFinite(at)||at<started||at>=completed+1000) return false;
   try {
     const report=JSON.parse(match[2]);
+    const expected=['automaticRetry','code','freeReady','fullDatabaseBackupVerified','status'];
+    if (Object.hasOwn(report,'restoreFailure')) {
+      const diagnostic=report.restoreFailure;
+      const label=value=>typeof value==='string'&&/^[A-Z][A-Z0-9_]{0,71}$/.test(value);
+      if (!diagnostic||!label(diagnostic.stage)||!label(diagnostic.code)
+        ||Object.keys(diagnostic).some(key=>!['stage','code','inputOwner','ownedDockerClosed'].includes(key))
+        ||(Object.hasOwn(diagnostic,'inputOwner')&&!label(diagnostic.inputOwner))
+        ||(Object.hasOwn(diagnostic,'ownedDockerClosed')&&typeof diagnostic.ownedDockerClosed!=='boolean')) return false;
+      expected.push('restoreFailure');
+    }
+    if (Object.keys(report).sort().join(',')!==expected.sort().join(',')) return false;
     return report.status==='FAILED_CLOSED'&&report.code===DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED
       &&report.automaticRetry===false&&report.fullDatabaseBackupVerified===false&&report.freeReady===false;
   } catch {return false;}
