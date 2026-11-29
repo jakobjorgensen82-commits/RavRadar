@@ -1,6 +1,6 @@
 import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
 import { collectOwnTripExport } from './own-trip-export.js?v=4.0.603';
-import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603';
+import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
 import {
   TRIP_EVIDENCE_SCHEMA_VERSION,
   assertObservationTripQualityBinding,

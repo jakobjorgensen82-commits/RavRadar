@@ -1,6 +1,6 @@
-import { currentSession, requireFreshSession, testConnection } from './auth-service.js?v=4.0.603';
-import { adminStorageHealth } from './admin-document-store.js?v=4.0.603';
-import { runFullPersistenceTest } from './persistence-test-service.js?v=4.0.603';
+import { currentSession, requireFreshSession, testConnection } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
+import { adminStorageHealth } from './admin-document-store.js?v=4.0.603&auth-tabs=20261129';
+import { runFullPersistenceTest } from './persistence-test-service.js?v=4.0.603&auth-tabs=20261129';
 import { askRavRadar, classifyRavQuestion } from './rav-assistant.js?v=4.0.603';
 import {
  loadConditionDetails,

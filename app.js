@@ -7,7 +7,7 @@ import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.603&trip-owner=20261129";
-import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.603";
+import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.603&auth-tabs=20261129";
 import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.603";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.603";
 import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.603&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128";

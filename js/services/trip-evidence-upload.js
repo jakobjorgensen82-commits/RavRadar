@@ -1,7 +1,7 @@
 import { assertTripEvidencePrivacy, toObservationTripColumns } from './trip-evidence-contract.js?v=4.0.603';
 import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted, readPriorPendingTripEvidence } from './trip-evidence-store.js?v=4.0.603&trip-owner=20261129';
 
-import { assertAuthIdentitySettled, authIdentityEpoch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603';
+import { assertAuthIdentitySettled, authIdentityEpoch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
 import { getLocalObservations, getTripsMissingOutbox, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.603&trip-owner=20261129';
 
 function sameUploadedTripValue(left, right) {

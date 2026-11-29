@@ -1,6 +1,6 @@
 import { openTripEvidenceDialog } from '../ui/trip-evidence-dialog.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 import { t } from '../i18n.js?v=4.0.603';
-import { authIdentityEpoch, currentSession } from './auth-service.js?v=4.0.603';
+import { authIdentityEpoch, currentSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
 import {
   beginTripEvidence,
   discardActiveTripEvidence,
