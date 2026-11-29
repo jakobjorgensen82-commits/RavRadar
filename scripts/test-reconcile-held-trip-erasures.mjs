@@ -12,7 +12,7 @@ import {
 import {
   identifyCloudflareTripRestore, openRetainedTripSnapshot, prepareRetainedTripSnapshot,
   reconcileCloudflareHeldTripErasures, reconcileHeldTripErasures,
-  resumeRetainedTripSnapshot, sealRetainedTripSnapshot,
+  resumeRetainedTripSnapshot, sealRetainedTripSnapshot, verifyCloudflarePortableTripReplay,
 } from './lib/reconcile-held-trip-erasures.mjs';
 
 const migrations = ['001_trip_observations', '002_owner_export_keyset', '003_owner_erasure_insert_guard']
@@ -188,6 +188,9 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.equal(restoreIdentity.captureAt, captureAt);
   assert.notEqual(restoreIdentity.epoch, epoch);
   let primaryRead = true;
+  let portableReads = 0;
+  let portableWritesReported = 0;
+  let changePortableRows = false;
   let edgeMode = 'd1';
   let providerRequests = 0;
   let d1Requests = 0;
@@ -253,6 +256,22 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
       assert.notEqual(index, -1);
       d1Requests += 1;
       const body = await request.json();
+      if (body.sql.startsWith('with projected as (')) {
+        assert.equal(request.cache, 'no-store');
+        assert.equal(index, portableReads % 10);
+        assert.match(body.params[0], /^\d+$/);
+        assert.doesNotMatch(body.sql, /\b(insert|update|delete|pragma)\b/i);
+        assert.doesNotMatch(body.sql, /trip_storage_control|trip_weather_aggregate/);
+        if (changePortableRows && portableReads === 30) {
+          live.active[0].prepare('update trip_observation_registry set created_at = ? where client_observation_id = ?')
+            .run(captureAt, pendingId);
+        }
+        portableReads += 1;
+        return Response.json({ success: true, result: [{
+          success: true, results: live.active[index].prepare(body.sql).all(...body.params),
+          meta: { served_by_primary: primaryRead, changed_db: portableWritesReported > 0, rows_written: portableWritesReported },
+        }] });
+      }
       if (body.sql.startsWith('select *')) {
         if (body.sql.includes(' collate binary ')) assert.deepEqual(body.params, ['']);
         else assert.ok(body.params.length === 1 && [otherRow.client_observation_id, pendingId].includes(body.params[0]));
@@ -388,6 +407,26 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.deepEqual(await list(erased), []);
   await assert.rejects(storeCloudflareTrip({ ...live.config, owner: erased, payload: erasedRow }));
   assert.equal((await list(other)).length, 1);
+
+  let verifiedLocks = 0;
+  const portable = () => verifyCloudflarePortableTripReplay({
+    accountId, cloudflareToken, expectedBindings: bindings, expectedVersion: versionId, fetchImpl: provider.fetchImpl,
+    verifyRecoveryLock: async () => { verifiedLocks += 1; return true; },
+  });
+  primaryRead = true;
+  assert.deepEqual(await portable(), {
+    kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', databases: 10,
+    observations: 1, registryEntries: 2, erasureMarkers: 10,
+  });
+  assert.equal(portableReads, 20);
+  assert.equal(verifiedLocks, 2);
+  changePortableRows = true;
+  await assert.rejects(portable(), /TRIP_CURRENT_ROWS_UNVERIFIED/);
+  assert.equal(portableReads, 40);
+  portableWritesReported = 1;
+  await assert.rejects(portable(), /TRIP_CURRENT_ROWS_UNVERIFIED/);
+  assert.equal(portableReads, 41);
+  assert.equal(d1Writes, priorWrites, 'Portable inspection must not call remote SQL writes');
 });
 
 test('retained snapshots stop collecting rows at the archive budget', async () => {

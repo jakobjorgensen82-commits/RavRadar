@@ -399,6 +399,8 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
         'node scripts/test-forecast-share-pages-deploy.mjs']},
     {area:'ownerErasure',paths:['supabase/functions/_shared/trip-owner-erasure.js','scripts/test-delete-trip-owner-data-readback.mjs'],
       commands:['node --test scripts/test-delete-trip-owner-data-readback.mjs']},
+    {area:'tripRecovery',paths:['scripts/lib/reconcile-held-trip-erasures.mjs','scripts/test-reconcile-held-trip-erasures.mjs'],
+      commands:['node --test scripts/test-reconcile-held-trip-erasures.mjs','node --test scripts/test-account-erasure-outbox.mjs']},
     {area:'accountSchemaFixture',paths:['scripts/test-account-erasure-outbox.mjs'],
       commands:['node --test scripts/test-account-erasure-outbox.mjs']},
   ];
@@ -438,7 +440,8 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
     const selected=select(prior,tree,changes,'mixed user and weather progress owners');
     assert.equal(selected.selection,'CURRENT_CONTRACTS',JSON.stringify(selected));
     assert.deepEqual(selected.commands,[...new Set([...CURRENT_CONTRACT_COMMANDS.core,...CURRENT_CONTRACT_COMMANDS.accountSchemaFixture,
-      ...CURRENT_CONTRACT_COMMANDS.sharing,...CURRENT_CONTRACT_COMMANDS.ownerErasure,...CURRENT_CONTRACT_COMMANDS.weatherProgressRecovery])]);
+      ...CURRENT_CONTRACT_COMMANDS.sharing,...CURRENT_CONTRACT_COMMANDS.tripRecovery,
+      ...CURRENT_CONTRACT_COMMANDS.ownerErasure,...CURRENT_CONTRACT_COMMANDS.weatherProgressRecovery])]);
     assert.equal(selected.controlQualificationRequired,true);passed++;
     for(const file of ['scripts/forecast-share/unclassified-handler.mjs','supabase/functions/_shared/unclassified-erasure.js'])
       refuse(select(prior,tree,[...changes,[file,Buffer.from('// Unknown neighbouring source\n')]],file),'CURRENT_UNCLASSIFIED_PATH');
