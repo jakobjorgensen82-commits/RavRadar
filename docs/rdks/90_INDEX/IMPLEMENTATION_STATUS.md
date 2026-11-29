@@ -1,8 +1,9 @@
 ## 29. november — Ekspertkontoens filter og slettebeskyttelse
 
 - [x] Administrationen viste fem gemte ture og observationer. Ejerfilteret viste den forventede konto. Ekspertfilteret var tomt, fordi den eksisterende ekspertkonto og den konfigurerede adresse var stavet forskelligt.
-- [x] Brug den adresse, ejeren har bekræftet. Den lokale rettelse bruger `ekspert@ravradar.dk` i adminfilteret og i slettebeskyttelsen. Kontorettigheder følger fortsat de tildelte adgange. En kontofiltrering viser nu antallet for den valgte kategori på den aktuelle side.
-- [ ] Kør den normale kilde- og PostgreSQL-kontrol. Installér kun den fremadrettede ekspertmigration og `trip-log`, og bekræft klassifikationen i administrationen. Kontrollér også den offentlige admintekst efter kodeudgivelsen.
+- [x] Brug den adresse, ejeren har bekræftet. Den lokale rettelse bruger `ekspert@ravradar.dk` i adminfilteret og i slettebeskyttelsen. Kontorettigheder følger fortsat de tildelte adgange. Kontooversigten viser den bekræftede kategori, og kontofiltrering viser antallet for den valgte kategori på den aktuelle side.
+- [x] Fjern den ekstra lokalt lagrede observationstæller fra oversigten. En ulæselig lokal liste kunne stoppe oversigten inden det centrale turtal. Fanen Observationer håndterer læsefejlen og bevarer dataene.
+- [ ] Kør den normale kilde- og PostgreSQL-kontrol. Installér kun den fremadrettede ekspertmigration og `trip-log`, og bekræft klassifikationen i administrationen. Kontrollér oversigten og fanen Observationer efter kodeudgivelsen.
 
 
 ## 28. november — privatkontrol ved prognosegemning

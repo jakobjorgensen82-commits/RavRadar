@@ -252,10 +252,14 @@ async function lateAdministratorAlarm(){
  x.context.loadAdminDocument=(key,fallback,options)=>key==='weather-health'?health.promise:read(key,fallback,options);
  for(const key of ['openHandbookReview','retestSupabase','adminAlarmStatus'])x.nodes.set(key,{onclick:null,textContent:''});
  let renders=0,mounts=0;
- Object.assign(x.context,{invalidateAdminTripCount(){},adminTripCountCard:()=>'',mountAdminTripCount(){mounts++;},activeModelUnavailableCard:()=>'<p>model pending</p>'});
+ const unreadableObservations='{bad-local-json';
+ x.context.localStorage.setItem('ravradar-observations-v2',unreadableObservations);
+ Object.assign(x.context,{invalidateAdminTripCount(){},adminTripCountCard:()=>'<p id="adminTripCount">synthetic central count</p>',mountAdminTripCount(){mounts++;},activeModelUnavailableCard:()=>'<p>model pending</p>'});
  const view=actualView(x,'renderDashboard','\nfunction publicSourceBadge(');
  x.context.render=()=>{renders++;view();};
  const task=x.context.ops.boot();await settle();
+ assert(x.content.innerHTML.includes('id="adminTripCount"'),'malformed local observation data must not hide the central count');
+ assert.equal(x.context.localStorage.getItem('ravradar-observations-v2'),unreadableObservations);
  assert(x.content.innerHTML.includes('Administratoralarm er endnu ikke bekræftet.'),'an unresolved first health read must remain neutral');
  assert(!x.content.innerHTML.includes('✓ Ingen ny administratoralarm nødvendig.'),'pending health cannot assert no alarm');
  health.resolve({status:'bad',alerts:{shouldNotifyAdministrator:true}});
@@ -315,6 +319,26 @@ async function lateFirstZoneView(){
  assert.equal(stale.context.state.zoneRegistryStatus,'pending');
  assert(stale.content.innerHTML.includes('id="adminZonesWaiting"'),'another identity must not complete the old zone view');
 }
+function localObservationViewPreservesUnreadableData(){
+ const x=normalCaller(),key='ravradar-observations-v2';
+ const view=actualView(x,'renderObservations','\nasync function renderOwnerUsers(');
+ for(const value of ['{bad-json','null','{}','[null]']){
+  x.context.localStorage.setItem(key,value);
+  view();
+  assert(x.content.innerHTML.includes('Lokale observationer kunne ikke læses.'));
+  assert(!x.content.innerHTML.includes('id="exportObs"'));
+  assert.equal(x.context.localStorage.getItem(key),value);
+ }
+ x.context.activePublicRavScoreState=()=>({ok:true,value:{labelDa:'syntetisk model'}});
+ x.nodes.set('exportObs',{});
+ const valid='[{"found":true}]';
+ x.context.localStorage.setItem(key,valid);
+ view();
+ assert(x.content.innerHTML.includes('id="exportObs"'));
+ assert.equal(typeof x.nodes.get('exportObs').onclick,'function');
+ assert.equal(x.context.localStorage.getItem(key),valid);
+}
+localObservationViewPreservesUnreadableData();
 const viewRaces=await Promise.allSettled([lateAdministratorAlarm(),lateFirstZoneView()]);
 const raceNames=['late administrator alarm','late first zone view'];
 for(let i=0;i<viewRaces.length;i++)if(viewRaces[i].status==='rejected')console.error('FAIL: '+raceNames[i]+': '+viewRaces[i].reason.message);
