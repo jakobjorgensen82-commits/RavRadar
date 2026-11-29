@@ -135,6 +135,7 @@ const previousProbeEntrypointSuffix = `${previousStudyEntrypointSuffix}&probe=ow
 const previousVisitEntrypointSuffix = `${previousProbeEntrypointSuffix}&visits=scope-20261108`;
 const adminEntrypointSuffix = previousVisitEntrypointSuffix
   .replace('ui=admin-model-startup-20261101', 'ui=admin-read-surfaces-20261112')
+  .replace('observations=local-scope-20261106', 'observations=local-scope-20261129')
   .replace('&probe=', '&points=visible-status-20261126&probe=');
 assert.ok(admin.includes(`src="js/ui/admin-dashboard.js${adminEntrypointSuffix}"`));
 assert.ok(dashboard.includes(`../services/data-service.js${adminDependencySuffix}`));
