@@ -56,6 +56,14 @@ function appendRadio(container, { name, value, label, checked = false }) {
   container.append(choice);
 }
 
+function appendTestTripField(form) {
+  const label = createElement('label', { className: 'trip-evidence-test-trip' });
+  const input = createElement('input', { type: 'checkbox', name: 'testTrip' });
+  label.append(input, document.createTextNode(testTripLabels[getLanguage()]));
+  form.append(label);
+  return input;
+}
+
 function appendOptions(select, options, selectedId) {
   select.replaceChildren();
   if (!options.length) {
@@ -298,6 +306,7 @@ export function openTripEvidenceStartDialog({
   partLabel.append(partSelect);
   form.append(partLabel);
   form.append(createElement('p', { className: 'trip-evidence-note' }, t('trip.form.startPrivacy')));
+  const testTripInput = appendTestTripField(form);
 
   const actions = createElement('div', { className: 'trip-evidence-actions' });
   actions.append(
@@ -326,6 +335,7 @@ export function openTripEvidenceStartDialog({
         zoneId: zoneSelect.value,
         coastalPartId: partSelect.value
       };
+      if (testTripInput.checked) answer.observationOrigin = 'synthetic-test';
       dialog.close('start');
     });
     actions.querySelector('.trip-evidence-later').addEventListener('click', () => dialog.close('cancel'));
@@ -377,10 +387,7 @@ export function openAccountTripReportDialog({
     noteForSelection: () => t('trip.form.reportPrivacy')
   });
 
-  const testTripLabel = createElement('label', { className: 'trip-evidence-test-trip' });
-  const testTripInput = createElement('input', { type: 'checkbox', name: 'testTrip' });
-  testTripLabel.append(testTripInput, document.createTextNode(testTripLabels[getLanguage()]));
-  form.append(testTripLabel);
+  const testTripInput = appendTestTripField(form);
 
   const status = createElement('p', { className: 'form-status', role: 'status' });
   form.append(status);

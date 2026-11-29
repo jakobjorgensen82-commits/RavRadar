@@ -1,7 +1,7 @@
 import { requireExactZone, visibleZonePreview } from './js/services/zone-hour-preview.js?v=4.0.603&map=plain-map-v3-20261104';
 import { sameRavScoreModelBinding } from './js/core/ravscore-public-runtime-contract.js?v=4.0.603';
 import { exceptionalScoreMark, scoreRating } from "./js/core/score-presentation.js?v=4.0.603";
-import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones, loadDataManifest, mapForecastTimeline, loadMapForecastHour, loadPublicLandingView, publicLandingTimeline, loadPublicLandingForecastHour, refreshPublicLandingRuntime } from "./js/services/data-service.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104";
+import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones, loadDataManifest, mapForecastTimeline, loadMapForecastHour, loadPublicLandingView, publicLandingTimeline, loadPublicLandingForecastHour, refreshPublicLandingRuntime, publicTripHourEvidence } from "./js/services/data-service.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&trip-hour=20261129";
 import { createMapForecastController, exactMapZoneScore, mapCoastalPartsForDisplay } from './js/services/map-forecast-view.js?v=4.0.603';
 import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.603&ui=timeline-days-20261018';
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.603&ui=forecast-share-20261024&share=custom-domain-20261102';
@@ -11,14 +11,14 @@ import { consumeAuthCallback } from "./js/services/auth-service.js?v=4.0.603";
 import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.603";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.603";
 import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.603&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128";
-import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.603&ui=account-20261006&trip-test=20261125";
+import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.603&ui=account-20261006&trip-test=20261125&trip-hour=20261129";
 import { openDeveloperDialog } from "./js/ui/developer-panel.js?v=4.0.603";
 import { askRavRadar, quickQuestions, ravQuestionNeedsConditionDetails, classifyRavQuestion, assistantTopicForQuestion, assistantLocalFollowupAnswer, assistantPublicFollowupQuestion } from "./js/services/rav-assistant.js?v=4.0.603&locale=topic-tab-raman-20261127";
 import { publicRavAssistantHelp, publicRavAssistantFindTopic, publicRavAssistantFindFollowup, publicRavAssistantDaylightFollowup, publicRavAssistantEquipmentFollowup } from "./js/services/rav-assistant-public-help.js?v=4.0.603&ui=public-help-20261127-beach-signs&followup=daylight-20261122&locale=topic-tab-raman-20261127";
 import { formatDateTime, formatNumber, getLanguage, getLocale, t, setLanguage, applyDocumentTranslations } from "./js/i18n.js?v=4.0.603";
 import { buildLocalZoneScore, isCurrentForecastHour, selectLocalBestForDay } from "./js/core/local-zone-score.js?v=4.0.603";
 import { addNationalRanking, compareNationalRankingRows } from "./js/core/zone-ranking.js?v=4.0.603";
-import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125';
+import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125&trip-hour=20261129';
 import { createPublicPageResumeHandler } from './js/core/public-page-resume.js?v=4.0.603';
 import { forecastDateKeyInTimeZone, visibleForecastDays } from './js/core/forecast-calendar.js?v=4.0.603';
 import { assertRavScoreModelBinding } from './js/core/ravscore-model-contract.js?v=4.0.603';
@@ -899,6 +899,19 @@ function staticPublicCoastalParts(){
   return Object.fromEntries(Object.entries(state.zones?.coastalParts?.zones||{}).flatMap(([zoneId,parts])=>
     parts.map(part=>[part.partId,{zoneId,name:part.name||part.partId}])));
 }
+async function preparePublicTripStart() {
+  const hourMs = 3600000;
+  const visibleTime = activeLandingView?.time ?? state.conditions?.publicRuntimeAvailability?.selectedReferenceAt;
+  if (Date.parse(visibleTime) !== Math.floor(Date.now() / hourMs) * hourMs) {
+    await reevaluateConditionRuntime();
+  }
+  await ensureFullEvidence();
+  const startedAt = Date.now();
+  if (!state.conditions.available || Date.parse(state.conditions.publicRuntimeAvailability?.selectedReferenceAt)
+    !== Math.floor(startedAt / hourMs) * hourMs) throw new Error(t('data.loadError'));
+  return new Date(startedAt).toISOString();
+}
+
 function publicTripEvidenceContext(selection = null) {
   const continuing=activeManifest?.detailDelivery?.mapHoursLandingSchema===1
     &&publicTripEvidenceRuntime?.active()&&!state.conditions.available;
@@ -931,15 +944,18 @@ function publicTripEvidenceContext(selection = null) {
   } catch {
     throw new Error('RavScore-modelbindingen er ikke klar endnu.');
   }
+  const mode = selection?.mode || state.mode;
+  const evidence = selection
+    ? publicTripHourEvidence({ manifest: activeManifest, conditions: state.conditions, coastalPartId, mode })
+    : { conditions: state.conditions, coastalPart };
   return {
-    mode: selection?.mode || state.mode,
+    mode,
     zoneId,
     coastalPartId,
     // Turgrundlaget skal bindes til hele det aktive, hashbærende manifest.
     // En lokal delprojektion her ville miste evidenstillid og nødvisningsbinding.
     manifest: activeManifest,
-    conditions: state.conditions,
-    coastalPart,
+    ...evidence,
     zones,
     coastalParts,
     appVersion,
@@ -958,6 +974,7 @@ function userDataContext() {
 
 publicTripEvidenceRuntime = createPublicTripEvidenceRuntime({
   getContext: publicTripEvidenceContext,
+  prepareStart: preparePublicTripStart,
   persist: submitTripEvidenceObservation
 });
 updateTripUi();

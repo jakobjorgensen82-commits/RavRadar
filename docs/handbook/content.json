@@ -2,8 +2,15 @@
   "schemaVersion": "2.0",
   "handbookVersion": "4.0.603",
   "title": "RavRadar Håndbog",
-  "updatedAt": "2026-11-17",
+  "updatedAt": "2026-11-29",
   "sections": [
+    {
+      "id": "trip-start-sealed-hour-2026-11-29",
+      "chapter": "89.358",
+      "title": "Start ravtur fra den senest komplette prognose",
+      "summary": "Når RavRadar viser den senest komplette prognose, kan du starte en tur på en kystdel, hvor samme verificerede time indeholder vejr og en score for den valgte jagtform.",
+      "body": "<div class=\"reader-guide\"><p>Når RavRadar viser den senest komplette prognose, kan du starte en tur på en kystdel, hvor samme verificerede time indeholder vejr og en score for den valgte jagtform.</p></div><p>RavRadar knytter turen til kystdelen og timen. Turen kan gemmes i historikken. Vejrgrundlaget får sin kvalitetsmarkering, som udelukker det fra kalibrering.</p><p>Hvis startdialogen står åben hen over et timeskifte, bruger turen den verificerede prognosetime, når turen startes.</p><p>Vælg <strong>Testtur</strong>, hvis du afprøver turloggen. Markeringen kan bruges ved turstart og ved efterregistrering. Turen kan ses i turloggen og udelades fra den samlede statistik.</p>"
+    },
     {
       "id": "github-raw-weather-cache-rotation-2026-11-19",
       "chapter": "89.356",
