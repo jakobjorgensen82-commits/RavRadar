@@ -16,6 +16,10 @@
 - [x] Vent 15 sekunder og genlæs databasens version ved HTTP 520 i den almindelige prognosegemning med RAW-kvittering. Tillad ét identisk genforsøg, hvis den gamle version stadig står. Godkend en gemt prognose på næste version først efter en beskyttet, eksakt genlæsning af indholdet.
 - [ ] Kvalificér ændringen på GitHub, og verificér den i det normale produktionsforløb.
 
+## 29. november — samme beskyttelse ved gemning før vejrhentning
+
+Den almindelige genlæsning af en gemt vejrberegning før DMI bruger nu den samme afgrænsede håndtering af HTTP 520 som den sene prognosegemning. Hvis gemningen får HTTP 520, venter koden 15 sekunder og læser den beskyttede version. Den må kun sende den samme gemning en gang til, hvis den forventede forgænger stadig står i databasen. En ny version kræver bekræftet indhold, og det normale forløb genlæser fortsat hele det gemte checkpoint og kontrollerer den private beregning før vejrhentning. Ændringen er en lokal kildekandidat og afventer kvalifikation i GitHub og drift.
+
 ## 28. november — kontrol ved udskiftning af turlagerets Worker
 
 - [x] Brug de eksisterende driftslåse og kontroller af version, D1-bindinger og gendannelsesspærring i den lokale reparationsvej.
