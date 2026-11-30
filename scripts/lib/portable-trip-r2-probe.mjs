@@ -9,11 +9,19 @@ const purpose = 'ravradar-portable-trip-r2-probe-v1';
 const hashPattern = /^[0-9a-f]{64}$/;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
+const failureStages = new WeakMap();
+
 class ProbeFailure extends Error {
   constructor(stage) {
     super('TRIP_R2_PROBE_' + stage);
     this.code = this.message;
+    failureStages.set(this, stage);
   }
+}
+
+// Expose only this module's fixed stage; errors from providers may contain private details.
+export function portableTripR2ProbeErrorStage(error) {
+  return failureStages.get(error) ?? null;
 }
 
 function verifySnapshot(snapshot) {
@@ -69,7 +77,7 @@ function sealSnapshot(snapshot, key, scope, maximumBytes) {
 
 function openSnapshot(bytes, key, scope, maximumBytes) {
   const { version, nonce, tag, ciphertext } = JSON.parse(gunzipSync(bytes, { maxOutputLength: maximumBytes }));
-  if (version !== 1) throw new ProbeFailure('READBACK_UNVERIFIED');
+  if (version !== 1) throw new ProbeFailure('DECRYPT_UNVERIFIED');
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(nonce, 'base64'), { authTagLength: 16 });
   decipher.setAAD(scope);
   decipher.setAuthTag(Buffer.from(tag, 'base64'));
@@ -101,9 +109,41 @@ function makeStorage({ credentials, storage, maximumBytes }) {
   });
 }
 
-async function requireEmptyBucket(storage, failure) {
+async function observeEmptyBucket(storage) {
   const usage = await storage.bucketUsage();
-  if (usage?.usedBytes !== 0 || usage?.objectCount !== 0) throw new ProbeFailure(failure);
+  if (!Number.isSafeInteger(usage?.usedBytes) || usage.usedBytes < 0
+    || !Number.isSafeInteger(usage?.objectCount) || usage.objectCount < 0
+    || (usage.objectCount === 0 && usage.usedBytes !== 0)) {
+    throw new ProbeFailure('BUCKET_LIST_UNVERIFIED');
+  }
+  return usage.usedBytes === 0 && usage.objectCount === 0;
+}
+
+async function admitProbeBucket({ context, credentials, storage, maximumBytes }) {
+  let stage = 'CONFIGURATION_INVALID';
+  try {
+    const scope = snapshotScope(context, maximumBytes);
+    const admittedStorage = makeStorage({ credentials, storage, maximumBytes });
+    stage = 'BUCKET_HEAD_UNVERIFIED';
+    if (await admittedStorage.ensurePrivateBucket() !== true) throw new ProbeFailure(stage);
+    stage = 'BUCKET_LIST_UNVERIFIED';
+    if (!(await observeEmptyBucket(admittedStorage))) throw new ProbeFailure('BUCKET_NOT_EMPTY');
+    return { scope, admittedStorage };
+  } catch (error) {
+    throw portableTripR2ProbeErrorStage(error) ? error : new ProbeFailure(stage);
+  }
+}
+
+/**
+ * Makes only authenticated HEAD and LIST requests to the dedicated EU test bucket.
+ * This establishes access and empty state. The caller separately checks public
+ * bucket settings, the lifecycle rule and authorization to write any object.
+ */
+export async function verifyPortableTripR2ProbeAccess({
+  context, credentials, storage, maximumBytes = maximumProbeBytes,
+} = {}) {
+  await admitProbeBucket({ context, credentials, storage, maximumBytes });
+  return { privateBucketReachable: true, emptyBucketVerified: true };
 }
 
 async function removeAndVerify(storage, path) {
@@ -113,7 +153,7 @@ async function removeAndVerify(storage, path) {
     // Readback can prove an acknowledged-or-lost delete reached empty state.
   }
   try {
-    await requireEmptyBucket(storage, 'CLEANUP_UNVERIFIED');
+    if (!(await observeEmptyBucket(storage))) throw new ProbeFailure('CLEANUP_UNVERIFIED');
   } catch {
     throw new ProbeFailure('CLEANUP_UNVERIFIED');
   }
@@ -131,17 +171,12 @@ async function removeAndVerify(storage, path) {
 export async function roundTripPortableTripSnapshot({
   snapshot, context, credentials, storage, maximumBytes = maximumProbeBytes,
 } = {}) {
-  let stage = 'CONFIGURATION_INVALID';
+  let stage = 'SNAPSHOT_INVALID';
   let key;
   try {
-    const scope = snapshotScope(context, maximumBytes);
-    storage = makeStorage({ credentials, storage, maximumBytes });
-    stage = 'SNAPSHOT_INVALID';
     verifySnapshot(snapshot);
     const sourceDigest = snapshot.sha256;
-    stage = 'BUCKET_READ_UNVERIFIED';
-    if (await storage.ensurePrivateBucket() !== true) throw new ProbeFailure(stage);
-    await requireEmptyBucket(storage, 'BUCKET_NOT_EMPTY');
+    const { scope, admittedStorage } = await admitProbeBucket({ context, credentials, storage, maximumBytes });
 
     stage = 'SEAL_UNVERIFIED';
     key = randomBytes(32);
@@ -150,21 +185,23 @@ export async function roundTripPortableTripSnapshot({
     const path = 'bundles/sha256/' + digest(expected) + '.json.gz';
     let ownershipVerified = false;
     try {
-      stage = 'READBACK_UNVERIFIED';
+      stage = 'UPLOAD_OR_READBACK_UNVERIFIED';
       try {
-        await storage.uploadImmutable(path, expected);
+        await admittedStorage.uploadImmutable(path, expected);
+        stage = 'READBACK_UNVERIFIED';
       } catch {
         // Conditional creation may have committed before the response was lost.
       }
-      const fetched = await storage.download(path);
+      const fetched = await admittedStorage.download(path);
+      stage = 'READBACK_UNVERIFIED';
       if (!Buffer.isBuffer(fetched) || !expected.equals(fetched)) throw new ProbeFailure(stage);
       ownershipVerified = true;
 
       stage = 'ANONYMOUS_READ_NOT_DENIED';
-      const status = await storage.anonymousStatus(path);
+      const status = await admittedStorage.anonymousStatus(path);
       if (![401, 403, 404].includes(status)) throw new ProbeFailure(stage);
 
-      stage = 'READBACK_UNVERIFIED';
+      stage = 'DECRYPT_UNVERIFIED';
       const restored = openSnapshot(fetched, key, scope, maximumBytes);
       if (restored.sha256 !== sourceDigest) throw new ProbeFailure(stage);
       return {
@@ -172,10 +209,10 @@ export async function roundTripPortableTripSnapshot({
         receipt: { ciphertextBytes: fetched.length, byteExactReadback: true, anonymousDenied: true, cleanupVerified: true },
       };
     } finally {
-      if (ownershipVerified) await removeAndVerify(storage, path);
+      if (ownershipVerified) await removeAndVerify(admittedStorage, path);
     }
   } catch (error) {
-    throw error instanceof ProbeFailure ? error : new ProbeFailure(stage);
+    throw portableTripR2ProbeErrorStage(error) ? error : new ProbeFailure(stage);
   } finally {
     key?.fill(0);
   }

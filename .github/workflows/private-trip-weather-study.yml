@@ -61,6 +61,10 @@ on:
         description: Afprøv én krypteret kopi i det særskilte private prøvelager
         type: boolean
         default: false
+      verify_r2_probe_access:
+        description: Kontrollér de samme aflæsninger og lageradgang uden upload
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -81,6 +85,7 @@ jobs:
       PRIVATE_STUDY_EVENT_NAME: ${{ github.event_name }}
       PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
       PRIVATE_STUDY_VERIFY_R2_RECOVERY: ${{ inputs.verify_r2_recovery && 'true' || 'false' }}
+      PRIVATE_STUDY_VERIFY_R2_PROBE_ACCESS: ${{ inputs.verify_r2_probe_access && 'true' || 'false' }}
       PRIVATE_STUDY_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
       PRIVATE_STUDY_ENABLE_CONFIRMATION: ${{ inputs.enable_confirmation }}
       PRIVATE_STUDY_EXPORT_MODE: ${{ github.event_name == 'schedule' && 'ordinary' || inputs.export_mode }}
@@ -103,6 +108,10 @@ jobs:
           fi
           if [[ "$PRIVATE_STUDY_VERIFY_R2_RECOVERY" == true ]]; then
             test "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" = true
+          fi
+          if [[ "$PRIVATE_STUDY_VERIFY_R2_PROBE_ACCESS" == true ]]; then
+            test "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" = true
+            test "$PRIVATE_STUDY_VERIFY_R2_RECOVERY" = false
           fi
           case "$PRIVATE_STUDY_OPERATION" in
             plan|deliver|export) ;;
@@ -149,6 +158,7 @@ jobs:
       TRIP_PRIVATE_STUDY_FORECAST_WITNESS_APPLY_ALLOWED: ${{ inputs.allow_008 && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_VERIFY_R2_RECOVERY: ${{ inputs.verify_r2_recovery && 'true' || 'false' }}
+      TRIP_PRIVATE_STUDY_VERIFY_R2_PROBE_ACCESS: ${{ inputs.verify_r2_probe_access && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -170,9 +180,9 @@ jobs:
       - name: Fixed private-study controller verifies actual source before any write
         run: node scripts/deploy-private-trip-study.mjs
         env:
-          CLOUDFLARE_AUDIT_API_TOKEN: ${{ inputs.verify_r2_recovery && secrets.CLOUDFLARE_AUDIT_API_TOKEN || '' }}
-          TRIP_PORTABLE_R2_ACCESS_KEY_ID: ${{ inputs.verify_r2_recovery && secrets.TRIP_PORTABLE_R2_ACCESS_KEY_ID || '' }}
-          TRIP_PORTABLE_R2_SECRET_ACCESS_KEY: ${{ inputs.verify_r2_recovery && secrets.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY || '' }}
+          CLOUDFLARE_AUDIT_API_TOKEN: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access) && secrets.CLOUDFLARE_AUDIT_API_TOKEN || '' }}
+          TRIP_PORTABLE_R2_ACCESS_KEY_ID: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access) && secrets.TRIP_PORTABLE_R2_ACCESS_KEY_ID || '' }}
+          TRIP_PORTABLE_R2_SECRET_ACCESS_KEY: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access) && secrets.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY || '' }}
 
   private-study-export:
     needs: validate-operation

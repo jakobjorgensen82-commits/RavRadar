@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { verifyPortableTripR2ProbeAccess } from './lib/portable-trip-r2-probe.mjs';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -463,9 +464,19 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   await assert.rejects(fromArchive(async snapshot => ({
     snapshot: structuredClone(snapshot), receipt: { ...receipt, cleanupVerified: false },
   })), /TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED/);
-  await assert.rejects(fromArchive(async () => {
-    throw Object.assign(new Error('untrusted storage response'), {code:'TRIP_R2_PROBE_CLEANUP_UNVERIFIED'});
-  }), error => error.stage==='TRIP_R2_PROBE_CLEANUP_UNVERIFIED' && error.message===error.stage);
+  await assert.rejects(fromArchive(() => verifyPortableTripR2ProbeAccess()),
+    error => error.stage==='TRIP_R2_PROBE_CONFIGURATION_INVALID');
+  const accessOnly = fetchImpl => verifyCloudflarePortableTripReplay({
+    accountId, cloudflareToken, expectedBindings: bindings, expectedVersion: versionId, fetchImpl,
+    verifyRecoveryLock: async () => true,
+    archiveAccessCheck: async () => ({privateBucketReachable:true,emptyBucketVerified:true}),
+  });
+  assert.deepEqual(await accessOnly(provider.fetchImpl), {kind:'TRIP_R2_PROBE_ACCESS_VERIFIED',databases:10,
+    matchingPrimaryCaptures:true,privateBucketReachable:true,emptyBucketVerified:true,archiveCreated:false});
+  await assert.rejects(accessOnly((input,init) => new URL(input).pathname.endsWith('/query')
+    ? Promise.resolve(new Response('private provider body',{status:403}))
+    : provider.fetchImpl(input,init)), error => error.stage==='TRIP_D1_PRIMARY_HTTP_403'
+        && !error.message.includes('private provider body'));
   assert.equal(d1Writes, priorWrites, 'R2 replay and simulated erasure must never write to remote D1');
 });
 

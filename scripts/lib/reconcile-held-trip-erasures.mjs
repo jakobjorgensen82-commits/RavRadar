@@ -8,6 +8,7 @@ import {
   runWorkerCountReadProbe, verifyExistingWorkerBindings, waitForWorkerHealth, WORKER_COUNT_SIGNED_PROBE_KIND,
 } from '../verify-cloudflare-trip-gateway.mjs';
 import { boundedFetch } from './bounded-fetch.mjs';
+import { portableTripR2ProbeErrorStage } from './portable-trip-r2-probe.mjs';
 import { waitForTripStorageEdgeReadiness } from './trip-storage-edge-readiness.mjs';
 import { TRIP_STORAGE_REQUIRED_SHARD_NAMES } from './trip-storage-legacy-classification.mjs';
 import { tripObservationSchemaVariant } from '../prepare-cloudflare-trip-storage.mjs';
@@ -487,7 +488,7 @@ async function restoreRetainedRows(shards, work, requireHold) {
   return work.length;
 }
 
-const currentTripSnapshotError = () => new Error('TRIP_CURRENT_ROWS_UNVERIFIED');
+const currentTripSnapshotError = stage => Object.assign(new Error('TRIP_CURRENT_ROWS_UNVERIFIED'), { stage });
 // A single statement sees the three tables and the size manifest at one
 // consistent moment per shard. No control or statistics tables are read.
 function currentTripSnapshotSelect(witnessColumn) {
@@ -544,7 +545,9 @@ async function queryCurrentTripRows({ accountId, cloudflareToken, fetchImpl }, d
   );
   if (!response.ok || response.redirected) {
     void response.body?.cancel().catch(() => {});
-    throw currentTripSnapshotError();
+    const status = response.status;
+    throw currentTripSnapshotError([400, 401, 403, 404, 408, 429, 500, 502, 503, 504].includes(status)
+      ? 'TRIP_D1_PRIMARY_HTTP_' + status : 'TRIP_D1_PRIMARY_HTTP_UNVERIFIED');
   }
   const body = await readCurrentTripSnapshotResponse(response);
   const reply = body?.result?.[0];
@@ -609,8 +612,15 @@ async function captureCurrentTripSnapshot(connection, bindings) {
 // trip submissions and erasures remain open; two matching passes are required.
 export async function verifyCloudflarePortableTripReplay({
   accountId, cloudflareToken, expectedBindings, expectedVersion, verifyRecoveryLock,
-  archiveRoundTrip, d1ReadToken = cloudflareToken, fetchImpl = fetch,
+  archiveRoundTrip, archiveAccessCheck, d1ReadToken = cloudflareToken, fetchImpl = fetch,
 }) {
+  const checkR2 = archiveRoundTrip !== undefined || archiveAccessCheck !== undefined;
+  if (archiveRoundTrip !== undefined && archiveAccessCheck !== undefined) throw currentTripSnapshotError();
+  let stage = 'TRIP_R2_CURRENT_LOCK_UNVERIFIED';
+  const safeR2Stage = error => {
+    const code = portableTripR2ProbeErrorStage(error);
+    return code ? 'TRIP_R2_PROBE_' + code : null;
+  };
   let snapshot;
   try {
     const workerOptions = { accountId, apiToken: cloudflareToken, workerName: 'ravradar-trip-gateway',
@@ -618,25 +628,43 @@ export async function verifyCloudflarePortableTripReplay({
     if (!databaseIdPattern.test(expectedVersion ?? '') || await verifyRecoveryLock() !== true) {
       throw currentTripSnapshotError();
     }
+    if (archiveAccessCheck !== undefined) {
+      stage = 'TRIP_R2_PROBE_ACCESS_UNVERIFIED';
+      const access = await archiveAccessCheck();
+      if (access.privateBucketReachable !== true || access.emptyBucketVerified !== true) throw currentTripSnapshotError();
+    }
+    stage = 'TRIP_D1_WORKER_BINDINGS_UNVERIFIED';
     const before = await verifyExistingWorkerBindings(workerOptions);
     const connection = { accountId, cloudflareToken: d1ReadToken, fetchImpl };
+    stage = 'TRIP_D1_FIRST_PRIMARY_CAPTURE_UNVERIFIED';
     const first = await captureCurrentTripSnapshot(connection, before.bindings);
+    stage = 'TRIP_D1_SECOND_PRIMARY_CAPTURE_UNVERIFIED';
     snapshot = await captureCurrentTripSnapshot(connection, before.bindings);
+    stage = 'TRIP_D1_DEPLOYMENT_RECHECK_UNVERIFIED';
     const after = await verifyExistingWorkerBindings(workerOptions);
     if (after.deploymentId !== before.deploymentId || await verifyRecoveryLock() !== true) {
       throw currentTripSnapshotError();
     }
+    stage = 'TRIP_D1_CAPTURE_CHANGED';
     if (first.sha256 !== snapshot.sha256 || canonicalJson(first.variants) !== canonicalJson(snapshot.variants)) {
       throw currentTripSnapshotError();
     }
-  } catch {
-    throw currentTripSnapshotError();
+  } catch (error) {
+    const d1Status = /^TRIP_D1_PRIMARY_HTTP_(?:[45][0-9]{2}|UNVERIFIED)$/.test(error?.stage ?? '')
+      ? error.stage : null;
+    throw currentTripSnapshotError(checkR2 ? safeR2Stage(error) ?? d1Status ?? stage : undefined);
+  }
+  if (archiveAccessCheck !== undefined) {
+    return Object.freeze({ kind: 'TRIP_R2_PROBE_ACCESS_VERIFIED', databases: snapshot.rows.length,
+      matchingPrimaryCaptures: true, privateBucketReachable: true, emptyBucketVerified: true,
+      archiveCreated: false });
   }
 
   const databases = [];
   try {
     let archiveReceipt;
     if (archiveRoundTrip !== undefined) {
+      stage = 'TRIP_R2_ARCHIVE_READBACK_UNVERIFIED';
       const { sha256, variants } = snapshot;
       const transfer = archiveRoundTrip(snapshot);
       snapshot = null;
@@ -654,6 +682,7 @@ export async function verifyCloudflarePortableTripReplay({
       archiveReceipt = { ciphertextBytes, byteExactReadback, anonymousDenied, cleanupVerified };
     }
 
+    stage = 'TRIP_R2_ISOLATED_ROWS_REPLAY_UNVERIFIED';
     const { DatabaseSync } = await import('node:sqlite');
     const migrations = ['001_trip_observations', '002_owner_export_keyset', '003_owner_erasure_insert_guard']
       .map(name => readFileSync(new URL(`../../cloudflare/trip-gateway/migrations/${name}.sql`, import.meta.url), 'utf8'));
@@ -685,6 +714,7 @@ export async function verifyCloudflarePortableTripReplay({
     const counts = [0, 0, 0];
     for (const tables of restored.rows) tables.forEach((rows, index) => { counts[index] += rows.length; });
     if (archiveReceipt) {
+      stage = 'TRIP_R2_ISOLATED_SYNTHETIC_ERASURE_UNVERIFIED';
       await verifyErasureInPortableTripCopy(shards, restored);
       return Object.freeze({ kind: 'TRIP_R2_ARCHIVE_REPLAY_VERIFIED', databases: shards.length,
         observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2],
@@ -693,12 +723,8 @@ export async function verifyCloudflarePortableTripReplay({
     return Object.freeze({ kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', databases: shards.length,
       observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2] });
   } catch (error) {
-    if (archiveRoundTrip !== undefined && [
-      'TRIP_R2_PROBE_BUCKET_NOT_EMPTY',
-      'TRIP_R2_PROBE_READBACK_UNVERIFIED',
-      'TRIP_R2_PROBE_CLEANUP_UNVERIFIED',
-    ].includes(error?.code)) throw Object.assign(new Error(error.code), { stage: error.code });
-    throw new Error('TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED');
+    throw Object.assign(new Error('TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED'),
+      { stage: checkR2 ? safeR2Stage(error) ?? stage : undefined });
   } finally {
     for (const database of databases) database.close();
   }

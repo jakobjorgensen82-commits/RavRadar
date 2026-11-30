@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { PORTABLE_TRIP_R2_PROBE_BUCKET, roundTripPortableTripSnapshot } from './lib/portable-trip-r2-probe.mjs';
+import {
+  PORTABLE_TRIP_R2_PROBE_BUCKET, portableTripR2ProbeErrorStage, roundTripPortableTripSnapshot, verifyPortableTripR2ProbeAccess,
+} from './lib/portable-trip-r2-probe.mjs';
 
 const context = {
   runId: '14',
@@ -139,4 +141,51 @@ test('an already populated dedicated bucket receives neither an upload nor a del
   objects.set('unexpected-prior-object', Buffer.from('test'));
   await assert.rejects(run(storage), error('BUCKET_NOT_EMPTY'));
   assert.deepEqual(history, ['head', 'list']);
+});
+
+test('authenticated access check only performs HEAD and listing in the exact bucket scope', async () => {
+  const { history, storage } = fakeBucket();
+  assert.deepEqual(await verifyPortableTripR2ProbeAccess({ context, storage }),
+    { privateBucketReachable: true, emptyBucketVerified: true });
+  assert.deepEqual(history, ['head', 'list']);
+
+  await assert.rejects(verifyPortableTripR2ProbeAccess({ context: { ...context, attempt: 2 }, storage }),
+    error('CONFIGURATION_INVALID'));
+  assert.deepEqual(history, ['head', 'list']);
+});
+
+test('authentication and list failures have the same distinct sanitized stages for both operations', async () => {
+  for (const operation of [verifyPortableTripR2ProbeAccess, roundTripPortableTripSnapshot]) {
+    const failures = [
+      ['ensurePrivateBucket', () => { throw new Error('private HEAD response'); }, 'BUCKET_HEAD_UNVERIFIED'],
+      ['ensurePrivateBucket', () => false, 'BUCKET_HEAD_UNVERIFIED'],
+      ['bucketUsage', () => { throw new Error('private LIST response'); }, 'BUCKET_LIST_UNVERIFIED'],
+      ['bucketUsage', () => ({ usedBytes: 0 }), 'BUCKET_LIST_UNVERIFIED'],
+      ['bucketUsage', () => ({ usedBytes: 0, objectCount: 1 }), 'BUCKET_NOT_EMPTY'],
+    ];
+    for (const [method, rejected, stage] of failures) {
+      const { history, storage } = fakeBucket();
+      storage[method] = async () => rejected();
+      await assert.rejects(operation({ context, snapshot, storage }), failure => {
+        assert.deepEqual({ code: failure.code, message: failure.message }, error(stage));
+        assert.equal(portableTripR2ProbeErrorStage(failure), stage);
+        return true;
+      });
+      assert(!history.includes('put'));
+      assert(!history.includes('delete'));
+    }
+  }
+  assert.equal(portableTripR2ProbeErrorStage(new Error('TRIP_R2_PROBE_BUCKET_HEAD_UNVERIFIED')), null);
+  assert.equal(portableTripR2ProbeErrorStage(error('BUCKET_HEAD_UNVERIFIED')), null);
+  assert.equal(portableTripR2ProbeErrorStage('private response'), null);
+});
+
+test('distinguishes missing evidence of an upload from failure after an acknowledged upload', async () => {
+  for (const failUpload of [true, false]) {
+    const { history, storage } = fakeBucket();
+    if (failUpload) storage.uploadImmutable = async () => { throw new Error('private PUT response'); };
+    storage.download = async () => { throw new Error('private GET response'); };
+    await assert.rejects(run(storage), error(failUpload ? 'UPLOAD_OR_READBACK_UNVERIFIED' : 'READBACK_UNVERIFIED'));
+    assert(!history.includes('delete'));
+  }
 });
