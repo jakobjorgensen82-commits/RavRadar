@@ -29,6 +29,8 @@ const ACCOUNT_SCHEMA_FIXTURE='scripts/test-account-erasure-outbox.mjs';
 const ACCOUNT_SCHEMA_SOURCE_TEST='node --test '+ACCOUNT_SCHEMA_FIXTURE;
 const SHARE_PROJECTION_SOURCE_TEST='node scripts/test-forecast-share-projection.mjs';
 const SHARE_ZONE_BUNDLE_MODULE='js/services/forecast-share-zone-bundle.js';
+const PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST='node scripts/test-ravscore-public-runtime-contract.mjs';
+const PUBLIC_RUNTIME_AUDIT_SOURCE_TEST='node scripts/test-ravscore-integrated-public-runtime-audit.mjs';
 const PAGES_DEPLOYMENT_COMMAND='node scripts/test-ravscore-operational-pages-deployment.mjs';
 const PAGES_PUBLIC_VERIFICATION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --public-verification-only';
 const PAGES_OWNER_COMPLETION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --owner-completion-only';
@@ -231,10 +233,14 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     "node scripts/test-admin-config-production-contract-4.0.94.mjs",
     WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND
   ],
+  weatherRuntimeAudit:[
+    PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST,
+    PUBLIC_RUNTIME_AUDIT_SOURCE_TEST,
+  ],
   runtimeAudit:[
-    "node scripts/test-ravscore-public-runtime-contract.mjs",
+    PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST,
     "node scripts/test-ravscore-public-data-service-binding.mjs",
-    "node scripts/test-ravscore-integrated-public-runtime-audit.mjs",
+    PUBLIC_RUNTIME_AUDIT_SOURCE_TEST,
     "node scripts/test-ravscore-integrated-public-consumers.mjs",
     "node scripts/test-ravscore-public-browser-closure.mjs"
   ],
@@ -590,7 +596,7 @@ const PATH_AREAS=freeze({
     "scripts/test-dmi-part-continuity.mjs",
     "scripts/test-dmi-bulk-forecast-integration.mjs"
   ],
-  runtimeAudit:[
+  weatherRuntimeAudit:[
     "scripts/audit-ravscore-integrated-public-runtime.mjs",
     "scripts/test-ravscore-integrated-public-runtime-audit.mjs",
     "scripts/update-weather.mjs",
@@ -651,7 +657,7 @@ const PATH_AREAS=freeze({
     'scripts/lib/source-impact-domain-owners-598.json',
   ],
 });
-const WEATHER_OPERATION_PATHS=new Set([...PATH_AREAS.waterSourceRouting,...PATH_AREAS.weatherUpdater,...PATH_AREAS.runtimeAudit]);
+const WEATHER_OPERATION_PATHS=new Set([...PATH_AREAS.waterSourceRouting,...PATH_AREAS.weatherUpdater,...PATH_AREAS.weatherRuntimeAudit]);
 const RELEASE_METADATA_PATHS=new Set(PATH_AREAS.releaseMetadata);
 const WEATHER_PROGRESS_RECOVERY_PATHS=new Set(PATH_AREAS.weatherProgressRecovery);
 const SMALL_USER_CONTRACT_PATHS=new Set([...PATH_AREAS.sharing,...PATH_AREAS.ownerErasure,
