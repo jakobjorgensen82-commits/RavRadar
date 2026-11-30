@@ -385,7 +385,7 @@ const PATH_AREAS=freeze({
     'scripts/test-ravscore-public-data-service-binding.mjs',
   ],
   adminUI:[
-    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-active-ravscore.js','js/ui/admin-private-trip-study.js',
+    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-direction-editor.js','js/ui/admin-active-ravscore.js','js/ui/admin-private-trip-study.js',
     'js/services/admin-document-store.js','js/services/visitor-report-service.js',
     'js/services/admin-account-categories.js','js/services/admin-trip-count.js',
     'js/services/private-trip-study.js',

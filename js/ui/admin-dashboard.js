@@ -12,7 +12,7 @@ import { loadAdminAccountCategories, filterAdminAccountProfiles } from '../servi
 import { mountOwnerAccountErasure } from './admin-account-erasure.js?v=4.0.603';
 import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.603';
 import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.603';
-import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.603';
+import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.603&points=complete-revision-20261130';
 import { runFullPersistenceTest } from '../services/persistence-test-service.js?v=4.0.603&auth-tabs=20261129';
 import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.603&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129';
 import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129';

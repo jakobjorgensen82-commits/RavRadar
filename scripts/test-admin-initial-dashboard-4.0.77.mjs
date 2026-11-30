@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import './test-admin-frontend-4.0.44.mjs';
+import {pointStageReady} from '../js/ui/admin-direction-editor.js';
 const admin=fs.readFileSync('js/ui/admin-dashboard.js','utf8');
 const site=fs.readFileSync('js/services/site-function-test-service.js','utf8');
 const store=fs.readFileSync('js/services/admin-document-store.js','utf8');
@@ -518,7 +519,8 @@ const adminAssetParams = new URL(cacheSource, 'https://synthetic.invalid/').sear
 assert.equal(adminAssetParams.get('probe'), 'owner-notice-20261109');
 assert.equal(adminAssetParams.get('visits'), 'scope-20261108');
 assert.equal(adminAssetParams.get('ui'), 'admin-read-surfaces-20261112');
-assert.equal(adminAssetParams.get('points'), 'visible-status-20261126');
+assert.equal(adminAssetParams.get('points'), 'complete-revision-20261130');
+assert.ok(admin.includes('./admin-direction-editor.js?v='+pkg.version+'&points=complete-revision-20261130'));
 assert.equal(adminAssetParams.get('observations'), 'local-scope-20261129');
 assert.ok(serviceWorker.includes('./'+cacheSource.replace('v='+pkg.version,'v=${APP_VERSION}')
   .replace('map=plain-map-v3-20261104','map=${COMPACT_MAP}')));
@@ -824,10 +826,28 @@ async function pointStagingReadStates(){
  const editor=fs.readFileSync('js/ui/admin-direction-editor.js','utf8');
  const approve=editor.split('\n').find(line=>line.includes("host.querySelector('#directionApprove').onclick=async()=>"));
  assert(approve,'the normal activation handler must exist');
- for(const mode of ['no-visible-row','stale-cache','read-denied','transport-error','invalid-response','invalid-payload','explicitly-unavailable','disabled','empty-document','ready-document']){
+ const activeParts=['part-a','part-b','unchanged'].map((partId,index)=>({
+  partId, waterPoint:[12.02,55.4+index*.01], landPoint:[12,55.4+index*.01], onshoreDirectionDeg:270,
+ }));
+ const partOverrides=Object.fromEntries(activeParts.map(part=>[part.partId,{
+  waterPoint:part.partId==='unchanged'?part.waterPoint:[12.01,part.waterPoint[1]],landPoint:part.landPoint,
+ }]));
+ const readyRows=['part-a','part-b'].map(partId=>({
+  zoneId:'one', revision:'synthetic', partId, status:'ready-for-activation',
+ }));
+ const validDocuments=new Map([
+  ['empty-document',[]],
+  ['partial-document',[readyRows[0]]],
+  ['duplicate-document',[readyRows[0],readyRows[0]]],
+  ['different-revision',[readyRows[0],{...readyRows[1],revision:'other'}]],
+  ['unexpected-part',[...readyRows,{...readyRows[1],partId:'unchanged'}]],
+  ['ready-document',readyRows],
+ ]);
+ for(const mode of ['no-visible-row','stale-cache','read-denied','transport-error','invalid-response','invalid-payload',
+  'explicitly-unavailable','disabled',...validDocuments.keys()]){
   const x=normalCaller({initialPublicReject:false}),memory=new Map();let statusReads=0;
-  const ready={schemaVersion:1,available:true,entries:[{zoneId:'one',revision:'synthetic',status:'ready-for-activation'}]};
-  const payload=mode==='empty-document'?{schemaVersion:1,available:true,entries:[]}:ready;
+  const ready={schemaVersion:3,available:true,entries:readyRows};
+  const payload={...ready,entries:validDocuments.get(mode)??readyRows};
   const storage={get length(){return memory.size;},key:i=>[...memory.keys()][i],getItem:key=>memory.get(key)??null,setItem:(key,value)=>memory.set(key,value),removeItem:key=>memory.delete(key)};
   const service={PUBLIC_CONFIG:{supabaseUrl:mode==='disabled'?'':'https://synthetic.invalid',supabasePublishableKey:'synthetic-only'},
    currentSession:x.context.currentSession,requireFreshSession:async()=>{},localStorage:storage,console,
@@ -856,7 +876,7 @@ async function pointStagingReadStates(){
   assert(mountStart>=0&&mountEnd>mountStart);
   runInNewContext(admin.slice(mountStart,mountEnd)+'\nglobalThis.mountStatus=mountAdminDirectionEditor;',x.context);x.context.mountStatus(host);
   assert.equal(received,status);
-  if(mode==='empty-document'||mode==='ready-document'){
+  if(validDocuments.has(mode)){
    assert.equal(status,payload,mode+': preserve the actual central payload');assert.equal(notice,'');
   }else{
    assert.equal(status.available,false);assert.equal(status.entries.length,0);
@@ -868,11 +888,14 @@ async function pointStagingReadStates(){
   }
   // Execute the unchanged normal action, rather than copying its READY rule.
   const controls={'#directionApprove':{disabled:false},'#directionNote':{value:''},'#directionStatus':{textContent:''}};
-  const action={host:{querySelector:key=>controls[key]},pointStagingStatus:status,reviews:{one:{stagedChange:{revision:'synthetic',status:'awaiting-validation'}}},selectedZoneId:'one',nextRevision:()=>assert.fail('existing revision must survive'),snapshot:()=>({}),saveNow:async()=>{},drawList(){},alert(){},updateApproval(){assert.fail('normal synthetic save must succeed');},Date};
+  const action={host:{querySelector:key=>controls[key]},pointStagingStatus:status,pointStageReady,
+   coastalParts:{zones:{one:activeParts}},reviews:{one:{stagedChange:{revision:'synthetic',status:'awaiting-validation',partOverrides}}},
+   selectedZoneId:'one',nextRevision:()=>assert.fail('existing revision must survive'),snapshot:()=>structuredClone(partOverrides),
+   saveNow:async()=>{},drawList(){},alert(){},updateApproval(){assert.fail('normal synthetic save must succeed');},Date};
   runInNewContext(approve,action);await controls['#directionApprove'].onclick();
-  assert.equal(action.reviews.one.stagedChange.status,mode==='ready-document'?'activation-requested':'awaiting-validation',mode+': only actual matching READY may request activation');
+  assert.equal(action.reviews.one.stagedChange.status,mode==='ready-document'?'activation-requested':'awaiting-validation',mode+': every changed part in the exact revision must be ready before activation');
   assert.equal(action.reviews.one.stagedChange.activationRequestedAt===null,mode!=='ready-document');
  }
 }
 await pointStagingReadStates();
-console.log('OK: The normal protected staging read distinguishes no visible row, failed/invalid reads and a real empty document; only a fresh matching READY permits activation.');
+console.log('OK: The normal protected staging read distinguishes no visible row, failed/invalid reads and a real empty document; every changed part in the exact revision must be ready before activation.');
