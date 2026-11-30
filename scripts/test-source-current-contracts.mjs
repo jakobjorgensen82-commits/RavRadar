@@ -309,6 +309,7 @@ function assertAssistantEdgePlanScope({baselineCommit,baselineTree,rewriteTree,m
     assert.deepEqual(ui.areas.publicUI.commands,CURRENT_CONTRACT_COMMANDS.publicUI);
     assert.equal(ui.commands.filter(command=>command===roundtrip).length,1);
     const dataCommand='node scripts/test-ravscore-public-data-service-binding.mjs';
+    assert(ui.commands.includes('node --test scripts/test-map-timeline-generation.mjs'));
     assert(!ui.commands.includes(dataCommand));
     const dataService='js/services/data-service.js';
     assert.deepEqual(currentSourceTargets(dataService).owners,[

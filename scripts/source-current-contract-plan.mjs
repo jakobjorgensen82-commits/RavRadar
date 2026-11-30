@@ -369,6 +369,7 @@ const PATH_AREAS=freeze({
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
     'js/services/data-service.js',
+    'scripts/lib/assert-public-app-forecast-loading.mjs',
     'scripts/test-ravscore-public-data-service-binding.mjs',
     'scripts/test-ravscore-public-browser-closure.mjs',
     'scripts/test-map-forecast-timeline.mjs',
@@ -380,6 +381,7 @@ const PATH_AREAS=freeze({
     'js/services/data-service.js',
     'js/ui/admin-dashboard.js',
     'js/ui/admin-active-ravscore.js',
+    'scripts/lib/assert-public-app-forecast-loading.mjs',
     'scripts/test-ravscore-public-data-service-binding.mjs',
   ],
   adminUI:[

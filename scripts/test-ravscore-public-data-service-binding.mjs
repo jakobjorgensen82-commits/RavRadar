@@ -315,6 +315,8 @@ globalThis.fetch = async (url, options = {}) => {
 const warnings = [];
 console.warn = (...parts) => warnings.push(parts.map(String).join(' '));
 
+import { assertPublicAppForecastLoading } from './lib/assert-public-app-forecast-loading.mjs';
+assertPublicAppForecastLoading(await fs.readFile(new URL('../app.js', import.meta.url), 'utf8'));
 const service = await import('../js/services/data-service.js?ravscore-public-data-service-binding');
 
 for (const mutate of [
