@@ -1291,7 +1291,7 @@ try{
   // fixture below and their real complete targets run in ordinary source CI.
   // Do not enlarge every historical protocol tree with unused fake weather
   // executables merely because the permanent command catalogue grows.
-  const planningOnlyWeatherAreas=new Set(['waterSourceRouting','weatherUpdater','runtimeAudit','historicalUpdaterOracles']);
+  const planningOnlyWeatherAreas=new Set(['waterSourceRouting','weatherUpdater','weatherRuntimeAudit','runtimeAudit','historicalUpdaterOracles']);
   const protocolCommands=Object.entries(CURRENT_CONTRACT_COMMANDS)
     .filter(([area])=>!planningOnlyWeatherAreas.has(area)).flatMap(([,commands])=>commands);
   const targetFiles=[...new Set(protocolCommands.flatMap(command=>command.split(' ').filter(part=>part.endsWith('.mjs'))))];
@@ -2717,6 +2717,12 @@ function collect(file){
       'Each normal file runs once, with the recognized solo scalar preparation');
     assert.deepEqual(CURRENT_CONTRACT_COMMANDS.waterSourceRouting,expectedWater);
     assert.deepEqual(CURRENT_CONTRACT_COMMANDS.runtimeAudit,expectedRuntime);
+    assert.deepEqual(CURRENT_CONTRACT_COMMANDS.weatherRuntimeAudit,[
+      'node scripts/test-ravscore-public-runtime-contract.mjs',
+      'node scripts/test-ravscore-integrated-public-runtime-audit.mjs',
+    ]);
+    assert.deepEqual(currentSourceTargets('js/core/ravscore-public-model.js').owners,
+      [{area:'runtimeAudit',commands:expectedRuntime}]);
     assert.deepEqual(CURRENT_CONTRACT_COMMANDS.weatherUpdater,expectedUpdater);
     const expectedScalar=['node --test scripts/test-weather-component-normal-wireup.mjs',
       expectedUpdater.find(command=>command.startsWith('node --test scripts/test-weather-component-runtime.mjs ')),
@@ -2745,12 +2751,12 @@ function collect(file){
       'scripts/test-weather-component-normal-wireup.mjs':['weatherScalarPlanning'],
       'scripts/test-weather-component-runtime.mjs':['weatherScalarPlanning'],
       'scripts/test-copernicus-component-index.mjs':['weatherScalarPlanning'],
-      'scripts/lib/water-source-forecast-routing.mjs':['waterSourceRouting','runtimeAudit'],
+      'scripts/lib/water-source-forecast-routing.mjs':['waterSourceRouting','weatherRuntimeAudit'],
       'scripts/test-water-source-forecast-routing-4.0.100.mjs':['waterSourceRouting'],
       'scripts/test-water-source-production-chain-4.0.103.mjs':['waterSourceRouting'],
-      'scripts/audit-ravscore-integrated-public-runtime.mjs':['runtimeAudit'],
-      'scripts/test-ravscore-integrated-public-runtime-audit.mjs':['runtimeAudit'],
-      'scripts/update-weather.mjs':['waterSourceRouting','weatherUpdater','runtimeAudit'],
+      'scripts/audit-ravscore-integrated-public-runtime.mjs':['weatherRuntimeAudit'],
+      'scripts/test-ravscore-integrated-public-runtime-audit.mjs':['weatherRuntimeAudit'],
+      'scripts/update-weather.mjs':['waterSourceRouting','weatherUpdater','weatherRuntimeAudit'],
     };
     const paths=Object.keys(ownerAreas),bytes=new Map(paths.map(file=>[file,fixtureControlBytes(file)]));
     const run=(before,after)=>{pointHead(after);return plan({baselineCommit:before,candidateCommit:after,expectedHead:after});};
@@ -2804,7 +2810,7 @@ function collect(file){
         !areas.includes('weatherScalarPlanning')||file.startsWith('scripts/test-'));
     }
     const sharedPlan=select(paths,'synthetic combined natural weather owners');
-    positive(sharedPlan,['weatherScalarPlanning','waterSourceRouting','weatherUpdater','runtimeAudit']);
+    positive(sharedPlan,['weatherScalarPlanning','waterSourceRouting','weatherUpdater','weatherRuntimeAudit']);
     const scalarPlan=select(scalarPaths,'synthetic scalar-only followup');
     positive(scalarPlan,['weatherScalarPlanning']);
     assert.deepEqual(scalarPlan.areas.weatherScalarPlanning.changedPaths,[...scalarPaths].sort());
@@ -2861,7 +2867,7 @@ function collect(file){
     assert.equal(historicalMixed.commands.length,new Set(historicalMixed.commands).size);checked++;
     const savedDmiPlan=select([updater,helper,dmiOriginalTest,'scripts/audit-saved-weather-inputs.mjs'],
       'synthetic combined updater, historical fixture and saved DMI audit');
-    positive(savedDmiPlan,['waterSourceRouting','weatherUpdater','runtimeAudit','historicalUpdaterOracles','savedWeatherAudit']);
+    positive(savedDmiPlan,['waterSourceRouting','weatherUpdater','weatherRuntimeAudit','historicalUpdaterOracles','savedWeatherAudit']);
     for(const file of [dmiOriginalTest,savedInputsTest])
       assert.equal(savedDmiPlan.commands.flatMap(command=>command.split(' ')).filter(word=>word===file).length,1,
         'Each independently selected saved DMI test runs once: '+file);
