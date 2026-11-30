@@ -1,7 +1,8 @@
 ## Drift — klarstatus for kystpunkter
 
 - En delvis DMI-hentning kan opdatere klarstatus, når den samme kørsel har gemt nye og kontrollerede prøver for alle de foreslåede kystdele.
-- Klarstatus fra en tidligere prognosetime udskyder et endnu ikke aktiveret punktforslag, så vejrudgivelsen kan fortsætte.
+- Når prognosetimen skifter, bliver et godkendt punktforslag kontrolleret igen ud fra de eksisterende kandidatprøver. Forslaget afventer nye prøver, hvis den aktuelle time mangler grundlag.
+- Hvis en punktændring bliver trukket tilbage under beregningen, bevares den senest godkendte prognose.
 
 ## 4.0.603 — start en ravtur fra den senest komplette prognose
 

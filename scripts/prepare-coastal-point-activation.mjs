@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
-import { updateStaging } from './update-coastal-point-staging.mjs';
+import { computeStagingDocuments, updateStaging } from './update-coastal-point-staging.mjs';
 import {
   activatedRecoveryEntries,
   POINT_STAGE_READY,
@@ -80,9 +80,34 @@ async function clearTransientActivationFiles(injectionPath, pendingPath) {
   await Promise.all([injectionPath, pendingPath].map(file => fs.rm(file, { force: true })));
 }
 
+function recheckRequestedPointStates({ candidates, now, referenceAt, privateDmi, previousState, previousStatus }) {
+  const statusByStage = new Map((previousStatus.entries ?? []).map(entry => [entry.stageId, entry]));
+  const selectedDmi = { ...privateDmi, candidates: {}, zones: {} };
+  for (const { stageId, revision, zoneId, partId, part } of candidates) {
+    const status = statusByStage.get(stageId);
+    const basis = privateDmi?.candidates?.[stageId];
+    const row = previousState.stages?.[stageId];
+    const priorTarget = row?.continuationState?.time;
+    if (status?.status !== POINT_STAGE_READY || status.revision !== revision
+      || basis?.revision !== revision || basis.partId !== partId || basis.zoneId !== zoneId
+      || !samePoint(basis.waterPoint, part.waterPoint) || !samePoint(basis.landPoint, part.landPoint)
+      || row?.candidateGRollbackContinuationState?.time !== priorTarget
+      || !(Date.parse(priorTarget) < Date.parse(referenceAt))) return null;
+    selectedDmi.candidates[stageId] = basis;
+    selectedDmi.zones[stageId] = privateDmi.zones?.[stageId];
+  }
+  try {
+    const checked = computeStagingDocuments({ now, referenceAt, dmi: selectedDmi, previousState });
+    return checked.privateDocument.entries.every(entry => entry.status === POINT_STAGE_READY) ? checked : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function prepareActivation({
   now = new Date().toISOString(),
   productionReference = null,
+  recheckAtNextTarget = false,
   reviewsPath = REVIEWS,
   activePartsPath = ACTIVE_PARTS,
   publicDmiPath = PUBLIC_DMI,
@@ -136,12 +161,22 @@ export async function prepareActivation({
     privateStatus.ravScoreModelBinding,
     'Coastal-point staging-status model binding',
   );
-  const statuses = new Map((privateStatus.entries ?? []).map(entry => [entry.stageId, entry]));
-  const stateRows = privateState.stages ?? {};
-  const maximumStatusAgeMs = 2 * 60 * 60 * 1000;
   const activationTargetReferenceAt = floorHour(
     productionReference ?? process.env.RAVRADAR_PRODUCTION_TARGET_HOUR ?? now,
   );
+  if (recheckAtNextTarget && !recoveryOnly && !legacyStagingCache) {
+    const checked = recheckRequestedPointStates({
+      candidates, now, referenceAt: activationTargetReferenceAt, privateDmi,
+      previousState: privateState, previousStatus: privateStatus,
+    });
+    if (checked) {
+      privateState = checked.nextState;
+      privateStatus = checked.privateDocument;
+    }
+  }
+  const statuses = new Map((privateStatus.entries ?? []).map(entry => [entry.stageId, entry]));
+  const stateRows = privateState.stages ?? {};
+  const maximumStatusAgeMs = 2 * 60 * 60 * 1000;
   for (const candidate of candidates) {
     const status = statuses.get(candidate.stageId);
     const state = stateRows[candidate.stageId];
@@ -253,7 +288,9 @@ export async function prepareActivation({
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  prepareActivation().then(result => console.log(JSON.stringify(result))).catch(error => {
+  prepareActivation({
+    recheckAtNextTarget: process.env.RAVRADAR_RECHECK_REQUESTED_POINT_AT_NEXT_TARGET === 'true',
+  }).then(result => console.log(JSON.stringify(result))).catch(error => {
     console.error(error instanceof Error ? error.stack : String(error));
     process.exitCode = 1;
   });

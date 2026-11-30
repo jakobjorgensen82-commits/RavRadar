@@ -477,13 +477,18 @@ try {
   const lateStatus = structuredClone(canonicalStatusDocument);
   lateStatus.entries[0].checkedAt = new Date(Date.parse(reference) + 3 * 3_600_000).toISOString();
   await write('private/status.json', lateStatus);
+  const afterCadence = new Date(Date.parse(nextReference) + 20 * 60_000).toISOString();
+  const shortDmi = structuredClone(privateDmi);
+  shortDmi.zones[stageId].hourly = Object.fromEntries(Object.entries(rows).filter(([time]) => time <= reference));
+  const shortDmiPath = await write('next-cadence/short-dmi.json', shortDmi);
   const deferred = await prepareActivation({
-    now: new Date(Date.parse(nextReference) + 20 * 60_000).toISOString(),
+    now: afterCadence,
     productionReference: nextReference,
+    recheckAtNextTarget: true,
     reviewsPath,
     activePartsPath,
     publicDmiPath,
-    privateDmiPath,
+    privateDmiPath: shortDmiPath,
     privateStatePath,
     privateStatusPath,
     syncMetaPath,
@@ -495,7 +500,35 @@ try {
   assert.deepEqual(await read('activation/reviews.json'), requested);
   await assert.rejects(fs.access(injectionPath), { code: 'ENOENT' });
   await assert.rejects(fs.access(pendingPath), { code: 'ENOENT' });
+  assert.deepEqual(await read('private/status.json'), lateStatus);
   await write('private/status.json', canonicalStatusDocument);
+
+  const nextReviewsPath = await write('next-cadence/reviews.json', requested);
+  const nextPublicDmiPath = await write('next-cadence/public-dmi.json', await read('activation/public-dmi.json'));
+  const nextInjectionPath = path.join(root, 'next-cadence/injection.json');
+  const nextPendingPath = path.join(root, 'next-cadence/pending.json');
+  const nextPrepared = await prepareActivation({
+    now: afterCadence,
+    productionReference: nextReference,
+    recheckAtNextTarget: true,
+    reviewsPath: nextReviewsPath,
+    activePartsPath,
+    publicDmiPath: nextPublicDmiPath,
+    privateDmiPath,
+    privateStatePath,
+    privateStatusPath,
+    syncMetaPath,
+    injectionPath: nextInjectionPath,
+    pendingPath: nextPendingPath,
+  });
+  assert.equal(nextPrepared.prepared, true);
+  const nextPair = assertCoastalPointActivationStateInjection(await read('next-cadence/injection.json'))[original.partId];
+  assert.equal(nextPair.targetReferenceAt, nextReference);
+  assert.equal(nextPair.integratedState.time, nextReference);
+  assert.equal(nextPair.candidateGState.time, nextReference);
+  assert.deepEqual(await read('private/state.json'), canonicalStateDocument);
+  assert.deepEqual(await read('private/status.json'), canonicalStatusDocument);
+  assert.deepEqual(await read('activation/reviews.json'), requested);
 
   const prepared = await prepareActivation({
     now: reference,

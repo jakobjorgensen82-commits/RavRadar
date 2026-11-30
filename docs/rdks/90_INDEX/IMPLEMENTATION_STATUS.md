@@ -1,8 +1,9 @@
 ## 30. november — klarstatus efter delvis DMI-hentning
 
 - [x] Afgræns statusberegningen til almindelig kørsel med afsluttet DMI-proces, bekræftet central retningsversion, uændrede lokale input og faktisk nye, gemte kandidatprøver. Beregningen kontrollerer fortsat prøvernes nøjagtige proveniens før statusskrivning.
-- [x] Afprøv, at en ellers gyldig klarstatus fra en tidligere prognosetime udskyder det ventende punktforslag. Verificér, at den normale test stadig kan forberede et godkendt punktforslag for den aktuelle time.
-- [ ] Verificér GitHub-kontrollen og en ordinær kørsel med et faktisk afventende punktforslag. En godkendt ændring skal fortsat have beregnet klarstatus for den næste låste prognosetime, før den kan aktiveres.
+- [x] Afprøv lokal genkontrol af det udtrykkeligt godkendte forslag ved næste prognosetime. Ved tilstrækkelige kandidatprøver bruger den normale aktiveringsforberedelse to nyberegnede tilstande for den låste time. Utilstrækkelige prøver udskyder forslaget uden at gemme en ny privat klarstatus.
+- [x] Kræv, at Supabase bekræfter aktiveringen, før den beregnede ændring kan gemmes eller udgives. En endnu uafklaret aktivering kan heller ikke danne en genoptagelig produktionspakke.
+- [ ] Verificér GitHub-kontrollen og en ordinær kørsel med et faktisk afventende punktforslag.
 
 ## 29. november — samtidig kildekontrol og almindelig vejrhentning
 

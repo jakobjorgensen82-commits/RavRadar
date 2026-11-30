@@ -6,6 +6,8 @@ Hvis den almindelige DMI-hentning kun leverer en del af det forventede vejr, kan
 
 Klarstatus viser, om et forslag kan godkendes. Aktivering kræver fortsat ejerens valg og en særskilt kontrol af punktets vejrgrundlag.
 
+Har ejeren bedt om aktivering, og er prognosetimen skiftet, kontrollerer RavRadar de gemte kandidatprøver igen for den nye time. Kan begge nødvendige beregningstilstande dannes for den nye time, går forslaget videre til den normale aktiveringskontrol. Ellers afventer forslaget nye prøver.
+
 ## 89.358 — Start ravtur fra den senest komplette prognose
 
 Når RavRadar viser den senest komplette prognose, kan du starte en tur på en kystdel, hvor samme verificerede time indeholder vejr og en score for den valgte jagtform.
