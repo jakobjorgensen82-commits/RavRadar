@@ -201,7 +201,8 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node --test scripts/test-account-statistics-assistant-callers.mjs',
   ],
   tripStorage:[TRIP_HYBRID_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
-  tripRecovery:[TRIP_RECOVERY_SOURCE_TEST,TRIP_R2_PROBE_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
+  tripRecovery:[TRIP_RECOVERY_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
+  tripRestoreProbe:[TRIP_R2_PROBE_SOURCE_TEST],
   ownerErasure:[
     'node --test scripts/test-delete-trip-owner-data-readback.mjs',
   ],
@@ -582,8 +583,8 @@ const PATH_AREAS=freeze({
   tripRecovery:[
     'scripts/lib/reconcile-held-trip-erasures.mjs',
     'scripts/test-reconcile-held-trip-erasures.mjs',
-    ...TRIP_R2_PROBE_PATHS,
   ],
+  tripRestoreProbe:TRIP_R2_PROBE_PATHS,
   ownerErasure:[
     'supabase/functions/_shared/trip-owner-erasure.js',
     'scripts/test-delete-trip-owner-data-readback.mjs',
@@ -664,7 +665,7 @@ const WEATHER_OPERATION_PATHS=new Set([...PATH_AREAS.waterSourceRouting,...PATH_
 const RELEASE_METADATA_PATHS=new Set(PATH_AREAS.releaseMetadata);
 const WEATHER_PROGRESS_RECOVERY_PATHS=new Set(PATH_AREAS.weatherProgressRecovery);
 const SMALL_USER_CONTRACT_PATHS=new Set([...PATH_AREAS.sharing,...PATH_AREAS.ownerErasure,
-  ...PATH_AREAS.privateStudy,...PATH_AREAS.tripRecovery,...PATH_AREAS.accountActivityHookRead,...PATH_AREAS.accountSchemaFixture,
+  ...PATH_AREAS.privateStudy,...PATH_AREAS.tripRecovery,...PATH_AREAS.tripRestoreProbe,...PATH_AREAS.accountActivityHookRead,...PATH_AREAS.accountSchemaFixture,
   ...PATH_AREAS.accountInactivityNotice,...PATH_AREAS.accountTripUI,...PATH_AREAS.accountSession]);
 const sourceControlPaths=new Set(PATH_AREAS.sourceControls);
 // The same actual owner/target catalog serves current CI and historical input admission.
@@ -1596,7 +1597,7 @@ export function planSourceCurrentContractsFromGit(input){
         pathAreas.get(file)??(/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
       if(!areas){unknown.push(file);continue;}
       for(const area of areas){if(!selected.has(area))selected.set(area,[]);selected.get(area).push(file);}
-      if(HISTORICAL_UPDATER_PATHS.has(file)||WEATHER_OPERATION_PATHS.has(file)||sourceControlPaths.has(file)||historicalPaths.has(file)||areas.includes('compatibility')||areas.includes('assistantEdge')||areas.includes('assistantDiagnostic')||areas.includes('assistantDiagnostic1712')||areas.includes('accountActivityHookRead')||areas.includes('mailOwnerProbe')||areas.includes('currentInstalledCodeOnly')||areas.includes('workflowSupport')||areas.includes('weatherPublication')||areas.includes('dmiBudget')||areas.includes('dmiCollectionRecovery')||areas.includes('adminHistory')||areas.includes('sharing')||areas.includes('privateStudy')||areas.includes('tripStorage')||areas.includes('tripRecovery')||areas.includes('releaseMetadata')||areas.includes('ownerErasure')||areas.includes('weatherProgressRecovery')||areas.includes('ownedCacheNative')||file.startsWith('scripts/test-'))
+      if(HISTORICAL_UPDATER_PATHS.has(file)||WEATHER_OPERATION_PATHS.has(file)||sourceControlPaths.has(file)||TRIP_R2_PROBE_PATHS.includes(file)||historicalPaths.has(file)||areas.includes('compatibility')||areas.includes('assistantEdge')||areas.includes('assistantDiagnostic')||areas.includes('assistantDiagnostic1712')||areas.includes('accountActivityHookRead')||areas.includes('mailOwnerProbe')||areas.includes('currentInstalledCodeOnly')||areas.includes('workflowSupport')||areas.includes('weatherPublication')||areas.includes('dmiBudget')||areas.includes('dmiCollectionRecovery')||areas.includes('adminHistory')||areas.includes('sharing')||areas.includes('privateStudy')||areas.includes('tripStorage')||areas.includes('tripRecovery')||areas.includes('releaseMetadata')||areas.includes('ownerErasure')||areas.includes('weatherProgressRecovery')||areas.includes('ownedCacheNative')||file.startsWith('scripts/test-'))
         out.controlQualificationRequired=true;
     }
     if(unknown.length){out.unclassifiedPaths=unknown.sort();return refuse('CURRENT_UNCLASSIFIED_PATH');}
