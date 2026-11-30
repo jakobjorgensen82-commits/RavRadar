@@ -156,6 +156,16 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.equal(resumed.plan.attempt, 1);
   assert.equal(resumed.sha256, sealed.sha256);
   assert.deepEqual(resumed.rows, reopened);
+  assert.deepEqual(resumed.plan.variants, saved.variants);
+  const legacyEnvelope = sealRetainedTripSnapshot({
+    scope, plan: restorePlan, snapshot: {rows: saved.rows, sha256: saved.sha256}, archiveSecret,
+  });
+  assert.deepEqual(openRetainedTripSnapshot({scope,
+    plan: {...restorePlan, retainedArchiveSha256: legacyEnvelope.sha256}, archive: legacyEnvelope.archive, archiveSecret,
+  }), reopened);
+  assert.equal(Object.hasOwn(resumeRetainedTripSnapshot({
+    scope, hold, archive: legacyEnvelope.archive, archiveSecret,
+  }).plan, 'variants'), false);
   assert.deepEqual(resumed.plan.targets, [{ databaseId, at: restoreFrom, bookmark: providerBookmark }]);
   assert.equal(Object.hasOwn(resumed.plan, 'captureAt'), false);
   assert.deepEqual(resumeRetainedTripSnapshot({ scope, hold: { ...hold, heldAt: '2026-08-26T11:55:00.123456+00:00' },
@@ -332,6 +342,7 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
     { restorePlan: { ...restorePlan, runId: '5678' } },
     { restorePlan: { ...restorePlan, snapshotAt: '2026-08-26T11:55:31.000Z' } },
     { restorePlan: { ...restorePlan, retainedTripRowsSha256: 'a'.repeat(64) } },
+    { restorePlan: { ...restorePlan, variants: ['forecast-witness', ...saved.variants.slice(1)] } },
   ]) {
     await assert.rejects(reconcileCloudflareHeldTripErasures({ ...provider, ...overrides }), /TRIP_RESTORE_RETAINED_ARCHIVE_UNVERIFIED/);
   }
@@ -421,6 +432,7 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.equal((await list(other)).length, 1);
 
   let verifiedLocks = 0;
+  portableDefinitionReads = 0;
   const portable = () => verifyCloudflarePortableTripReplay({
     accountId, cloudflareToken, expectedBindings: bindings, expectedVersion: versionId, fetchImpl: provider.fetchImpl,
     verifyRecoveryLock: async () => { verifiedLocks += 1; return true; },
@@ -542,9 +554,13 @@ test('retained backup preserves witness bytes and restores the exact additive sc
   const erasedId = '90000000-0000-4000-8000-000000000001';
   keepProofTrip(original.active, 2, existingId, kept);
   const originalFormat = await prepareRetainedTripSnapshot(original.shards, []);
-  for (const db of original.active) db.exec(witnessMigration);
-  // A null optional field has the same archived bytes and logical digest.
-  assert.equal(canonicalJson(await prepareRetainedTripSnapshot(original.shards, [])), canonicalJson(originalFormat));
+  for (const index of [2, 7]) original.active[index].exec(witnessMigration);
+  // A null field leaves the row digest as it was, even though the shard format changed.
+  const schemaOnly = await prepareRetainedTripSnapshot(original.shards, []);
+  assert.equal(canonicalJson(schemaOnly.rows), canonicalJson(originalFormat.rows));
+  assert.equal(schemaOnly.sha256, originalFormat.sha256);
+  assert.deepEqual(schemaOnly.variants, original.active.map((_, index) =>
+    [2, 7].includes(index) ? 'forecast-witness' : 'original'));
   original.active[2].prepare('update trip_observations set forecast_witness = ?').run(exactWitness);
   keepProofTrip(original.active, 7, missingId, kept, exactWitness);
   keepProofTrip(restored.active, 2, existingId, kept);
@@ -559,13 +575,34 @@ test('retained backup preserves witness bytes and restores the exact additive sc
     journalCoveredFrom:'2026-08-26T06:00:00.000Z',retainedTripRowsSha256:archived.sha256,
     targets:[{databaseId:bindings[2].database_id,at:'2026-08-26T09:00:00.000Z',bookmark:'synthetic-older-point'}]};
   const archiveSecret='local only witness recovery fixture secret';
+  const schemaOnlyPlan = {...plan, retainedTripRowsSha256: schemaOnly.sha256};
+  const sealedSchemaOnly = sealRetainedTripSnapshot({scope, plan:schemaOnlyPlan, snapshot:schemaOnly, archiveSecret});
+  const resumedSchemaOnly = resumeRetainedTripSnapshot({scope, hold:schemaOnlyPlan, archive:sealedSchemaOnly.archive, archiveSecret});
+  assert.deepEqual(resumedSchemaOnly.plan.variants, schemaOnly.variants);
+  const schemaOnlyRestore = fixture(t);
+  keepProofTrip(schemaOnlyRestore.active, 2, existingId, kept);
+  const schemaReplay = {
+    shards:schemaOnlyRestore.shards, epoch, retainedTripRows:resumedSchemaOnly.rows,
+    retainedTripRowsSha256:schemaOnly.sha256, variants:resumedSchemaOnly.plan.variants,
+    restoredShardIndexes:[2,7], readHoldEpoch:async()=>epoch, readJournalPage:async()=>[],
+  };
+  await assert.rejects(reconcileHeldTripErasures({...schemaReplay,verifyOnly:true}), /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
+  await assert.rejects(reconcileHeldTripErasures({...schemaReplay,restoredShardIndexes:[2]}), /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
+  await assert.rejects(reconcileHeldTripErasures({...schemaReplay,restoredShardIndexes:[0,2,7]}), /TRIP_RESTORE_RECONCILIATION_INPUT_INVALID/);
+  assert.deepEqual(await prepareRetainedTripSnapshot(schemaOnlyRestore.shards, []), originalFormat);
+  assert.equal((await reconcileHeldTripErasures(schemaReplay)).recoveredRows, 0);
+  assert.deepEqual(await prepareRetainedTripSnapshot(schemaOnlyRestore.shards, []), schemaOnly);
+  await reconcileHeldTripErasures({...schemaReplay,verifyOnly:true});
+  schemaOnlyRestore.active[1].exec(witnessMigration);
+  await assert.rejects(reconcileHeldTripErasures(schemaReplay), /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
+  assert.equal(schemaOnlyRestore.active[1].prepare("select count(*) n from pragma_table_info('trip_observations') where name='forecast_witness'").get().n,1);
   const sealed=sealRetainedTripSnapshot({scope,plan,snapshot:archived,archiveSecret});
   assert.equal(sealed.archive.includes(exactWitness),false);
   const reopened=openRetainedTripSnapshot({scope,plan:{...plan,retainedArchiveSha256:sealed.sha256},
     archive:sealed.archive,archiveSecret});
   assert.equal(reopened[2][0][0].forecast_witness,exactWitness);
   const input = { shards:restored.shards, epoch, retainedTripRows:reopened,
-    retainedTripRowsSha256:archived.sha256, readHoldEpoch:async()=>epoch,
+    retainedTripRowsSha256:archived.sha256, variants:archived.variants, restoredShardIndexes:[2,7], readHoldEpoch:async()=>epoch,
     readJournalPage:async()=>[{owner_subject:removed}] };
   const justVerify = () => reconcileHeldTripErasures({...input,verifyOnly:true});
   await assert.rejects(justVerify(), /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
@@ -589,13 +626,14 @@ test('retained backup preserves witness bytes and restores the exact additive sc
 test('a mismatched trip table aborts recovery before restoring bytes or erasing rows', async t => {
   const original = fixture(t), old = fixture(t);
   const kept = 'usr_v1_'+'a'.repeat(43), erased = 'usr_v1_'+'b'.repeat(43);
-  for (const db of original.active) db.exec(witnessMigration);
+  for (const index of [2,4]) original.active[index].exec(witnessMigration);
   keepProofTrip(original.active, 2, '70000000-0000-4000-8000-000000000001', kept, exactWitness);
   keepProofTrip(old.active, 9, '90000000-0000-4000-8000-000000000001', erased);
   old.active[4].exec('alter table trip_observations add column changed text');
   const archived=await prepareRetainedTripSnapshot(original.shards,[erased]);
   await assert.rejects(reconcileHeldTripErasures({shards:old.shards,epoch,retainedTripRows:archived.rows,
-    retainedTripRowsSha256:archived.sha256,readHoldEpoch:async()=>epoch,readJournalPage:async()=>[{owner_subject:erased}]}),
+    retainedTripRowsSha256:archived.sha256,variants:archived.variants,restoredShardIndexes:[2,4],
+    readHoldEpoch:async()=>epoch,readJournalPage:async()=>[{owner_subject:erased}]}),
     /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
   assert.equal(old.active[9].prepare('select count(*) n from trip_observations').get().n,1);
   assert.equal(old.active[2].prepare("select count(*) n from pragma_table_info('trip_observations') where name='forecast_witness'").get().n,0);
