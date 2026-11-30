@@ -21,7 +21,7 @@ export const MINIMUM_ADAPTIVE_FIRST_PAGES_POLL_MS = 60_000;
 const transportFailures = new WeakMap();
 const retryEvidence = new WeakSet();
 const terminalEvidence = new WeakSet();
-const createRejectionEvidence = new WeakSet();
+const createRejectionEvidence = new WeakMap();
 const noPostEvidence = new WeakSet();
 const deliveryCodes = new WeakMap();
 const deliveryResult = data => { const value = Object.freeze(data); deliveryCodes.set(value, data.code); return value; };
@@ -29,7 +29,8 @@ export const sealedPagesDeliveryDiagnostic = delivery => deliveryCodes.get(deliv
 const transportError = code => { const error = new Error(code); transportFailures.set(error, code); return error; };
 export const hasSealedPagesRetryEvidence = delivery => retryEvidence.has(delivery);
 export const hasSealedPagesTerminalEvidence = delivery => terminalEvidence.has(delivery);
-export const hasSealedPagesCreateRejectionEvidence = delivery => createRejectionEvidence.has(delivery);
+export const hasSealedPagesCreateRejectionEvidence = (delivery, seal) => createRejectionEvidence.has(delivery)
+  && (seal === undefined || createRejectionEvidence.get(delivery) === seal);
 export const hasSealedPagesNoPostEvidence = delivery => noPostEvidence.has(delivery);
 export const sealedPagesFailureCode = error => pagesIdentityFailureCode(error)
   ?? transportFailures.get(error) ?? 'PAGES_TRANSPORT_UNPROVED';
@@ -235,11 +236,11 @@ async function executeSealedPagesDeployment({
     receipt = admitPagesCreateResponse(createResponse, request);
   } catch (error) {
     const cause = sealedPagesFailureCode(error);
-    // A concrete rejection is not a missing POST, a terminal deployment, or retry authority.
+    // Record a concrete rejection of this sealed request separately from missing or unknown writes.
     if (cause === 'PAGES_CREATE_HTTP_404' && createResponse?.status === 404
       && createResponse.url === request.url) {
       const rejected = deliveryResult({ outcome: 'REJECTED', code: cause, request });
-      createRejectionEvidence.add(rejected);
+      createRejectionEvidence.set(rejected, seal);
       return rejected;
     }
     return deliveryResult({ outcome: 'UNKNOWN', code: cause === 'PAGES_TRANSPORT_UNPROVED'

@@ -818,6 +818,10 @@ Sletning kræver positiv tidligere publicering for hver kandidat, en verificeret
 
 Forløbet er forberedt og deaktiveret. Den faktiske fulde arkiv-/Auth-gendannelse, præcis kildekvalifikation, afklaring af gamle rester og samlet målt Free-margin er stadig åbne krav. Der påstås ikke atomisk live-snapshot, gendannede Storage-filbytes, produktionsgendannelse eller afsluttet brugersletning. Se håndbog 89.347 og tillægget til DEC-0255; aktuelle målinger og variabelkvitteringer føres privat.
 
+## 30. november — første, bekræftede Pages-afvisning
+
+Den lokale ændring giver det eksisterende Pages-job mulighed for ét genforsøg af samme forseglede pakke efter en bekræftet HTTP 404 fra den første CREATE. Den normale adgang til at udgive, gentagne observationer af den offentlige forgænger, grænsen før næste ordinære vejrstart og den efterfølgende offentlige kontrol gælder fortsat. Ukendte svar og 404 fra andre opslag giver ingen ret til et nyt kald. Den historiske årsag hos GitHub er fortsat ukendt. Kandidatens virkning i GitHub og på den offentlige side mangler at blive verificeret.
+
 ## 13. november — faktisk Pages-kodeversion og afvist CREATE
 
 Den installerede kildevælger skelner nu også mellem en almindelig kodeopdatering og det eksisterende valg om at udgive nyere gemt vejr. Hvert formål skal passe præcist med sine flag. Begge veje kræver fortsat den faktisk aktuelle model og installeret SQL, afsluttet genoptagelseskontrol og en inaktiv skriver. En standardkodeopdatering beholder den offentlige prognosetime; gemt vejr skal stadig være nyere, komme fra en godkendt forfader og bestå de normale kontroller af horisont, 210 zoner, 673 kystdele, originale data og offentlig levering. Ingen leverandørhentning eller opgraderingsret følger af kildevalget.

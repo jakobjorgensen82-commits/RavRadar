@@ -89,6 +89,8 @@ function fakeService({ replayOldStatus = false, duplicate = false, createThrows 
       posts.push({ id, artifactId: body.artifact_id });
       postTimes.push(clock);
       if (createThrows) throw new Error('synthetic create timeout');
+      const httpStatus = typeof createHttp === 'function' ? createHttp(posts.length) : createHttp;
+      if (httpStatus < 200 || httpStatus >= 300) return reply(url, {}, httpStatus);
       polling = true;
       const terminal = posts.length === 1 ? firstTerminal : 'succeed';
       statusById.set(id, statusSequence ? [...statusSequence] : immediateFirst ? [terminal] : ['deployment_queued', terminal]);
@@ -97,13 +99,15 @@ function fakeService({ replayOldStatus = false, duplicate = false, createThrows 
         ? createReplyExtra({ id, buildVersion: body.pages_build_version }) : createReplyExtra;
       return reply(url, { id: replayOldStatus ? '../foreign' : id, page_url: host,
         ...(legacyStatusUrl ? { status_url: 'https://api.github.com/repos/' + localSeal.repository + '/pages/deployment/status/' + id } : {}),
-        ...createExtra }, createHttp);
+        ...createExtra }, httpStatus);
     }
     const version = url.split('/').at(-1);
     if (!polling) {
-      if (priorStatus === 'throws') throw new Error('NEVER_PRINT_PRIVATE_TRANSPORT_TEXT');
-      if (typeof priorStatus === 'number') return reply(url, {}, priorStatus);
-      return reply(url, lastTerminal === null ? {} : { status: lastTerminal, ...priorReplyExtra });
+      const prior = typeof priorStatus === 'function' ? priorStatus(posts.length) : priorStatus;
+      if (prior === 'throws') throw new Error('NEVER_PRINT_PRIVATE_TRANSPORT_TEXT');
+      if (typeof prior === 'number') return reply(url, {}, prior);
+      const status = typeof priorStatus === 'function' ? prior : lastTerminal;
+      return reply(url, status === null ? {} : { status, ...priorReplyExtra });
     }
     reads.push(version);
     assert(statusById.has(version));
@@ -856,7 +860,7 @@ test('post-CREATE non-string last status keeps finite HOLD even after actual PEN
   }
 });
 
-test('a concrete CREATE 404 rejection is neither a missing POST nor terminal or retry evidence', async () => {
+test('a concrete CREATE 404 rejection is separately branded rather than terminal or no-POST evidence', async () => {
   const server = fakeService({ createHttp: 404 });
   const delivery = await server.deploy(1);
   assert.equal(delivery.outcome, 'REJECTED'); assert.equal(delivery.code, 'PAGES_CREATE_HTTP_404');
@@ -869,12 +873,82 @@ test('a concrete CREATE 404 rejection is neither a missing POST nor terminal or 
   const result = await publishSealedPagesWithRecovery({ seal, predecessorSha256: old,
     submit: (_seal, ordinal) => submitServer.deploy(ordinal), readPublic: async () => old,
     revalidateWriter: async () => true, timeRemainingMs: () => MINIMUM_RECOVERY_WINDOW_MS, pause: async () => {} });
-  assert.equal(result.kind, 'HOLD'); assert.equal(result.stage, 'FIRST_DEPLOYMENT');
-  assert.equal(submitServer.posts.length, 1);
+  assert.equal(result.kind, 'HOLD'); assert.equal(result.stage, 'SECOND_DEPLOYMENT');
+  assert.equal(submitServer.posts.length, 2);
   for (const options of [{ createHttp: 403 }, { createHttp: 422 }, { createHttp: 500 }, { createThrows: true }]) {
     const other = fakeService(options), unknown = await other.deploy(1);
     assert.equal(unknown.outcome, 'UNKNOWN'); assert.equal(hasSealedPagesCreateRejectionEvidence(unknown), false);
     assert.equal(hasSealedPagesNoPostEvidence(unknown), false); assert.equal(other.posts.length, 1);
+  }
+});
+
+test('the exact first CREATE 404 can retry the same sealed artifact once under the normal fences', async () => {
+  const recovered = fakeService({ createHttp: count => count === 1 ? 404 : 200 });
+  const run = (server, { visible = [old, old, old], fence = true, remaining = MINIMUM_RECOVERY_WINDOW_MS,
+    cloneDelivery = false, targetSeal = seal } = {}) => publishSealedPagesWithRecovery({
+      seal: targetSeal, predecessorSha256: old,
+      submit: async (_seal, ordinal) => {
+        const delivery = await server.deploy(ordinal);
+        return cloneDelivery ? structuredClone(delivery) : delivery;
+      },
+      readPublic: async () => visible.shift(), revalidateWriter: async () => fence,
+      timeRemainingMs: () => remaining, pause: async () => {},
+    });
+  const result = await run(recovered);
+  assert.equal(result.kind, 'VERIFY_PUBLIC');
+  assert.equal(result.attempts, 2);
+  assert.equal(result.delivery.receipt.pageUrl, host);
+  assert.deepEqual(recovered.posts.map(({ artifactId }) => artifactId), [seal.artifactId, seal.artifactId]);
+  assert.deepEqual(recovered.intents.map(({ buildVersion, artifactDigestSha256, deliveryOrdinal }) =>
+    [buildVersion, artifactDigestSha256, deliveryOrdinal]),
+  [[seal.headSha, seal.artifactDigestSha256, 1], [seal.headSha, seal.artifactDigestSha256, 2]]);
+  assert.notEqual(recovered.intents[0].clientIntentSha256, recovered.intents[1].clientIntentSha256);
+
+  for (const options of [{ fence: false }, { remaining: MINIMUM_RECOVERY_WINDOW_MS - 1 },
+    { cloneDelivery: true }, { targetSeal: { ...seal, targetPublicManifestSha256: '6'.repeat(64) } },
+    { visible: [old, old, '9'.repeat(64)] }, { visible: [old, seal.targetPublicManifestSha256] }]) {
+    const stopped = fakeService({ createHttp: count => count === 1 ? 404 : 200 });
+    assert.equal((await run(stopped, options)).kind, 'HOLD');
+    assert.equal(stopped.posts.length, 1);
+  }
+  const pending = fakeService({ createHttp: count => count === 1 ? 404 : 200,
+    priorStatus: sent => sent === 0 ? 404 : 'deployment_queued' });
+  assert.equal((await run(pending)).kind, 'HOLD');
+  assert.equal(pending.posts.length, 1);
+  const uncertain = fakeService({ createThrows: true, priorStatus: 404 });
+  assert.equal((await run(uncertain)).kind, 'HOLD');
+  assert.equal(uncertain.posts.length, 1);
+});
+
+test('the ordinary caller reserves a post-rejection write only after its fresh writer and budget checks', async () => {
+  const fs = await import('node:fs/promises'), { runInNewContext } = await import('node:vm');
+  const path = await import('node:path');
+  const source = (await fs.readFile(new URL('./deploy-ordinary-pages-with-immediate-retry.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const start = source.indexOf('beforeCreate: async intent => {');
+  const end = source.indexOf('\n    },', start);
+  assert(start >= 0 && end > start);
+  const program = '(' + source.slice(start + 'beforeCreate: '.length, end) + '\n})({})';
+  const rejected = await fakeService({ createHttp: 404 }).deploy(1);
+  for (const { overrides, admitted } of [
+    { overrides: {}, admitted: true },
+    { overrides: { deliveries: [structuredClone(rejected)] }, admitted: false },
+    { overrides: { timeRemainingMs: () => MINIMUM_RECOVERY_WINDOW_MS }, admitted: false },
+    { overrides: { revalidateWriter: async () => false }, admitted: false },
+    { overrides: { readHandoff: async () => ({ ...seal, artifactDigestSha256: '6'.repeat(64) }) }, admitted: false },
+  ]) {
+    const reservations = [];
+    assert.equal(await runInNewContext(program, { deliveryOrdinal: 2, deliveries: [rejected],
+      predecessorSha256: old, readPublic: async () => old, revalidateWriter: async () => true,
+      expectedSeal: seal, readHandoff: async () => seal, sha256CanonicalJson: JSON.stringify,
+      timeRemainingMs: () => MINIMUM_RECOVERY_WINDOW_MS + 3 * 60_000, NORMAL_PAGES_COMPLETION_RESERVE_MS,
+      MINIMUM_RECOVERY_WINDOW_MS, completionReserveMs: NORMAL_PAGES_COMPLETION_RESERVE_MS, minimumPollMs: 6 * 60_000,
+      hasOrdinaryPagesWriteBudget, hasSealedPagesRetryEvidence, hasSealedPagesCreateRejectionEvidence,
+      readJson: async () => assert.fail('A rejected CREATE has no status receipt to read'),
+      path, receiptDir: 'synthetic-intent', runId: seal.runId,
+      fs: { writeFile: async (...args) => reservations.push(args) }, ...overrides,
+    }), admitted);
+    assert.equal(reservations.length, Number(admitted));
+    if (admitted) assert.equal(reservations[0][2].flag, 'wx');
   }
 });
 
@@ -892,6 +966,7 @@ test('the actual CLI closure block accounts for every attempted transport and a 
   for (const entry of [
     { deliveries: [rejected], expected: true },
     { deliveries: [failed, secondRejected], expected: true },
+    { deliveries: [rejected, secondRejected], expected: true },
     { deliveries: [structuredClone(rejected)], expected: false },
     { deliveries: [failed, unknown], expected: false },
     { deliveries: [rejected], visible: seal.targetPublicManifestSha256, expected: false },
