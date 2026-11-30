@@ -116,12 +116,14 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   zoneInfoPanel:[MAP_FORECAST_PANEL_SOURCE_TEST],
   publicUI:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
-    'node scripts/test-ravscore-public-data-service-binding.mjs',
     'node scripts/test-ravscore-public-browser-closure.mjs',
     'node scripts/test-map-forecast-timeline.mjs',
     MAP_FORECAST_PANEL_SOURCE_TEST,
     'node --test scripts/test-map-timeline-generation.mjs',
     'node scripts/test-rav-assistant-main-edge-roundtrip.mjs',
+  ],
+  publicDataService:[
+    'node scripts/test-ravscore-public-data-service-binding.mjs',
   ],
   adminUI:[
     'node scripts/test-admin-initial-dashboard-4.0.77.mjs',
@@ -367,6 +369,7 @@ const PATH_AREAS=freeze({
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
     'js/services/data-service.js',
+    'scripts/lib/assert-public-app-forecast-loading.mjs',
     'scripts/test-ravscore-public-data-service-binding.mjs',
     'scripts/test-ravscore-public-browser-closure.mjs',
     'scripts/test-map-forecast-timeline.mjs',
@@ -374,8 +377,15 @@ const PATH_AREAS=freeze({
     'scripts/test-public-json-reader-bridge.mjs',
     'scripts/test-public-cold-start-4.0.303.mjs',
   ],
+  publicDataService:[
+    'js/services/data-service.js',
+    'js/ui/admin-dashboard.js',
+    'js/ui/admin-active-ravscore.js',
+    'scripts/lib/assert-public-app-forecast-loading.mjs',
+    'scripts/test-ravscore-public-data-service-binding.mjs',
+  ],
   adminUI:[
-    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-private-trip-study.js',
+    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-active-ravscore.js','js/ui/admin-private-trip-study.js',
     'js/services/admin-document-store.js','js/services/visitor-report-service.js',
     'js/services/admin-account-categories.js','js/services/admin-trip-count.js',
     'js/services/private-trip-study.js',

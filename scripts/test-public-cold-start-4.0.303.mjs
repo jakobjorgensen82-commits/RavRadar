@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { exactRelativeModuleSpecifiers } from './lib/static-module-closure.mjs';
+import { assertPublicAppForecastLoading } from './lib/assert-public-app-forecast-loading.mjs';
 import { createServiceWorkerControllerChangeHandler } from '../js/core/public-page-resume.js';
 
 function harness(initiallyControlled = false) {
@@ -42,6 +43,8 @@ const [app, worker] = await Promise.all([
   fs.readFile(new URL('../app.js', import.meta.url), 'utf8'),
   fs.readFile(new URL('../service-worker.js', import.meta.url), 'utf8')
 ]);
+
+assertPublicAppForecastLoading(app);
 
 assert.doesNotMatch(app, /const manifestPromise=loadDataManifest\(\)/, 'Den afviste parallelle startgren må ikke være tilbage.');
 const startMarker='  const manifest=await loadDataManifest();activeManifest=manifest;';
