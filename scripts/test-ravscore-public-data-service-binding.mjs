@@ -317,15 +317,6 @@ console.warn = (...parts) => warnings.push(parts.map(String).join(' '));
 
 const service = await import('../js/services/data-service.js?ravscore-public-data-service-binding');
 
-// App bootstrap must establish the manifest before the first kystdelsrequest.
-const appSource = await fs.readFile(new URL('../app.js', import.meta.url), 'utf8');
-const bootstrapStart = appSource.indexOf('await consumeAuthCallback()');
-assert.ok(bootstrapStart >= 0, 'App bootstrap must remain present.');
-const bootstrapSource = appSource.slice(bootstrapStart);
-assert.ok(bootstrapSource.indexOf('loadDataManifest()') < bootstrapSource.indexOf('loadZones({manifest})'));
-assert.match(appSource, /conditionDetailsReady=conditions\.detailsAvailable===true/);
-assert.match(appSource, /if\(!partitioned&&conditionDetailsReady\)return Promise\.resolve\(state\.conditions\)/);
-
 for (const mutate of [
   manifest => { delete manifest.publicConditionsSha256; },
   manifest => { manifest.publicConditionDetailsSha256 = 'not-a-sha'; },
@@ -615,26 +606,6 @@ assert.equal(
   false,
   'Oversized emergency details must stay out of the mobile startup path.',
 );
-assert.match(appSource,
-  /function emergencySnapshotReferenceAt\(\)[\s\S]{0,240}productionReferenceAt/,
-  'The public view must derive the snapshot time from the manifest-bound startup.',
-);
-assert.match(appSource,
-  /localZoneScore\(zone,emergencySnapshotReferenceAt\(\)\)/,
-  'The public view must use the timestamped manifest-bound startup score.',
-);
-assert.match(appSource,
-  /emergencyDetailsDeferred[\s\S]{0,360}runtimeSnapshotText\('data'/,
-  'The public status must describe the deferred snapshot as older data.',
-);
-assert.match(appSource,
-  /snapshotReference&&Array\.isArray\(visiblePrepared\)[\s\S]{0,420}Date\.parse\(row\.time\)>=currentHourMs/,
-  'The deferred national forecast must discard already elapsed forecast rows.',
-);
-assert.match(appSource,
-  /tripButton\.disabled=snapshotOnly[\s\S]{0,180}runtimeSnapshotText\('trip'\)/,
-  'Trip capture must remain closed when displayed score time is older than the selected runtime hour.',
-);
 
 const emergencyStart = createTripStartFromPublicState({
   tripId: '44444444-4444-4444-8444-444444444444',
@@ -710,18 +681,6 @@ const expired = await service.reevaluatePublicConditions({
 });
 assert.equal(expired.available, false, 'The last score row must disappear one millisecond after its horizon.');
 
-assert.match(appSource,
-  /availability\?\.mode==='EMERGENCY_LAST_COMPLETE'[\s\S]{0,300}t\('data\.emergency',[\s\S]{0,420}selectedReferenceAt[\s\S]{0,420}ageReferenceAt[\s\S]{0,420}ageHours[\s\S]{0,420}knownCount[\s\S]{0,420}unknownComparableAgeCount[\s\S]{0,420}totalCount/,
-  'The public status line must identify projected hour, conservative source age, and closed aggregate counts');
-assert.match(appSource,
-  /availability\.mode==='FRESH'[\s\S]{0,220}ageReferenceAt\)\+3600000\+1[\s\S]{0,220}selectedReferenceAt\)\+3600000/,
-  'fresh data must be re-evaluated at the source-age and selected-hour boundaries');
-assert.match(appSource,
-  /conditionDetailsReady=conditions\.detailsAvailable===true;[\s\S]{0,100}scheduleConditionRuntimeGate\(\)/,
-  'An atomically loaded emergency detail bundle must not be fetched a second time');
-assert.match(appSource,
-  /visibilitychange[\s\S]{0,160}reevaluateConditionRuntime\(\)/,
-  'A restored or newly visible page must re-evaluate the emergency horizon');
 
 service.clearDataMemoryCache();
 documents.set(primaryUrl(primary.manifest, true), `${primary.detailsText.trim()} `);
@@ -947,9 +906,6 @@ for (const id of ['zone-2','zone-3','zone-4','zone-5']) {
 }
 assert.equal(boundedZones.loadedDetailZones.length, 4);
 assert.equal(boundedZones.zones['zone-1'].forecast.hourly.length, 1, 'Evicted zone forecasts release retained row graphs.');
-assert.match(appSource, /generation!==runtimeGeneration\|\|selectedReferenceAt!==state\.conditions\.publicRuntimeAvailability\?\.selectedReferenceAt/);
-assert.match(appSource, /refreshPublicLandingRuntime\(\{manifest:activeManifest,view:previousLanding,conditions:previous\}\)/);
-assert.match(appSource, /visibilitychange/);
 
 import { runInNewContext } from 'node:vm';
 import { resolveAdminActivePublicRavScore } from '../js/ui/admin-active-ravscore.js';

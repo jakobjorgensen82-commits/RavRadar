@@ -308,6 +308,24 @@ function assertAssistantEdgePlanScope({baselineCommit,baselineTree,rewriteTree,m
     assert.equal(ui.selection,'CURRENT_CONTRACTS');assert.equal(ui.areas.assistantEdge,undefined);
     assert.deepEqual(ui.areas.publicUI.commands,CURRENT_CONTRACT_COMMANDS.publicUI);
     assert.equal(ui.commands.filter(command=>command===roundtrip).length,1);
+    const dataCommand='node scripts/test-ravscore-public-data-service-binding.mjs';
+    assert(!ui.commands.includes(dataCommand));
+    const dataService='js/services/data-service.js';
+    assert.deepEqual(currentSourceTargets(dataService).owners,[
+      {area:'publicUI',commands:CURRENT_CONTRACT_COMMANDS.publicUI},
+      {area:'publicDataService',commands:[dataCommand]},
+      {area:'sharing',commands:CURRENT_CONTRACT_COMMANDS.sharing},
+    ]);
+    const dataTree=rewriteTree(baselineTree,[[dataService,Buffer.from('// Synthetic existing data service\n')]]);
+    const dataBase=makeCommit(dataTree,[baselineCommit],'synthetic existing data service');
+    const dataHead=makeCommit(rewriteTree(dataTree,[[dataService,Buffer.from('// Synthetic data service change\n')]]),
+      [dataBase],'synthetic data service change');
+    checkoutCommit(dataHead);
+    const service=plan({baselineCommit:dataBase,candidateCommit:dataHead,expectedHead:dataHead});
+    results.push({label:'public-data-service',plan:service});
+    assert.equal(service.selection,'CURRENT_CONTRACTS',JSON.stringify(service));
+    assert.deepEqual(service.areas.publicDataService.commands,[dataCommand]);
+    assert.equal(service.commands.filter(command=>command===dataCommand).length,1);
     for(const file of ['supabase/functions/_shared/unclassified-assistant.ts',
       'supabase/functions/other-assistant/index.ts','supabase/functions/ravradar-assistant/diagnostic.ts',
       'scripts/test-rav-assistant-extra.mjs']){
