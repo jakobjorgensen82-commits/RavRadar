@@ -662,6 +662,33 @@ test('additive replay refuses a changed identity, bytes or erasure authority bef
   assert.equal(writeAttempts, 0);
 });
 
+test('additive replay uses the archive and erasure journal verified before the first hold read', async t => {
+  const historical = fixture(t), live = fixture(t);
+  const erased = 'usr_v1_' + 'b'.repeat(43);
+  const nextTimestamp = '2026-08-26T11:00:00.000Z';
+  for (const database of [historical.active[2], live.active[2]]) database.exec(witnessMigration);
+  keepProofTrip(historical.active, 2, replayId(1), replayOwner, exactWitness);
+  keepProofTrip(historical.active, 7, replayId(2), erased);
+  const archive = await prepareRetainedTripSnapshot(historical.shards, []);
+  const journalSubjects = [erased];
+  const result = await replayAdditiveRetainedTripSnapshot({
+    shards: live.shards, archive, journalSubjects,
+    verifyHold() {
+      archive.rows[2][0][0].submitted_at = nextTimestamp;
+      archive.variants[2] = 'original';
+      archive.sha256 = 'f'.repeat(64);
+      journalSubjects[0] = replayOwner;
+      return true;
+    },
+  });
+  assert.equal(result.recoveredRows, 2);
+  assert.deepEqual(live.active[2].prepare('select * from trip_observations').get(),
+    historical.active[2].prepare('select * from trip_observations').get());
+  assert.equal(live.active[7].prepare('select * from trip_observations').get(), undefined);
+  assert.equal(live.active[0].prepare('select 1 from trip_observation_registry where client_observation_id = ?')
+    .get(replayId(2)), undefined);
+});
+
 test('retained backup preserves witness bytes and restores the exact additive schema while held', async t => {
   const original = fixture(t), restored = fixture(t);
   const kept = 'usr_v1_'+'a'.repeat(43), removed = 'usr_v1_'+'b'.repeat(43);

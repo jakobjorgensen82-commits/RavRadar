@@ -554,28 +554,42 @@ function mergeAdditiveRetainedRows(current, archived, erasedSubjects) {
 // The caller must authenticate the archive and supply the complete erasure
 // journal under an effective writer hold. Only isolated SQLite uses this today.
 export async function replayAdditiveRetainedTripSnapshot({ shards, archive, journalSubjects, verifyHold }) {
+  const erasedSubjects = Array.isArray(journalSubjects) ? [...journalSubjects] : null;
   if (!Array.isArray(shards) || shards.length !== 10 || new Set(shards).size !== 10
     || shards.some(shard => typeof shard?.prepare !== 'function')
-    || typeof verifyHold !== 'function' || !Array.isArray(journalSubjects)
-    || new Set(journalSubjects).size !== journalSubjects.length
-    || [...journalSubjects].some(subject => typeof subject !== 'string' || !subjectPattern.test(subject))) {
+    || typeof verifyHold !== 'function' || erasedSubjects === null
+    || new Set(erasedSubjects).size !== erasedSubjects.length
+    || erasedSubjects.some(subject => typeof subject !== 'string' || !subjectPattern.test(subject))) {
     throw new Error('TRIP_RESTORE_RECONCILIATION_INPUT_INVALID');
   }
-  if (!validRetainedVariants(archive?.variants)
-    || retainedDigest(archive.rows, new Set()) !== archive.sha256
-    || !retainedVariantsMatchRows(archive.variants, archive.rows)) throw archiveError();
-  verifyRetainedIdentities(archive.rows);
+  const archivedVariants = Array.isArray(archive?.variants) ? [...archive.variants] : null;
+  const archiveDigest = archive?.sha256;
+  if (!validRetainedVariants(archivedVariants) || !Array.isArray(archive.rows) || archive.rows.length !== 10) {
+    throw archiveError();
+  }
+  // Verified row columns contain only scalar values. Copy each record so
+  // the validated rows and SQL readback cannot change during awaited I/O.
+  const archivedRows = archive.rows.map(tables => {
+    if (!Array.isArray(tables) || tables.length !== retainedTables.length) throw retainedRowsError();
+    return tables.map(rows => {
+      if (!Array.isArray(rows)) throw retainedRowsError();
+      return rows.map(row => ({ ...row }));
+    });
+  });
+  if (retainedDigest(archivedRows, new Set()) !== archiveDigest
+    || !retainedVariantsMatchRows(archivedVariants, archivedRows)) throw archiveError();
+  verifyRetainedIdentities(archivedRows);
 
   async function requireHold() {
     if (await verifyHold() !== true) throw new Error('TRIP_RESTORE_HOLD_UNVERIFIED');
   }
   await requireHold();
   const variants = await Promise.all(shards.map(readRetainedTripTableVariant));
-  if (variants.some((variant, index) => variant === 'original' && archive.variants[index] !== 'original')) {
+  if (variants.some((variant, index) => variant === 'original' && archivedVariants[index] !== 'original')) {
     throw retainedRowsError();
   }
   const current = await captureRetainedTripRows(shards, []);
-  const rows = mergeAdditiveRetainedRows(current, archive.rows, journalSubjects);
+  const rows = mergeAdditiveRetainedRows(current, archivedRows, erasedSubjects);
   const expectedSha256 = retainedDigest(rows, new Set());
   if (Buffer.byteLength(canonicalJson(rows)) > maximumSnapshotBytes) throw archiveError();
   verifyRetainedIdentities(rows);
