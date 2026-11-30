@@ -48,6 +48,11 @@ assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
 const weatherUpdater='scripts/update-weather.mjs';
 const weatherOnly=sourceCommandsForChangedPaths([weatherUpdater]);
 assert(weatherOnly.includes(pythonContracts));
+assert(weatherOnly.includes('node --test ' + [
+  'scripts/test-dmi-bulk-forecast-integration.mjs',
+  'scripts/test-dmi-protected-tuple-continuity.mjs',
+  'scripts/test-protected-live-current-assembly.mjs',
+].join(' ')));
 for(const paths of [[weatherUpdater,dmiFixture],[dmiFixture,weatherUpdater]]){
   const mixed=sourceCommandsForChangedPaths(paths);
   assert.deepEqual(new Set(mixed),new Set(weatherOnly));
