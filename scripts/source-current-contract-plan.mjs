@@ -71,6 +71,8 @@ const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-pane
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
 
+const OPERATIONAL_PYTHON_SOURCE_TEST='node --test scripts/test-current-operational-python-contracts.mjs';
+
 export const CURRENT_CONTRACT_COMMANDS=freeze({
   core:[
     'node scripts/validate-release-version.mjs',
@@ -178,7 +180,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-dmi-budget-rotation-4.0.189.mjs',
   ],
   dmiCollectionRecovery:[
-    'node --test scripts/test-current-operational-python-contracts.mjs',
+    OPERATIONAL_PYTHON_SOURCE_TEST,
   ],
   weatherScalarPlanning:[
     'node --test scripts/test-weather-component-normal-wireup.mjs',
@@ -211,7 +213,8 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     "node scripts/test-dmi-part-continuity.mjs",
     "node scripts/test-dmi-marine-run-seam-recovery.mjs",
     "node scripts/test-dmi-bulk-storage.mjs",
-    "node --test scripts/test-current-operational-python-contracts.mjs scripts/test-dmi-bulk-forecast-integration.mjs scripts/test-dmi-protected-tuple-continuity.mjs scripts/test-protected-live-current-assembly.mjs",
+    OPERATIONAL_PYTHON_SOURCE_TEST,
+    "node --test scripts/test-dmi-bulk-forecast-integration.mjs scripts/test-dmi-protected-tuple-continuity.mjs scripts/test-protected-live-current-assembly.mjs",
     "node --test scripts/test-weather-component-normal-wireup.mjs",
     "node scripts/test-weather-acquisition-workflows.mjs",
     "node scripts/test-current-operational-live-adapter.mjs",

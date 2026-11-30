@@ -42,6 +42,18 @@ const sharing=sourceCommandsForChangedPaths(['scripts/forecast-share/handler.mjs
 assert(sharing.includes('node scripts/test-forecast-share-projection.mjs'));
 assert.equal(new Set(sharing).size,sharing.length);
 assert(!sharing.some(c=>/native-postgres|test-source-current-contracts/.test(c)));
+const pythonContracts='node --test scripts/test-current-operational-python-contracts.mjs';
+const dmiFixture='scripts/test-dmi-native-provenance.py';
+assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
+const weatherUpdater='scripts/update-weather.mjs';
+const weatherOnly=sourceCommandsForChangedPaths([weatherUpdater]);
+assert(weatherOnly.includes(pythonContracts));
+for(const paths of [[weatherUpdater,dmiFixture],[dmiFixture,weatherUpdater]]){
+  const mixed=sourceCommandsForChangedPaths(paths);
+  assert.deepEqual(new Set(mixed),new Set(weatherOnly));
+  assert.equal(mixed.join(' ').split(' ')
+    .filter(argument=>argument==='scripts/test-current-operational-python-contracts.mjs').length,1);
+}
 const nativeFixture='node --test scripts/test-native-postgres-evidence.mjs';
 assert.deepEqual(sourceCommandsForChangedPaths([],{includeNativeEvidenceFixture:true}),[nativeFixture]);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/native-postgres-evidence.mjs'],
