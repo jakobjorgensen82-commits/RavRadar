@@ -43,10 +43,10 @@ function fakeBucket() {
       history.push('get');
       return Buffer.from(objects.get(path));
     },
-    async anonymousStatus(path) {
+    async anonymousReadDenial(path) {
       history.push('anonymous');
       assert(objects.has(path));
-      return 403;
+      return { denied: true };
     },
     async removeExact(path) {
       history.push('delete');
@@ -110,12 +110,65 @@ test('refuses oversized inputs and caps without creating a storage object', asyn
 });
 
 test('refuses any anonymous response other than a definitive denial and cleans its verified object', async () => {
-  for (const status of [200, 206, 503]) {
-    const { objects, storage } = fakeBucket();
-    storage.anonymousStatus = async () => status;
-    await assert.rejects(run(storage), error('ANONYMOUS_READ_NOT_DENIED'));
-    assert.equal(objects.size, 0);
-  }
+  const { objects, storage } = fakeBucket();
+  storage.anonymousReadDenial = async () => ({ denied: false });
+  await assert.rejects(run(storage), error('ANONYMOUS_READ_NOT_DENIED'));
+  assert.equal(objects.size, 0);
+});
+
+test('only accepts the exact Cloudflare 400 authorization denial through the real probe transport', async t => {
+  const credentials = { accountId: '1'.repeat(32), accessKeyId: 'fixture', secretAccessKey: 'fixture' };
+  const origin = 'https://' + credentials.accountId + '.eu.r2.cloudflarestorage.com';
+  const bucketPath = '/' + context.bucketId;
+  const authorizationXml = '<Error><Code>InvalidArgument</Code><Message>Authorization</Message></Error>';
+  let anonymousResponse = authorizationXml;
+  let object;
+  let signedReadPath;
+  t.mock.method(globalThis, 'fetch', async (input, request) => {
+    const url = new URL(input);
+    const headers = new Headers(request.headers);
+    assert.equal(url.origin, origin);
+    assert.equal(request.redirect, 'manual');
+    if (!headers.has('authorization')) {
+      assert.equal(request.method, 'GET');
+      assert.equal(headers.get('range'), 'bytes=0-0');
+      assert.equal(url.pathname, signedReadPath);
+      assert.equal(url.pathname, object.path);
+      assert.equal(url.search, '');
+      return new Response(anonymousResponse, { status: 400, headers: { 'content-type': 'application/xml' } });
+    }
+    if (request.method === 'HEAD') return new Response(null, { status: url.pathname === bucketPath ? 200 : 404 });
+    if (request.method === 'GET' && url.pathname === bucketPath) {
+      assert.equal(object, undefined);
+      return new Response('<ListBucketResult><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>');
+    }
+    if (request.method === 'PUT') {
+      assert.equal(object, undefined);
+      assert.equal(headers.get('if-none-match'), '*');
+      const bytes = Buffer.from(request.body);
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      assert.equal(url.pathname, bucketPath + '/bundles/sha256/' + digest + '.json.gz');
+      object = { path: url.pathname, bytes };
+      return new Response(null, { status: 200 });
+    }
+    assert.equal(url.pathname, object.path);
+    if (request.method === 'GET') {
+      signedReadPath = url.pathname;
+      return new Response(object.bytes);
+    }
+    assert.equal(request.method, 'DELETE');
+    object = undefined;
+    return new Response(null, { status: 204 });
+  });
+
+  const result = await roundTripPortableTripSnapshot({ snapshot, context, credentials });
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.equal(result.receipt.cleanupVerified, true);
+  assert.equal(object, undefined);
+
+  anonymousResponse = authorizationXml.replace('Authorization', 'Invalid object key');
+  await assert.rejects(roundTripPortableTripSnapshot({ snapshot, context, credentials }), error('ANONYMOUS_READ_NOT_DENIED'));
+  assert.equal(object, undefined);
 });
 
 test('no success receipt when deletion is ambiguous and authenticated readback still sees the object', async () => {
