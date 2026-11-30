@@ -2,10 +2,11 @@ const APP_VERSION = "4.0.603";
 const CACHE_PREFIX = "ravradar-app-";
 const PUBLIC_JSON_TRANSPORT = "public-json-bridge-20261103";
 const COMPACT_MAP = "plain-map-v3-20261104";
-const CACHE = `${CACHE_PREFIX}${APP_VERSION.replaceAll('.', '-')}-${PUBLIC_JSON_TRANSPORT}-${COMPACT_MAP}-owner-notice-20261109-account-report-20261125-assistant-raman-route-trip-test-water-level-card-20261128-trip-hour-20261129-trip-owner-20261129-auth-tabs-20261129-trip-forecast-20261129-points-complete-revision-20261130`;
+const CACHE = `${CACHE_PREFIX}${APP_VERSION.replaceAll('.', '-')}-${PUBLIC_JSON_TRANSPORT}-${COMPACT_MAP}-owner-notice-20261109-account-report-20261125-assistant-raman-route-trip-test-water-level-card-20261128-trip-hour-20261129-trip-owner-20261129-auth-tabs-20261129-trip-forecast-20261129-points-complete-revision-20261130-trip-statistics-copy-20261130`;
 const ACCOUNT_PANEL_ASSET = `./js/ui/account-panel.js?v=${APP_VERSION}&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129`;
 const AUTH_SESSION_ASSET = `./js/services/auth-service.js?v=${APP_VERSION}&auth-tabs=20261129`;
 const TRIP_OBSERVATION_ASSET = `./js/services/observation-service.js?v=${APP_VERSION}&trip-owner=20261129&trip-forecast=20261129`;
+const I18N_ASSET = `./js/i18n.js?v=${APP_VERSION}`;
 const STATIC = [
   AUTH_SESSION_ASSET,
   TRIP_OBSERVATION_ASSET,
@@ -21,7 +22,7 @@ const STATIC = [
   `./js/core/public-page-resume.js?v=${APP_VERSION}`,
   ACCOUNT_PANEL_ASSET,
   "./js/services/vendor/fflate-0.8.2/browser.js",
-  "./","./index.html","./about.html","./learn.html","./admin.html",`./about.css?v=${APP_VERSION}`,`./learn.css?v=${APP_VERSION}`,`./admin.css?v=${APP_VERSION}`,`./js/i18n.js?v=${APP_VERSION}`,`./js/ui/about.js?v=${APP_VERSION}`,`./js/ui/about-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-de.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-en.js?v=${APP_VERSION}`,`./js/ui/admin-dashboard.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129`,`./style.css?v=${APP_VERSION}`,`./bootstrap.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129`,`./app.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129`,
+  "./","./index.html","./about.html","./learn.html","./admin.html",`./about.css?v=${APP_VERSION}`,`./learn.css?v=${APP_VERSION}`,`./admin.css?v=${APP_VERSION}`,I18N_ASSET,`./js/ui/about.js?v=${APP_VERSION}`,`./js/ui/about-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-de.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-en.js?v=${APP_VERSION}`,`./js/ui/admin-dashboard.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129`,`./style.css?v=${APP_VERSION}`,`./bootstrap.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129`,`./app.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129`,
   `./about.css?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about-i18n.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
@@ -44,8 +45,9 @@ const STATIC = [
   "./js/map/map-view.js","./js/ui/info-panel.js","./js/ui/account-panel.js","./js/ui/developer-panel.js"
 ];
 self.addEventListener('install',event=>{
+  const reload = [ACCOUNT_PANEL_ASSET, AUTH_SESSION_ASSET, TRIP_OBSERVATION_ASSET, I18N_ASSET];
   event.waitUntil(caches.open(CACHE).then(cache=>Promise.allSettled(STATIC.map(url=>
-    cache.add(url === ACCOUNT_PANEL_ASSET || url === AUTH_SESSION_ASSET || url === TRIP_OBSERVATION_ASSET ? new Request(url, { cache: 'reload' }) : url)))));
+    cache.add(reload.includes(url) ? new Request(url, { cache: 'reload' }) : url)))));
 });
 self.addEventListener('activate',event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(CACHE_PREFIX)&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));});
 self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING')self.skipWaiting();});

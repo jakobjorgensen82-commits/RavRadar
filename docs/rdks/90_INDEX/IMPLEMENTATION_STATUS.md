@@ -18,7 +18,9 @@ Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme 
 - [x] Tilføj de to valg i det eksisterende private statistikworkflow. Verificér lokalt præcist projekt, D1, schema, Worker-OFF, Edge-genlæsning og stop ved uafklaret skrivning.
 - [x] Flyt den valgfrie prognosekontrol til den eksisterende turlog efter en bekræftet turindsendelse. De normale byggere bekræfter uændret RavScore- og gendannelsesidentitet. Den signerede prøve med SQLite kontrollerer ejer, tidsfrist og dubletter på den gemte tur.
 - [x] Afprøv ny observationskode i forside og administration med den foregående version i browserens cache.
-- [ ] Kvalificér den præcise kilde og installér 008 og Edge med indsamling slået fra. Bekræft begge tilstande og en autentisk, kvalificerende tur gennem den normale indsendelse. Offentlig statistik følger sin særskilte godkendelse.
+- [x] Installér 008 og Edge med indsamling slået fra. Kørsel [#20](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/46369634134) genlæste feltet i alle ti turlagre og bekræftede, at indsamlingen var slået fra.
+- [ ] Lever den betingede kontotekst på dansk, tysk og engelsk. Den forklarer prognosetal, gruppestatistik og fravalg. Ved installationskontrol af den nye browsercache skal sprogfilen hentes igen.
+- [ ] Bekræft begge driftstilstande og en autentisk, kvalificerende tur gennem den normale indsendelse. Offentlig statistik følger sin særskilte godkendelse.
 
 ## 29. november — skift af konto under en ravtur
 
