@@ -2705,6 +2705,9 @@ try:
             "generated": "2026-01-01T04:00:00Z", "fresh_zone_ids": set(),
             "budget": {"bytes": 0}, "scheduled": [],
             "cache_before": producer.raw_cache_inventory(),
+            # main leaves the binding unset in cache-only mode, before this terminal slice.
+            "stage_binding": None,
+            "terminal_stage_binding": forbidden_cache_only_http,
             "prune_raw_cache": forbidden_cache_only_http,
             "write_github_outputs": observe_cache_only_terminal,
             "write_step_summary": lambda *args: None, "print": lambda *args, **kwargs: None,

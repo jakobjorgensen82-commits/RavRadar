@@ -1969,6 +1969,7 @@ function assertSelectedDmiNativeOriginalsBeforeScore({ part, publicHourly, publi
   const inspectRows = (rows, contexts, bank) => {
     assertDmiPartNativeProofBankDomain(bank, part);
     const inspector = createProtectedDmiNativeCurrentInspector({ contexts: contexts.filter(Boolean), previousBank: bank });
+    let admittedTarget = null;
     for (const row of selectedDirectDmiNativeRows(rows)) {
       const proof = inspector.inspect({ part, row });
       if (!proof.ok) {
@@ -1977,11 +1978,13 @@ function assertSelectedDmiNativeOriginalsBeforeScore({ part, publicHourly, publi
           ? proof.code : 'DMI_NATIVE_PROOF_INVALID';
         throw error;
       }
+      if (row.time === targetReferenceAt) admittedTarget = row;
     }
+    return admittedTarget;
   };
   // Public rows are the exact <=118 input passed to production below, not raw
   // losers. Historical rows are the actual priority-projected forward window.
-  inspectRows(publicHourly, publicContexts, publicBank);
+  const admittedTarget = inspectRows(publicHourly, publicContexts, publicBank);
   for (const source of recoverySources) {
     inspectRows(source.record.hourly.filter(row => Date.parse(row.time) > fromMs
       && Date.parse(row.time) < targetMs), source.nativeCurrentContexts ?? [],
@@ -1989,18 +1992,18 @@ function assertSelectedDmiNativeOriginalsBeforeScore({ part, publicHourly, publi
   }
   // HOLD/V4/reserve admission stays with the unchanged normal pipeline. No
   // bank is made from these rows or used to upgrade unknown grid sampling.
+  return admittedTarget;
 }
 // END normal PART native-original continuity
 
 // Payload-free observation of one actual model input. This result neither
 // selects the input nor replaces the normal native-current admission check.
-function archivedDirectDmiCurrentReachedModel({ part, archiveRow, inputRow, scoreRow, bank } = {}) {
+function matchedDmiCurrentModelInput({ part, archiveRow, inputRow, scoreRow }) {
   const source = archiveRow?.sources?.current;
   const time = archiveRow?.time;
   const context = scoreRow?.ravScoreModel?.publicContext;
   if (typeof time !== 'string' || inputRow?.time !== time || scoreRow?.time !== time
     || source?.provider !== 'dmi' || source.vectorSemanticsVersion !== 3
-    || source.temporalResolution !== 'native' || source.nativeSteps?.length !== 1
     || archiveRow.currentStateOnlyHold != null || inputRow.currentStateOnlyHold != null
     || context?.currentVerified !== true || context.currentReferenceAt !== time
     || context.currentTransition === 'NATIVE_CADENCE_HOLD') return false;
@@ -2013,11 +2016,41 @@ function archivedDirectDmiCurrentReachedModel({ part, archiveRow, inputRow, scor
     || !isDeepStrictEqual(inputRow.currentProvenance, {
       ...source, status: 'verified', sourceClass: source.sourceClass ?? 'local-model-grid',
     })) return false;
+  return true;
+}
 
+function archivedDirectDmiCurrentReachedModel({ part, archiveRow, inputRow, scoreRow, bank } = {}) {
+  const source = archiveRow?.sources?.current;
+  if (source?.temporalResolution !== 'native' || source.nativeSteps?.length !== 1
+    || !matchedDmiCurrentModelInput({ part, archiveRow, inputRow, scoreRow })) return false;
   const identity = dmiExpectedIdentityForPart(part);
   return Boolean(identity)
-    && inspectDmiForecastGridSampling(source, 'current', time, identity).status === 'coherent'
+    && inspectDmiForecastGridSampling(source, 'current', archiveRow.time, identity).status === 'coherent'
     && verifyProtectedDmiNativeCurrentProof(bank, { part, row: archiveRow }).ok;
+}
+
+function observedCurrentOriginalAtTarget({ part, admittedTarget, inputRow, scoreRow, targetReferenceAt }) {
+  const context = scoreRow?.ravScoreModel?.publicContext;
+  if (scoreRow?.time !== targetReferenceAt || !context) return 'unobserved';
+  if (context.currentTransition === 'NATIVE_CADENCE_HOLD') return 'stateOnly';
+  if (context.currentVerified !== true) return 'notVerified';
+  const input = inputRow?.currentProvenance;
+  const scored = context.currentReferenceProvenance;
+  if (inputRow?.time !== targetReferenceAt || context.currentReferenceAt !== targetReferenceAt
+    || input?.status !== 'verified' || !input.provider || inputRow.currentStateOnlyHold != null
+    || !Number.isFinite(inputRow.currentUMps) || !Number.isFinite(inputRow.currentVMps)
+    || scored?.status !== 'verified'
+    || ['provider', 'modelRun', 'collection', 'vectorSemanticsVersion', 'temporalResolution']
+      .some(key => scored[key] !== input[key])) return 'unresolved';
+  if (input.provider !== 'dmi' || input.vectorSemanticsVersion !== 3) return 'otherVerified';
+  if (!matchedDmiCurrentModelInput({ part, archiveRow: admittedTarget, inputRow, scoreRow })
+    || admittedTarget.currentSpeedMps !== inputRow.currentSpeedMps
+    || admittedTarget.currentDirectionDeg !== inputRow.currentDirectionDeg) return 'unresolved';
+  if (input.temporalResolution === 'native' && input.nativeSteps?.length === 1) return 'nativeDmiOriginalMatched';
+  if (input.temporalResolution === 'interpolated' && input.nativeSteps?.length === 2) {
+    return 'interpolatedDmiOriginalsMatched';
+  }
+  return 'unresolved';
 }
 
 function scoreCoastalPartsRuntime(
@@ -2160,6 +2193,16 @@ function scoreCoastalPartsRuntime(
   };
   const componentStageSummary = {
     partCount: 0,
+    admittedDmiOriginalAtTargetCount: 0,
+    currentOriginAtTarget: {
+      nativeDmiOriginalMatched: 0,
+      interpolatedDmiOriginalsMatched: 0,
+      otherVerified: 0,
+      stateOnly: 0,
+      notVerified: 0,
+      unresolved: 0,
+      unobserved: 0,
+    },
     rawDmi: {
       targetPrimaryWindTupleCount: 0,
       targetPrimaryWindAcceptedCount: 0,
@@ -2595,11 +2638,12 @@ function scoreCoastalPartsRuntime(
         },
       });
       let productionSeries;
+      let admittedCurrentAtTarget;
       savedCurrentForwardOriginalPlan?.observe({ part: { ...part, zoneId }, initialSelection,
         targetReferenceAt: generatedAt, recoverySources, liveCurrentPilot });
       try {
         if (savedCurrentReplayDiagnostic) savedCurrentReplayDiagnostic.observedParts++;
-        assertSelectedDmiNativeOriginalsBeforeScore({
+        admittedCurrentAtTarget = assertSelectedDmiNativeOriginalsBeforeScore({
           part: { ...part, zoneId }, publicBank: selectedDmiPartNativeBank,
           publicContexts: nativeOriginalContexts, recoverySources,
           forwardStartAt: initialSelection.state?.time ?? generatedAt,
@@ -2827,6 +2871,15 @@ function scoreCoastalPartsRuntime(
               && hour?.currentProvenance?.status !== 'verified';
           });
         componentStageSummary.partCount += 1;
+        const currentOrigin = observedCurrentOriginalAtTarget({
+          part: { ...part, zoneId },
+          admittedTarget: admittedCurrentAtTarget,
+          inputRow: recovery.hourly.find(row => row.time === partForecastStartAt),
+          scoreRow: scoreTraceHour,
+          targetReferenceAt: partForecastStartAt,
+        });
+        componentStageSummary.admittedDmiOriginalAtTargetCount += Number(admittedCurrentAtTarget !== null);
+        componentStageSummary.currentOriginAtTarget[currentOrigin] += 1;
         componentStageSummary.rawDmi.targetPrimaryWindTupleCount += Number(
           rawWindTuple(rawBulkHour),
         );

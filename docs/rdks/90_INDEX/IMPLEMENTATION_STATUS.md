@@ -40,6 +40,10 @@ Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme 
 - [x] Fjern den ekstra lokalt lagrede observationstæller fra oversigten. En ulæselig lokal liste kunne stoppe oversigten inden det centrale turtal. Fanen Observationer håndterer læsefejlen og bevarer dataene.
 - [x] Kør den normale kilde- og PostgreSQL-kontrol. Installér ekspertmigrationen og `trip-log`. GitHub #224 og browserprøven bekræftede klassifikation, central turtælling og den lokale afgrænsning i Observationer.
 
+## 30. november — strømgrundlag ved første prognosetime
+
+Den almindelige strømrapport tæller for alle behandlede kystdele, hvordan den strøm, RavScore bruger ved første prognosetime, er dokumenteret. Antallet af godkendte DMI-input vises særskilt fra antallet, der derefter matches med selve modelberegningen. Når det faktisk anvendte input matcher det DMI-originalgrundlag, der bestod den eksisterende kontrol, tælles direkte prøver og interpolation hver for sig. Rapporten tæller også andre verificerede input, fastholdt tilstand, uverificeret strøm og uklare eller manglende observationer. Den indeholder kun summer. Den eksisterende kontrol af strømdata og scoring forbliver den samme. Den nye optælling er lokalt afprøvet og afventer en ordinær driftsmåling.
+
 ## 29. november — samme prognosetime i den vestlige strømhistorik
 
 Fire vestlige kystdele gik fra 37 til 34 dokumenterede strømtimer ved den samme prognosetime i #421 og #422. Det eksisterende Actions-spor kan lokalt vise dækningen ved den første time og fire timer frem for de fire dele og en DMI-kontrol fra samme zone. En senere kørsel kan dermed sammenlignes ved samme UTC-time. Sporet medtager intervalstatus, timeantal og kendte kildekategorier. Hvor historikken kun beholder bekræftelsen, vises de kendte kandidater særskilt fra den faktisk valgte historik. En ukendt kilde og et ikke observeret interval forbliver ukendte. Afprøv den afgrænsede rapport i normale kørsler, før årsagen til forskellen konkluderes.
