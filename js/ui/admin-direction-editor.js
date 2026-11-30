@@ -34,6 +34,32 @@ function reviewParts(parts,review){
   return parts.map(part=>{const saved=overrides[part.partId]||{};return{...structuredClone(part),name:saved.name||part.name,landPoint:structuredClone(saved.landPoint||part.landPoint),waterPoint:structuredClone(saved.waterPoint||part.waterPoint),onshoreDirectionDeg:norm(saved.onshoreDirectionDeg??part.onshoreDirectionDeg),verified:Boolean(saved.verified)};});
 }
 
+export function pointStageReady(activeParts, zoneId, stage, status) {
+  if (typeof zoneId !== 'string' || !zoneId || stage?.status !== 'awaiting-validation' || typeof stage.revision !== 'string' || !stage.revision
+      || status?.available === false || !Array.isArray(status?.entries)
+      || !Array.isArray(activeParts) || !stage.partOverrides || Array.isArray(stage.partOverrides)
+      || typeof stage.partOverrides !== 'object') return false;
+
+  const activeById = new Map(activeParts.map(part => [part?.partId, part]));
+  const pending = new Set();
+  for (const [partId, candidate] of Object.entries(stage.partOverrides)) {
+    const active = activeById.get(partId);
+    if (!active || !Number.isFinite(active.onshoreDirectionDeg)
+        || candidate?.waterPoint?.length !== 2 || candidate?.landPoint?.length !== 2
+        || !validPoint(candidate.waterPoint) || !validPoint(candidate.landPoint)) return false;
+    // Use the same point comparison and rounded bearing as the activation planner.
+    const direction = norm(Number(bearing(candidate.waterPoint, candidate.landPoint).toFixed(1)));
+    const directionDifference = Math.abs(((direction - active.onshoreDirectionDeg + 180) % 360) - 180);
+    if (JSON.stringify(candidate.waterPoint) !== JSON.stringify(active.waterPoint)
+        || JSON.stringify(candidate.landPoint) !== JSON.stringify(active.landPoint)
+        || directionDifference > 0.05) pending.add(partId);
+  }
+
+  const statusRows = status.entries.filter(row => row?.zoneId === zoneId && row.revision === stage.revision);
+  return pending.size > 0 && statusRows.length === pending.size
+    && statusRows.every(row => row.status === 'ready-for-activation' && pending.delete(row.partId));
+}
+
 export function createDirectionEditor(host,{zones,coastalParts,reviews,pointStagingStatus={entries:[]},saveNow,saveDraft}){
   let map=null,layers=[],selectedZoneId=null,selectedPartId=null,currentParts=[],focusRequested=false;
   const active=zones.filter(feature=>feature.properties?.zoneStatus==='active'&&Array.isArray(coastalParts.zones?.[feature.properties?.id])&&coastalParts.zones[feature.properties.id].length);
@@ -76,7 +102,7 @@ export function createDirectionEditor(host,{zones,coastalParts,reviews,pointStag
     host.querySelector('#directionEditor').hidden=false;
     host.querySelector('#directionName').textContent=feature.properties.name||id;
     host.querySelector('#directionMeta').textContent=`${id} · ${currentParts.length} kyststrækning${currentParts.length===1?'':'er'} · ${feature.properties.region||'Ukendt område'}`;
-    const stageRows=(pointStagingStatus.entries||[]).filter(row=>row.zoneId===id&&row.revision===review.stagedChange?.revision),stageReady=stageRows.length>0&&stageRows.every(row=>row.status==='ready-for-activation');
+    const stageReady=pointStageReady(coastalParts.zones[id],id,review.stagedChange,pointStagingStatus);
     host.querySelector('#directionStatus').textContent=review.stagedChange?.status==='activation-requested'?'Aktivering bestilt':stageReady?'Kandidat READY':review.stagedChange?.status==='awaiting-validation'?'Kandidat opvarmes':review.status==='verified'?'Godkendt':review.status==='flagged'?'Kræver senere kontrol':'Ikke kontrolleret';
     host.querySelector('#directionApprove').textContent=review.stagedChange?.status==='activation-requested'?'Aktivering bestilt':stageReady?'Aktivér klar ændring':'Send til sikker validering';
     host.querySelector('#directionNote').value=review.note||'';
@@ -98,7 +124,7 @@ export function createDirectionEditor(host,{zones,coastalParts,reviews,pointStag
   host.querySelector('#calculateDirection').onclick=calculateDirection;
   ['directionConfirmSea','directionConfirmLand','directionConfirmArrow'].forEach(id=>host.querySelector('#'+id).onchange=updateApproval);
   host.querySelector('#directionFlag').onclick=()=>{const previous=reviews[selectedZoneId]||{};reviews[selectedZoneId]={...previous,status:previous.status==='verified'?'verified':'flagged',stagedChange:{revision:nextRevision(),status:'draft',partOverrides:snapshot(false),updatedAt:new Date().toISOString()},note:host.querySelector('#directionNote').value.trim(),confirmations:{seaPointInWater:host.querySelector('#directionConfirmSea').checked,landPointAtCoast:host.querySelector('#directionConfirmLand').checked,arrowSeaToLand:host.querySelector('#directionConfirmArrow').checked},updatedAt:new Date().toISOString()};saveDraft(reviews);drawList();};
-  host.querySelector('#directionApprove').onclick=async()=>{const button=host.querySelector('#directionApprove'),confirmations={seaPointInWater:true,landPointAtCoast:true,arrowSeaToLand:true},previous=reviews[selectedZoneId]||{},existingStage=previous.stagedChange||{},stageRows=(pointStagingStatus.entries||[]).filter(row=>row.zoneId===selectedZoneId&&row.revision===existingStage.revision),stageReady=stageRows.length>0&&stageRows.every(row=>row.status==='ready-for-activation'),activation=stageReady&&existingStage.status==='awaiting-validation';button.disabled=true;reviews[selectedZoneId]={...previous,status:previous.status==='verified'?'verified':'draft',stagedChange:{revision:existingStage.revision||nextRevision(),status:activation?'activation-requested':'awaiting-validation',partOverrides:snapshot(true),submittedAt:existingStage.submittedAt||new Date().toISOString(),activationRequestedAt:activation?new Date().toISOString():null},note:host.querySelector('#directionNote').value.trim(),confirmations,updatedAt:new Date().toISOString()};try{await saveNow(reviews);host.querySelector('#directionStatus').textContent=activation?'Aktivering bestilt':'Kandidat gemt · det aktive punkt kører videre';drawList();alert(activation?'Aktiveringen er bestilt. Produktionskørslen skifter kun punktet, hvis den eksakte READY-kandidat igen består alle gates.':'Kandidaten er gemt centralt. Det nuværende punkt forbliver aktivt, mens DMI-grid og 48 timers hukommelse valideres.');}catch(error){alert(error.message);updateApproval();}};
+  host.querySelector('#directionApprove').onclick=async()=>{const button=host.querySelector('#directionApprove'),confirmations={seaPointInWater:true,landPointAtCoast:true,arrowSeaToLand:true},previous=reviews[selectedZoneId]||{},existingStage=previous.stagedChange||{},activation=pointStageReady(coastalParts.zones[selectedZoneId],selectedZoneId,existingStage,pointStagingStatus);button.disabled=true;reviews[selectedZoneId]={...previous,status:previous.status==='verified'?'verified':'draft',stagedChange:{revision:existingStage.revision||nextRevision(),status:activation?'activation-requested':'awaiting-validation',partOverrides:snapshot(true),submittedAt:existingStage.submittedAt||new Date().toISOString(),activationRequestedAt:activation?new Date().toISOString():null},note:host.querySelector('#directionNote').value.trim(),confirmations,updatedAt:new Date().toISOString()};try{await saveNow(reviews);host.querySelector('#directionStatus').textContent=activation?'Aktivering bestilt':'Kandidat gemt · det aktive punkt kører videre';drawList();alert(activation?'Aktiveringen er bestilt. Produktionskørslen skifter kun punktet, hvis den eksakte READY-kandidat igen består alle gates.':'Kandidaten er gemt centralt. Det nuværende punkt forbliver aktivt, mens DMI-grid og 48 timers hukommelse valideres.');}catch(error){alert(error.message);updateApproval();}};
   host.querySelector('#directionSearch').oninput=drawList;host.querySelector('#directionFilter').onchange=drawList;drawList();const first=visible()[0];if(first)selectZone(first.properties.id);
   return()=>{clearLayers();if(map)map.remove();map=null;};
 }
