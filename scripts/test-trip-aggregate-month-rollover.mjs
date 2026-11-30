@@ -438,16 +438,31 @@ async function verifyPrivateOwnerReportDelivery(report){
   assert.equal(denied.state().reads,0);assert.equal(denied.state().writes,0);
   backend.state().row.payload=structuredClone(report);backend.state().row.payload.cells[0].noisyCount=(report.cells[0].noisyCount+1)%1001;
   await assert.rejects(()=>publish(backend),/DOCUMENT_CONFLICT/);assert.equal(backend.state().writes,1);
-  const source=fs.readFileSync(new URL('../js/services/private-trip-study.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
   const moduleVersion=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
-  const serviceImports=[
-    `import {PUBLIC_CONFIG} from '../../config.js?v=${moduleVersion}';`,
-    `import {readAdminDocumentNow} from './admin-document-store.js?v=${moduleVersion}';`,
-    `import {myAccess,hasPermission} from './permissions-service.js?v=${moduleVersion}';`,
-    `import {requireFreshSession,authIdentityEpoch,currentSession,authorizedFetch} from './auth-service.js?v=${moduleVersion}';`,
-    `import {isExactCalibrationModelBinding} from './calibration-eligibility.js?v=${moduleVersion}';`,
-  ];
-  let serviceBody=source;for(const line of serviceImports){assert.equal(serviceBody.split(line).length,2);serviceBody=serviceBody.replace(line,'');}
+  const readBrowserFixture=(relativeModule,expectedBindings)=>{
+    const moduleUrl=new URL(relativeModule,import.meta.url);
+    let body=fs.readFileSync(moduleUrl,'utf8').replace(/\r\n/g,'\n');
+    const expected=new Map(expectedBindings.map(([relative,names])=>[new URL(relative,moduleUrl).href,names]));
+    const imports=[...body.matchAll(/^import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]\s*;/gm)];
+    assert.equal(imports.length,expected.size);
+    for(const [statement,names,relative] of imports){
+      const imported=new URL(relative,moduleUrl);
+      assert.deepEqual(imported.searchParams.getAll('v'),[moduleVersion]);
+      assert.equal(imported.hash,'');
+      imported.search='';
+      assert.equal(names.replace(/\s+/g,''),expected.get(imported.href));
+      expected.delete(imported.href);
+      body=body.replace(statement,'');
+    }
+    return body;
+  };
+  let serviceBody=readBrowserFixture('../js/services/private-trip-study.js',[
+    ['../../config.js','PUBLIC_CONFIG'],
+    ['./admin-document-store.js','readAdminDocumentNow'],
+    ['./permissions-service.js','myAccess,hasPermission'],
+    ['./auth-service.js','requireFreshSession,authIdentityEpoch,currentSession,authorizedFetch'],
+    ['./calibration-eligibility.js','isExactCalibrationModelBinding'],
+  ]);
   serviceBody=serviceBody.replace('export function assertPrivateTripStudyDisplayReport','function assertPrivateTripStudyDisplayReport')
     .replace('export async function readPrivateTripStudyForOwner','async function readPrivateTripStudyForOwner');
   const viewer=(mode='normal')=>{
@@ -485,13 +500,11 @@ async function verifyPrivateOwnerReportDelivery(report){
   }
   for(const mode of ['inactive','ordinary']){const bad=viewer();if(mode==='inactive')bad.state.active=false;else bad.state.permission=false;
     await assert.rejects(()=>bad.api.readPrivateTripStudyForOwner(),/UNAVAILABLE/);assert.equal(bad.state.metadata,0);}
-  const uiSource=fs.readFileSync(new URL('../js/ui/admin-private-trip-study.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
-  let uiBody=uiSource;
-  for(const line of [
-    `import {readPrivateTripStudyForOwner,assertPrivateTripStudyDisplayReport} from '../services/private-trip-study.js?v=${moduleVersion}';`,
-    `import {myAccess,hasPermission} from '../services/permissions-service.js?v=${moduleVersion}';`,
-    `import {requireFreshSession,authIdentityEpoch,currentSession,onAuthChange} from '../services/auth-service.js?v=${moduleVersion}';`,
-  ]){assert.equal(uiBody.split(line).length,2);uiBody=uiBody.replace(line,'');}
+  let uiBody=readBrowserFixture('../js/ui/admin-private-trip-study.js',[
+    ['../services/private-trip-study.js','readPrivateTripStudyForOwner,assertPrivateTripStudyDisplayReport'],
+    ['../services/permissions-service.js','myAccess,hasPermission'],
+    ['../services/auth-service.js','requireFreshSession,authIdentityEpoch,currentSession,onAuthChange'],
+  ]);
   uiBody=uiBody.replace('export function mountPrivateTripStudyCard','function mountPrivateTripStudyCard');
   const ui=(mode='normal')=>{
     const state={owner:'synthetic-owner',epoch:1,permission:true,reads:0,access:0,downloads:[],listeners:new Set()};
