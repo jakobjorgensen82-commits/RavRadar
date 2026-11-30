@@ -662,7 +662,7 @@ test('additive replay refuses a changed identity, bytes or erasure authority bef
   assert.equal(writeAttempts, 0);
 });
 
-test('additive replay uses the archive and erasure journal verified before the first hold read', async t => {
+test('additive replay uses the original targets, archive and journal across hold checks', async t => {
   const historical = fixture(t), live = fixture(t);
   const erased = 'usr_v1_' + 'b'.repeat(43);
   const nextTimestamp = '2026-08-26T11:00:00.000Z';
@@ -671,9 +671,12 @@ test('additive replay uses the archive and erasure journal verified before the f
   keepProofTrip(historical.active, 7, replayId(2), erased);
   const archive = await prepareRetainedTripSnapshot(historical.shards, []);
   const journalSubjects = [erased];
+  const unexpectedTarget = { prepare() { assert.fail('restore used a replacement target'); } };
   const result = await replayAdditiveRetainedTripSnapshot({
     shards: live.shards, archive, journalSubjects,
     verifyHold() {
+      live.shards[0] = unexpectedTarget;
+      live.shards[2].prepare = unexpectedTarget.prepare;
       archive.rows[2][0][0].submitted_at = nextTimestamp;
       archive.variants[2] = 'original';
       archive.sha256 = 'f'.repeat(64);
