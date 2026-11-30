@@ -2701,12 +2701,15 @@ function collect(file){
     const continuityCommand=continuityPackage.replace(' '+dmiOriginalTest,'');
     const expectedUpdater=[...expandSourceCommands(scripts,'test:weather-source-critical').filter(command=>command.startsWith('node ')).flatMap(command=>
         command.includes('scripts/test-current-operational-python-contracts.mjs')&&command.includes('scripts/test-weather-component-normal-wireup.mjs')
-          ?[command.replace(' scripts/test-weather-component-normal-wireup.mjs',''),'node --test scripts/test-weather-component-normal-wireup.mjs']:[command]),
+          ?['node --test scripts/test-current-operational-python-contracts.mjs',
+            command.replace(' scripts/test-current-operational-python-contracts.mjs','')
+              .replace(' scripts/test-weather-component-normal-wireup.mjs',''),
+            'node --test scripts/test-weather-component-normal-wireup.mjs']:[command]),
       continuityCommand,dmiOriginalCommand,
       'node scripts/test-ravscore-production-adapters.mjs','node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs',
       'node scripts/test-admin-config-production-contract-4.0.94.mjs',
       expandSourceCommands(scripts,'test:provider-continuity').find(command=>command.startsWith('node --test scripts/test-weather-component-runtime.mjs '))];
-    assert.equal(expectedUpdater.length,21);assert(expectedUpdater.every(Boolean));
+    assert.equal(expectedUpdater.length,22);assert(expectedUpdater.every(Boolean));
     assert(expectedUpdater.includes('node --test scripts/test-weather-component-normal-wireup.mjs'));
     const once=['scripts/test-current-operational-python-contracts.mjs','scripts/test-dmi-bulk-forecast-integration.mjs',
       'scripts/test-weather-component-normal-wireup.mjs','scripts/test-dmi-protected-tuple-continuity.mjs','scripts/test-protected-live-current-assembly.mjs'];
