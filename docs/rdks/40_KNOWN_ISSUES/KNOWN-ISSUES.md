@@ -217,6 +217,13 @@ deres oprindelige SQL. Genåbningen skal bindes til den
 verificerede afstemning, og slettehistorikken skal dække frem til de
 ældste anvendelige gendannelsespunkter.
 
+Den krypterede førkopi gemmer også tabeltypen for hver af de ti
+D1-databaser. Prognosekolonnen kan derfor bevares, selv når ingen tur
+har en værdi i den. Genlæsning sammenholder både rækker og tabeltype.
+Den installerede tilføjelse kan kun genanvendes under den samme
+verificerede spærring. Syntetiske prøver dækker begge tabeltyper.
+Gendannelse af kontroldatabasen og den samlede drift afventer fortsat.
+
 ## 27. november — vandtemperatur mangler i den sene DMI-runde
 
 Ved ét tidspunkt i den offentliggjorte prognose fra #409 manglede vandtemperaturen ved 401 af 673 kystdele. RavRadars almindelige gitteropslag fandt brugbare overfladeværdier fra de officielle DMI-felter ved 356 af dem. Den sene runde brugte de relevante samlinger til vandstand og læste kun vandstandsfeltet. [Vejrkørsel #409](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/45939421960)

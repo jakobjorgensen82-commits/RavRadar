@@ -37,6 +37,7 @@ const archiveSaltBytes = 16;
 const archiveNonceBytes = 12;
 const archiveTagBytes = 16;
 const archivePrefixBytes = archiveMagic.length + archiveSaltBytes + archiveNonceBytes;
+const witnessSchema = 'forecast-witness';
 const maximumSnapshotBytes = 32 * 1024 * 1024;
 const maximumDescriptorBytes = 16 * 1024;
 const maximumArchiveBytes = maximumSnapshotBytes + 64 * 1024;
@@ -271,17 +272,30 @@ export async function prepareRetainedTripSnapshot(shards, erasedSubjects) {
   const rows = await captureRetainedTripRows(shards, erasedSubjects);
   const sha256 = retainedDigest(rows, new Set(erasedSubjects));
   verifyRetainedIdentities(rows);
-  return { rows, sha256 };
+  const variants = await Promise.all(shards.map(readRetainedTripTableVariant));
+  if (!retainedVariantsMatchRows(variants, rows)) throw retainedRowsError();
+  return { rows, sha256, variants };
+}
+
+function validRetainedVariants(variants) {
+  return Array.isArray(variants) && variants.length === 10
+    && [...variants].every(variant => variant === 'original' || variant === witnessSchema);
+}
+
+function retainedVariantsMatchRows(variants, rows) {
+  return rows.every(([observations], index) => variants[index] === witnessSchema
+    || observations.every(row => !Object.hasOwn(row, 'forecast_witness')));
 }
 
 function retainedPlan(scope, plan) {
   const { intentId, sourceSha, runId, attempt, heldAt, snapshotAt,
-    journalCoveredFrom, retainedTripRowsSha256, targets } = plan ?? {};
+    journalCoveredFrom, retainedTripRowsSha256, targets, variants } = plan ?? {};
   if (!isTripRestoreScope(scope) || typeof intentId !== 'string' || !databaseIdPattern.test(intentId)
     || typeof sourceSha !== 'string' || !/^[a-f0-9]{40}$/.test(sourceSha)
     || typeof runId !== 'string' || !/^[1-9]\d{0,19}$/.test(runId) || attempt !== 1
     || typeof retainedTripRowsSha256 !== 'string' || !digestPattern.test(retainedTripRowsSha256)
-    || !Array.isArray(targets) || targets.length < 1 || targets.length > 10) throw archiveError();
+    || !Array.isArray(targets) || targets.length < 1 || targets.length > 10
+    || (variants !== undefined && !validRetainedVariants(variants))) throw archiveError();
   const held = timestampKey(heldAt);
   const covered = timestampKey(journalCoveredFrom);
   if (covered > held || held > timestampKey(snapshotAt)) throw archiveError();
@@ -294,7 +308,7 @@ function retainedPlan(scope, plan) {
     return { databaseId, at, bookmark };
   });
   return { intentId, sourceSha, runId, attempt, heldAt, snapshotAt, journalCoveredFrom,
-    retainedTripRowsSha256, targets: points };
+    retainedTripRowsSha256, targets: points, ...(variants === undefined ? {} : { variants }) };
 }
 
 function protectedHoldTime(heldAt) {
@@ -364,10 +378,13 @@ function retainedArchiveKey(archiveSecret, salt) {
 }
 
 export function sealRetainedTripSnapshot({ scope, plan, snapshot, archiveSecret }) {
-  const descriptor = Buffer.from(canonicalJson(retainedPlan(scope, plan)));
+  const variants = snapshot?.variants;
+  if (plan?.variants !== undefined && canonicalJson(plan.variants) !== canonicalJson(variants)) throw archiveError();
+  const descriptor = Buffer.from(canonicalJson(retainedPlan(scope, { ...plan, variants })));
   if (snapshot?.sha256 !== plan.retainedTripRowsSha256
     || retainedDigest(snapshot.rows, new Set()) !== snapshot.sha256) throw retainedRowsError();
   verifyRetainedIdentities(snapshot.rows);
+  if (variants !== undefined && !retainedVariantsMatchRows(variants, snapshot.rows)) throw retainedRowsError();
   const rows = Buffer.from(canonicalJson(snapshot.rows));
   if (rows.length > maximumSnapshotBytes || descriptor.length > maximumDescriptorBytes) throw archiveError();
   const salt = randomBytes(archiveSaltBytes);
@@ -414,16 +431,23 @@ export function resumeRetainedTripSnapshot({ scope, hold, archive, archiveSecret
   }
   if (retainedDigest(rows, new Set()) !== descriptor.retainedTripRowsSha256) throw retainedRowsError();
   verifyRetainedIdentities(rows);
+  if (descriptor.variants !== undefined && !retainedVariantsMatchRows(descriptor.variants, rows)) throw retainedRowsError();
   return { plan: descriptor, rows, sha256: sha256(archive) };
 }
 
 // An active caller also checks that the sealed descriptor matches its own
 // original plan. The separate capture time and provider receipts remain live.
-export function openRetainedTripSnapshot({ scope, plan, archive, archiveSecret }) {
+function verifyRetainedTripArchive({ scope, plan, archive, archiveSecret }) {
   const resumed = resumeRetainedTripSnapshot({ scope, hold: plan, archive, archiveSecret });
+  // The archive supplies the schema when an older caller only knows the row digest.
+  const expectedPlan = { ...plan, variants: plan.variants === undefined ? resumed.plan.variants : plan.variants };
   if (resumed.sha256 !== plan.retainedArchiveSha256
-    || canonicalJson(resumed.plan) !== canonicalJson(retainedPlan(scope, plan))) throw archiveError();
-  return resumed.rows;
+    || canonicalJson(resumed.plan) !== canonicalJson(retainedPlan(scope, expectedPlan))) throw archiveError();
+  return resumed;
+}
+
+export function openRetainedTripSnapshot(input) {
+  return verifyRetainedTripArchive(input).rows;
 }
 async function planRetainedRows(shards, snapshot, subjects) {
   const current = await captureRetainedTripRows(shards, subjects);
@@ -710,7 +734,8 @@ export async function verifyCloudflarePortableTripReplay({
     const work = await planRetainedRows(shards, snapshot.rows, []);
     await restoreRetainedRows(shards, work, () => {});
     const restored = await prepareRetainedTripSnapshot(shards, []);
-    if (restored.sha256 !== snapshot.sha256) throw currentTripSnapshotError();
+    if (restored.sha256 !== snapshot.sha256
+      || canonicalJson(restored.variants) !== canonicalJson(snapshot.variants)) throw currentTripSnapshotError();
     const counts = [0, 0, 0];
     for (const tables of restored.rows) tables.forEach((rows, index) => { counts[index] += rows.length; });
     if (archiveReceipt) {
@@ -747,6 +772,7 @@ async function verifyErasureInPortableTripCopy(shards, retained) {
   const epoch = sha256('RavRadar isolated portable trip erasure rehearsal');
   const input = {
     shards, epoch, retainedTripRows: retained.rows, retainedTripRowsSha256: retained.sha256,
+    variants: retained.variants,
     readHoldEpoch: async () => epoch,
     readJournalPage: async () => [{ owner_subject: ownerSubject }],
   };
@@ -761,13 +787,17 @@ async function verifyErasureInPortableTripCopy(shards, retained) {
 // live hold, restored shards and journal cutoff, and uses bound D1 queries.
 // This function never changes either runtime's hold configuration.
 export async function reconcileHeldTripErasures({
-  shards, epoch, retainedTripRowsSha256, retainedTripRows, readHoldEpoch, readJournalPage, verifyOnly = false,
+  shards, epoch, retainedTripRowsSha256, retainedTripRows, variants, restoredShardIndexes = [],
+  readHoldEpoch, readJournalPage, verifyOnly = false,
 }) {
   if (!Array.isArray(shards) || shards.length !== 10 || new Set(shards).size !== 10
     || shards.some(shard => typeof shard?.prepare !== 'function')
     || typeof epoch !== 'string' || !digestPattern.test(epoch)
     || typeof retainedTripRowsSha256 !== 'string' || !digestPattern.test(retainedTripRowsSha256)
-    || typeof readHoldEpoch !== 'function' || typeof readJournalPage !== 'function' || typeof verifyOnly !== 'boolean') {
+    || typeof readHoldEpoch !== 'function' || typeof readJournalPage !== 'function' || typeof verifyOnly !== 'boolean'
+    || (variants !== undefined && !validRetainedVariants(variants))
+    || !Array.isArray(restoredShardIndexes) || new Set(restoredShardIndexes).size !== restoredShardIndexes.length
+    || [...restoredShardIndexes].some(index => !Number.isInteger(index) || index < 1 || index >= shards.length)) {
     throw new Error('TRIP_RESTORE_RECONCILIATION_INPUT_INVALID');
   }
   async function requireHold() {
@@ -793,20 +823,25 @@ export async function reconcileHeldTripErasures({
   }
   if (retainedDigest(retainedTripRows, new Set(subjects)) !== retainedTripRowsSha256) throw retainedRowsError();
   verifyRetainedIdentities(retainedTripRows);
+  if (variants !== undefined && !retainedVariantsMatchRows(variants, retainedTripRows)) throw retainedRowsError();
   const bindings = Object.fromEntries(shards.map((shard, index) => ['TRIP_DB_' + index, shard]));
   async function requireRetainedSnapshot() {
-    const { sha256 } = await prepareRetainedTripSnapshot(shards, subjects);
-    if (sha256 !== retainedTripRowsSha256) throw new Error('TRIP_RESTORE_RETAINED_ROWS_MISMATCH');
+    const snapshot = await prepareRetainedTripSnapshot(shards, subjects);
+    if (snapshot.sha256 !== retainedTripRowsSha256
+      || (variants !== undefined && canonicalJson(snapshot.variants) !== canonicalJson(variants))) {
+      throw new Error('TRIP_RESTORE_RETAINED_ROWS_MISMATCH');
+    }
   }
 
   await requireHold();
-  const hasWitness = retainedTripRows.some(tables => tables[0].some(row => Object.hasOwn(row, 'forecast_witness')));
   const witnessUpgrades = [];
-  if (hasWitness) {
-    for (const shard of shards) {
-      if (await readRetainedTripTableVariant(shard) === 'original') witnessUpgrades.push(shard);
-    }
-    if (verifyOnly && witnessUpgrades.length) throw retainedRowsError();
+  for (const [index, shard] of shards.entries()) {
+    // Older archives can only prove the column where a witness was retained.
+    const expected = variants?.[index] ?? (retainedTripRows[index][0]
+      .some(row => Object.hasOwn(row, 'forecast_witness')) ? witnessSchema : null);
+    if (expected === null || await readRetainedTripTableVariant(shard) === expected) continue;
+    if (verifyOnly || expected !== witnessSchema || !restoredShardIndexes.includes(index)) throw retainedRowsError();
+    witnessUpgrades.push(shard);
   }
   if (verifyOnly) {
     // Reissue proof of an already completed replay without performing any
@@ -874,7 +909,9 @@ export async function reconcileCloudflareHeldTripErasures({
   const { epoch, restoreFrom, captureAt } = identifyCloudflareTripRestore({
     ...scope, plan: restorePlan, replies: restoreReplies,
   });
-  const retainedTripRows = openRetainedTripSnapshot({ scope, plan: restorePlan, archive: retainedArchive, archiveSecret });
+  const { rows: retainedTripRows, plan: retainedArchivePlan } = verifyRetainedTripArchive({
+    scope, plan: restorePlan, archive: retainedArchive, archiveSecret,
+  });
   const gateway = normalizeCloudflareGatewayUrl(gatewayUrl);
   const baseUrl = `https://${projectRef}.supabase.co`;
   const heldAt = timestampKey(restorePlan.heldAt);
@@ -938,10 +975,12 @@ export async function reconcileCloudflareHeldTripErasures({
   });
   const journalUrl = `${baseUrl}/rest/v1/rpc/read_trip_erasure_restore_subjects`;
   const journalHeaders = recoveryServiceHeaders(serviceKey);
+  const restoredShardIndexes = restorePlan.targets.map(target =>
+    boundDatabases.findIndex(binding => binding.database_id === target.databaseId));
 
   return reconcileHeldTripErasures({
     shards, epoch, retainedTripRowsSha256: restorePlan.retainedTripRowsSha256, retainedTripRows,
-    readHoldEpoch: verifyRecoveryHoldEpoch, verifyOnly,
+    variants: retainedArchivePlan.variants, restoredShardIndexes, readHoldEpoch: verifyRecoveryHoldEpoch, verifyOnly,
     readJournalPage: cursor => request(journalUrl, journalHeaders, {
       p_hold_id: restorePlan.intentId, p_restore_from: restoreFrom, p_capture_at: captureAt, p_after_subject: cursor,
     }, 'TRIP_RESTORE_JOURNAL_UNVERIFIED'),
