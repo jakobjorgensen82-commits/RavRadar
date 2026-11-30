@@ -1,3 +1,11 @@
+## 89.359 — Klarstatus for forslag til kystpunkter
+
+RavRadar beregner klarstatus for den præcise version af de land- og vandpunkter, ejeren har foreslået.
+
+Hvis den almindelige DMI-hentning kun leverer en del af det forventede vejr, kan status stadig blive beregnet. Det kræver en ny gemt DMI-prøve for hver kystdel i forslaget og kontrol af prøvens oprindelse.
+
+Klarstatus viser, om et forslag kan godkendes. Aktivering kræver fortsat ejerens valg og en særskilt kontrol af punktets vejrgrundlag.
+
 ## 89.358 — Start ravtur fra den senest komplette prognose
 
 Når RavRadar viser den senest komplette prognose, kan du starte en tur på en kystdel, hvor samme verificerede time indeholder vejr og en score for den valgte jagtform.

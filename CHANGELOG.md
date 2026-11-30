@@ -1,3 +1,8 @@
+## Drift — klarstatus for kystpunkter
+
+- En delvis DMI-hentning kan opdatere klarstatus, når den samme kørsel har gemt nye og kontrollerede prøver for alle de foreslåede kystdele.
+- Klarstatus fra en tidligere prognosetime udskyder et endnu ikke aktiveret punktforslag, så vejrudgivelsen kan fortsætte.
+
 ## 4.0.603 — start en ravtur fra den senest komplette prognose
 
 - Turstart kan læse den valgte kystdels vejr og score fra den verificerede timefil, også når prognosen vises med ukendt kildealder.

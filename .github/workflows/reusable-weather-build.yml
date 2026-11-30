@@ -2778,9 +2778,26 @@ jobs:
 
       - name: Advance private point-candidate readiness without public score impact
         id: point-candidate-readiness
-        if: inputs.current_family_cold_start != true && inputs.completed_private_runtime != true && (inputs.weather_state_epoch_bootstrap != true && steps.preflight.outputs.should_run == 'true' && steps.dmi-bulk.outcome == 'success')
+        if: >-
+          inputs.current_family_cold_start != true && inputs.completed_private_runtime != true &&
+          inputs.weather_state_epoch_bootstrap != true && steps.preflight.outputs.should_run == 'true' &&
+          (steps.dmi-bulk.outcome == 'success' ||
+           (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' &&
+            steps.operational-action.outputs.action == 'integrated' &&
+            steps.dmi-producer-closure.outcome == 'success' &&
+            steps.dmi-bulk.outcome == 'failure' &&
+            steps.dmi-bulk.outputs.coastal_point_stage_terminal_progress != ''))
         continue-on-error: true
-        run: node scripts/update-coastal-point-staging.mjs
+        shell: bash
+        env:
+          DMI_STAGE_STEP_OUTCOME: ${{ steps.dmi-bulk.outcome }}
+          DMI_STAGE_TERMINAL_PROGRESS: ${{ steps.dmi-bulk.outputs.coastal_point_stage_terminal_progress }}
+        run: |
+          set -euo pipefail
+          if test "$DMI_STAGE_STEP_OUTCOME" = failure; then
+            python -B -m scripts.lib.coastal_point_staging --verify-terminal-progress
+          fi
+          node scripts/update-coastal-point-staging.mjs
 
       - name: Reconfirm exact main before shared DMI GRIB cache
         id: dmi-progress-write-authority
@@ -4202,6 +4219,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RAVRADAR_PREVIOUS_HANDBOOK_URL: https://raw.githubusercontent.com/${{ github.repository }}/fc13fb5ab326d8824ca55235ac454ac230e3db3e/docs/handbook/content.json
+          DMI_STAGE_STEP_OUTCOME: ${{ steps.dmi-bulk.outcome }}
+          DMI_STAGE_READINESS_OUTCOME: ${{ steps.point-candidate-readiness.outcome }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
             echo "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY; refusing to publish protected admin files."

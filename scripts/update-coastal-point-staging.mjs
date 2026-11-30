@@ -588,14 +588,18 @@ export async function updateStaging({
   await Promise.all([
     atomicWrite(privateStatePath, nextState),
     atomicWrite(privateStatusPath, privateDocument),
-    atomicWrite(publicStatusPath, publicDocument),
   ]);
+  await atomicWrite(publicStatusPath, publicDocument);
   return publicDocument;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   updateStaging().then(result => console.log(JSON.stringify({ candidates: result.entries.length, ready: result.entries.filter(entry => entry.status === POINT_STAGE_READY).length }))).catch(error => {
-    console.error(error instanceof Error ? error.stack : String(error));
+    if (process.env.DMI_STAGE_STEP_OUTCOME === 'failure') {
+      console.error('POINT_STAGE_TERMINAL_STATUS_REJECTED');
+    } else {
+      console.error(error instanceof Error ? error.stack : String(error));
+    }
     process.exitCode = 1;
   });
 }

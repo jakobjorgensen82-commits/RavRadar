@@ -53,7 +53,25 @@ function mergeStationDocuments(local,central){
 }
 const previousManifest=await existingDocument(manifestKey);
 const nextManifest={schemaVersion:1,assets:{}};
+async function canSyncPartialPointStatus(){
+ if(process.env.DMI_STAGE_READINESS_OUTCOME!=='success')return false;
+ try{
+  const metadata=JSON.parse(await fs.readFile('.cache/admin-config-sync.json','utf8'));
+  const version=metadata?.documents?.['direction-reviews']?.version;
+  return Number.isSafeInteger(version)&&version>0
+   &&(await existingDocumentRow('direction-reviews'))?.version===version;
+ }catch{
+  return false;
+ }
+}
 for(const [document_key,file] of Object.entries(assets)){
+ if(document_key==='coastal-point-staging-status'&&process.env.DMI_STAGE_STEP_OUTCOME==='failure'
+  &&!(await canSyncPartialPointStatus())){
+  const previous=previousManifest?.assets?.[document_key];
+  if(previous)nextManifest.assets[document_key]=previous;
+  console.warn('POINT_STAGE_STATUS_SYNC_DEFERRED');
+  continue;
+ }
  let payload;
  if(document_key==='rdks-documentation-center')payload=await buildProtectedRdksDocumentation();
  else try{payload=JSON.parse(await fs.readFile(file,'utf8'));}catch(e){if(e.code==='ENOENT'){console.warn(`Springer over ${file}`);continue;}throw e;}

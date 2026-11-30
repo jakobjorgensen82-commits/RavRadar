@@ -1,3 +1,9 @@
+## 30. november — klarstatus efter delvis DMI-hentning
+
+- [x] Afgræns statusberegningen til almindelig kørsel med afsluttet DMI-proces, bekræftet central retningsversion, uændrede lokale input og faktisk nye, gemte kandidatprøver. Beregningen kontrollerer fortsat prøvernes nøjagtige proveniens før statusskrivning.
+- [x] Afprøv, at en ellers gyldig klarstatus fra en tidligere prognosetime udskyder det ventende punktforslag. Verificér, at den normale test stadig kan forberede et godkendt punktforslag for den aktuelle time.
+- [ ] Verificér GitHub-kontrollen og en ordinær kørsel med et faktisk afventende punktforslag. En godkendt ændring skal fortsat have beregnet klarstatus for den næste låste prognosetime, før den kan aktiveres.
+
 ## 29. november — samtidig kildekontrol og almindelig vejrhentning
 
 Kildekontrollen i #1849 stoppede, mens #425 på samme hovedversion endnu ikke havde afgjort sit kildetrin. #425 bekræftede kort efter det eksisterende grønne bevis. Den lokale rettelse lader PR-kontrollen afvente det præcise job inden for den eksisterende tidsgrænse. Den godkender først kildetrinnet, når GitHub har registreret det som gennemført eller sprunget over efter den eksisterende kontrakt. Fejl, ændret jobidentitet og et manglende trin i et afsluttet job stopper fortsat kontrollen. GitHub-verifikation af rettelsen afventer.

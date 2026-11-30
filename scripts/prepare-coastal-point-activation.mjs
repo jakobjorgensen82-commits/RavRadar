@@ -186,7 +186,11 @@ export async function prepareActivation({
     );
     if (state.continuationState.time !== activationTargetReferenceAt
       || state.candidateGRollbackContinuationState.time !== activationTargetReferenceAt) {
-      throw new Error(`${candidate.partId}: READY dual-state tilhører ikke aktiveringens targettime`);
+      if (recoveryOnly || state.continuationState.time !== state.candidateGRollbackContinuationState.time) {
+        throw new Error(`${candidate.partId}: READY dual-state tilhører ikke aktiveringens targettime`);
+      }
+      await clearTransientActivationFiles(injectionPath, pendingPath);
+      return { prepared: false, reason: 'readiness-status-target-changed', partId: candidate.partId };
     }
     if (!dmiZone || !samePoint(dmiZone.samplingPoint, candidate.part.waterPoint)) {
       throw new Error(`${candidate.partId}: READY-status mangler eksakt privat DMI-serie`);
