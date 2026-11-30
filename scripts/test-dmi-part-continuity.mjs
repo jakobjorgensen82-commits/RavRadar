@@ -615,12 +615,13 @@ console.log('DMI PART continuity codec: roundtrip, tamper, time and size limits 
   assert.equal(statusAt(publicSelected), 'coherent');
   const { verifiedIntegratedPartHourly, coastNormalSpeedMpsFromUv } = await import('./lib/ravscore-production-adapters.mjs');
   const { verifyProtectedDmiNativeCurrentProof } = await import('./lib/protected-dmi-native-current-proofs.mjs');
-  const traceStart = updater.indexOf('function archivedDirectDmiCurrentReachedModel(');
+  const traceStart = updater.indexOf('function matchedDmiCurrentModelInput(');
   const traceEnd = updater.indexOf('\nfunction scoreCoastalPartsRuntime(', traceStart);
   assert(traceStart >= 0 && traceEnd > traceStart);
-  const archivedDirectDmiCurrentReachedModel = new Function('isDeepStrictEqual', 'verifyProtectedDmiNativeCurrentProof',
+  const { archivedDirectDmiCurrentReachedModel, observedCurrentOriginalAtTarget } = new Function(
+    'isDeepStrictEqual', 'verifyProtectedDmiNativeCurrentProof',
     'coastNormalSpeedMpsFromUv', 'dmiExpectedIdentityForPart', 'inspectDmiForecastGridSampling',
-    updater.slice(traceStart, traceEnd) + '\nreturn archivedDirectDmiCurrentReachedModel;')(
+    updater.slice(traceStart, traceEnd) + '\nreturn { archivedDirectDmiCurrentReachedModel, observedCurrentOriginalAtTarget };')(
     isDeepStrictEqual, verifyProtectedDmiNativeCurrentProof, coastNormalSpeedMpsFromUv,
     dmiExpectedIdentityForPart, inspectDmiForecastGridSampling,
   );
@@ -633,10 +634,57 @@ console.log('DMI PART continuity codec: roundtrip, tamper, time and size limits 
     { hourly: [archiveRow] }, corrected, identity.entityId, tracePart,
   );
   const scoreRow = { time: archiveRow.time, ravScoreModel: {
-    publicContext: { currentVerified: true, currentReferenceAt: archiveRow.time },
+    publicContext: {
+      currentVerified: true,
+      currentReferenceAt: archiveRow.time,
+      currentReferenceProvenance: Object.fromEntries(
+        ['status', 'provider', 'modelRun', 'collection', 'vectorSemanticsVersion', 'temporalResolution']
+          .map(key => [key, inputRow.currentProvenance[key]]),
+      ),
+    },
   } };
   const trace = { part: tracePart, archiveRow, inputRow, scoreRow, bank: admittedBank };
   assert.equal(archivedDirectDmiCurrentReachedModel(trace), true);
+  const admittedTarget = producer.assertSelectedDmiNativeOriginalsBeforeScore({
+    part: tracePart, publicHourly: [archiveRow], publicBank: admittedBank, publicContexts: [corrected],
+    recoverySources: [], forwardStartAt: archiveRow.time, targetReferenceAt: archiveRow.time,
+  });
+  assert.equal(admittedTarget, archiveRow);
+  const h0 = { part: tracePart, admittedTarget, inputRow, scoreRow, targetReferenceAt: archiveRow.time };
+  assert.equal(observedCurrentOriginalAtTarget(h0), 'nativeDmiOriginalMatched');
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, admittedTarget: null }), 'unresolved');
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, inputRow: { ...inputRow, currentUMps: inputRow.currentUMps + 0.01 } }),
+    'unresolved');
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, targetReferenceAt: at(2) }), 'unobserved');
+  const otherInput = { ...inputRow, currentProvenance: { ...inputRow.currentProvenance, provider: 'copernicus' } };
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, inputRow: otherInput }), 'unresolved');
+  const otherScore = clone(scoreRow);
+  otherScore.ravScoreModel.publicContext.currentReferenceProvenance.provider = 'copernicus';
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, inputRow: otherInput, scoreRow: otherScore }), 'otherVerified');
+  const unverifiedScore = clone(scoreRow);
+  unverifiedScore.ravScoreModel.publicContext.currentVerified = false;
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, scoreRow: unverifiedScore }), 'notVerified');
+  const interpolated = publicSelected.hourly.find(row => row.sources?.current?.temporalResolution === 'interpolated');
+  assert(interpolated, 'The original continuity fixture supplies an interpolated DMI row');
+  const interpolatedBank = buildProtectedDmiNativeCurrentProofs({
+    selections: [{ part: tracePart, row: interpolated }], contexts: [corrected],
+  });
+  const admittedInterpolation = producer.assertSelectedDmiNativeOriginalsBeforeScore({
+    part: tracePart, publicHourly: [interpolated], publicBank: interpolatedBank, publicContexts: [corrected],
+    recoverySources: [], forwardStartAt: interpolated.time, targetReferenceAt: interpolated.time,
+  });
+  const [interpolatedInput] = verifiedIntegratedPartHourly(
+    { hourly: [interpolated] }, corrected, identity.entityId, tracePart,
+  );
+  assert.equal(observedCurrentOriginalAtTarget({
+    part: tracePart, admittedTarget: admittedInterpolation, inputRow: interpolatedInput,
+    targetReferenceAt: interpolated.time,
+    scoreRow: { time: interpolated.time, ravScoreModel: { publicContext: {
+      currentVerified: true, currentReferenceAt: interpolated.time,
+      currentReferenceProvenance: Object.fromEntries(Object.keys(scoreRow.ravScoreModel.publicContext.currentReferenceProvenance)
+        .map(key => [key, interpolatedInput.currentProvenance[key]])),
+    } } },
+  }), 'interpolatedDmiOriginalsMatched');
   assert.equal(archivedDirectDmiCurrentReachedModel({ ...trace, bank: oldPublicBank }), false);
   for (const patch of [
     { currentUMps: inputRow.currentUMps + 0.01 },
@@ -647,6 +695,7 @@ console.log('DMI PART continuity codec: roundtrip, tamper, time and size limits 
   const holdScore = clone(scoreRow);
   holdScore.ravScoreModel.publicContext.currentTransition = 'NATIVE_CADENCE_HOLD';
   assert.equal(archivedDirectDmiCurrentReachedModel({ ...trace, scoreRow: holdScore }), false);
+  assert.equal(observedCurrentOriginalAtTarget({ ...h0, scoreRow: holdScore }), 'stateOnly');
 
   assert.notEqual(currentAt(publicSelected).currentUMps, currentAt(oldPublic).currentUMps);
   assert.equal(publicSelected.hourly.length, 121);
