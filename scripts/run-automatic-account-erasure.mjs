@@ -1,7 +1,7 @@
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildSupabaseAdminHeaders} from './lib/supabase-admin-rest.mjs';
-import {readFixedAccountActivityHookProjection} from './read-fixed-account-activity-hook.mjs';
+import {FIXED_ACCOUNT_SUPABASE_ORIGIN, readFixedAccountActivityHookProjection} from './read-fixed-account-activity-hook.mjs';
 
 function refuse(code) {
   throw new Error(code);
@@ -29,7 +29,7 @@ export async function runAutomaticAccountErasureSchedule(env, fetchImpl = fetch,
   let url;
   try { url = new URL(env.SUPABASE_URL); }
   catch { refuse('ACCOUNT_ERASURE_TARGET_INVALID'); }
-  if (url.protocol !== 'https:' || !url.hostname.endsWith('.supabase.co') || url.pathname !== '/'
+  if (url.origin !== FIXED_ACCOUNT_SUPABASE_ORIGIN || url.pathname !== '/'
     || url.username || url.password || url.port || url.search || url.hash) refuse('ACCOUNT_ERASURE_TARGET_INVALID');
   const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!key || key.length < 32) refuse('ACCOUNT_ERASURE_CREDENTIAL_UNAVAILABLE');

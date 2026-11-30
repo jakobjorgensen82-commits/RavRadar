@@ -588,6 +588,7 @@ const PATH_AREAS=freeze({
   ],
   tripRestoreProbe:TRIP_R2_PROBE_PATHS,
   ownerErasure:[
+    'scripts/run-automatic-account-erasure.mjs',
     'supabase/functions/_shared/trip-owner-erasure.js',
     'scripts/test-delete-trip-owner-data-readback.mjs',
   ],

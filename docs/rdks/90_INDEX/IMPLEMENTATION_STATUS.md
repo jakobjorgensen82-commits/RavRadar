@@ -1,3 +1,7 @@
+## 30. november — mål for automatisk kontoopgave
+
+Den planlagte kontoopgave accepterer kun det faste Supabase-projekt, hvis Auth-konfiguration den kontrollerer. Et andet Supabase-projekt afvises før både varslings- og slettekald. Aktivitetsregistreringen blev verificeret startet den 28. november i #77. Varsling og sletning afventer fortsat gendannelsesprøven og kvalifikation af det planlagte kontoforløb.
+
 ## 30. november — klarstatus efter delvis DMI-hentning
 
 - [x] Afgræns statusberegningen til almindelig kørsel med afsluttet DMI-proces, bekræftet central retningsversion, uændrede lokale input og faktisk nye, gemte kandidatprøver. Beregningen kontrollerer fortsat prøvernes nøjagtige proveniens før statusskrivning.
