@@ -285,23 +285,7 @@ function resetExpiredInitial(initial, referenceAt) {
   };
 }
 
-export async function updateStaging({
-  now = new Date().toISOString(),
-  productionReference = null,
-  privateDmiPath = PRIVATE_DMI,
-  privateStatePath = PRIVATE_STATE,
-  privateStatusPath = PRIVATE_STATUS,
-  publicStatusPath = PUBLIC_STATUS,
-} = {}) {
-  const referenceAt = floorHour(productionReference ?? process.env.RAVRADAR_PRODUCTION_TARGET_HOUR ?? now);
-  const [dmi, previousState] = await Promise.all([
-    read(privateDmiPath),
-    read(privateStatePath, {
-      schemaVersion: POINT_STAGE_SCHEMA_VERSION,
-      ravScoreModelBinding: MODEL_BINDING,
-      stages: {},
-    }),
-  ]);
+export function computeStagingDocuments({ now, referenceAt, dmi, previousState }) {
   const stages = Object.entries(dmi?.candidates ?? {}).map(([stageId, value]) => ({ stageId, ...value }));
   if (![1, 2, POINT_STAGE_SCHEMA_VERSION].includes(previousState?.schemaVersion)) {
     throw new Error('Coastal-point staging-state har ukendt schema');
@@ -585,17 +569,44 @@ export async function updateStaging({
     entries: publicEntries,
   };
   const privateDocument = { ...publicDocument, entries: privateEntries };
+  return { nextState, privateDocument, publicDocument };
+}
+
+export async function updateStaging({
+  now = new Date().toISOString(),
+  productionReference = null,
+  privateDmiPath = PRIVATE_DMI,
+  privateStatePath = PRIVATE_STATE,
+  privateStatusPath = PRIVATE_STATUS,
+  publicStatusPath = PUBLIC_STATUS,
+} = {}) {
+  const referenceAt = floorHour(productionReference ?? process.env.RAVRADAR_PRODUCTION_TARGET_HOUR ?? now);
+  const [dmi, previousState] = await Promise.all([
+    read(privateDmiPath),
+    read(privateStatePath, {
+      schemaVersion: POINT_STAGE_SCHEMA_VERSION,
+      ravScoreModelBinding: MODEL_BINDING,
+      stages: {},
+    }),
+  ]);
+  const { nextState, privateDocument, publicDocument } = computeStagingDocuments({
+    now, referenceAt, dmi, previousState,
+  });
   await Promise.all([
     atomicWrite(privateStatePath, nextState),
     atomicWrite(privateStatusPath, privateDocument),
-    atomicWrite(publicStatusPath, publicDocument),
   ]);
+  await atomicWrite(publicStatusPath, publicDocument);
   return publicDocument;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   updateStaging().then(result => console.log(JSON.stringify({ candidates: result.entries.length, ready: result.entries.filter(entry => entry.status === POINT_STAGE_READY).length }))).catch(error => {
-    console.error(error instanceof Error ? error.stack : String(error));
+    if (process.env.DMI_STAGE_STEP_OUTCOME === 'failure') {
+      console.error('POINT_STAGE_TERMINAL_STATUS_REJECTED');
+    } else {
+      console.error(error instanceof Error ? error.stack : String(error));
+    }
     process.exitCode = 1;
   });
 }

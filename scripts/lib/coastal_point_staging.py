@@ -6,13 +6,19 @@ an explicit activation request has passed the exact-candidate readiness gate.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import math
 import os
 import pathlib
+import re
+import sys
 import tempfile
+from datetime import datetime, timezone
 from typing import Any
 
+from .dmi_native_provenance import COMPONENT_FIELD_SET
 from .dmi_wave_owner import wave_owner_for_target
 
 
@@ -175,6 +181,93 @@ def load_private_document(path: pathlib.Path, targets: list[dict[str, Any]]) -> 
     }
 
 
+def _finite_stage_sample(value: Any) -> bool:
+    return (type(value) is float and math.isfinite(value)) or (type(value) is int and abs(value) <= 2**53 - 1)
+
+
+def stage_source_positions(document: dict[str, Any]) -> dict[str, set[tuple[str, str]]]:
+    """Track component slots that existed before this producer invocation."""
+    return {
+        stage_id: {
+            (valid_time, component)
+            for valid_time, row in zone["hourly"].items()
+            if isinstance(row, dict) and isinstance(row.get("sources"), dict)
+            for component, source in row["sources"].items()
+            if component in COMPONENT_FIELD_SET and isinstance(source, dict)
+            and all(_finite_stage_sample(row.get(field)) for field in COMPONENT_FIELD_SET[component])
+        }
+        for stage_id, zone in document["zones"].items()
+    }
+
+
+def _file_sha256(path: pathlib.Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def terminal_stage_binding(root: pathlib.Path, reference: datetime) -> tuple[str, ...] | None:
+    """Bind an ordinary producer to the exact inputs used by point staging."""
+    run_id = os.getenv("GITHUB_RUN_ID", "")
+    attempt = os.getenv("GITHUB_RUN_ATTEMPT", "")
+    commit = os.getenv("GITHUB_SHA", "")
+    if not (re.fullmatch(r"[1-9][0-9]*", run_id)
+            and re.fullmatch(r"[1-9][0-9]*", attempt)
+            and re.fullmatch(r"[0-9a-f]{40}", commit)):
+        return None
+    metadata_path = root / ".cache/admin-config-sync.json"
+    try:
+        metadata = json.loads(metadata_path.read_bytes())
+        central = metadata["documents"]["direction-reviews"]
+        if (metadata.get("schemaVersion") != 1 or type(central["version"]) is not int
+                or central["version"] < 1 or not central["updatedAt"]):
+            return None
+        if (root / ".cache/coastal-point-staging/pending-promotion.json").exists():
+            return None
+        return (
+            run_id, attempt, commit,
+            reference.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            _file_sha256(metadata_path),
+            _file_sha256(root / "data/admin/direction-reviews.json"),
+            _file_sha256(root / "data/live/coastal-parts-v2.json"),
+        )
+    except (OSError, AttributeError, TypeError, KeyError, ValueError):
+        return None
+
+
+def _terminal_stage_digest(binding: tuple[str, ...], private_path: pathlib.Path) -> str:
+    fields = ("RAVRADAR_POINT_STAGE_TERMINAL_V1", *binding, _file_sha256(private_path))
+    return hashlib.sha256("\n".join(fields).encode("ascii")).hexdigest()
+
+
+def terminal_stage_progress(
+    private_path: pathlib.Path,
+    starting: dict[str, set[tuple[str, str]]],
+    finished: dict[str, Any],
+    binding: tuple[str, ...],
+) -> str | None:
+    """Attest actual retained progress for each candidate in the current census."""
+    try:
+        ending = stage_source_positions(finished)
+        if not ending or ending.keys() != starting.keys() or ending.keys() != finished["candidates"].keys():
+            return None
+        if any(not (slots - starting[stage_id]) for stage_id, slots in ending.items()):
+            return None
+        return _terminal_stage_digest(binding, private_path)
+    except (OSError, AttributeError, TypeError, KeyError, ValueError):
+        return None
+
+
+def verify_terminal_stage_progress(root: pathlib.Path, reference: datetime, expected: str) -> bool:
+    binding = terminal_stage_binding(root, reference)
+    if not binding or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return False
+    try:
+        actual = _terminal_stage_digest(binding, root / ".cache/coastal-point-staging/dmi.json")
+        return hmac.compare_digest(actual, expected)
+    except OSError:
+        return False
+
+
 def stage_asset_complete(document: dict[str, Any], targets: list[dict[str, Any]], collection: str, valid_time: str) -> bool:
     if collection.startswith("dkss_"):
         required = {"sea-mean-deviation", "current-u", "current-v"}
@@ -229,3 +322,18 @@ def save_private_document(path: pathlib.Path, document: dict[str, Any]) -> None:
         pathlib.Path(temporary).replace(path)
     finally:
         pathlib.Path(temporary).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--verify-terminal-progress"]:
+        raise SystemExit("POINT_STAGE_ARGUMENTS_REFUSED")
+    try:
+        reference = datetime.fromisoformat(os.environ["RAVRADAR_PRODUCTION_TARGET_HOUR"])
+        verified = reference.tzinfo is not None and verify_terminal_stage_progress(
+            pathlib.Path(__file__).resolve().parents[2], reference,
+            os.getenv("DMI_STAGE_TERMINAL_PROGRESS", ""),
+        )
+    except (KeyError, ValueError):
+        verified = False
+    if not verified:
+        raise SystemExit("POINT_STAGE_TERMINAL_PROGRESS_UNPROVED")
