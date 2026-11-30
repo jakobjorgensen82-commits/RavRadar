@@ -42,6 +42,8 @@ Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme 
 - [x] Afprøv to ens læsninger af de ti turlagre og en lokal gendannelse i hukommelsen. Medtag observationsrækker, register og slettemarkører. Publicér status og summer.
 - [x] Afprøv også gendannelse af det nye prognosefelt. Prøven afviser en ændring mellem de to læsninger og kan håndtere turlagre med og uden feltet.
 - [ ] Kvalificér kildeændringen og kør én skrivefri prøve på de faktiske turrækker. Verificér fortsat historisk gendannelse og genafspilning af sletninger særskilt.
+- [x] Gendan manglende ture fra en ældre, verificeret kopi i den isolerede SQLite-prøve. Bevar nyere rækker og verificerede prognosebeviser. Brug slettejournalen og slettemarkører fra både arkiv og nyere data. Afvis modstridende rækker, før prøven ændrer noget, og genoptag efter en gemt reservation uden at oprette den igen.
+- [ ] Verificér en varig arkivplacering, komplet slettejournal og håndhævet skrivespærring før en egentlig gendannelse af historiske turrækker. Den lokale prøve ændrer kun sine isolerede databaser.
 
 ## 29. november — Ekspertkontoens filter og slettebeskyttelse
 
