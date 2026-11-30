@@ -1,6 +1,6 @@
 ## 30. november — samme rækkefølge for Git-ankre i PostgreSQL-beviser
 
-En genlæsning på dansk Windows afviste et autentisk kontrolbevis, fordi systemets sprogregler flyttede en hexadecimal hash i listen over Git-ankre. Kildelæseren sorterer nu disse identiteter tegn for tegn. Den eksisterende kontrol af alle ankre, SQL-filer og øvrige input gælder fortsat.
+En genlæsning på dansk Windows afviste et autentisk kontrolbevis, fordi systemets sprogregler flyttede en hexadecimal hash i listen over Git-ankre. Kildelæseren sorterer nu disse identiteter tegn for tegn. Den eksisterende kontrol af alle ankre, SQL-filer og øvrige input gælder fortsat. Hvis GitHub afviser et tidligere fuldt kontrolbevis, angiver loggen nu det trin, der stoppede genlæsningen. Loggen medtager kun trinnets faste navn.
 
 ## 30. november — mål for automatisk kontoopgave
 
