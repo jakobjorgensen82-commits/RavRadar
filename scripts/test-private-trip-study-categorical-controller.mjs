@@ -180,10 +180,11 @@ test('private-study007: whole exact test-only inverse preserves historical contr
 // SQLite executes exact migration bytes; a failed write is never retried here.
 function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='true',failure=null,workerOff=true,witnessEdge='v1-off',
   confirmation='',allow004='false',allow005='false',allow006='false',callerPrivacyBoolean='',
-  eventName='workflow_dispatch',eventSchedule='',envOverrides={},witnessShards=0}={}){
+  eventName='workflow_dispatch',eventSchedule='',envOverrides={},witnessShards=0,
+  initialVersion='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',initialAggregateUnset=false}={}){
   const dbs=Array.from({length:10},(_,i)=>database(i===0?state:'ABSENT')),
     files=new Map(),events=[],writes=[],reads=[],account='a'.repeat(32),head='b'.repeat(40),
-    version='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',nextVersion='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    version=initialVersion,nextVersion='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const witnessMigration=fs.readFileSync('cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql','utf8');
   for(const db of dbs.slice(0,witnessShards))db.exec(witnessMigration);
   const configPath='/tmp/ravradar-private-trip-study-wrangler.json';let active=version,activeFlag=workerOff?'false':'true';
@@ -248,7 +249,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
       const body=deployment?{success:true,result:{deployments:[{id:active,strategy:'percentage',versions:[{version_id:active,percentage:100}]}]}}
         :{success:true,result:{id:active,resources:{bindings:[...config.d1_databases.map((row,index)=>({type:'d1',name:row.binding,id:
           failure==='plan-off-binding-drift'&&index===9&&events.includes('attest:OFF')?nextVersion:row.database_id})),
-          ...(failure==='plan-off-binding-missing'?[]:[{type:'plain_text',name:'TRIP_AGGREGATE_ENABLED',text:failure==='monthly-unknown-flag'?'unknown':failure==='enable-post-binding'&&active===nextVersion?(activeFlag==='true'?'false':'true'):activeFlag}])]}}};
+          ...(failure==='plan-off-binding-missing'||(initialAggregateUnset&&active===version)?[]:[{type:'plain_text',name:'TRIP_AGGREGATE_ENABLED',text:failure==='monthly-unknown-flag'?'unknown':failure==='enable-post-binding'&&active===nextVersion?(activeFlag==='true'?'false':'true'):activeFlag}])]}}};
       return new Response(JSON.stringify(body));
     }});
   };
@@ -669,10 +670,25 @@ test('private-study008: ordinary delivery preserves original trips and reads bac
   }finally{fx.close();}
 });
 
+const legacyOffWorker='c423bc7f-b868-4e6a-80dc-3e2e6f7a2174';
+test('private-study008: verified historical Worker with the unset flag transitions to an explicit OFF replacement',async()=>{
+  const fx=witnessFixture({initialVersion:legacyOffWorker,initialAggregateUnset:true,witnessEdge:null});try{
+    const result=await fx.invoke();
+    assert.equal(result.forecastWitnessEdgeOff,true);
+    assert(result.workerVersionId!==legacyOffWorker);
+    assert.deepEqual(fx.secretWrites,[false]);
+    assert.equal(fx.writes.length,10);
+    assert(fx.events.lastIndexOf('attest:OFF')>fx.events.indexOf('worker:deploy'));
+    noFixtureGap(fx);
+  }finally{fx.close();}
+});
+
 test('private-study008: missing prerequisite, live ON and unknown state refuse all writes',async()=>{
   for(const [options,stage] of [
     [{state:'EXACT_004_005_006'},'TRIP_WITNESS_REQUIRES_EXACT_007'],
     [{allow007:'true'},'AUTHORITY'],
+    [{initialAggregateUnset:true},'TRIP_WITNESS_WORKER_OFF'],
+    [{initialVersion:legacyOffWorker,workerOff:false},'TRIP_WITNESS_WORKER_OFF'],
     [{witnessEdge:'v1-enabled',witnessShards:10},'FORECAST_WITNESS_EDGE_ALREADY_ENABLED'],
     [{witnessEdge:null,failure:'witness-legacy-then-on'},'FORECAST_WITNESS_EDGE_ALREADY_ENABLED'],
     [{witnessEdge:'legacy'},'FORECAST_WITNESS_EDGE_PRECHECK'],

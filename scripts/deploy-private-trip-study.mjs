@@ -36,6 +36,9 @@ const FORECAST_WITNESS_MIGRATION='cloudflare/trip-gateway/migrations/008_trip_fo
 const TRIP_TABLE_SQL="select sql from sqlite_master where type = 'table' and name = 'trip_observations'";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const VARS=Object.freeze({TRIP_AGGREGATE_ENABLED:'false'});
+// Ordinary repair #76 deployed this version without an aggregate variable. Its
+// published source enables aggregation only for the exact text value 'true'.
+const LEGACY_AGGREGATE_OFF_VERSION='c423bc7f-b868-4e6a-80dc-3e2e6f7a2174';
 const ENABLE_VARS=Object.freeze({TRIP_AGGREGATE_ENABLED:'true'});
 const ENABLE_CONFIRMATION='ENABLE_PRIVATE_UNISSUED_STUDY_ONLY';
 const FAILURE='PRIVATE_TRIP_STUDY_DELIVERY_FAILED';
@@ -255,12 +258,12 @@ export async function deployPrivateTripStudy(){
     }
     return classification;
   };
-  const attest=async(version,enabled=false,plainVars=expectedVars)=>{
+  const attest=async(version,enabled=false,plainVars=expectedVars,allowUnsetAggregateOff=false)=>{
     if(!isDeepStrictEqual(assertConfiguration(readOwnedJson(CONFIG),expectedVars),config))throw fail('CONFIGURATION_CHANGED');
     if(plan&&!isDeepStrictEqual(workerSources(),plan.workerSourceFiles))throw fail('WORKER_SOURCE_CHANGED');
     const observed=await verifyExistingWorkerBindings({accountId:env.CLOUDFLARE_ACCOUNT_ID,apiToken:env.CLOUDFLARE_API_TOKEN,
       workerName:config.name,expectedBindings:config.d1_databases,expectedVersion:version,
-      ...(enabled?{expectedPlainTextBindings:plainVars}:{})});
+      ...(enabled?{expectedPlainTextBindings:plainVars,allowUnsetAggregateOff}:{})});
     return observed.versionId;
   };
   const verifySchema=async(expectedState=desiredSchemaState)=>{
@@ -416,8 +419,9 @@ export async function deployPrivateTripStudy(){
     // og plain-text-readback, ikke lokal config eller en rapportboolean.
     if(migrationSteps.includes('006')){stage='PRE_BINDING_WORKER_OFF';await attest(currentVersion,true);}
     if(migrationSteps.includes('007')){stage='PRE_CATEGORICAL_WORKER_OFF';await attest(currentVersion,true);}
+    const allowLegacyAggregateOff=installWitness&&currentVersion===LEGACY_AGGREGATE_OFF_VERSION;
     if(installWitness){
-      stage='TRIP_WITNESS_WORKER_OFF';await attest(currentVersion,true);
+      stage='TRIP_WITNESS_WORKER_OFF';await attest(currentVersion,true,VARS,allowLegacyAggregateOff);
       await requireOpenWorker();exactMain();
       stage='FORECAST_WITNESS_EDGE_PRECHECK';
       const state=await readTripForecastWitnessState({
@@ -460,7 +464,7 @@ export async function deployPrivateTripStudy(){
     }
     if(installWitness){
       stage='TRIP_WITNESS_PRE_APPLY';
-      await attest(currentVersion,true);
+      await attest(currentVersion,true,VARS,allowLegacyAggregateOff);
       if(!isDeepStrictEqual(await readWitnessShards(),witnessBefore))throw fail(stage);
       const migration=fs.readFileSync(FORECAST_WITNESS_MIGRATION,'utf8');
       for(const [index,state] of witnessBefore.entries()){
