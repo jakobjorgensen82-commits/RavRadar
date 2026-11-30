@@ -113,11 +113,14 @@ async function main(env) {
       if (await readPublic() !== predecessorSha256) return false;
       if (deliveryOrdinal === 2) {
         const first = deliveries[0];
-        if (timeRemainingMs() < MINIMUM_RECOVERY_WINDOW_MS || !hasSealedPagesRetryEvidence(first) || first?.outcome !== 'FAILED') return false;
-        const url = first.receipt.statusUrl;
-        const response = await readJson(url, { headers: githubHeaders, maximumBytes: 64 * 1024 });
-        const observed = classifyPagesStatus({ status: 200, url, data: response }, first.receipt);
-        if (observed.outcome !== 'FAILED' || observed.code !== first.code) return false;
+        if (timeRemainingMs() < MINIMUM_RECOVERY_WINDOW_MS) return false;
+        if (!hasSealedPagesCreateRejectionEvidence(first, expectedSeal)) {
+          if (!hasSealedPagesRetryEvidence(first) || first?.outcome !== 'FAILED') return false;
+          const url = first.receipt.statusUrl;
+          const response = await readJson(url, { headers: githubHeaders, maximumBytes: 64 * 1024 });
+          const observed = classifyPagesStatus({ status: 200, url, data: response }, first.receipt);
+          if (observed.outcome !== 'FAILED' || observed.code !== first.code) return false;
+        }
       }
       const currentSeal = await readHandoff('pages-artifact-seal.json');
       if (sha256CanonicalJson(currentSeal) !== sha256CanonicalJson(expectedSeal)) return false;

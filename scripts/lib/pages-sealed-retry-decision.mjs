@@ -1,5 +1,5 @@
 import { classifyPagesStatus } from './pages-per-artifact-identity.mjs';
-import { hasSealedPagesRetryEvidence } from './run-sealed-pages-deployment.mjs';
+import { hasSealedPagesRetryEvidence, hasSealedPagesCreateRejectionEvidence } from './run-sealed-pages-deployment.mjs';
 
 const sha = /^[a-f0-9]{64}$/;
 const commit = /^[a-f0-9]{40}$/;
@@ -48,25 +48,27 @@ export function selectSealedPagesRecovery({
   seal, firstDelivery, firstRequest, firstReceipt, firstStatus, predecessorSha256,
   publicObservations, remainingMs,
 } = {}) {
+  const rejected = hasSealedPagesCreateRejectionEvidence(firstDelivery, seal);
   if (!commit.test(seal?.headSha ?? '') || !sha.test(seal?.targetPublicManifestSha256 ?? '')
     || !sha.test(predecessorSha256 ?? '') || predecessorSha256 === seal.targetPublicManifestSha256
     || !Number.isSafeInteger(seal?.artifactId) || seal.artifactId <= 0
     || firstRequest?.deliveryOrdinal !== 1 || firstRequest.artifactId !== seal.artifactId
     || firstRequest.buildVersion !== seal.headSha
     || !sha.test(firstRequest.clientIntentSha256 ?? '')
-    || !hasSealedPagesRetryEvidence(firstDelivery) || firstDelivery.request !== firstRequest
+    || (!rejected && !hasSealedPagesRetryEvidence(firstDelivery)) || firstDelivery.request !== firstRequest
     || firstDelivery.receipt !== firstReceipt || firstDelivery.response !== firstStatus
     || !Array.isArray(publicObservations)
     || publicObservations.length < MINIMUM_OBSERVATIONS || publicObservations.length > MAXIMUM_OBSERVATIONS) {
     return known.hold;
   }
 
-  if (publicObservations.at(-1) === seal.targetPublicManifestSha256) return known.verify;
+  if (publicObservations.at(-1) === seal.targetPublicManifestSha256) return rejected ? known.hold : known.verify;
   if (publicObservations.some(observed => observed !== predecessorSha256)
     || !Number.isSafeInteger(remainingMs) || remainingMs < MINIMUM_RECOVERY_WINDOW_MS) {
     return known.hold;
   }
 
+  if (rejected) return known.retry;
   const status = classifyPagesStatus(firstStatus, firstReceipt);
   return status.outcome === 'FAILED' && ['deployment_failed', 'deployment_cancelled'].includes(status.code)
     ? known.retry : known.hold;
