@@ -10,6 +10,7 @@
 
 - Hvis du bekræfter en ny tur efter et timeskifte, bruger turen den aktuelle verificerede prognosetime.
 - Vælg **Testtur** ved turstart for at gemme prøveturen i turloggen uden at medtage den i den samlede statistik.
+- Kontoen forklarer på dansk, tysk og engelsk, hvordan turindberetninger kan indgå i samlet statistik, og hvor du ændrer dit valg.
 - Hvis en tur afbrydes, kan du fortsætte den på samme enhed med den konto, der startede den. En tur startet anonymt forbliver anonym.
 - Logout og kontoskift lukker åbne turformularer i opdaterede RavRadar-faner. Kladden bevares hos dens oprindelige ejer.
 

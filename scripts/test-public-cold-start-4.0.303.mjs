@@ -271,7 +271,20 @@ handlers.get('install')({waitUntil: promise => {installation=promise;}});
 await installation;
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 assert.deepEqual(precached.filter(request => request instanceof Request).map(request => [request.url, request.cache]),
-  [[canonicalAuth, 'reload'], [canonicalObservation, 'reload'], [accountPanelUrl.href, 'reload']]);
+  [[canonicalAuth, 'reload'], [canonicalObservation, 'reload'], [accountPanelUrl.href, 'reload'],
+    [new URL(`./js/i18n.js?v=${releaseVersion}`, origin).href, 'reload']]);
+
+const { MESSAGES } = await import(`../js/i18n.js?v=${releaseVersion}`);
+const staleStatisticsStatus = /endnu ikke aktiveret|noch nicht aktiviert|not yet enabled|not enabled yet/i;
+for (const key of ['account.statisticsPreference', 'account.statisticsExplanation', 'account.privacy']) {
+  const translations = ['da', 'de', 'en'].map(language => MESSAGES[language][key]);
+  assert.equal(new Set(translations).size, 3, `Separate translations for ${key}`);
+  for (const copy of translations) {
+    assert.ok(typeof copy === 'string' && copy.trim().length > 0);
+    assert.doesNotMatch(copy, /[<>]/);
+    assert.doesNotMatch(copy, staleStatisticsStatus);
+  }
+}
 for (let pass = 0; pass < 2; pass++) {
   let response;
   const request = { method: 'GET', mode: 'cors', url: canonicalObservation };

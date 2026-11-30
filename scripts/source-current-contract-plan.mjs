@@ -119,6 +119,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-rav-assistant-main-edge-roundtrip.mjs',
     'node scripts/test-ravscore-public-browser-closure.mjs',
   ],
+  publicI18n:['node scripts/test-public-cold-start-4.0.303.mjs'],
   zoneInfoPanel:[MAP_FORECAST_PANEL_SOURCE_TEST],
   publicUI:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
@@ -377,6 +378,7 @@ const PATH_AREAS=freeze({
     'scripts/test-assistant-ui-error-boundary.mjs',
     'scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
   ],
+  publicI18n:['js/i18n.js'],
   zoneInfoPanel:['js/ui/info-panel.js','scripts/test-map-forecast-panel.mjs'],
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
