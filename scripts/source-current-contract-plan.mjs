@@ -703,7 +703,16 @@ const PROTECTED_HANDBOOK_SOURCE_TESTS=[
   'node scripts/test-protected-handbook-merge-4.0.270.mjs',
   'node --test scripts/test-supabase-quota-controls.mjs',
 ];
+const COASTAL_POINT_STAGING_SOURCE_TESTS=[
+  'python scripts/test-coastal-point-staging-4.0.292.py',
+  'node scripts/test-coastal-point-staging-4.0.292.mjs',
+];
 const SOURCE_EXECUTION_TARGETS=freeze({
+  'scripts/lib/coastal_point_staging.py':COASTAL_POINT_STAGING_SOURCE_TESTS,
+  'scripts/update-coastal-point-staging.mjs':COASTAL_POINT_STAGING_SOURCE_TESTS,
+  'scripts/prepare-coastal-point-activation.mjs':COASTAL_POINT_STAGING_SOURCE_TESTS,
+  'scripts/test-coastal-point-staging-4.0.292.py':COASTAL_POINT_STAGING_SOURCE_TESTS,
+  'scripts/test-coastal-point-staging-4.0.292.mjs':COASTAL_POINT_STAGING_SOURCE_TESTS,
   'scripts/build-candidate-g-rollback-bundle.mjs':[
     'node scripts/build-candidate-g-rollback-bundle.mjs --check',
     'node --test scripts/test-model-source-imports.mjs',

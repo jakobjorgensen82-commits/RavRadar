@@ -1,3 +1,10 @@
+## 30. november — klarstatus efter delvis DMI-hentning
+
+- [x] Afgræns statusberegningen til almindelig kørsel med afsluttet DMI-proces, bekræftet central retningsversion, uændrede lokale input og faktisk nye, gemte kandidatprøver. Beregningen kontrollerer fortsat prøvernes nøjagtige proveniens før statusskrivning.
+- [x] Afprøv lokal genkontrol af det udtrykkeligt godkendte forslag ved næste prognosetime. Ved tilstrækkelige kandidatprøver bruger den normale aktiveringsforberedelse to nyberegnede tilstande for den låste time. Utilstrækkelige prøver udskyder forslaget uden at gemme en ny privat klarstatus.
+- [x] Kræv, at Supabase bekræfter aktiveringen, før den beregnede ændring kan gemmes eller udgives. En endnu uafklaret aktivering kan heller ikke danne en genoptagelig produktionspakke.
+- [ ] Verificér GitHub-kontrollen og en ordinær kørsel med et faktisk afventende punktforslag.
+
 ## 29. november — samtidig kildekontrol og almindelig vejrhentning
 
 Kildekontrollen i #1849 stoppede, mens #425 på samme hovedversion endnu ikke havde afgjort sit kildetrin. #425 bekræftede kort efter det eksisterende grønne bevis. Den lokale rettelse lader PR-kontrollen afvente det præcise job inden for den eksisterende tidsgrænse. Den godkender først kildetrinnet, når GitHub har registreret det som gennemført eller sprunget over efter den eksisterende kontrakt. Fejl, ændret jobidentitet og et manglende trin i et afsluttet job stopper fortsat kontrollen. GitHub-verifikation af rettelsen afventer.

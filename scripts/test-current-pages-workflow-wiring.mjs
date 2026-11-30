@@ -59,7 +59,15 @@ for(const name of fullGitPinPreparationSteps){
 
 const blocks = text => text.split(/(?=^      - (?:name:|uses:))/m).slice(1);
 const step = (text, name) => blocks(text).find(block => block.startsWith('      - name: ' + name + '\n'));
-const selector = block => block.match(/^        if: (.+)$/m)?.[1] ?? 'true';
+function selector(block) {
+  const condition = block.match(/^        if: (.+)$/m);
+  if (!condition) return 'true';
+  if (condition[1] !== '>-') return condition[1];
+  const trailing = block.slice(condition.index + condition[0].length + 1);
+  const lines = trailing.match(/^(?: {10,}\S[^\n]*\n)+/)?.[0].trim().split('\n');
+  assert.ok(lines, 'A folded step condition must have an indented expression');
+  return lines.map(line => line.trim()).join(' ');
+}
 const evaluate = (expression, inputs, overrides = {}) => runInNewContext(expression
   .replace(/^\$\{\{\s*|\s*\}\}$/g, '').replace(/\bsteps\.([a-z][a-z0-9-]*)/g, (_, id) => `steps[${JSON.stringify(id)}]`),
   { inputs, steps: new Proxy(overrides, { get: (o, key) => o[key] ?? { outcome: 'success', outputs: {
@@ -85,7 +93,7 @@ function currentStepById(source, id) {
   assert.equal(found.length, 1, 'One current step for ' + id);
   return found[0];
 }
-function evaluateCurrentMode(block, completed, changes = {}) {
+function evaluateCurrentMode(block, completed, changes = {}, pendingPromotion = false) {
   const rows = {
     preflight: { outputs: { should_run: 'true' } },
     weather: { outcome: completed ? 'skipped' : 'success' },
@@ -110,6 +118,10 @@ function evaluateCurrentMode(block, completed, changes = {}) {
     } }),
     always: () => true, success: () => true, cancelled: () => false, failure: () => false,
     github: { ref: 'refs/heads/main', event_name: 'workflow_dispatch' },
+    hashFiles: pattern => {
+      assert.equal(pattern, '.cache/coastal-point-staging/pending-promotion.json');
+      return pendingPromotion ? 'synthetic-pending-promotion' : '';
+    },
   });
 }
 function assertCurrentModeRelations(source) {
@@ -150,6 +162,8 @@ function assertCurrentModeRelations(source) {
     }
     assert.equal(evaluateCurrentMode(currentStepById(source, 'completed-runtime-target'), completed), completed,
       'Only the selected completed mode enters completed-target admission');
+    assert.equal(evaluateCurrentMode(currentStepById(source, 'private-build-stage-seal'), completed, {}, true), false,
+      'A pending point promotion cannot authorize sealing a completed build');
     assert.equal(evaluateCurrentMode(currentStepById(source, 'checkpoint-publish'), completed,
       { 'private-runtime-publish': { outcome: 'failure' } }), false,
       'S cannot be published after failed B publication');
@@ -390,7 +404,7 @@ test('scheduled weather keeps its fresh hour and uses one exclusive immediate-re
     '../.github/workflows/reusable-pages-deploy.yml',
     '../.github/actions/deploy-ravradar-pages/action.yml',
     './deploy-ordinary-pages-with-immediate-retry.mjs',
-  ].map(relative => fs.readFile(new URL(relative, import.meta.url), 'utf8')));
+  ].map(rawWorkflow));
   const currentMain = coldBlock(once, '  current-main-target:');
   const select = coldStep(currentMain, 'Require one canonical target hour and completed-runtime decision');
   assert.match(currentMain, /id: cache-state[\s\S]*check-copernicus-current-hour\.py/);

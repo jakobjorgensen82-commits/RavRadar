@@ -160,6 +160,9 @@ from lib.coastal_point_staging import (
     save_private_document as save_coastal_point_stage,
     stage_asset_complete,
     staged_targets as build_coastal_point_stage_targets,
+    stage_source_positions,
+    terminal_stage_binding,
+    terminal_stage_progress,
 )
 from lib.dmi_wave_owner import (
     WAVE_OWNER_POLICY_ID,
@@ -15900,6 +15903,11 @@ def main() -> int:
     # eller checkpoints, før en READY-kandidat aktiveres eksplicit.
     zones.extend(coastal_point_stage_targets)
     coastal_point_stage = load_coastal_point_stage(COASTAL_POINT_STAGE_PATH, coastal_point_stage_targets)
+    stage_binding = None
+    if (coastal_point_stage_targets and not FINALIZE_ONLY and not CACHE_ONLY
+            and os.getenv("DMI_BULK_REQUIRE_ORDINARY_CLOSURE") == "true"):
+        stage_binding = terminal_stage_binding(ROOT, locked_production_reference)
+    original_stage_positions = stage_source_positions(coastal_point_stage) if stage_binding else {}
 
     # Privat forskningsopsamling plus den allerede godkendte operationelle
     # Limfjordsproxy. Kun den strengt validerede otte-dels allowlist må bruge
@@ -19631,6 +19639,18 @@ def main() -> int:
     )
     write_step_summary(result, scheduled, diag, budget, fresh_successes, fresh_partials)
     print(json.dumps(summary, ensure_ascii=False))
+    if (stage_binding is not None and (producer_success_is_blocked or not producer_productive)
+            and stage_binding == terminal_stage_binding(ROOT, locked_production_reference)):
+        progress_receipt = terminal_stage_progress(
+            COASTAL_POINT_STAGE_PATH, original_stage_positions, coastal_point_stage, stage_binding,
+        )
+        output_path = os.getenv("GITHUB_OUTPUT")
+        if progress_receipt and output_path:
+            try:
+                with open(output_path, "a", encoding="utf-8") as handle:
+                    handle.write(f"coastal_point_stage_terminal_progress={progress_receipt}\n")
+            except OSError:
+                progress("POINT_STAGE_TERMINAL_PROGRESS_UNAVAILABLE")
     if cache_only_partial:
         return 0
     return producer_process_exit_code(

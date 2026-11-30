@@ -11,6 +11,7 @@ import {
   ravScoreModelBinding,
 } from '../js/core/ravscore-model-contract.js';
 import { build } from './build-public-coastal-parts-v2.mjs';
+import { readDmiBulkDocument } from './lib/dmi-bulk-storage.mjs';
 import { prepareActivation } from './prepare-coastal-point-activation.mjs';
 import { updateStaging } from './update-coastal-point-staging.mjs';
 import {
@@ -135,6 +136,10 @@ try {
     itemId: `item-${component}-${time}`,
     assetIdentitySha256: 'b'.repeat(64),
     acquiredAt: modelRun,
+    ...(component === 'wave' ? {
+      wavePeriodSemantics: 'peak',
+      wavePeriodField: { shortName: 'pp1d', paramId: 231, indicatorOfParameter: null },
+    } : {}),
     ...(['wind', 'windTail'].includes(component) ? {
       vectorSelection: 'nearest-shared-grid-cell-no-spatial-interpolation',
       vectorSemanticsVersion: component === 'wind' ? 2 : 1,
@@ -468,6 +473,63 @@ try {
   'READY uden wave-readiness skal stoppe aktivering');
   await write('private/status.json', canonicalStatusDocument);
 
+  const nextReference = new Date(Date.parse(reference) + 4 * 3_600_000).toISOString();
+  const lateStatus = structuredClone(canonicalStatusDocument);
+  lateStatus.entries[0].checkedAt = new Date(Date.parse(reference) + 3 * 3_600_000).toISOString();
+  await write('private/status.json', lateStatus);
+  const afterCadence = new Date(Date.parse(nextReference) + 20 * 60_000).toISOString();
+  const shortDmi = structuredClone(privateDmi);
+  shortDmi.zones[stageId].hourly = Object.fromEntries(Object.entries(rows).filter(([time]) => time <= reference));
+  const shortDmiPath = await write('next-cadence/short-dmi.json', shortDmi);
+  const deferred = await prepareActivation({
+    now: afterCadence,
+    productionReference: nextReference,
+    recheckAtNextTarget: true,
+    reviewsPath,
+    activePartsPath,
+    publicDmiPath,
+    privateDmiPath: shortDmiPath,
+    privateStatePath,
+    privateStatusPath,
+    syncMetaPath,
+    injectionPath,
+    pendingPath,
+  });
+  assert.equal(deferred.prepared, false);
+  assert.equal(deferred.reason, 'readiness-status-target-changed');
+  assert.deepEqual(await read('activation/reviews.json'), requested);
+  await assert.rejects(fs.access(injectionPath), { code: 'ENOENT' });
+  await assert.rejects(fs.access(pendingPath), { code: 'ENOENT' });
+  assert.deepEqual(await read('private/status.json'), lateStatus);
+  await write('private/status.json', canonicalStatusDocument);
+
+  const nextReviewsPath = await write('next-cadence/reviews.json', requested);
+  const nextPublicDmiPath = await write('next-cadence/public-dmi.json', await read('activation/public-dmi.json'));
+  const nextInjectionPath = path.join(root, 'next-cadence/injection.json');
+  const nextPendingPath = path.join(root, 'next-cadence/pending.json');
+  const nextPrepared = await prepareActivation({
+    now: afterCadence,
+    productionReference: nextReference,
+    recheckAtNextTarget: true,
+    reviewsPath: nextReviewsPath,
+    activePartsPath,
+    publicDmiPath: nextPublicDmiPath,
+    privateDmiPath,
+    privateStatePath,
+    privateStatusPath,
+    syncMetaPath,
+    injectionPath: nextInjectionPath,
+    pendingPath: nextPendingPath,
+  });
+  assert.equal(nextPrepared.prepared, true);
+  const nextPair = assertCoastalPointActivationStateInjection(await read('next-cadence/injection.json'))[original.partId];
+  assert.equal(nextPair.targetReferenceAt, nextReference);
+  assert.equal(nextPair.integratedState.time, nextReference);
+  assert.equal(nextPair.candidateGState.time, nextReference);
+  assert.deepEqual(await read('private/state.json'), canonicalStateDocument);
+  assert.deepEqual(await read('private/status.json'), canonicalStatusDocument);
+  assert.deepEqual(await read('activation/reviews.json'), requested);
+
   const prepared = await prepareActivation({
     now: reference,
     reviewsPath,
@@ -481,7 +543,7 @@ try {
     pendingPath,
   });
   assert.equal(prepared.prepared, true);
-  const activatedDmi = (await read('activation/public-dmi.json')).zones[`PART::${original.partId}`];
+  const activatedDmi = (await readDmiBulkDocument(publicDmiPath)).zones[`PART::${original.partId}`];
   assert.deepEqual(activatedDmi.samplingPoint, candidate.waterPoint);
   assert.equal(Number.isFinite(activatedDmi.hourly[reference]['wind-speed-10m']), true);
   assert.equal(Number.isFinite(activatedDmi.hourly[reference]['wind-dir-10m']), true);
@@ -597,7 +659,7 @@ try {
   });
   assert.equal(recovered.prepared, true);
   assert.equal(recovered.recoveryOnly, true);
-  assert.deepEqual((await read('recovery/public-dmi.json')).zones[`PART::${original.partId}`].samplingPoint, candidate.waterPoint);
+  assert.deepEqual((await readDmiBulkDocument(recoveryPublicDmiPath)).zones[`PART::${original.partId}`].samplingPoint, candidate.waterPoint);
   assert.deepEqual((await read('recovery/injection.json')).ravScoreModelBinding, ravScoreModelBinding());
   await assert.rejects(fs.access(recoveryPendingPath));
 

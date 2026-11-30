@@ -30,6 +30,21 @@ function step(source, name) {
   return found[0];
 }
 
+test('a prepared coastal point requires central approval before durable publication', () => {
+  const recheck = step(actualNormalWorkflow, 'Prepare only an explicitly requested READY point activation');
+  const recovery = step(actualNormalWorkflow, 'Encrypt exact completed private build for late-failure recovery');
+  const activation = step(actualNormalWorkflow, 'Atomically promote the validated point candidate in central admin storage');
+  const privatePublish = step(actualNormalWorkflow, 'Publish bounded private runtime with one protected rollback generation');
+  const pages = step(actualNormalWorkflow, 'Build lean GitHub Pages artifact');
+  assert.match(recheck, /RAVRADAR_RECHECK_REQUESTED_POINT_AT_NEXT_TARGET: .*RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true'.*action == 'integrated'/);
+  assert.match(recovery, /hashFiles\('\.cache\/coastal-point-staging\/pending-promotion\.json'\) == ''/);
+  assert.doesNotMatch(activation, /continue-on-error:|always\(\)/);
+  assert.doesNotMatch(privatePublish, /always\(\)/);
+  assert.doesNotMatch(pages, /always\(\)/);
+  assert.ok(actualNormalWorkflow.indexOf(activation) < actualNormalWorkflow.indexOf(privatePublish));
+  assert.ok(actualNormalWorkflow.indexOf(activation) < actualNormalWorkflow.indexOf(pages));
+});
+
 test('verified RAW handoffs use the exact ID and digest without listing artifacts again', () => {
   const current = read('.github/workflows/run-current-weather-once.yml');
   for (const [workflow, name, finder, kind] of [

@@ -2321,6 +2321,8 @@ jobs:
 
       - name: Prepare only an explicitly requested READY point activation
         if: inputs.current_family_cold_start != true && inputs.completed_private_runtime != true && (inputs.weather_state_epoch_bootstrap != true && steps.preflight.outputs.should_run == 'true')
+        env:
+          RAVRADAR_RECHECK_REQUESTED_POINT_AT_NEXT_TARGET: ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && 'true' || 'false' }}
         run: node scripts/prepare-coastal-point-activation.mjs
 
       - name: Rebuild centrally reviewed coastal-part sampling points
@@ -2778,9 +2780,26 @@ jobs:
 
       - name: Advance private point-candidate readiness without public score impact
         id: point-candidate-readiness
-        if: inputs.current_family_cold_start != true && inputs.completed_private_runtime != true && (inputs.weather_state_epoch_bootstrap != true && steps.preflight.outputs.should_run == 'true' && steps.dmi-bulk.outcome == 'success')
+        if: >-
+          inputs.current_family_cold_start != true && inputs.completed_private_runtime != true &&
+          inputs.weather_state_epoch_bootstrap != true && steps.preflight.outputs.should_run == 'true' &&
+          (steps.dmi-bulk.outcome == 'success' ||
+           (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' &&
+            steps.operational-action.outputs.action == 'integrated' &&
+            steps.dmi-producer-closure.outcome == 'success' &&
+            steps.dmi-bulk.outcome == 'failure' &&
+            steps.dmi-bulk.outputs.coastal_point_stage_terminal_progress != ''))
         continue-on-error: true
-        run: node scripts/update-coastal-point-staging.mjs
+        shell: bash
+        env:
+          DMI_STAGE_STEP_OUTCOME: ${{ steps.dmi-bulk.outcome }}
+          DMI_STAGE_TERMINAL_PROGRESS: ${{ steps.dmi-bulk.outputs.coastal_point_stage_terminal_progress }}
+        run: |
+          set -euo pipefail
+          if test "$DMI_STAGE_STEP_OUTCOME" = failure; then
+            python -B -m scripts.lib.coastal_point_staging --verify-terminal-progress
+          fi
+          node scripts/update-coastal-point-staging.mjs
 
       - name: Reconfirm exact main before shared DMI GRIB cache
         id: dmi-progress-write-authority
@@ -3649,7 +3668,8 @@ jobs:
 
       - name: Encrypt exact completed private build for late-failure recovery
         id: private-build-stage-seal
-        if: steps.preflight.outputs.should_run == 'true' && (steps.weather.outcome == 'success' || (inputs.completed_private_runtime == true && steps.completed-runtime-admission.outcome == 'success')) && (steps.checkpoint-disposition.outputs.disposition == 'READY_PUBLISHED' || steps.checkpoint-disposition.outputs.disposition == 'MEASURED_WARMUP_PUBLISHED') && steps.operational-action.outputs.action != 'candidate-dry-run'
+        # A build for a pending point change has no recovery authority before central CAS.
+        if: steps.preflight.outputs.should_run == 'true' && hashFiles('.cache/coastal-point-staging/pending-promotion.json') == '' && (steps.weather.outcome == 'success' || (inputs.completed_private_runtime == true && steps.completed-runtime-admission.outcome == 'success')) && (steps.checkpoint-disposition.outputs.disposition == 'READY_PUBLISHED' || steps.checkpoint-disposition.outputs.disposition == 'MEASURED_WARMUP_PUBLISHED') && steps.operational-action.outputs.action != 'candidate-dry-run'
         timeout-minutes: 30
         shell: bash
         run: |
@@ -3867,7 +3887,6 @@ jobs:
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
       - name: Atomically promote the validated point candidate in central admin storage
-        continue-on-error: true
         id: point-candidate-promotion
         if: inputs.current_family_cold_start != true && inputs.completed_private_runtime != true && (inputs.weather_state_epoch_bootstrap != true && steps.preflight.outputs.should_run == 'true' && (steps.weather.outcome == 'success' || (inputs.completed_private_runtime == true && steps.completed-runtime-admission.outcome == 'success')) && steps.operational-action.outputs.action != 'candidate-dry-run')
         run: python scripts/promote-coastal-point-activation.py
@@ -4202,6 +4221,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RAVRADAR_PREVIOUS_HANDBOOK_URL: https://raw.githubusercontent.com/${{ github.repository }}/fc13fb5ab326d8824ca55235ac454ac230e3db3e/docs/handbook/content.json
+          DMI_STAGE_STEP_OUTCOME: ${{ steps.dmi-bulk.outcome }}
+          DMI_STAGE_READINESS_OUTCOME: ${{ steps.point-candidate-readiness.outcome }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
             echo "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY; refusing to publish protected admin files."
