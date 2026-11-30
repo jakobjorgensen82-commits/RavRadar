@@ -1503,10 +1503,11 @@ deploymentTest('deployment receipt bounds held body and closes stream',async()=>
 for(const overrides of [{expectedVersion:''},{expectedVersion:undefined},{expectedVersion:other.slice(1)},{workerName:'other-worker'},{accountId:'../different'},{apiToken:''}])deploymentTest('deployment receipt invalid intent makes zero HTTP '+JSON.stringify(overrides),async()=>{
   let calls=0;await assert.rejects(probe({...overrides,fetchImpl:async()=>{calls++;return new Response('{}');}}),{message:'TRIP_STORAGE_WORKER_DEPLOYMENT_UNVERIFIED'});assert.equal(calls,0);
 });
-async function verifierMain({claim,body=valid(),badConfig=false,args=[],restoreHold=false,requireUnheldBindings=false,wrongShard=false}={}) {
+async function verifierMain({claim,body=valid(),badConfig=false,args=[],restoreHold=false,requireUnheldBindings=false,
+  wrongShard=false,aggregateBinding,configuredAggregate}={}) {
   let code=fs.readFileSync('scripts/verify-cloudflare-trip-gateway.mjs','utf8').replaceAll('\r\n','\n');
   code=code.slice(0,code.lastIndexOf('\nif (process.argv[1]')).replace(/^import[\s\S]*?from ['"][^'"]+['"];\n/gm,'').replace(/^export /gm,'');
-  const calls=[],logs=[],configReads=[];
+  const calls=[],logs=[],configReads=[],configWrites=[];
   const d1_databases=Array.from({length:10},(_,i)=>({binding:'TRIP_DB_'+i,database_name:'ravradar-trips-'+i,
     database_id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0')}));
   const fetchImpl=async(input,init)=>{
@@ -1515,6 +1516,7 @@ async function verifierMain({claim,body=valid(),badConfig=false,args=[],restoreH
       const bindings=d1_databases.map(row=>({type:'d1',name:row.binding,id:row.database_id}));
       if(restoreHold)bindings.push({type:'secret_text',name:'TRIP_RESTORE_HOLD'});
       if (wrongShard) bindings[9].id = other;
+      if (aggregateBinding) bindings.push({name:'TRIP_AGGREGATE_ENABLED',...aggregateBinding});
       return new Response(JSON.stringify({success:true,result:{id:expected,resources:{bindings}}}));
     }
     if(String(input).includes('api.cloudflare.com'))return new Response(JSON.stringify(body));
@@ -1524,9 +1526,15 @@ async function verifierMain({claim,body=valid(),badConfig=false,args=[],restoreH
   const env={CLOUDFLARE_TRIP_GATEWAY_URL:'https://synthetic-gateway.example.workers.dev',TRIP_GATEWAY_SHARED_SECRET:'synthetic-existing-shared-secret-with-32-characters',CLOUDFLARE_ACCOUNT_ID:accountId,CLOUDFLARE_API_TOKEN:apiToken,TRIP_WRANGLER_CONFIG_PATH:'/synthetic/config'};
   if(claim!==undefined)env.EXPECTED_TRIP_WORKER_VERSION=claim;
   if (requireUnheldBindings) env.TRIP_STORAGE_REQUIRE_UNHELD_BINDINGS='1';
+  const configuration={name:badConfig?'wrong-worker':workerName,d1_databases};
+  if(configuredAggregate!==undefined)configuration.vars={TRIP_AGGREGATE_ENABLED:configuredAggregate};
+  const localConfig={
+    readFileSync:file=>{configReads.push(file);return JSON.stringify(configuration);},
+    writeFileSync:(file,value)=>configWrites.push({file,configuration:JSON.parse(value)}),
+  };
   let error;try{await compileFunction('return(async()=>{'+code+'\nawait main();})();',['fs','process','fetch','globalThis','boundedFetch','TRIP_STORAGE_NETWORK_TIMEOUT_CODE','TRIP_STORAGE_NETWORK_TIMEOUT_MS','normalizeCloudflareGatewayUrl','tripGatewaySignature','console'])(
-    {readFileSync:p=>{configReads.push(p);return JSON.stringify({name:badConfig?'wrong-worker':workerName,d1_databases});}},{env,argv:['node','verify',...args]},fetchImpl,{fetch:fetchImpl},boundedFetch,TRIP_STORAGE_NETWORK_TIMEOUT_CODE,TRIP_STORAGE_NETWORK_TIMEOUT_MS,normalizeCloudflareGatewayUrl,tripGatewaySignature,{log:value=>logs.push(value)});
-  }catch(caught){error=caught;}return{calls,logs,configReads,error};
+    localConfig,{env,argv:['node','verify',...args]},fetchImpl,{fetch:fetchImpl},boundedFetch,TRIP_STORAGE_NETWORK_TIMEOUT_CODE,TRIP_STORAGE_NETWORK_TIMEOUT_MS,normalizeCloudflareGatewayUrl,tripGatewaySignature,{log:value=>logs.push(value)});
+  }catch(caught){error=caught;}return{calls,logs,configReads,configWrites,configuration,error};
 }
 deploymentTest('deployment normal CLI default retains exactly original three probes and no config/provider read',async()=>{
   const result=await verifierMain();assert.equal(result.error,undefined);assert.equal(result.calls.length,3);assert.deepEqual(result.configReads,[]);assert.equal(result.logs.length,1);
@@ -1562,10 +1570,50 @@ deploymentTest('before-replace CLI permits only the exact existing Worker with n
   assert.equal(unheld.error,undefined);
   assert.equal(unheld.calls.length,3);
   assert.ok(unheld.calls.every(call=>call.init.method==='GET'&&call.input.includes('api.cloudflare.com')));
+  assert.deepEqual(unheld.configWrites,[]);
   const held=await verifierMain({args,restoreHold:true});
   assert.equal(held.error?.message,'TRIP_STORAGE_WORKER_BINDINGS_UNVERIFIED');
   assert.equal(held.calls.length,2);
   assert.deepEqual(held.logs,[]);
+  assert.deepEqual(held.configWrites,[]);
+});
+deploymentTest('before-replace CLI preserves exactly the active aggregate setting in the local config',async()=>{
+  for(const value of ['true','false']){
+    const options={args:['--before-replace'],aggregateBinding:{type:'plain_text',text:value}};
+    const observed=await verifierMain(options);
+    assert.equal(observed.error,undefined);
+    assert.deepEqual(observed.configWrites,[{file:'/synthetic/config',
+      configuration:{...observed.configuration,vars:{TRIP_AGGREGATE_ENABLED:value}}}]);
+    assert.equal(observed.calls.length,3);
+    assert(observed.calls.every(call=>call.init.method==='GET'&&call.input.includes('api.cloudflare.com')));
+    const unchanged=await verifierMain({...options,configuredAggregate:value});
+    assert.equal(unchanged.error,undefined);
+    assert.deepEqual(unchanged.configWrites,[]);
+    const changed=await verifierMain({...options,configuredAggregate:value==='true'?'false':'true'});
+    assert.equal(changed.error?.message,'TRIP_STORAGE_WORKER_AGGREGATE_SETTING_UNVERIFIED');
+    assert.deepEqual(changed.configWrites,[]);
+  }
+  for(const aggregateBinding of [{type:'secret_text'},{type:'plain_text',text:'FALSE'}]){
+    const invalid=await verifierMain({args:['--before-replace'],aggregateBinding});
+    assert.equal(invalid.error?.message,'TRIP_STORAGE_WORKER_AGGREGATE_SETTING_UNVERIFIED');
+    assert.deepEqual(invalid.configWrites,[]);
+  }
+});
+deploymentTest('deployment repair CLI verifies the preserved aggregate setting on the exact new version',async()=>{
+  for(const value of ['true','false']){
+    const options={claim:expected,requireUnheldBindings:true,configuredAggregate:value};
+    const accepted=await verifierMain({...options,aggregateBinding:{type:'plain_text',text:value}});
+    assert.equal(accepted.error,undefined);
+    assert(accepted.calls.some(call=>call.input.endsWith('/versions/'+expected)));
+    assert.deepEqual(accepted.configWrites,[]);
+    const wrong={type:'plain_text',text:value==='true'?'false':'true'};
+    for(const aggregateBinding of [undefined,wrong]){
+      const refused=await verifierMain({...options,aggregateBinding});
+      assert.equal(refused.error?.message,'TRIP_STORAGE_WORKER_BINDINGS_UNVERIFIED');
+      assert.deepEqual(refused.logs,[]);
+      assert.deepEqual(refused.configWrites,[]);
+    }
+  }
 });
 }
 
@@ -2149,6 +2197,7 @@ upgradeTest('owner-upgrade bindings exact aggregate true and false use the real 
       if(url.includes('/versions/'))body.result.resources.bindings.push({type:'plain_text',name:'TRIP_AGGREGATE_ENABLED',text:value});
     },{expectedPlainTextBindings:{TRIP_AGGREGATE_ENABLED:value}});
     assert.equal(result.versionId,version);assert.deepEqual(result.bindings,bindings());assert.equal(calls.length,3);
+    assert.equal(result.aggregateSetting,value);
     assert(calls.every(call=>call.init.method==='GET'&&call.init.redirect==='error'&&call.init.body===undefined));
     assert.doesNotMatch(JSON.stringify(result),/TRIP_AGGREGATE_ENABLED|secret|author|token/i);
   }
@@ -2174,6 +2223,23 @@ upgradeTest('owner-upgrade bindings aggregate rejects missing opposite secret an
     },{expectedPlainTextBindings:{TRIP_AGGREGATE_ENABLED:value}}),{message:'TRIP_STORAGE_WORKER_BINDINGS_UNVERIFIED'});
     assert.equal(calls.length,2,'refusal must be from the actual version settings after discovery');
   }
+});
+upgradeTest('owner-upgrade bindings allow unset aggregate OFF only for the exact legacy version and full metadata proof',async()=>{
+  const off={TRIP_AGGREGATE_ENABLED:'false'};
+  const options={expectedVersion:version,expectedPlainTextBindings:off,allowUnsetAggregateOff:true};
+  const {result,calls}=await bindingProbe(()=>{},options);
+  assert.equal(result.aggregateSetting,null);
+  assert.deepEqual(result.bindings,bindings());
+  assert.equal(calls.length,3);
+  const failure={message:'TRIP_STORAGE_WORKER_BINDINGS_UNVERIFIED'};
+  await assert.rejects(bindingProbe(()=>{},{...options,expectedVersion:undefined}),failure);
+  await assert.rejects(bindingProbe(()=>{},{...options,expectedPlainTextBindings:{TRIP_AGGREGATE_ENABLED:'true'}}),failure);
+  await assert.rejects(bindingProbe((body,{url,activeReads})=>{
+    if(!url.includes('/versions/')&&activeReads===2)body.result.deployments[0].id=version;
+  },options),failure);
+  await assert.rejects(bindingProbe((body,{url})=>{
+    if(url.includes('/versions/'))body.result.resources.bindings.push({type:'secret_text',name:'TRIP_AGGREGATE_ENABLED'});
+  },options),failure);
 });
 // Execute the actual normal OFF heredoc and its actual imported verifier.
 // Reuse the existing deployment/version fixture and real verifier; only local
@@ -2291,6 +2357,37 @@ for(const receipt of ['outer-false','inner-absent','inner-string','extra-result'
 });
 upgradeTest('owner-upgrade check cannot deploy before all ten exact readbacks',async()=>{
   const f=upgradeFixture();await f.run('plan');await assert.rejects(f.run('check'));assert.equal(f.ddl,0);
+});
+upgradeTest('owner-upgrade actual CLI reattests a preserved aggregate flag before apply and check',async()=>{
+  let aggregateSetting='false';
+  const f=upgradeFixture({present:rows().map((_,index)=>index),mutate:({body,url})=>{
+    if(url.pathname.includes('/versions/'))body.result.resources.bindings.push({
+      type:'plain_text',name:'TRIP_AGGREGATE_ENABLED',text:aggregateSetting,
+    });
+  }});
+  await f.run('plan');
+  const configFile='/synthetic/config',config=JSON.parse(f.stored.get(configFile));
+  const setVars=vars=>f.stored.set(configFile,Buffer.from(JSON.stringify({...config,vars})));
+  const hasVersionRead=from=>f.events.slice(from).some(event=>event.url?.endsWith('/versions/'+version));
+  const failure={message:'TRIP_OWNER_EXPORT_UPGRADE_UNVERIFIED'};
+  for(const phase of ['apply','check']){
+    for(const value of ['false','true']){
+      aggregateSetting=value;
+      setVars({TRIP_AGGREGATE_ENABLED:value});
+      const start=f.events.length;
+      await f.run(phase);
+      assert(hasVersionRead(start));
+    }
+    setVars({TRIP_AGGREGATE_ENABLED:'false'});
+    const mismatch=f.events.length;
+    await assert.rejects(f.run(phase),failure);
+    assert(hasVersionRead(mismatch));
+    setVars({TRIP_AGGREGATE_ENABLED:'true',UNRELATED:'false'});
+    const extra=f.events.length;
+    await assert.rejects(f.run(phase),failure);
+    assert(!hasVersionRead(extra));
+  }
+  assert.equal(f.ddl,0);
 });
 upgradeTest('owner-upgrade changed version between plan/apply rejects without DDL',async()=>{
   const f=upgradeFixture({mutate:({body,url,mode})=>{if(mode==='apply'&&url.pathname.endsWith('/deployments'))body.result.deployments[0].versions[0].version_id=other;}});

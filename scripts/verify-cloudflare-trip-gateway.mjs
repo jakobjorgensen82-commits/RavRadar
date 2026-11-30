@@ -340,7 +340,7 @@ export async function verifyActiveWorkerDeployment({
 
 export async function verifyExistingWorkerBindings({
   accountId, apiToken, workerName, expectedVersion, expectedBindings, expectedPlainTextBindings,
-  requireUnheld = false,
+  allowUnsetAggregateOff = false, requireUnheld = false,
   fetchImpl = globalThis.fetch, timeoutMs = TRIP_STORAGE_NETWORK_TIMEOUT_MS,
 }) {
   const failure = () => new Error('TRIP_STORAGE_WORKER_BINDINGS_UNVERIFIED');
@@ -349,6 +349,9 @@ export async function verifyExistingWorkerBindings({
   if (expectedPlainTextBindings !== undefined
     && (!object(expectedPlainTextBindings) || Object.keys(expectedPlainTextBindings).join(',') !== 'TRIP_AGGREGATE_ENABLED'
       || !['false', 'true'].includes(expectedPlainTextBindings.TRIP_AGGREGATE_ENABLED))) throw failure();
+  if (typeof allowUnsetAggregateOff !== 'boolean'
+    || (allowUnsetAggregateOff && (!uuid.test(expectedVersion ?? '')
+      || expectedPlainTextBindings?.TRIP_AGGREGATE_ENABLED !== 'false'))) throw failure();
   if (typeof requireUnheld !== 'boolean' || !Array.isArray(expectedBindings) || expectedBindings.length !== 10
     || expectedBindings.some((row, index) => !object(row) || row.binding !== `TRIP_DB_${index}`
       || row.database_name !== `ravradar-trips-${index}` || typeof row.database_id !== 'string' || !uuid.test(row.database_id))
@@ -372,14 +375,17 @@ export async function verifyExistingWorkerBindings({
       return !row || typeof row.id !== 'string' || row.id.toLowerCase() !== expected.database_id.toLowerCase();
     })) throw failure();
     if (requireUnheld && bindings.some(row => row.name === 'TRIP_RESTORE_HOLD')) throw failure();
-    if (expectedPlainTextBindings !== undefined) {
-      const setting = bindings.find(row => row.name === 'TRIP_AGGREGATE_ENABLED');
-      if (!setting || setting.type !== 'plain_text' || setting.text !== expectedPlainTextBindings.TRIP_AGGREGATE_ENABLED) throw failure();
-    }
+    const setting = bindings.find(row => row.name === 'TRIP_AGGREGATE_ENABLED');
+    const aggregateSetting = !setting ? null
+      : setting.type === 'plain_text' && ['true', 'false'].includes(setting.text) ? setting.text : 'unverified';
+    if (expectedPlainTextBindings !== undefined
+      && aggregateSetting !== expectedPlainTextBindings.TRIP_AGGREGATE_ENABLED
+      && !(allowUnsetAggregateOff && aggregateSetting === null)) throw failure();
     const after = await verifyActiveWorkerDeployment({ ...options, expectedVersion: current.versionId });
     if (after.deploymentId !== current.deploymentId) throw failure();
     // Do not retain settings, author, annotations or unrelated/secret bindings.
-    return { ...current, bindings: expectedBindings.map(row => ({ binding: row.binding, database_name: row.database_name, database_id: row.database_id })) };
+    return { ...current, aggregateSetting,
+      bindings: expectedBindings.map(row => ({ binding: row.binding, database_name: row.database_name, database_id: row.database_id })) };
   } catch { throw failure(); }
 }
 
@@ -388,11 +394,21 @@ export async function verifyExistingWorkerBindings({
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--before-replace') {
-    const { name, d1_databases: expectedBindings } = JSON.parse(fs.readFileSync(process.env.TRIP_WRANGLER_CONFIG_PATH, 'utf8'));
-    await verifyExistingWorkerBindings({
+    const configPath = process.env.TRIP_WRANGLER_CONFIG_PATH;
+    const configuration = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const { aggregateSetting } = await verifyExistingWorkerBindings({
       accountId: process.env.CLOUDFLARE_ACCOUNT_ID, apiToken: process.env.CLOUDFLARE_API_TOKEN,
-      workerName: name, expectedBindings, requireUnheld: true,
+      workerName: configuration.name, expectedBindings: configuration.d1_databases, requireUnheld: true,
     });
+    const configured = configuration.vars?.TRIP_AGGREGATE_ENABLED;
+    if (aggregateSetting === 'unverified' || (configured !== undefined && configured !== aggregateSetting)) {
+      throw new Error('TRIP_STORAGE_WORKER_AGGREGATE_SETTING_UNVERIFIED');
+    }
+    if (aggregateSetting !== null && configured === undefined) {
+      // Wrangler replaces plain-text variables. Keep the verified setting on ordinary repairs.
+      configuration.vars = { ...configuration.vars, TRIP_AGGREGATE_ENABLED: aggregateSetting };
+      fs.writeFileSync(configPath, JSON.stringify(configuration, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    }
     return;
   }
   if (args.length !== 0) throw new Error('TRIP_STORAGE_WORKER_VERIFY_ARGUMENTS_INVALID');
@@ -421,10 +437,13 @@ async function main() {
     try { configuration = JSON.parse(fs.readFileSync(process.env.TRIP_WRANGLER_CONFIG_PATH, 'utf8')); }
     catch { throw new Error('TRIP_STORAGE_WORKER_DEPLOYMENT_UNVERIFIED'); }
     const requireUnheld = process.env.TRIP_STORAGE_REQUIRE_UNHELD_BINDINGS === '1';
-    const verify = requireUnheld || process.env.TRIP_STORAGE_OWNER_EXPORT_UPGRADE === '1'
+    const aggregateSetting = configuration?.vars?.TRIP_AGGREGATE_ENABLED;
+    const expectedPlainTextBindings = aggregateSetting === undefined
+      ? undefined : { TRIP_AGGREGATE_ENABLED: aggregateSetting };
+    const verify = requireUnheld || process.env.TRIP_STORAGE_OWNER_EXPORT_UPGRADE === '1' || expectedPlainTextBindings
       ? verifyExistingWorkerBindings : verifyActiveWorkerDeployment;
     await verify({
-      expectedBindings: configuration?.d1_databases, requireUnheld,
+      expectedBindings: configuration?.d1_databases, requireUnheld, expectedPlainTextBindings,
       accountId: process.env.CLOUDFLARE_ACCOUNT_ID, apiToken: process.env.CLOUDFLARE_API_TOKEN,
       workerName: configuration?.name, expectedVersion: process.env.EXPECTED_TRIP_WORKER_VERSION,
     });

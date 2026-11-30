@@ -561,6 +561,7 @@ const PATH_AREAS=freeze({
     'cloudflare/trip-gateway/worker.js',
     'scripts/lib/trip-storage-edge-readiness.mjs',
     'scripts/prepare-cloudflare-trip-storage.mjs',
+    'scripts/verify-cloudflare-trip-gateway.mjs',
     'scripts/test-trip-storage-edge-transient-retry.mjs',
     'supabase/functions/_shared/trip-forecast-witness-capture.ts',
     'supabase/functions/_shared/trip-forecast-witness-contract.js',

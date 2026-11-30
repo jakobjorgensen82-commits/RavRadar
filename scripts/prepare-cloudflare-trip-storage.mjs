@@ -344,6 +344,15 @@ async function prepareOwnerExportUpgrade(phase) {
     if (planBytes.length > 8192) throw upgradeFailure();
     const plan = JSON.parse(planBytes.toString('utf8'));
     const configuration = JSON.parse(fs.readFileSync(required(configPath, 'TRIP_WRANGLER_CONFIG_PATH'), 'utf8'));
+    const expectedKeys = ['compatibility_date','d1_databases','main','name','observability','preview_urls','workers_dev'];
+    if (Object.hasOwn(configuration, 'vars')) {
+      const vars = configuration.vars;
+      if (!vars || typeof vars !== 'object' || Array.isArray(vars)
+        || Object.keys(vars).join(',') !== 'TRIP_AGGREGATE_ENABLED'
+        || !['true', 'false'].includes(vars.TRIP_AGGREGATE_ENABLED)) throw upgradeFailure();
+      expectedKeys.push('vars');
+      descriptor.expectedPlainTextBindings = vars;
+    }
     if (plan?.sourceSha !== process.env.GITHUB_SHA || plan?.migrationSha256 !== migrationSha256
       || typeof plan.versionId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(plan.versionId)
       || JSON.stringify(plan.bindings) !== JSON.stringify(inspection.bindings)
@@ -352,7 +361,7 @@ async function prepareOwnerExportUpgrade(phase) {
       || inspection.missing.some(id => !plan.missing.includes(id))
       || configuration.name !== descriptor.workerName || JSON.stringify(configuration.d1_databases) !== JSON.stringify(plan.bindings)
       || configuration.main !== path.resolve('cloudflare/trip-gateway/worker.js').replaceAll('\\', '/')
-      || JSON.stringify(Object.keys(configuration).sort()) !== JSON.stringify(['compatibility_date','d1_databases','main','name','observability','preview_urls','workers_dev'])
+      || JSON.stringify(Object.keys(configuration).sort()) !== JSON.stringify(expectedKeys.sort())
       || configuration.compatibility_date !== '2026-08-26' || configuration.workers_dev !== true || configuration.preview_urls !== false
       || JSON.stringify(configuration.observability) !== '{"enabled":true}') throw upgradeFailure();
     descriptor.expectedVersion = plan.versionId;
