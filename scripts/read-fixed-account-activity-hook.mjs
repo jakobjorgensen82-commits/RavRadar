@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { readFixedNativeActivityReceiptSource, fixedNativeActivityReceiptMigration, fixedNativeActivityReceiptArmQuery, buildFixedNativeActivityReceiptQuery } from './lib/account-native-activity-receipt-source.mjs';
 export { readFixedNativeActivityReceiptSource, fixedNativeActivityReceiptMigration, fixedNativeActivityReceiptArmQuery };
 
-const AUTH_CONFIG_URL = 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/config/auth';
+const ACCOUNT_PROJECT_REF = 'afqhhdrkjfjtpadntdzo';
+export const FIXED_ACCOUNT_SUPABASE_ORIGIN = `https://${ACCOUNT_PROJECT_REF}.supabase.co`;
+const AUTH_CONFIG_URL = `https://api.supabase.com/v1/projects/${ACCOUNT_PROJECT_REF}/config/auth`;
 const DATABASE_QUERY_URL = 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query';
 const ACTIVITY_HOOK_URI = 'pg-functions://postgres/public/account_native_activity_token_hook';
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';

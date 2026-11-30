@@ -413,13 +413,14 @@ test('scheduled account erasure refuses browser calls and unknown secrets before
   }
 });
 test('only the scheduled runner sends one fixed request and checks the private receipt', async () => {
+  const productionOrigin = 'https://afqhhdrkjfjtpadntdzo.supabase.co';
   const env={
     GITHUB_REPOSITORY:'jakobjorgensen82-commits/RavRadar',GITHUB_REF:'refs/heads/main',
-    GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',SUPABASE_URL:supabase,SUPABASE_SERVICE_ROLE_KEY:erasureServiceKey,
+    GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',SUPABASE_URL:productionOrigin,SUPABASE_SERVICE_ROLE_KEY:erasureServiceKey,
   };
   const reply={selected:2,completed:1,pending:1,failed:0};
   const transport=async (url, init)=>{
-    assert.equal(url,supabase+'/functions/v1/trip-log');
+    assert.equal(url,productionOrigin+'/functions/v1/trip-log');
     assert.equal(init.method,'POST');
     assert.equal(init.redirect,'error');
     assert.equal(init.headers[AUTOMATIC_ACCOUNT_ERASURE_HEADER], 'schedule-v1');
@@ -431,6 +432,12 @@ test('only the scheduled runner sends one fixed request and checks the private r
   const neverContact=()=>assert.fail('unexpected private request');
   await assert.rejects(runAutomaticAccountErasureSchedule({...env,GITHUB_EVENT_NAME:'workflow_dispatch'},neverContact),/SCHEDULE_REQUIRED/);
   await assert.rejects(runAutomaticAccountErasureSchedule({...env,SUPABASE_URL:'https://supabase.co.example.invalid'},neverContact),/TARGET_INVALID/);
+  for (const kind of ['schedule-v1', 'notice-v1']) {
+    await assert.rejects(
+      runAutomaticAccountErasureSchedule({...env, SUPABASE_URL:supabase}, neverContact, kind),
+      /ACCOUNT_ERASURE_TARGET_INVALID/,
+    );
+  }
   let queries=0;
   await assert.rejects(runAutomaticAccountErasureSchedule(env,async()=>{queries++;throw new Error('synthetic transport loss');}),/OUTCOME_UNKNOWN/);
   assert.equal(queries,1);
