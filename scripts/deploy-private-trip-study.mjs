@@ -13,6 +13,7 @@ import {deployTripWorker} from './lib/trip-worker-deploy-process.mjs';
 import {readTripForecastWitnessState,waitForTripStorageEdgeReadiness} from './lib/trip-storage-edge-readiness.mjs';
 import {boundedFetch} from './lib/bounded-fetch.mjs';
 import {verifyCloudflarePortableTripReplay} from './lib/reconcile-held-trip-erasures.mjs';
+import {PORTABLE_TRIP_R2_PROBE_BUCKET,roundTripPortableTripSnapshot} from './lib/portable-trip-r2-probe.mjs';
 import {exactRelativeModuleSpecifiers} from './lib/static-module-closure.mjs';
 
 const CONFIG='/tmp/ravradar-private-trip-study-wrangler.json';
@@ -158,6 +159,16 @@ export async function deployPrivateTripStudy(){
   const witnessRequested=env.TRIP_PRIVATE_STUDY_FORECAST_WITNESS_APPLY_ALLOWED??'false';
   const installWitness=witnessRequested==='true';
   const portableReplay=env.TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY??'false';
+  const portableR2Replay=env.TRIP_PRIVATE_STUDY_VERIFY_R2_RECOVERY??'false';
+  const d1ReadToken=env.CLOUDFLARE_AUDIT_API_TOKEN;
+  const archiveCredentials={
+    accountId:env.CLOUDFLARE_ACCOUNT_ID,
+    accessKeyId:env.TRIP_PORTABLE_R2_ACCESS_KEY_ID,
+    secretAccessKey:env.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY,
+  };
+  delete env.CLOUDFLARE_AUDIT_API_TOKEN;
+  delete env.TRIP_PORTABLE_R2_ACCESS_KEY_ID;
+  delete env.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY;
   const scheduledPlan=env.GITHUB_EVENT_NAME==='schedule'&&env.PRIVATE_STUDY_EVENT_SCHEDULE==='47 6 1 * *'
     &&env.TRIP_PRIVATE_STUDY_MODE==='plan'&&env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION===''
     &&[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
@@ -195,6 +206,9 @@ export async function deployPrivateTripStudy(){
           env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED]
           .some(value=>value!=='false')))
       ||!['true','false'].includes(portableReplay)
+      ||!['true','false'].includes(portableR2Replay)
+      ||(portableR2Replay==='true'&&(portableReplay!=='true'||!d1ReadToken
+        ||!archiveCredentials.accessKeyId||!archiveCredentials.secretAccessKey))
       ||(portableReplay==='true'&&(env.GITHUB_EVENT_NAME!=='workflow_dispatch'||env.TRIP_PRIVATE_STUDY_MODE!=='plan'
         ||[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
           env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED]
@@ -306,11 +320,17 @@ export async function deployPrivateTripStudy(){
     stage='READ_ONLY_PLAN_CONFIGURATION';
     const base=readOwnedJson(CONFIG);if(Object.hasOwn(base,'vars'))throw fail('UNEXPECTED_CONFIG');
     if(portableReplay==='true'){
-      stage='PORTABLE_CURRENT_ROWS_REPLAY';
+      stage=portableR2Replay==='true'?'PORTABLE_R2_ROWS_REPLAY':'PORTABLE_CURRENT_ROWS_REPLAY';
       const recoveryConfig=assertConfiguration({...base,vars:{...VARS}});
       const fence=oldFence();
+      const archiveRoundTrip=portableR2Replay==='true'?snapshot=>roundTripPortableTripSnapshot({
+        snapshot,credentials:archiveCredentials,context:{
+          runId:env.GITHUB_RUN_ID,attempt:1,sourceSha:env.GITHUB_SHA,bucketId:PORTABLE_TRIP_R2_PROBE_BUCKET,
+        },
+      }):undefined;
       return await verifyCloudflarePortableTripReplay({
         accountId:env.CLOUDFLARE_ACCOUNT_ID,cloudflareToken:env.CLOUDFLARE_API_TOKEN,
+        archiveRoundTrip,d1ReadToken:portableR2Replay==='true'?d1ReadToken:undefined,
         expectedBindings:recoveryConfig.d1_databases,expectedVersion:fence.workerVersionId,
         verifyRecoveryLock:async()=>{exactMain();await requireOpenWorker();return true;},
       });

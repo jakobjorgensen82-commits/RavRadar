@@ -449,6 +449,24 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.equal(portableReads, 60);
   assert.equal(portableDefinitionReads, 61);
   assert.equal(d1Writes, priorWrites, 'Portable inspection must not call remote SQL writes');
+
+  portableWritesReported = 0;
+  const receipt = {ciphertextBytes:128,byteExactReadback:true,anonymousDenied:true,cleanupVerified:true};
+  const fromArchive = archiveRoundTrip => verifyCloudflarePortableTripReplay({
+    accountId, cloudflareToken, expectedBindings: bindings, expectedVersion: versionId, fetchImpl: provider.fetchImpl,
+    verifyRecoveryLock: async () => true, archiveRoundTrip,
+  });
+  assert.deepEqual(await fromArchive(async snapshot => ({snapshot:structuredClone(snapshot),receipt})), {
+    kind: 'TRIP_R2_ARCHIVE_REPLAY_VERIFIED', databases: 10, observations: 2, registryEntries: 3,
+    erasureMarkers: 10, archive: receipt, isolatedSyntheticErasureReplayVerified: true,
+  });
+  await assert.rejects(fromArchive(async snapshot => ({
+    snapshot: structuredClone(snapshot), receipt: { ...receipt, cleanupVerified: false },
+  })), /TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED/);
+  await assert.rejects(fromArchive(async () => {
+    throw Object.assign(new Error('untrusted storage response'), {code:'TRIP_R2_PROBE_CLEANUP_UNVERIFIED'});
+  }), error => error.stage==='TRIP_R2_PROBE_CLEANUP_UNVERIFIED' && error.message===error.stage);
+  assert.equal(d1Writes, priorWrites, 'R2 replay and simulated erasure must never write to remote D1');
 });
 
 test('retained snapshots stop collecting rows at the archive budget', async () => {
