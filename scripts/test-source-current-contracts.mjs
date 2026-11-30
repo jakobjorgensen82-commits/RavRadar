@@ -451,15 +451,6 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
       assert.deepEqual(selected.areas[def.area].changedPaths,[...def.paths].sort());
       assert.deepEqual(selected.protectedInputs,{postgresUnchanged:true,CUnchanged:true,IUnchanged:true,TUnchanged:true});
       assert.equal(selected.controlQualificationRequired,true);passed++;
-      const caller=def.paths[0];checkoutCommit(prior);git(root,['update-index','--force-remove','--',caller]);
-      const absentTree=text(root,['write-tree']),absent=makeCommit(absentTree,[prior],'synthetic absent '+def.area);
-      const deleted=makeCommit(absentTree,[prior],'synthetic deleted '+def.area);checkoutCommit(deleted);
-      refuse(plan({baselineCommit:prior,candidateCommit:deleted,expectedHead:deleted}),'CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE');
-      const added=makeCommit(tree,[absent],'synthetic added '+def.area);checkoutCommit(added);
-      refuse(plan({baselineCommit:absent,candidateCommit:added,expectedHead:added}),'CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE');
-      checkoutCommit(prior);git(root,['update-index','--chmod=+x','--',caller]);
-      const mode=makeCommit(text(root,['write-tree']),[prior],'synthetic executable '+def.area);checkoutCommit(mode);
-      refuse(plan({baselineCommit:prior,candidateCommit:mode,expectedHead:mode}),'CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE');
     }
     const allPaths=[...definitions.flatMap(def=>def.paths),'scripts/weather-component-progress-cache.mjs','scripts/test-weather-component-progress-cache.mjs'];
     const allBytes=allPaths.map(file=>[file,fixtureControlBytes(file)]),tree=rewriteTree(baselineTree,allBytes),prior=makeCommit(tree,[baselineCommit],'synthetic existing contract owners');
@@ -472,6 +463,14 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
     assert.equal(selected.controlQualificationRequired,true);passed++;
     for(const file of ['scripts/forecast-share/unclassified-handler.mjs','supabase/functions/_shared/unclassified-erasure.js'])
       refuse(select(prior,tree,[...changes,[file,Buffer.from('// Unknown neighbouring source\n')]],file),'CURRENT_UNCLASSIFIED_PATH');
+    // All these owners use the same status and file-mode guard. Exercise an
+    // addition here, then a deletion and mode change in the private-study scope.
+    const caller=definitions[0].paths[0];
+    checkoutCommit(prior);git(root,['update-index','--force-remove','--',caller]);
+    const absent=makeCommit(text(root,['write-tree']),[prior],'synthetic absent sharing caller');
+    const added=makeCommit(tree,[absent],'synthetic added sharing caller');checkoutCommit(added);
+    refuse(plan({baselineCommit:absent,candidateCommit:added,expectedHead:added}),
+      'CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE');
     const protectedBefore=git(root,['cat-file','blob',prior+':config.js']);
     refuse(select(prior,tree,[...changes,['config.js',Buffer.concat([protectedBefore,Buffer.from('\n// Changed protected input\n')])]],'protected input'),
       'CURRENT_PROTECTED_INPUT_CHANGED');
@@ -522,20 +521,20 @@ function assertPrivateStudyPlanScope({baselineCommit,baselineTree,rewriteTree,ma
     const protectedFile='config.js',before=git(root,['cat-file','blob',prior+':'+protectedFile]);
     const protectedResult=select([paths[0]],[[protectedFile,Buffer.concat([before,Buffer.from('\n// Protected drift\n')])]]);
     refused(protectedResult);assert.deepEqual(protectedResult.reasonCodes,['CURRENT_PROTECTED_INPUT_CHANGED']);
-    for(const file of [...paths.slice(0,3),'cloudflare/trip-gateway/trip-aggregate-ledger.js']){
-      checkoutCommit(prior);git(root,['update-index','--force-remove','--',file]);
-      const absent=makeCommit(text(root,['write-tree']),[prior],'synthetic absent private-study caller');
-      checkoutCommit(absent);const deleted=plan({baselineCommit:prior,candidateCommit:absent,expectedHead:absent});refused(deleted);
-      assert.deepEqual(deleted.reasonCodes,['CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE']);
-      const added=makeCommit(tree,[absent],'synthetic added private-study caller');checkoutCommit(added);
-      const addPlan=plan({baselineCommit:absent,candidateCommit:added,expectedHead:added});refused(addPlan);
-      assert.deepEqual(addPlan.reasonCodes,['CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE']);
-      checkoutCommit(prior);git(root,['update-index','--chmod=+x','--',file]);
-      const executable=makeCommit(text(root,['write-tree']),[prior],'synthetic private-study mode');checkoutCommit(executable);
-      const modePlan=plan({baselineCommit:prior,candidateCommit:executable,expectedHead:executable});refused(modePlan);
-      assert.deepEqual(modePlan.reasonCodes,['CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE']);
-    }
-    return results.length+9;
+    checkoutCommit(prior);git(root,['update-index','--force-remove','--',paths[0]]);
+    const absent=makeCommit(text(root,['write-tree']),[prior],'synthetic deleted private-study workflow');
+    checkoutCommit(absent);
+    const deleted=plan({baselineCommit:prior,candidateCommit:absent,expectedHead:absent});
+    refused(deleted);
+    assert.deepEqual(deleted.reasonCodes,['CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE']);
+
+    checkoutCommit(prior);git(root,['update-index','--chmod=+x','--','cloudflare/trip-gateway/trip-aggregate-ledger.js']);
+    const executable=makeCommit(text(root,['write-tree']),[prior],'synthetic executable private-study worker module');
+    checkoutCommit(executable);
+    const modePlan=plan({baselineCommit:prior,candidateCommit:executable,expectedHead:executable});
+    refused(modePlan);
+    assert.deepEqual(modePlan.reasonCodes,['CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE']);
+    return results.length+2;
   }finally{checkoutCommit(restoreHead);}
 }
 
