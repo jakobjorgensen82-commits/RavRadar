@@ -244,7 +244,10 @@ test('artifact metadata is checked before download and expired/wrong-name/wrong-
   for(const mutate of [m=>m.expired=true,m=>m.workflow_run.id++,m=>m.workflow_run.head_sha=h('f'),
     m=>m.name='ravradar-source-impact-targeted-v1',m=>m.size_in_bytes=65537,m=>m.created_at=stamp(1)]){
     const f=fixture(),route='/repos/'+repo+'/actions/artifacts/'+f.reference.nativeArtifactId;
-    mutate(f.json.get(route));assert.equal((await f.qualify()).status,'REFUSED');assert.equal(f.zipCalls.length,0);
+    mutate(f.json.get(route));
+    const denied=await f.qualify();
+    assert.equal(denied.status,'REFUSED');assert.equal(denied.diagnosticStage,'NATIVE_ARTIFACT');
+    assert.equal(f.zipCalls.length,0);
   }
 });
 
@@ -321,7 +324,9 @@ test('whole-call60s acceptance deadline limits the final I/O timer and refuses l
     const finalRoute='/repos/'+repo+'/actions/artifacts/'+late.reference.finalArtifactId;
     late.dependencies.getJson=async(...args)=>{const value=await read(...args);
       if(args[0]===finalRoute&&++finalReads===2)now=60000;return value;};
-    assert.equal((await late.qualify()).status,'REFUSED');assert.equal(late.zipCalls.length,2);
+    const lateDecision=await late.qualify();
+    assert.equal(lateDecision.status,'REFUSED');assert.equal(lateDecision.diagnosticStage,'FINAL_READBACK');
+    assert.equal(late.zipCalls.length,2);
 
     // The timer actually aborts a non-resolving read using its remaining1s,
     // driven immediately through a test callback rather than a real wait.

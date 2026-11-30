@@ -1,3 +1,7 @@
+## 30. november — samme rækkefølge for Git-ankre i PostgreSQL-beviser
+
+En genlæsning på dansk Windows afviste et autentisk kontrolbevis, fordi systemets sprogregler flyttede en hexadecimal hash i listen over Git-ankre. Kildelæseren sorterer nu disse identiteter tegn for tegn. Den eksisterende kontrol af alle ankre, SQL-filer og øvrige input gælder fortsat. Hvis GitHub afviser et tidligere fuldt kontrolbevis, angiver loggen nu det trin, der stoppede genlæsningen. Loggen medtager kun trinnets faste navn.
+
 ## 30. november — mål for automatisk kontoopgave
 
 Den planlagte kontoopgave accepterer kun det faste Supabase-projekt, hvis Auth-konfiguration den kontrollerer. Et andet Supabase-projekt afvises før både varslings- og slettekald. Aktivitetsregistreringen blev verificeret startet den 28. november i #77. Varsling og sletning afventer fortsat gendannelsesprøven og kvalifikation af det planlagte kontoforløb.

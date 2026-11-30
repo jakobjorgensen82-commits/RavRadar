@@ -218,10 +218,11 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
   // guarantee that an uncooperative injected callback is physically stopped.
   const deadline=performance.now()+60000;
   let sharedBudget=null;
+  let diagnosticStage='REQUEST';
   const remainingBudget=()=>{const remaining=sharedBudget?sharedBudget.remaining():deadline-performance.now();
     assert(remaining>0);return remaining;};
   const refused=()=>({schemaVersion:1,status:'REFUSED',failureCode:'SOURCE_IMPACT_FULL_BASELINE_UNAVAILABLE',
-    cheapPlanAvailable:false,deliveryAuthority:false});
+    diagnosticStage,cheapPlanAvailable:false,deliveryAuthority:false});
   try{
     assert.equal(arguments.length,2);
     assert.deepEqual(Object.keys(input).sort(),['candidateCommit','reference']);
@@ -239,6 +240,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
       assert.equal(text(['for-each-ref','refs/replace']),'');};
     // Historical source proof authenticates Git objects. Central runtime
     // hydration is governed by the normal runtime gates, not this old source.
+    diagnosticStage='SOURCE_TREE';
     assertHead();assert.equal(text(['rev-parse','--is-shallow-repository']),'false');
     git(['merge-base','--is-ancestor',reference.mergeCommit,input.candidateCommit]);
     const gitTree=text(['rev-parse',reference.mergeCommit+'^{tree}']);assert.match(gitTree,/^[a-f0-9]{40}$/);
@@ -251,6 +253,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
     };
     const releaseVersion=version(input.candidateCommit),baselineVersion=version(reference.producerHead);
     if(['4.0.597','4.0.598'].some(value=>value===releaseVersion||value===baselineVersion))assert.equal(releaseVersion,baselineVersion);
+    diagnosticStage='GITHUB_RUN';
     const base='/repos/'+reference.repository+'/actions',seen=new Map();let calls=0;
     const checked=(value,zip)=>{remainingBudget();
       if(zip){assert(Buffer.isBuffer(value)&&value.length<=ZIP_LIMIT);return value;}
@@ -309,6 +312,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
     Object.assign(phase,{finalStartedAt:final.started_at,finalCompletedAt:final.completed_at});
     const metadata={},raw={};
     for(const kind of ['native','final']){
+      diagnosticStage=kind.toUpperCase()+'_ARTIFACT';
       const id=kind==='native'?reference.nativeArtifactId:reference.finalArtifactId;
       const route=base+'/artifacts/'+id;
       metadata[kind]=artifactMetadata(await json(route),reference,kind,phase);
@@ -317,6 +321,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
       raw[kind]=decodeArtifact(zip,kind==='native'?'native-postgres-phase-proof.json':'source-tree-content-proof.json',remainingBudget);
     }
     assert.equal(sha(raw.final),reference.finalProofSha256);
+    diagnosticStage='SOURCE_PROOF';
     const full=JSON.parse(raw.final),phaseProof=JSON.parse(raw.native);
     assert.equal(full.schemaVersion,1);assert.equal(full.contractId,SOURCE_GATE_CONTRACT);
     assert.equal(full.repository,reference.repository);assert.equal(full.pullRequestNumber,reference.pullRequest);
@@ -324,7 +329,9 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
     assert.equal(full.privatePayloadIncluded,false);assert.equal(full.qualification,undefined);
     const current={run:reference.runId,attempt:1,head:reference.producerHead,
       pullRequest:reference.pullRequest,branch:run.head_branch};
+    diagnosticStage='NATIVE_PROOF';
     const native=await nativeProof(phaseProof,reference,current,baselineVersion,git);assert.deepEqual(full.nativePostgres,native);
+    diagnosticStage='RELEASE_BINDING';
     if([ASSISTANT_AFTER598_PHASE_KIND,ASSISTANT_AFTER599_PHASE_KIND,ASSISTANT_AFTER599_REUSE_KIND,
       ASSISTANT_AFTER601_PHASE_KIND,ASSISTANT_AFTER601_EXECUTED_V2_KIND,ASSISTANT_AFTER601_REUSE_V2_KIND].includes(phaseProof.kind)){
       // Appversionen kommer fra producentens autentiske Git-træ; native beholder sin faste modelrelease.
@@ -341,6 +348,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
       assert(phase.historicalNationalOmitted);
     if(phase.historicalNationalOmitted)assert(!Object.hasOwn(full,'historical584National'));
     else await historicalNational(full,current,native,git);
+    diagnosticStage='FINAL_READBACK';
     assert.deepEqual(await json(runRoute),run);
     for(const kind of ['native','final'])assert.deepEqual(await json(base+'/artifacts/'+metadata[kind].id),metadata[kind]);
     assertHead();

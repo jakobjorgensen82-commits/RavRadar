@@ -292,7 +292,11 @@ export async function coordinateTargetedSourceProducer(){
       const qualification=sourceImpactEvidenceAccess();
       const qualified=await qualifySourceImpactFullBaseline({reference,candidateCommit:head},
         {...qualification,readGit:git});
-      if(qualified.kind!==SOURCE_IMPACT_FULL_BASELINE_KIND)return full('FULL_BASELINE_NOT_QUALIFIED');
+      if(qualified.kind!==SOURCE_IMPACT_FULL_BASELINE_KIND){
+        try{console.error('SOURCE_FULL_BASELINE_DIAGNOSTIC '+JSON.stringify({stage:qualified.diagnosticStage}));}
+        catch{ /* A failed diagnostic must preserve the original fallback. */ }
+        return full('FULL_BASELINE_NOT_QUALIFIED');
+      }
       baseline=qualified;cumulativeImpactPlan=plan;break;
     }
     if(!baseline)return full('NO_QUALIFIED_FULL_ANCESTOR');
