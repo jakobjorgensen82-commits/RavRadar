@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs';
+import { createR2PrivateReadDenialStorage } from './r2-private-read-denial-storage.mjs';
 
 export const PORTABLE_TRIP_R2_PROBE_BUCKET = 'ravradar-turlog-restaurering-proeve';
 
@@ -102,7 +102,7 @@ function makeStorage({ credentials, storage, maximumBytes }) {
     || typeof secretAccessKey !== 'string' || !secretAccessKey.trim()) {
     throw new ProbeFailure('CONFIGURATION_INVALID');
   }
-  return createR2PrivateRuntimeStorage({
+  return createR2PrivateReadDenialStorage({
     accountId, accessKeyId, secretAccessKey, bucketId: PORTABLE_TRIP_R2_PROBE_BUCKET,
     maximumObjectBytes: maximumBytes, bucketCeilingBytes: maximumBytes,
     fetchImpl: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(12_000) }),
@@ -198,8 +198,8 @@ export async function roundTripPortableTripSnapshot({
       ownershipVerified = true;
 
       stage = 'ANONYMOUS_READ_NOT_DENIED';
-      const status = await admittedStorage.anonymousStatus(path);
-      if (![401, 403, 404].includes(status)) throw new ProbeFailure(stage);
+      const denial = await admittedStorage.anonymousReadDenial(path);
+      if (denial?.denied !== true) throw new ProbeFailure(stage);
 
       stage = 'DECRYPT_UNVERIFIED';
       const restored = openSnapshot(fetched, key, scope, maximumBytes);
