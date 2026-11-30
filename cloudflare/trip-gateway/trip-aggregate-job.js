@@ -4,7 +4,7 @@ import { isCalibrationEligibleForBinding } from '../../js/services/calibration-e
 import { AGGREGATE_LIMITS, assertAggregateRequest, assertAggregateRequestEnvelope } from '../../supabase/functions/_shared/trip-aggregate-contract.js';
 import { assertReviewPolicyAnchor, POLICY_ANCHOR } from './trip-aggregate-policy-gate.js';
 import { qualifyTripWeatherAggregateRow } from './trip-aggregate-row.js';
-import { readAggregateJobOriginalBinding } from './trip-aggregate-job-binding.js';
+import { forecastWitnessJobBinding, readAggregateJobOriginalBinding } from './trip-aggregate-job-binding.js';
 
 // PRIVATE INACTIVE implementation of input scan only. No HTTP route, proposal,
 // noise, report, budget charge or contribution/WeakMap deserialization exists.
@@ -20,6 +20,7 @@ const SHA = /^[a-f0-9]{64}$/;
 const SUBJECT = /^usr_v1_[A-Za-z0-9_-]{43}$/;
 const ROW_FIELDS = ['storage_schema_version','owner_subject','owner_kind','trip_id',
   'client_observation_id','observed_at','submitted_at','payload_json','payload_sha256','source','created_at'];
+const WITNESS_ROW_FIELDS = [...ROW_FIELDS, 'forecast_witness'];
 const META_FIELDS = ROW_FIELDS.filter(key => key !== 'payload_json');
 const HEADER_FIELDS = ['job_key','period_start','period_end','source_cutoff','execution_id','binding_sha256','model_binding_json','policy_sha256',
   'accounting_sha256','preference_sha256','initial_erasure_sha256','erasure_revision','input_accounts',
@@ -151,13 +152,15 @@ async function assertFreshJobConsent(q, databases, row, info, request) {
   }
 }
 async function assertBasis(q, databases, row, info, request) {
+  const requiresForecastWitness = row.model_binding_json === forecastWitnessJobBinding(request.modelBinding);
   if (row.period_start !== request.period.start || row.period_end !== request.period.end
     || row.binding_sha256 !== info.bindingSha || row.policy_sha256 !== POLICY_ANCHOR.policy_sha256
     || row.accounting_sha256 !== POLICY_ANCHOR.accounting_sha256
-    || (row.model_binding_json !== null && row.model_binding_json !== canonicalJson(request.modelBinding))
+    || (row.model_binding_json !== null && !requiresForecastWitness && row.model_binding_json !== canonicalJson(request.modelBinding))
     || Date.parse(row.source_cutoff) > Date.parse(request.preferenceSnapshot.snapshotAt)) fail('AGGREGATE_JOB_BINDING_CHANGED');
   await assertFreshJobConsent(q, databases, row, info, request);
   if (['FAILED','INVALIDATED'].includes(row.phase)) fail('AGGREGATE_JOB_TERMINAL');
+  return requiresForecastWitness;
 }
 
 async function issueExistingRequest(q,databases,request,row,now) {
@@ -204,7 +207,7 @@ export async function selectReadyTripWeatherAggregateRequest(databases,request) 
   return issueExistingRequest(q,databases,request,row,Date.now());
 }
 
-export async function startTripWeatherAggregateJob(databases, request, { now = Date.now() } = {}) {
+export async function startTripWeatherAggregateJob(databases, request, { now = Date.now(), requireForecastWitness = false } = {}) {
   const q = execution(databases), control = databases[0], info = await metadata(q, databases, request, now);
   let row = await read(q, control, info.key);
   if (!row) {
@@ -222,10 +225,12 @@ export async function startTripWeatherAggregateJob(databases, request, { now = D
       (job_key,period_start,period_end,source_cutoff,execution_id,binding_sha256,model_binding_json,policy_sha256,accounting_sha256,
        preference_sha256,initial_erasure_sha256,erasure_revision,input_accounts)
       select ?,?,?,?,?,?,?,?,?,?,?,?,? from trip_weather_aggregate_job_control where singleton=1 and erasure_revision=?
-      and not exists(select 1 from trip_weather_aggregate_jobs where job_key=?)`,
-    [info.key,request.period.start,request.period.end,request.preferenceSnapshot.snapshotAt,AGGREGATE_JOB_EXECUTION.id,info.bindingSha,canonicalJson(request.modelBinding),
+      and not exists(select 1 from trip_weather_aggregate_jobs where job_key=?)
+      and not exists(select 1 from trip_weather_aggregate_releases where period_start=?)`,
+    [info.key,request.period.start,request.period.end,request.preferenceSnapshot.snapshotAt,AGGREGATE_JOB_EXECUTION.id,info.bindingSha,
+      requireForecastWitness ? forecastWitnessJobBinding(request.modelBinding) : canonicalJson(request.modelBinding),
       POLICY_ANCHOR.policy_sha256,POLICY_ANCHOR.accounting_sha256,info.preferenceSha,erasureSha,
-      info.erasureRevision,request.preferenceSnapshot.accounts.length,info.erasureRevision,info.key]);
+      info.erasureRevision,request.preferenceSnapshot.accounts.length,info.erasureRevision,info.key,request.period.start]);
     row = await read(q, control, info.key);
     if (!row) fail('AGGREGATE_OWNER_SET_CHANGED');
   }
@@ -245,7 +250,8 @@ const leasePredicate = `job_key=? and revision=? and phase='SCANNING' and lease_
 export async function advanceTripWeatherAggregateJob(databases, request, { now = Date.now() } = {}) {
   const q = execution(databases), control = databases[0], info = await metadata(q, databases, request, now);
   let job = await read(q, control, info.key); if (!job) fail('AGGREGATE_JOB_MISSING');
-  await assertBasis(q, databases, job, info, request);
+  const requiresForecastWitness = await assertBasis(q, databases, job, info, request);
+  const sourceFields = requiresForecastWitness ? WITNESS_ROW_FIELDS : ROW_FIELDS;
   if (job.phase === 'READY_INPUT') return progress(job);
   if (job.lease_token !== null && job.lease_until_ms > now) fail('AGGREGATE_JOB_BUSY');
   if (job.step_claims >= 2 || job.lease_claims >= AGGREGATE_JOB_EXECUTION.maximumLeaseClaims) {
@@ -285,9 +291,9 @@ export async function advanceTripWeatherAggregateJob(databases, request, { now =
       const payloadRequired = !erased.has(meta.owner_subject) && allowed.has(meta.owner_subject);
       if (payloadRequired && job.rows_read < 4000) {
         if (meta.payload_bytes > 20971520 - job.payload_bytes) fail('AGGREGATE_CAPACITY_EXCEEDED');
-        const rows = await q.all(databases[job.next_shard], `select ${ROW_FIELDS.join(',')} from trip_observations
+        const rows = await q.all(databases[job.next_shard], `select ${sourceFields.join(',')} from trip_observations
           where client_observation_id=? and owner_subject=? limit 2`, [meta.client_observation_id,meta.owner_subject]);
-        if (rows.length !== 1 || !exact(rows[0], ROW_FIELDS)
+        if (rows.length !== 1 || !exact(rows[0], sourceFields)
           || META_FIELDS.some(key => rows[0][key] !== meta[key]) || typeof rows[0].payload_json !== 'string') fail('AGGREGATE_STORED_INTEGRITY_INVALID');
         row = rows[0];
       }
@@ -308,7 +314,7 @@ export async function advanceTripWeatherAggregateJob(databases, request, { now =
         || currentLease.erasure_revision !== job.erasure_revision) fail('AGGREGATE_JOB_STALE_LEASE');
       const scanRequest = { ...request, preferenceSnapshot: { ...request.preferenceSnapshot, snapshotAt: job.source_cutoff } };
       const qualified = await qualifyTripWeatherAggregateRow(row, { request: scanRequest,
-        binding: request.modelBinding, state, seen, tripIds, erased, allowed, exclusions });
+        binding: request.modelBinding, state, seen, tripIds, erased, allowed, exclusions, requiresForecastWitness });
       // Reuse the normal qualifier's measured UTF8 count, not a second encoding.
       if (payloadRequired && state.payloadBytes-job.payload_bytes !== meta.payload_bytes) fail('AGGREGATE_STORED_INTEGRITY_INVALID');
       consumedId = row.client_observation_id;
@@ -374,7 +380,8 @@ export async function advanceTripWeatherAggregateJob(databases, request, { now =
 export async function collectReadyTripWeatherAggregateJob(databases, request, { now = Date.now() } = {}) {
   const q = execution(databases), control = databases[0], info = await metadata(q, databases, request, now);
   const job = await read(q, control, info.key); if (!job) fail('AGGREGATE_JOB_MISSING');
-  await assertBasis(q, databases, job, info, request);
+  const requiresForecastWitness = await assertBasis(q, databases, job, info, request);
+  const sourceFields = requiresForecastWitness ? WITNESS_ROW_FIELDS : ROW_FIELDS;
   if (job.phase !== 'READY_INPUT') fail('AGGREGATE_JOB_NOT_READY');
   if (job.lease_token !== null) fail('AGGREGATE_JOB_STATE_INVALID');
   const fields = ['owner_subject','client_observation_id','rank','found','wind_speed','wave_height',
@@ -421,7 +428,7 @@ export async function collectReadyTripWeatherAggregateJob(databases, request, { 
     const identities = canonicalJson(expected.map(item => ({ id: item.client_observation_id,
       owner: item.owner_subject, sha: item.payload_sha256, bytes: item.payload_bytes })));
     if (new TextEncoder().encode(identities).length > AGGREGATE_LIMITS.metadataBytes) fail('AGGREGATE_CAPACITY_EXCEEDED');
-    const rows = await q.all(databases[shard], `select ${ROW_FIELDS.map(key => 't.' + key).join(',')}
+    const rows = await q.all(databases[shard], `select ${sourceFields.map(key => 't.' + key).join(',')}
       from json_each(?) expected join trip_observations t on t.client_observation_id=json_extract(expected.value,'$.id')
       where t.owner_subject=json_extract(expected.value,'$.owner') and t.payload_sha256=json_extract(expected.value,'$.sha')
         and length(cast(t.payload_json as blob))=json_extract(expected.value,'$.bytes')
@@ -431,10 +438,10 @@ export async function collectReadyTripWeatherAggregateJob(databases, request, { 
     state.after = '';
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index], winner = expected[index], beforeBytes = state.payloadBytes;
-      if (!exact(row, ROW_FIELDS) || row.client_observation_id !== winner.client_observation_id
+      if (!exact(row, sourceFields) || row.client_observation_id !== winner.client_observation_id
         || row.owner_subject !== winner.owner_subject || row.payload_sha256 !== winner.payload_sha256) fail('AGGREGATE_JOB_SOURCE_CHANGED');
       const qualified = await qualifyTripWeatherAggregateRow(row, { request: scanRequest,
-        binding: request.modelBinding, state, seen, tripIds, erased, allowed, exclusions: recheckExclusions });
+        binding: request.modelBinding, state, seen, tripIds, erased, allowed, exclusions: recheckExclusions, requiresForecastWitness });
       if (qualified === null) fail('AGGREGATE_JOB_WINNER_ORIGIN_INVALID');
       const { payload, id, reportedTrip } = qualified, features = payload.calibration_features;
       const calibrationEligible = isCalibrationEligibleForBinding(payload, request.modelBinding);

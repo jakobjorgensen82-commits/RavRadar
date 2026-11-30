@@ -109,19 +109,20 @@ const waterLevelCardTag = '&water-level-card=20261128';
 const tripHourTag = '&trip-hour=20261129';
 const previousWaterLevelCardSuffix = previousRamanEntrySuffix + waterLevelCardTag;
 const tripOwnerTag = '&trip-owner=20261129';
-const suffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag;
+const tripForecastTag = '&trip-forecast=20261129';
+const suffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag + tripForecastTag;
 assert.ok(index.includes(`src="bootstrap.js${suffix}"`));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
-const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag;
+const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
 assert.ok(app.includes(`"./js/ui/account-panel.js${accountPanelSuffix}"`));
-assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag}'`));
-assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag}'`));
+assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag}'`));
+assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag}'`));
 assert.ok(accountPanel.includes(`"./trip-evidence-dialog.js${tripModuleSuffix}"`));
 for (const caller of [tripRuntime, tripController]) {
   assert.ok(caller.includes(`'../ui/trip-evidence-dialog.js${tripModuleSuffix}'`),
@@ -171,6 +172,17 @@ const origin = 'https://ravradar.test';
 // while a browser still uses the preceding same-version cache-first worker.
 const authPath = '/js/services/auth-service.js';
 const canonicalAuth = new URL(authPath + '?v=' + releaseVersion + authTabsTag, origin).href;
+const observationPath = '/js/services/observation-service.js';
+const canonicalObservation = new URL(observationPath + '?v=' + releaseVersion + tripOwnerTag + tripForecastTag, origin).href;
+function assetsDependingOn(paths, seeds) {
+  const callers = new Set(seeds);
+  let previousSize;
+  do {
+    previousSize = callers.size;
+    for (const [url, imports] of paths) if (imports.some(next => callers.has(next))) callers.add(url);
+  } while (callers.size !== previousSize);
+  return callers;
+}
 for (const htmlName of ['index.html', 'admin.html', 'handbook.html']) {
   const html = await fs.readFile(new URL('../' + htmlName, import.meta.url), 'utf8');
   const roots = [...html.matchAll(/<script\b[^>]*type="module"[^>]*src="([^"]+)"[^>]*>/g)];
@@ -191,18 +203,20 @@ for (const htmlName of ['index.html', 'admin.html', 'handbook.html']) {
   }
   const authAssets = [...paths.keys()].filter(url => new URL(url).pathname === authPath);
   assert.deepEqual(authAssets, [canonicalAuth], htmlName + ' must use one fresh auth singleton');
-  const callers = new Set(authAssets);
-  let previousSize;
-  do {
-    previousSize = callers.size;
-    for (const [url, imports] of paths) if (imports.some(next => callers.has(next))) callers.add(url);
-  } while (callers.size !== previousSize);
-  for (const caller of callers) {
+  for (const caller of assetsDependingOn(paths, authAssets)) {
     assert.match(new URL(caller).search, /[?&](?:auth-tabs|trip-owner)=20261129(?:&|$)/,
       'The prior worker must not supply an old auth caller to ' + htmlName + ': ' + caller);
   }
+  const observationAssets = [...paths.keys()].filter(url => new URL(url).pathname === observationPath);
+  assert.deepEqual(observationAssets, htmlName === 'handbook.html' ? [] : [canonicalObservation]);
+  for (const caller of assetsDependingOn(paths, observationAssets)) {
+    assert.equal(new URL(caller).searchParams.get('trip-forecast'), '20261129',
+      'An old cache entry cannot stand in for an observation caller in ' + htmlName + ': ' + caller);
+  }
 }
 const cached = new Map([
+  [`${origin}${observationPath}?v=${releaseVersion}${tripOwnerTag}`, new Response('previous-account-observations')],
+  [`${origin}${observationPath}?v=${releaseVersion}${authTabsTag}`, new Response('previous-admin-observations')],
   [`${origin}/bootstrap.js?v=${releaseVersion}`, new Response('old-bootstrap')],
   [`${origin}/app.js?v=${releaseVersion}`, new Response('old-app')],
   [`${origin}/bootstrap.js${previousCopySuffix}`, new Response('footer-bootstrap')],
@@ -231,6 +245,7 @@ const previousDeliveredAssets = [
   [previousCareSuffix, 'previous-care'], [previousTripTestSuffix, 'previous-trip-test'],
   [previousCareTripTestSuffix, 'previous-care-trip-test'], [previousRamanEntrySuffix, 'previous-raman-entry'],
   [previousWaterLevelCardSuffix, 'previous-water-level-card'],
+  [previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag, 'previous-trip-owner'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
@@ -253,7 +268,14 @@ handlers.get('install')({waitUntil: promise => {installation=promise;}});
 await installation;
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 assert.deepEqual(precached.filter(request => request instanceof Request).map(request => [request.url, request.cache]),
-  [[new URL(`./js/services/auth-service.js?v=${releaseVersion}${authTabsTag}`, origin).href, 'reload'], [accountPanelUrl.href, 'reload']]);
+  [[canonicalAuth, 'reload'], [canonicalObservation, 'reload'], [accountPanelUrl.href, 'reload']]);
+for (let pass = 0; pass < 2; pass++) {
+  let response;
+  const request = { method: 'GET', mode: 'cors', url: canonicalObservation };
+  handlers.get('fetch')({ request, respondWith: value => { response = value; } });
+  assert.equal(await (await response).text(), `new:${canonicalObservation}`);
+}
+assert.equal(fetched.filter(url => url === canonicalObservation).length, 1);
 for (const file of ['bootstrap.js', 'app.js']) {
   let response;
   const request = {method:'GET',mode:'cors',url:`${origin}/${file}${suffix}`};
@@ -362,7 +384,7 @@ for (const [url, oldSuffix] of tripAssets) {
   }
   assert.equal(await cached.get(oldUrl).clone().text(), 'previous-trip-module');
 }
-const startupRequests = [`${origin}/bootstrap.js${suffix}`, `${origin}/app.js${suffix}`, zonePanelUrl, ...assistantModuleUrls,
+const startupRequests = [canonicalObservation, `${origin}/bootstrap.js${suffix}`, `${origin}/app.js${suffix}`, zonePanelUrl, ...assistantModuleUrls,
   ...tripAssets.map(([url]) => url.href)];
 assert.deepEqual(fetched, startupRequests);
 

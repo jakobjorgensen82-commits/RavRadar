@@ -1154,8 +1154,12 @@ test('private-study006: privat eksport bevarer hele installationsarm og normale 
   const checkDashboardCoupling=source=>{
     const imports=[...source.matchAll(/^\s*import\s*\{\s*mountPrivateTripStudyCard\s*\}\s*from\s*['"]([^'"]+)['"]\s*;/gm)];
     assert.equal(imports.length,1,'one normal private-study import');
-    assert.equal(imports[0][1],
-      `./admin-private-trip-study.js?v=${currentVersion}&study=frozen-replay-noise-20261106`);
+    const dashboardUrl=new URL('../js/ui/admin-dashboard.js',import.meta.url);
+    const studyModule=new URL(imports[0][1],dashboardUrl);
+    assert.deepEqual(studyModule.searchParams.getAll('v'),[currentVersion]);
+    assert.equal(studyModule.hash,'');
+    studyModule.search='';
+    assert.equal(studyModule.href,new URL('./admin-private-trip-study.js',dashboardUrl).href);
     const render=source.match(/^function render\(\)\{[^\n]+\}/m)?.[0];assert(render,'actual normal render');
     const learningStart=source.indexOf('function renderLearning(){'),learningEnd=source.indexOf('\n\nconst saveBadge=',learningStart);
     assert(learningStart>=0&&learningEnd>learningStart,'actual learning renderer');

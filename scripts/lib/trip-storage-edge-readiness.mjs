@@ -32,19 +32,18 @@ export function matchesTripStorageReadiness(response, functionName, expectedStor
       || (preUpgrade === true && response.headers.get('x-ravradar-trip-export-version') === null));
 }
 
-async function attestFunction({
-  preUpgrade,
+function readTripStoragePreflight({
   baseUrl,
   publishableKey,
-  expectedStorageMode,
   functionName,
   fetchImpl,
   nonce,
   fetchTimeoutMs,
+  redirect,
 }) {
   const url = new URL(`${baseUrl}/functions/v1/${functionName}`);
   url.searchParams.set('_rr_trip_attestation', nonce);
-  const response = await boundedFetch(url, {
+  return boundedFetch(url, {
     method: 'OPTIONS',
     headers: {
       apikey: publishableKey,
@@ -54,10 +53,40 @@ async function attestFunction({
       pragma: 'no-cache',
     },
     cache: 'no-store',
+    ...(redirect && { redirect }),
   }, { fetchImpl, timeoutMs: fetchTimeoutMs });
+}
+
+function matchesTripStoragePreflight(response, functionName, expectedStorageMode, preUpgrade) {
   return response.status === 204
     && response.headers.get('access-control-allow-origin') === 'https://ravradar.dk'
     && matchesTripStorageReadiness(response, functionName, expectedStorageMode, preUpgrade);
+}
+
+async function attestFunction({ preUpgrade, expectedStorageMode, expectedForecastWitness, ...input }) {
+  const response = await readTripStoragePreflight(input);
+  const { functionName } = input;
+  return matchesTripStoragePreflight(response, functionName, expectedStorageMode, preUpgrade)
+    && (!expectedForecastWitness || functionName !== 'trip-log'
+      || response.headers.get('x-ravradar-trip-forecast-witness') === expectedForecastWitness);
+}
+
+export async function readTripForecastWitnessState({ baseUrl, publishableKey, fetchImpl = globalThis.fetch }) {
+  let observed;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await readTripStoragePreflight({
+      baseUrl, publishableKey, fetchImpl, functionName: 'trip-log', nonce: crypto.randomUUID(),
+      fetchTimeoutMs: TRIP_STORAGE_EDGE_FETCH_TIMEOUT_MS, redirect: 'error',
+    });
+    if (!matchesTripStoragePreflight(response, 'trip-log', 'd1', false)) return 'unknown';
+    const capability = response.headers.get('x-ravradar-trip-forecast-witness');
+    if (capability === 'v1-enabled') return capability;
+    if (capability !== null && capability !== 'v1-off') return 'unknown';
+    const state = capability ?? 'legacy';
+    if (attempt > 0 && observed !== state) return 'unknown';
+    observed = state;
+  }
+  return observed;
 }
 
 function validateNoWriteRetryDelays(retryDelaysMs) {
@@ -260,6 +289,7 @@ export async function waitForTripStorageEdgeReadiness({
   baseUrl,
   publishableKey,
   expectedStorageMode,
+  expectedForecastWitness = null,
   fetchImpl = globalThis.fetch,
   retryDelaysMs = TRIP_STORAGE_EDGE_RETRY_DELAYS_MS,
   nonceFactory = () => crypto.randomUUID(),
@@ -267,6 +297,9 @@ export async function waitForTripStorageEdgeReadiness({
   fetchTimeoutMs = TRIP_STORAGE_EDGE_FETCH_TIMEOUT_MS,
 }) {
   if (!['d1', 'supabase', 'maintenance'].includes(expectedStorageMode)) throw new Error('TRIP_STORAGE_EDGE_MODE_INVALID');
+  if (![null, 'v1-off', 'v1-enabled'].includes(expectedForecastWitness)) {
+    throw new Error('TRIP_STORAGE_EDGE_FORECAST_WITNESS_INVALID');
+  }
   if (!Number.isInteger(requiredConsecutiveSuccesses) || requiredConsecutiveSuccesses < 1) {
     throw new Error('TRIP_STORAGE_EDGE_CONSECUTIVE_SUCCESSES_INVALID');
   }
@@ -285,6 +318,7 @@ export async function waitForTripStorageEdgeReadiness({
           baseUrl,
           publishableKey,
           expectedStorageMode,
+          expectedForecastWitness,
           functionName,
           fetchImpl,
           nonce,

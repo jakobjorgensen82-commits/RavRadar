@@ -189,6 +189,23 @@ async function postRemote(row){
   assertIdentity();
   if(!receipt||typeof receipt!=='object'||Array.isArray(receipt)||receipt.stored!==true)
     throw new Error('Turen kunne ikke sendes lige nu. Den bliver liggende på enheden, så du kan prøve igen.');
+  if (payload.user_id && payload.schema_version === TRIP_EVIDENCE_SCHEMA_VERSION
+    && payload.observation_origin === 'self-reported' && payload.trip_id
+    && payload.forecast_zone_id && payload.forecast_zone_id === payload.actual_zone_id
+    && payload.forecast_coastal_part_id && payload.forecast_coastal_part_id === payload.actual_coastal_part_id) {
+    // The receipt already proves that the tour is saved. Forecast-statistics
+    // verification is optional, uses only identity keys, and cannot undo it.
+    void authorizedFetch(`${PUBLIC_CONFIG.supabaseUrl}/functions/v1/trip-log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        operation: 'verify-trip-forecast',
+        trip_id: payload.trip_id,
+        client_observation_id: payload.client_observation_id,
+      }),
+      keepalive: true,
+    }, { expectedUserId: payload.user_id, retry401: false, timeoutMs: 35_000 }).catch(() => {});
+  }
   return receipt;
 }
 function settleObservationSync(row, state){

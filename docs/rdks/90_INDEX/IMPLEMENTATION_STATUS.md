@@ -6,6 +6,13 @@ Kildekontrollen i #1849 stoppede, mens #425 på samme hovedversion endnu ikke ha
 
 Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme afgrænsede ventefunktion inden for det eksisterende GitHub-opslagsbudget. Først derefter kan en verificeret grundkontrol danne grundlag for at køre de relevante prøver på ny. Den almindelige vejrkørsels kildekontrol beholder sin direkte kontrol.
 
+## 29. november — Tænd og sluk prognosebevis særskilt
+
+- [x] Tilføj de to valg i det eksisterende private statistikworkflow. Verificér lokalt præcist projekt, D1, schema, Worker-OFF, Edge-genlæsning og stop ved uafklaret skrivning.
+- [x] Flyt den valgfrie prognosekontrol til den eksisterende turlog efter en bekræftet turindsendelse. De normale byggere bekræfter uændret RavScore- og gendannelsesidentitet. Den signerede prøve med SQLite kontrollerer ejer, tidsfrist og dubletter på den gemte tur.
+- [x] Afprøv ny observationskode i forside og administration med den foregående version i browserens cache.
+- [ ] Kvalificér den præcise kilde og installér 008 og Edge med indsamling slået fra. Bekræft begge tilstande og en autentisk, kvalificerende tur gennem den normale indsendelse. Offentlig statistik følger sin særskilte godkendelse.
+
 ## 29. november — skift af konto under en ravtur
 
 - [x] Fasthold en lokal kladdes ejer fra turstart. Bevar oprindelige kladder i browseren, og kontrollér ejer og indhold ved første afsendelse og ved genforsøg.
@@ -16,6 +23,7 @@ Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme 
 ## 29. november — skrivefri gendannelsesprøve for den nuværende turlog
 
 - [x] Afprøv to ens læsninger af de ti turlagre og en lokal gendannelse i hukommelsen. Medtag observationsrækker, register og slettemarkører. Publicér status og summer.
+- [x] Afprøv også gendannelse af det nye prognosefelt. Prøven afviser en ændring mellem de to læsninger og kan håndtere turlagre med og uden feltet.
 - [ ] Kvalificér kildeændringen og kør én skrivefri prøve på de faktiske turrækker. Verificér fortsat historisk gendannelse og genafspilning af sletninger særskilt.
 
 ## 29. november — Ekspertkontoens filter og slettebeskyttelse

@@ -203,6 +203,25 @@ export function schemaTokens(sql) {
   return JSON.stringify(normalized);
 }
 
+export function tripObservationSchemaVariant(sql) {
+  const observed = schemaTokens(sql);
+  const original = D1_TRIP_SCHEMA_STATEMENTS[0];
+  if (observed === schemaTokens(original)) return 'original';
+  const primaryKey = original.lastIndexOf('primary key (client_observation_id)');
+  const migration = fs.readFileSync(new URL(
+    '../cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql', import.meta.url,
+  ), 'utf8');
+  const column = /^alter table trip_observations add column (forecast_witness text[^;]+);\s*$/im.exec(migration)?.[1];
+  if (primaryKey < 0 || !column) throw new Error('TRIP_FORECAST_WITNESS_SCHEMA_SOURCE_INVALID');
+  const withWitness = original.slice(0, primaryKey) + column + ', ' + original.slice(primaryKey);
+  return observed === schemaTokens(withWitness) ? 'forecast-witness' : null;
+}
+
+function matchesTripSchemaDefinition(definition, observed) {
+  if (definition.name === 'trip_observations') return tripObservationSchemaVariant(observed) !== null;
+  return schemaTokens(observed) === definition.tokens;
+}
+
 async function repairQuery(database, sql, params = []) {
   const body = await cloudflare(`/d1/database/${database.uuid}/query`, {
     method: 'POST', body: JSON.stringify({ sql, params }),
@@ -237,7 +256,7 @@ async function prepareExistingRepair() {
     if (rows.length !== definitions.length || definitions.some(definition => {
       const matches = rows.filter(row => row?.name === definition.name);
       return matches.length !== 1 || matches[0].type !== definition.type
-        || schemaTokens(matches[0].sql) !== definition.tokens;
+        || !matchesTripSchemaDefinition(definition, matches[0].sql);
     })) throw new Error('TRIP_REPAIR_SCHEMA_MISMATCH');
   }
   const activation = await repairQuery(ordered[0],
@@ -273,7 +292,7 @@ async function inspectOwnerExportShard(database, definitions) {
   if (rows.length !== definitions.length - Number(absent) || definitions.some((definition, index) => {
     const matches = rows.filter(row => row?.name === definition.name);
     if (absent && index === 9) return false;
-    return matches.length !== 1 || matches[0].type !== definition.type || schemaTokens(matches[0].sql) !== definition.tokens;
+    return matches.length !== 1 || matches[0].type !== definition.type || !matchesTripSchemaDefinition(definition, matches[0].sql);
   })) throw upgradeFailure();
   if (!absent) await verifyOwnerExportIndex(database, cloudflare);
   return absent;

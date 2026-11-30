@@ -14,6 +14,14 @@ import {
 
 import { handleTripWeatherAggregate, handleVerifyTripWeatherAggregate } from './trip-aggregate.js';
 import { AGGREGATE_PATH, AGGREGATE_VERIFY_PATH } from '../../supabase/functions/_shared/trip-aggregate-contract.js';
+import { TRIP_FORECAST_WITNESS_PATH } from '../../supabase/functions/_shared/trip-forecast-witness-contract.js';
+
+import {
+  assertTripForecastWitnessLookup,
+  assertTripForecastWitnessRequest,
+  readTripForecastCandidate,
+  storeTripForecastWitness,
+} from './trip-forecast-witness-store.js';
 
 const DATABASE_BINDINGS = Object.freeze(Array.from({ length: 10 }, (_, index) => `TRIP_DB_${index}`));
 const JSON_HEADERS = Object.freeze({
@@ -474,7 +482,7 @@ export async function handleRequest(request, env) {
       ...(restoreHeld ? { restore_hold: true } : {}),
     });
   }
-  if (request.method !== 'POST' || !['/v1/trips/store', '/v1/trips/list', '/v1/trips/export-page', '/v1/trips/count', '/v1/trips/delete-owner', AGGREGATE_PATH, AGGREGATE_VERIFY_PATH].includes(url.pathname)) {
+  if (request.method !== 'POST' || !['/v1/trips/store', '/v1/trips/list', '/v1/trips/export-page', '/v1/trips/count', '/v1/trips/delete-owner', TRIP_FORECAST_WITNESS_PATH, AGGREGATE_PATH, AGGREGATE_VERIFY_PATH].includes(url.pathname)) {
     return json(404, { ok: false, error: 'NOT_FOUND' });
   }
   try {
@@ -497,6 +505,20 @@ export async function handleRequest(request, env) {
       } catch {
         return json(503, { ok: false, error: 'COUNT_UNAVAILABLE' });
       }
+    }
+    if (url.pathname === TRIP_FORECAST_WITNESS_PATH) {
+      const reading = !Object.hasOwn(body, 'witness');
+      if (reading) assertTripForecastWitnessLookup(body);
+      else assertTripForecastWitnessRequest(body);
+      const shards = databases(env);
+      const database = shards[await shardIndex(body)];
+      const erased = await ownerErased(shards[0], body.owner_subject);
+      if (reading) {
+        const candidate = erased ? null : await readTripForecastCandidate(database, body);
+        return json(200, { ok: true, candidate });
+      }
+      const stored = !erased && await storeTripForecastWitness(database, body);
+      return json(200, { ok: true, witness_stored: stored });
     }
     if (url.pathname === '/v1/trips/store') return json(200, { ok: true, ...await storeTrip(env, body) });
     if (url.pathname === '/v1/trips/list') return json(200, { ok: true, rows: await listTrips(env, body) });

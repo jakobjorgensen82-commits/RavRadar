@@ -61,10 +61,12 @@ const DMI_ORIGINAL_DEPENDENCIES_SOURCE_COMMAND='node --test '+DMI_ORIGINAL_DEPEN
 const SAVED_WEATHER_INPUTS_SOURCE_COMMAND='node --test scripts/test-audit-saved-weather-inputs.mjs';
 const TRIP_LOG_SOURCE_TEST='node --test scripts/test-user-account-trip-log-4.0.264.mjs';
 const OBSERVATION_MAPPING_SOURCE_TEST='node scripts/test-observation-production-mapping.mjs';
-const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
+const TRIP_HYBRID_SOURCE_TEST='node scripts/test-hybrid-trip-storage-4.0.287.mjs';
+const TRIP_EDGE_SOURCE_TEST='node --test scripts/test-trip-storage-edge-transient-retry.mjs';
 const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-upload-receipt.mjs'
   + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
   + ' scripts/test-public-page-resume-4.0.292.mjs';
+const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
 const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
@@ -158,7 +160,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node --test scripts/test-admin-document-history-workflow.mjs',
     'node --test scripts/test-admin-document-history-maintenance.mjs',
   ],
-  tripStorageAudit:['node scripts/test-hybrid-trip-storage-4.0.287.mjs'],
+  tripStorageAudit:[TRIP_HYBRID_SOURCE_TEST],
   backupConfirmation:['node --test scripts/test-monitor-database-backup-confirmation.mjs'],
   backupRestore:[
     LOCAL_RESTORE_SELF_TEST,
@@ -190,6 +192,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     // This whole existing entry imports month-rollover and categorical-controller.
     'node --test scripts/test-account-statistics-assistant-callers.mjs',
   ],
+  tripStorage:[TRIP_HYBRID_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
   tripRecovery:[TRIP_RECOVERY_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
   ownerErasure:[
     'node --test scripts/test-delete-trip-owner-data-readback.mjs',
@@ -534,10 +537,25 @@ const PATH_AREAS=freeze({
       "scripts/publish-private-trip-weather-study.mjs",
       "scripts/deploy-private-trip-study.mjs",
       "cloudflare/trip-gateway/trip-aggregate-row.js",
+      "cloudflare/trip-gateway/trip-aggregate-job.js",
+      "cloudflare/trip-gateway/trip-aggregate-job-binding.js",
+      "cloudflare/trip-gateway/trip-aggregate-policy-gate.js",
       "cloudflare/trip-gateway/trip-aggregate-ledger.js",
       "scripts/test-trip-aggregate-month-rollover.mjs",
       "scripts/test-private-trip-study-categorical-controller.mjs",
       "scripts/test-account-statistics-assistant-callers.mjs"
+  ],
+  tripStorage:[
+    'cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql',
+    'cloudflare/trip-gateway/trip-forecast-witness-store.js',
+    'cloudflare/trip-gateway/worker.js',
+    'scripts/lib/trip-storage-edge-readiness.mjs',
+    'scripts/prepare-cloudflare-trip-storage.mjs',
+    'scripts/test-trip-storage-edge-transient-retry.mjs',
+    'supabase/functions/_shared/trip-forecast-witness-capture.ts',
+    'supabase/functions/_shared/trip-forecast-witness-contract.js',
+    'supabase/functions/_shared/trip-forecast-witness.js',
+    'supabase/functions/trip-log/index.ts',
   ],
   tripRecovery:[
     'scripts/lib/reconcile-held-trip-erasures.mjs',
@@ -670,8 +688,6 @@ export function currentWorkflowTargets(relative){
 }
 // Existing whole callers for precise app and Pages inputs. This lookup
 // selects test commands without adding short-path qualification authority.
-const TRIP_HYBRID_SOURCE_TEST='node --test scripts/test-hybrid-trip-storage-4.0.287.mjs';
-const TRIP_EDGE_SOURCE_TEST='node --test scripts/test-trip-storage-edge-transient-retry.mjs';
 const PROTECTED_HANDBOOK_SOURCE_TESTS=[
   'node scripts/test-protected-handbook-merge-4.0.270.mjs',
   'node --test scripts/test-supabase-quota-controls.mjs',
@@ -733,14 +749,21 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/run-automatic-account-erasure.mjs':[...COMMANDS.ownerErasure],
   '.github/workflows/process-due-account-erasures.yml':[...COMMANDS.ownerErasure],
   'scripts/verify-code-only-migration-plan.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
-  'supabase/functions/_shared/admin-account-categories.ts':['node scripts/test-hybrid-trip-storage-4.0.287.mjs'],
+  'supabase/functions/_shared/admin-account-categories.ts':[TRIP_HYBRID_SOURCE_TEST],
+  'cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql':[TRIP_HYBRID_SOURCE_TEST,...COMMANDS.privateStudy],
+  'cloudflare/trip-gateway/trip-forecast-witness-store.js':[TRIP_HYBRID_SOURCE_TEST],
+  'supabase/functions/_shared/trip-forecast-witness.js':[TRIP_EVIDENCE_UI_SOURCE_TEST],
+  'supabase/functions/_shared/trip-forecast-witness-capture.ts':[TRIP_EVIDENCE_UI_SOURCE_TEST,TRIP_LOG_SOURCE_TEST],
+  'supabase/functions/_shared/trip-forecast-witness-contract.js':[TRIP_HYBRID_SOURCE_TEST,TRIP_LOG_SOURCE_TEST],
+  'scripts/lib/trip-storage-edge-readiness.mjs':[TRIP_EDGE_SOURCE_TEST],
+  'scripts/test-trip-storage-edge-transient-retry.mjs':[TRIP_EDGE_SOURCE_TEST],
   'cloudflare/trip-gateway/worker.js':[TRIP_HYBRID_SOURCE_TEST,TRIP_RECOVERY_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST],
   'scripts/lib/reconcile-held-trip-erasures.mjs':[TRIP_RECOVERY_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/lib/trip-erasure-recovery-native-fixture.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST,'node --test scripts/test-native-postgres-evidence.mjs'],
   'scripts/prepare-cloudflare-trip-storage.mjs':[TRIP_HYBRID_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST],
+  'supabase/functions/trip-log/index.ts':[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
   'scripts/verify-cloudflare-trip-gateway.mjs':[TRIP_EDGE_SOURCE_TEST,TRIP_RECOVERY_SOURCE_TEST],
   'supabase/functions/_shared/account-lifecycle.js':[TRIP_LOG_SOURCE_TEST,...COMMANDS.ownerErasure],
-  'supabase/functions/trip-log/index.ts':[TRIP_LOG_SOURCE_TEST],
 });
 
 // Execution-only lookup for the normal source driver. The complete Git diff
@@ -1541,7 +1564,7 @@ export function planSourceCurrentContractsFromGit(input){
         pathAreas.get(file)??(/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
       if(!areas){unknown.push(file);continue;}
       for(const area of areas){if(!selected.has(area))selected.set(area,[]);selected.get(area).push(file);}
-      if(HISTORICAL_UPDATER_PATHS.has(file)||WEATHER_OPERATION_PATHS.has(file)||sourceControlPaths.has(file)||historicalPaths.has(file)||areas.includes('compatibility')||areas.includes('assistantEdge')||areas.includes('assistantDiagnostic')||areas.includes('assistantDiagnostic1712')||areas.includes('accountActivityHookRead')||areas.includes('mailOwnerProbe')||areas.includes('currentInstalledCodeOnly')||areas.includes('workflowSupport')||areas.includes('weatherPublication')||areas.includes('dmiBudget')||areas.includes('dmiCollectionRecovery')||areas.includes('adminHistory')||areas.includes('sharing')||areas.includes('privateStudy')||areas.includes('tripRecovery')||areas.includes('releaseMetadata')||areas.includes('ownerErasure')||areas.includes('weatherProgressRecovery')||areas.includes('ownedCacheNative')||file.startsWith('scripts/test-'))
+      if(HISTORICAL_UPDATER_PATHS.has(file)||WEATHER_OPERATION_PATHS.has(file)||sourceControlPaths.has(file)||historicalPaths.has(file)||areas.includes('compatibility')||areas.includes('assistantEdge')||areas.includes('assistantDiagnostic')||areas.includes('assistantDiagnostic1712')||areas.includes('accountActivityHookRead')||areas.includes('mailOwnerProbe')||areas.includes('currentInstalledCodeOnly')||areas.includes('workflowSupport')||areas.includes('weatherPublication')||areas.includes('dmiBudget')||areas.includes('dmiCollectionRecovery')||areas.includes('adminHistory')||areas.includes('sharing')||areas.includes('privateStudy')||areas.includes('tripStorage')||areas.includes('tripRecovery')||areas.includes('releaseMetadata')||areas.includes('ownerErasure')||areas.includes('weatherProgressRecovery')||areas.includes('ownedCacheNative')||file.startsWith('scripts/test-'))
         out.controlQualificationRequired=true;
     }
     if(unknown.length){out.unclassifiedPaths=unknown.sort();return refuse('CURRENT_UNCLASSIFIED_PATH');}
@@ -1583,6 +1606,7 @@ export function planSourceCurrentContractsFromGit(input){
       status:area==='historicalTests'?'NOT_EXECUTED':'SELECTED',executed:false,
       commands:area==='pages'?pagesContractCommandsForChangedInputs(changedInputs)
         :area==='sourceControls'?sourceControlCommandsForChangedInputs(changedInputs)
+        :area==='tripStorage'?[...new Set(selected.get(area).flatMap(file=>SOURCE_EXECUTION_TARGETS[file]??COMMANDS.tripStorage))]
         :area==='historicalUpdaterOracles'?historicalUpdaterCommandsForChangedInputs(changedInputs):[...COMMANDS[area]],
       changedPaths:[...new Set(selected.get(area))].sort()};
     out.commands=[...new Set(Object.values(out.areas).flatMap(area=>area.commands))];

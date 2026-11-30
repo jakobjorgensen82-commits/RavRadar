@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {isDeepStrictEqual} from 'node:util';
 import {pathToFileURL} from 'node:url';
-import {schemaTokens} from './prepare-cloudflare-trip-storage.mjs';
+import {schemaTokens,tripObservationSchemaVariant} from './prepare-cloudflare-trip-storage.mjs';
 import {verifyExistingWorkerBindings,waitForWorkerHealth} from './verify-cloudflare-trip-gateway.mjs';
 import {normalizeCloudflareGatewayUrl} from '../supabase/functions/_shared/trip-storage.js';
 import {exactRelativeModuleSpecifiers} from './lib/static-module-closure.mjs';
@@ -178,13 +178,20 @@ test('private-study007: whole exact test-only inverse preserves historical contr
 
 // Run the unmodified normal deploy body with synthetic transports/commands only.
 // SQLite executes exact migration bytes; a failed write is never retried here.
-function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='true',failure=null,workerOff=true,
+function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='true',failure=null,workerOff=true,witnessEdge='v1-off',
   confirmation='',allow004='false',allow005='false',allow006='false',callerPrivacyBoolean='',
-  eventName='workflow_dispatch',eventSchedule='',envOverrides={}}={}){
+  eventName='workflow_dispatch',eventSchedule='',envOverrides={},witnessShards=0}={}){
   const dbs=Array.from({length:10},(_,i)=>database(i===0?state:'ABSENT')),
     files=new Map(),events=[],writes=[],reads=[],account='a'.repeat(32),head='b'.repeat(40),
     version='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',nextVersion='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const witnessMigration=fs.readFileSync('cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql','utf8');
+  for(const db of dbs.slice(0,witnessShards))db.exec(witnessMigration);
   const configPath='/tmp/ravradar-private-trip-study-wrangler.json';let active=version,activeFlag=workerOff?'false':'true';
+  const toggle=mode==='witness-on'||mode==='witness-off';
+  const installWitness=envOverrides.TRIP_PRIVATE_STUDY_FORECAST_WITNESS_APPLY_ALLOWED==='true';
+  const supabaseProject='afqhhdrkjfjtpadntdzo';
+  const edgeUrl=`https://${toggle||installWitness?supabaseProject:'fixture'}.supabase.co`;
+  const secretWrites=[];
   const unexpected=[],metadataReads=[];
   const config={name:'ravradar-trip-gateway',main:path.resolve('cloudflare/trip-gateway/worker.js').replaceAll('\\','/'),
     compatibility_date:'2026-08-26',workers_dev:true,preview_urls:false,observability:{enabled:true},
@@ -206,6 +213,20 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     if(command==='node'&&args[0]==='scripts/prepare-cloudflare-trip-storage.mjs'){
       if(args[1]==='--existing-worker-repair'){files.set(configPath,JSON.stringify(config));return '';}
       assert.equal(args[1],'--existing-owner-erasure-guard-plan');return JSON.stringify(fence());
+    }
+    if(command==='supabase'&&args[0]==='functions'){
+      assert.deepEqual([...args],['functions','deploy','trip-log','--project-ref','afqhhdrkjfjtpadntdzo']);
+      if(failure==='witness-edge-deploy')throw new Error('synthetic Edge deployment uncertainty');
+      if(witnessEdge===null&&secretWrites.at(-1)===false)witnessEdge='v1-off';
+      return '';
+    }
+    if(command==='supabase'&&args[0]==='secrets'&&(toggle||args.at(-1)==='TRIP_FORECAST_WITNESS_ENABLED=false')){
+      const expected=mode==='witness-on';
+      assert.deepEqual([...args],['secrets','set','--project-ref',supabaseProject,'TRIP_FORECAST_WITNESS_ENABLED='+String(expected)]);
+      secretWrites.push(expected);
+      if(toggle&&failure!=='witness-toggle-stale')witnessEdge=expected?'v1-enabled':'v1-off';
+      if(failure==='witness-toggle-unknown'||failure==='witness-initial-off-unknown')throw new Error('synthetic Edge write uncertainty');
+      return '';
     }
     if(!(command==='supabase'||command==='sleep'||command==='node'&&args[0]==='scripts/verify-trip-storage-edge.mjs'))unexpected.push('UNEXPECTED_COMMAND');
     assert(command==='supabase'||command==='sleep'||command==='node'&&args[0]==='scripts/verify-trip-storage-edge.mjs');return '';
@@ -236,7 +257,12 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     assert(url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'));
     const id=url.split('/database/')[1].split('/')[0],index=config.d1_databases.findIndex(row=>row.database_id===id);assert(index>=0);
     const {sql}=JSON.parse(options.body);let result;
-    if(sql===model.categoricalMigration){
+    if(sql===witnessMigration){
+      writes.push({index,sha256:sha(sql)});events.push('ddl:008');
+      dbs[index].exec(sql);
+      if(failure==='witness-write-after'&&index===4)throw new Error('unknown write outcome');
+      result=[{success:true}];
+    }else if(sql===model.categoricalMigration){
       writes.push({index,sha256:sha(sql)});events.push('ddl:007');assert.equal(index,0);
       if(failure==='write-before')throw new Error('unknown write outcome');
       if(failure==='partial'){dbs[index].exec(sql.slice(0,sql.indexOf('CREATE TRIGGER trip_weather_aggregate_categorical_policy_no_replace')));}
@@ -259,7 +285,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     .replace(/^import[^\n]*\n/gm,'').replace(/^export /gm,'');
   const gatewayUrl='https://trip-study-fixture.example.workers.dev';
   let healthReads=0;
-  const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,
+  const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,tripObservationSchemaVariant,
     exactRelativeModuleSpecifiers,verifyExistingWorkerBindings:attest,normalizeCloudflareGatewayUrl,
     verifyCloudflarePortableTripReplay:async({accountId,cloudflareToken,expectedBindings,expectedVersion,verifyRecoveryLock})=>{
       assert.equal(accountId,account);
@@ -283,10 +309,44 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     }}),
     deployTripWorker:async()=>{events.push('worker:deploy');active=nextVersion;activeFlag=JSON.parse(files.get(configPath)).vars.TRIP_AGGREGATE_ENABLED;workerOff=activeFlag==='false';
       return{terminationConfirmed:failure!=='enable-process-unknown',stdout:'Current Version ID: '+nextVersion+'\n'};},
-    waitForTripStorageEdgeReadiness:async()=>({ok:true}),boundedFetch:transport,
+    readTripForecastWitnessState:async options=>{
+      const {readTripForecastWitnessState}=await import('./lib/trip-storage-edge-readiness.mjs');
+      let probes=0;
+      return readTripForecastWitnessState({...options,fetchImpl:async(input,init)=>{
+        const url=new URL(input);
+        assert.equal(url.origin,edgeUrl);assert.equal(url.pathname,'/functions/v1/trip-log');
+        assert.equal(init.method,'OPTIONS');assert.equal(init.redirect,'error');
+        events.push('edge:witness-precheck');
+        const headers={'access-control-allow-origin':'https://ravradar.dk','x-ravradar-trip-contract-version':'4.0.311',
+          'x-ravradar-trip-storage-mode':'d1','x-ravradar-trip-export-version':'1'};
+        const capability=failure==='witness-legacy-then-on'&&probes++>0?'v1-enabled':witnessEdge;
+        if(capability!==null)headers['x-ravradar-trip-forecast-witness']=capability;
+        return new Response(null,{status:204,headers});
+      }});
+    },
+    waitForTripStorageEdgeReadiness:async options=>{
+      if(!options.expectedForecastWitness)return{ok:true};
+      events.push('edge:witness-readback');
+      const {waitForTripStorageEdgeReadiness}=await import('./lib/trip-storage-edge-readiness.mjs');
+      return waitForTripStorageEdgeReadiness({...options,retryDelaysMs:[0,0],fetchImpl:async(input,init)=>{
+        const url=new URL(input);
+        assert.equal(url.origin,edgeUrl);
+        assert.equal(init.method,'OPTIONS');
+        const submit=url.pathname.endsWith('/submit-observation');
+        const headers={'access-control-allow-origin':'https://ravradar.dk','x-ravradar-trip-contract-version':'4.0.311',
+          'x-ravradar-trip-storage-mode':'d1'};
+        if(!submit){
+          headers['x-ravradar-trip-export-version']='1';
+          if(failure!=='witness-edge-missing')headers['x-ravradar-trip-forecast-witness']=
+            failure==='witness-edge-enabled'?'v1-enabled':witnessEdge;
+        }
+        return new Response(null,{status:204,headers});
+      }});
+    },boundedFetch:transport,
     process:{platform:'linux',on(){},off(){},env:{GITHUB_EVENT_NAME:eventName,PRIVATE_STUDY_EVENT_SCHEDULE:eventSchedule,GITHUB_WORKFLOW:'Private RavRadar trip weather study',
       GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'123',GITHUB_SHA:head,
-      SUPABASE_PROJECT_ID:'afqhhdrkjfjtpadntdzo',TRIP_STORAGE_OPERATION:'existing-private-study-upgrade',TRIP_STORAGE_PRIVATE_STUDY:'1',
+      SUPABASE_PROJECT_ID:supabaseProject,SUPABASE_URL:edgeUrl,SUPABASE_ACCESS_TOKEN:'SYNTHETIC_NOT_A_CREDENTIAL',
+      SUPABASE_PUBLISHABLE_KEY:'synthetic-publishable',TRIP_STORAGE_OPERATION:'existing-private-study-upgrade',TRIP_STORAGE_PRIVATE_STUDY:'1',
       TRIP_PRIVATE_STUDY_MODE:mode,TRIP_PRIVATE_STUDY_APPLY_ALLOWED:allow004,TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED:allow005,
       TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED:allow006,TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED:allow007,
       TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION:confirmation,TRIP_PRIVATE_STUDY_PRIVACY_QUALIFIED:callerPrivacyBoolean,
@@ -303,7 +363,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     close(){this.database.close();}
   };
   const invoke=vm.runInContext(body+'\ndeployPrivateTripStudy;',realm);
-  return{invoke,events,writes,reads,files,dbs,unexpected,metadataReads,close:()=>dbs.forEach(db=>db.close())};
+  return{invoke,events,writes,reads,files,dbs,unexpected,metadataReads,secretWrites,close:()=>dbs.forEach(db=>db.close())};
 }
 
 test('private-study007: normal read-only plan inspects all ten and sends no DDL or Worker write',async()=>{
@@ -414,7 +474,7 @@ test('private-study: confirmed restore hold stops before changing Edge or writin
 
 // The same ordinary controller fixture above; no new operator or data path.
 const enabledPrivateStudyFixture=options=>controllerFixture({state:'EXACT_004_005_006_007',mode:'enable',allow007:'false',
-  confirmation:'ENABLE_PRIVATE_UNISSUED_STUDY_ONLY',...options});
+  confirmation:'ENABLE_PRIVATE_UNISSUED_STUDY_ONLY',witnessShards:10,...options});
 const noFixtureGap=fx=>assert.deepEqual(fx.unexpected,[],'a missing synthetic route must not masquerade as a product refusal');
 
 test('private-study enable: exact007 and activeOFF update only the existing Worker with no preparation or charges',async()=>{
@@ -426,6 +486,7 @@ test('private-study enable: exact007 and activeOFF update only the existing Work
     assert.equal(out.ddlApplied,false);assert.equal(out.jobsDdlApplied,false);
     assert.equal(out.bindingDdlApplied,false);assert.equal(out.categoricalDdlApplied,false);
     assert.equal(out.originalJobBindingReady,true);assert.equal(out.categoricalPolicyReady,true);
+    assert.equal(out.forecastWitnessSchemaReady,true);assert.equal(out.forecastWitnessShards,10);
     assert.equal(out.storageMode,'d1');assert.equal(out.configAttested,true);
     assert(fx.metadataReads.some(row=>row.kind==='version'&&row.activeFlag==='true'),'ON must reach the real version metadata reader');
     assert.equal(fx.writes.length,0);assert.equal(fx.events.filter(x=>x==='worker:deploy').length,1);
@@ -463,6 +524,7 @@ test('private-study enable: incomplete007, ON, source/main and anchor refusals p
     }finally{fx.close();}
   }
   for(const [options,stage]of[[{workerOff:false},'PRE_ENABLE_WORKER_OFF'],[{failure:'enable-source'},'SOURCE_PROOF'],
+    [{witnessShards:9},'ENABLE_REQUIRES_EXACT_008'],
     [{failure:'enable-main'},'MAIN_CHANGED'],[{failure:'legacy-anchor'},'POLICY_ANCHOR_CHANGED'],
     [{failure:'categorical-anchor'},'CATEGORICAL_POLICY_ANCHOR_CHANGED']]){
     const fx=enabledPrivateStudyFixture(options);try{
@@ -500,11 +562,17 @@ test('private-study enable: raw workflow and controller are exact additive succe
   const review=JSON.parse(fs.readFileSync('scripts/lib/private-trip-study-categorical-review.json','utf8'));
   const actualWorkflow=fs.readFileSync('.github/workflows/private-trip-weather-study.yml','utf8').replaceAll('\r\n','\n');
   const workflow=reviewedFrozenReplayWorkflow(readHistoricalPrivateStudySources().workflow);
-  const setupCondition="        if: inputs.operation == 'deliver' || inputs.operation == 'enable'";
-  assert.equal(actualWorkflow.split("      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf\n        if: inputs.operation == 'deliver' || inputs.operation == 'enable'").length,2);
-  for(const operation of ['plan','deliver','enable','export']){
+  const setupCondition=actualWorkflow.match(/      - uses: supabase\/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf\n(        if: [^\n]+)\n/)?.[1];
+  assert.ok(setupCondition);
+  assert.match(actualWorkflow,/options: \[plan, deliver, export, enable, witness-on, witness-off\]/);
+  for(const [operation,decision] of [['witness-on','ON'],['witness-off','OFF']]){
+    assert.ok(actualWorkflow.includes(`${operation}) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = SET_PRIVATE_FORECAST_WITNESS_${decision} ;;`));
+  }
+  const upgradeJob=actualWorkflow.slice(actualWorkflow.indexOf('  private-study-upgrade:'),actualWorkflow.indexOf('  private-study-export:'));
+  assert.match(upgradeJob,/^    if: .*inputs\.operation == 'witness-on'.*inputs\.operation == 'witness-off'/m);
+  for(const operation of ['plan','deliver','enable','export','witness-on','witness-off']){
     const expression=setupCondition.trim().slice('if: '.length).split(' || ');
-    assert.equal(expression.some(term=>term==="inputs.operation == '"+operation+"'"),['deliver','enable'].includes(operation));
+    assert.equal(expression.some(term=>term==="inputs.operation == '"+operation+"'"),['deliver','enable','witness-on','witness-off'].includes(operation));
   }
   const setupDrift=actualWorkflow.replace(setupCondition,"        if: inputs.operation == 'plan'");
   assert.equal(reviewedFrozenReplayWorkflow(setupDrift),setupDrift);
@@ -564,6 +632,163 @@ test('private-study monthly plan rejects unknown flag, bad authority and incompl
       await assert.rejects(fx.invoke());assert.equal(fx.writes.length,0);
       assert(!fx.events.some(x=>x==='worker:deploy'||x.startsWith('supabase:')||x.startsWith('sleep:')));
       noFixtureGap(fx);
+    }finally{fx.close();}
+  }
+});
+
+const witnessFixture = options => controllerFixture({state:'EXACT_004_005_006_007',allow007:'false',
+  envOverrides:{TRIP_PRIVATE_STUDY_FORECAST_WITNESS_APPLY_ALLOWED:'true'},...options});
+const witnessInstalledIn = db => tripObservationSchemaVariant(db.prepare(
+  "select sql from sqlite_master where type='table' and name='trip_observations'",
+).get().sql) === 'forecast-witness';
+
+test('private-study008: ordinary delivery preserves original trips and reads back all ten columns before restarting the Worker',async()=>{
+  const fx=witnessFixture({witnessEdge:null});try{
+    fx.dbs[0].prepare(`insert into trip_observations
+      (owner_subject, owner_kind, client_observation_id, observed_at, submitted_at, payload_json, payload_sha256, source)
+      values (?, 'user', ?, ?, ?, ?, ?, 'live')`).run(
+        'usr_v1_'+'a'.repeat(43), '10000000-0000-4000-8000-000000000000',
+        '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z', '{}', 'b'.repeat(64),
+      );
+    const before=fx.dbs[0].prepare('select payload_json,payload_sha256 from trip_observations').get();
+    const out=await fx.invoke();noFixtureGap(fx);
+    assert.equal(out.forecastWitnessSchemaReady,true);assert.equal(out.forecastWitnessShards,10);
+    assert.equal(out.publicStatisticsActivated,false);assert.equal(out.reportExported,false);
+    assert.deepEqual(fx.writes.map(row=>row.index),[0,1,2,3,4,5,6,7,8,9]);
+    assert(fx.events.indexOf('attest:OFF')<fx.events.indexOf('supabase:secrets'));
+    assert.equal(fx.events.filter(event=>event==='edge:witness-precheck').length,2);
+    assert(fx.events.lastIndexOf('edge:witness-precheck')<fx.events.indexOf('supabase:secrets'));
+    assert.deepEqual(fx.secretWrites,[false]);
+    assert(fx.events.lastIndexOf('ddl:008')<fx.events.indexOf('worker:deploy'));
+    assert(fx.events.lastIndexOf('supabase:secrets')<fx.events.indexOf('supabase:functions'));
+    assert(fx.events.indexOf('supabase:functions')<fx.events.indexOf('edge:witness-readback'));
+    assert.equal(out.forecastWitnessEdgeOff,true);
+    assert(fx.dbs.every(witnessInstalledIn));
+    const row=fx.dbs[0].prepare('select payload_json,payload_sha256,forecast_witness from trip_observations').get();
+    assert.deepEqual({...row},{...before,forecast_witness:null});
+  }finally{fx.close();}
+});
+
+test('private-study008: missing prerequisite, live ON and unknown state refuse all writes',async()=>{
+  for(const [options,stage] of [
+    [{state:'EXACT_004_005_006'},'TRIP_WITNESS_REQUIRES_EXACT_007'],
+    [{allow007:'true'},'AUTHORITY'],
+    [{witnessEdge:'v1-enabled',witnessShards:10},'FORECAST_WITNESS_EDGE_ALREADY_ENABLED'],
+    [{witnessEdge:null,failure:'witness-legacy-then-on'},'FORECAST_WITNESS_EDGE_ALREADY_ENABLED'],
+    [{witnessEdge:'legacy'},'FORECAST_WITNESS_EDGE_PRECHECK'],
+  ]){
+    const fx=witnessFixture(options);try{
+      await assert.rejects(fx.invoke(),error=>error.stage===stage);
+      assert.equal(fx.writes.length,0);
+      assert(!fx.events.some(event=>['supabase:secrets','worker:deploy','supabase:functions'].includes(event)));
+      noFixtureGap(fx);
+    }finally{fx.close();}
+  }
+});
+
+test('private-study008: unknown initial legacy OFF write stops before maintenance, schema and executables',async()=>{
+  const fx=witnessFixture({witnessEdge:null,failure:'witness-initial-off-unknown'});try{
+    await assert.rejects(fx.invoke(),error=>error.stage==='FORECAST_WITNESS_INITIAL_OFF_WRITE_OUTCOME_UNKNOWN'
+      &&error.recoveryAttempted===false);
+    assert.deepEqual(fx.secretWrites,[false]);
+    assert.equal(fx.events.filter(event=>event==='supabase:secrets').length,1);
+    assert.equal(fx.writes.length,0);
+    assert(!fx.events.some(event=>['sleep:20','worker:deploy','supabase:functions'].includes(event)));
+    noFixtureGap(fx);
+  }finally{fx.close();}
+});
+
+test('private-study008: unknown outcome stops the writer and a later delivery skips the already verified columns',async()=>{
+  const fx=witnessFixture({failure:'witness-write-after'});try{
+    await assert.rejects(fx.invoke(),e=>e.stage==='TRIP_WITNESS_APPLY_OUTCOME_UNKNOWN'&&e.recoveryAttempted===false);
+    assert.deepEqual(fx.writes.map(row=>row.index),[0,1,2,3,4]);
+    assert.equal(fx.events.filter(event=>event==='worker:deploy').length,0);
+    assert.equal(fx.dbs.filter(witnessInstalledIn).length,5);
+  }finally{fx.close();}
+  const continuation=witnessFixture({witnessShards:5});try{
+    const out=await continuation.invoke();noFixtureGap(continuation);
+    assert.equal(out.forecastWitnessShards,10);
+    assert.deepEqual(continuation.writes.map(row=>row.index),[5,6,7,8,9]);
+  }finally{continuation.close();}
+});
+test('private-study008: unknown Edge outcome or absent OFF readback never repeats a deployment',async()=>{
+  for(const failure of ['witness-edge-deploy','witness-edge-missing','witness-edge-enabled']){
+    const fx=witnessFixture({failure,witnessShards:10});try{
+      const stage=failure==='witness-edge-deploy'?'FORECAST_WITNESS_EDGE_DEPLOY':'FORECAST_WITNESS_EDGE_OFF_READBACK';
+      await assert.rejects(fx.invoke(),e=>e.stage===stage&&e.recoveryAttempted===false);
+      assert.equal(fx.writes.length,0);
+      assert.equal(fx.events.filter(event=>event==='worker:deploy').length,1);
+      assert.equal(fx.events.filter(event=>event==='supabase:functions').length,1);
+      assert.equal(fx.events.filter(event=>event==='supabase:secrets').length,2,'D1 routes have been reopened');
+      noFixtureGap(fx);
+    }finally{fx.close();}
+  }
+});
+
+function witnessToggleFixture(mode, options={}){
+  const confirmation=mode==='witness-on'?'SET_PRIVATE_FORECAST_WITNESS_ON':'SET_PRIVATE_FORECAST_WITNESS_OFF';
+  const witnessEdge=mode==='witness-on'?'v1-off':'v1-enabled';
+  return controllerFixture({state:'EXACT_004_005_006_007',witnessShards:10,allow007:'false',mode,
+    confirmation,witnessEdge,...options});
+}
+
+test('private-study witness toggle: normal ON/OFF and existing state only touch the fixed feature variable',async()=>{
+  for(const [mode,enabled,target] of [['witness-on',true,'v1-enabled'],['witness-off',false,'v1-off']]){
+    for(const same of [false,true]){
+      const fx=witnessToggleFixture(mode,same?{witnessEdge:target}:{});
+      try{
+        const out=await fx.invoke();noFixtureGap(fx);
+        assert.equal(out.kind,'PRIVATE_TRIP_FORECAST_WITNESS_ATTESTED');
+        assert.equal(out.forecastWitnessEdgeState,target);
+        assert.equal(out.featureVariableUpdated,!same);
+        assert.equal(out.forecastWitnessShards,10);
+        assert.equal(out.aggregateOffAttested,true);
+        assert.equal(out.reportExported,false);
+        assert.equal(out.publicStatisticsActivated,false);
+        assert.deepEqual(fx.secretWrites,same?[]:[enabled]);
+        assert.equal(fx.writes.length,0);
+        assert.equal(fx.events.filter(x=>x==='attest:OFF').length,2);
+        assert(!fx.events.some(x=>['supabase:functions','sleep:20','worker:deploy'].includes(x)));
+      }finally{fx.close();}
+    }
+  }
+});
+
+test('private-study witness toggle: unresolved write/readback fails without retry, Worker deployment or a delivery receipt',async()=>{
+  for(const [failure,stage] of [['witness-toggle-unknown','FORECAST_WITNESS_WRITE_OUTCOME_UNKNOWN'],
+    ['witness-toggle-stale','FORECAST_WITNESS_EDGE_READBACK']]){
+    const fx=witnessToggleFixture('witness-on',{failure});
+    try{
+      await assert.rejects(fx.invoke(),error=>error.stage===stage&&error.recoveryAttempted===false);
+      noFixtureGap(fx);assert.deepEqual(fx.secretWrites,[true]);
+      assert.equal(fx.writes.length,0);
+      assert(!fx.events.some(x=>['supabase:functions','worker:deploy'].includes(x)));
+    }finally{fx.close();}
+  }
+});
+
+test('private-study witness toggle: no write under invalid authority, absent schema, unverified Edge or Worker not OFF',async()=>{
+  for(const [options,stage] of [
+    [{confirmation:''},'AUTHORITY'],
+    [{confirmation:'SET_PRIVATE_FORECAST_WITNESS_OFF'},'AUTHORITY'],
+    [{eventName:'schedule',eventSchedule:'47 6 1 * *'},'AUTHORITY'],
+    [{envOverrides:{GITHUB_RUN_ATTEMPT:'2'}},'AUTHORITY'],
+    [{failure:'enable-main'},'MAIN_CHANGED'],
+    [{failure:'enable-source'},'SOURCE_PROOF'],
+    [{allow007:'true'},'AUTHORITY'],
+    [{envOverrides:{TRIP_PRIVATE_STUDY_FORECAST_WITNESS_APPLY_ALLOWED:'true'}},'AUTHORITY'],
+    [{state:'EXACT_004_005_006'},'SCHEMA_READBACK'],
+    [{witnessShards:9},'TRIP_WITNESS_SCHEMA_INCOMPLETE'],
+    [{envOverrides:{SUPABASE_URL:'https://other.supabase.co'}},'FORECAST_WITNESS_EDGE_PROJECT'],
+    [{envOverrides:{SUPABASE_ACCESS_TOKEN:''}},'FORECAST_WITNESS_EDGE_PROJECT'],
+    [{failure:'witness-edge-missing'},'FORECAST_WITNESS_EDGE_PRECHECK'],
+    [{failure:'worker-restore-held'},'WORKER_RESTORE_HOLD_OR_UNKNOWN'],
+    [{workerOff:false},'FORECAST_WITNESS_WORKER_OFF'],
+  ]){
+    const fx=witnessToggleFixture('witness-on',options);
+    try{
+      await assert.rejects(fx.invoke(),error=>error.stage===stage);
+      noFixtureGap(fx);assert.equal(fx.secretWrites.length,0);assert.equal(fx.writes.length,0);
     }finally{fx.close();}
   }
 });

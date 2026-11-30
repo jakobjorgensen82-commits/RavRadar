@@ -1,7 +1,7 @@
 import { mountPrivateTripStudyCard } from './admin-private-trip-study.js?v=4.0.603&study=frozen-replay-noise-20261106&auth-tabs=20261129';
 import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
-import { analyzeObservations } from '../services/learning-analysis.js?v=4.0.603&auth-tabs=20261129';
-import { historicalSummary } from '../services/historical-analysis.js?v=4.0.603&auth-tabs=20261129';
+import { analyzeObservations } from '../services/learning-analysis.js?v=4.0.603&auth-tabs=20261129&trip-forecast=20261129';
+import { historicalSummary } from '../services/historical-analysis.js?v=4.0.603&auth-tabs=20261129&trip-forecast=20261129';
 import { loadZoneRegistry } from '../services/zone-registry.js?v=4.0.603';
 import { recommendWaterStationBracket } from '../core/water-station-routing.js?v=4.0.603';
 import { loadAdminDocument, readAdminDocumentNow, queueAdminDocumentSave, saveAdminDocumentNow, onAdminSaveStatus, centralAdminStorageEnabled, adminStorageHealth } from '../services/admin-document-store.js?v=4.0.603&auth-tabs=20261129';

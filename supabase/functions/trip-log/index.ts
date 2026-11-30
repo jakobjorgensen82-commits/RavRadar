@@ -23,6 +23,8 @@ import { readAdminAccountCategories, validateAdminCategoryIds } from "../_shared
 import { AUTOMATIC_ACCOUNT_ERASURE_HEADER, runScheduledAccountErasure, isManualAccountErasureOperation,
   runManualAccountErasure, validateManualAccountErasurePayload } from "../_shared/account-lifecycle.js";
 import { receiveInactivityNoticeDelivery, runAccountInactivityNotice, runScheduledAccountNotices, validateAccountInactivityNoticePayload } from "../_shared/account-inactivity-notice.js";
+import { captureOwnTripForecastWitness, tripForecastWitnessEnabled } from "../_shared/trip-forecast-witness-capture.ts";
+import { TRIP_FORECAST_ID, TRIP_FORECAST_WITNESS_OPERATION } from "../_shared/trip-forecast-witness-contract.js";
 
 Deno.serve(async (request) => {
   try {
@@ -38,7 +40,10 @@ Deno.serve(async (request) => {
     }
     assertAllowedOrigin(request);
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: tripStorageReadinessHeaders(request, true) });
+      return new Response(null, { status: 204, headers: {
+        ...tripStorageReadinessHeaders(request, true),
+        "X-RavRadar-Trip-Forecast-Witness": tripForecastWitnessEnabled() ? "v1-enabled" : "v1-off",
+      } });
     }
     const contractProbeHeader = request.headers.get(TRIP_STORAGE_CONTRACT_PROBE_HEADER);
     if (contractProbeHeader !== null) {
@@ -71,6 +76,7 @@ Deno.serve(async (request) => {
     const adminCountRequested = payload.operation === "admin-count";
     const adminCategoriesRequested = payload.operation === "admin-account-categories";
     const exportRequested = payload.operation === "export-page";
+    const forecastWitnessRequested = payload.operation === TRIP_FORECAST_WITNESS_OPERATION;
     const noticeRequested = ["account-inactivity-list", "account-inactivity-prepare", "account-inactivity-status", "account-inactivity-resume"].includes(payload.operation);
     const accountErasureRequested = isManualAccountErasureOperation(payload.operation);
     const allowedFields = noticeRequested ? (payload.operation === "account-inactivity-list"
@@ -80,7 +86,9 @@ Deno.serve(async (request) => {
       ? ["operation", "afterOperationId"] : payload.operation === "account-erasure-prepare"
       ? ["operation", "operationId", "targetUserId"] : payload.operation === "account-erasure-status"
       ? ["operation", "operationId"] : ["operation", "operationId", "attemptId", "confirmation"])
-      : adminCountRequested ? ["operation"] : adminCategoriesRequested ? ["operation", "ids"] : exportRequested ? ["operation", "cursor"] : ["limit"];
+      : adminCountRequested ? ["operation"] : adminCategoriesRequested ? ["operation", "ids"]
+      : exportRequested ? ["operation", "cursor"]
+      : forecastWitnessRequested ? ["operation", "trip_id", "client_observation_id"] : ["limit"];
     const unknown = Object.keys(payload).filter(key => !allowedFields.includes(key));
     if (unknown.length) throw new GatewayError(400, "UNKNOWN_FIELDS");
     if (accountErasureRequested) validateManualAccountErasurePayload(payload);
@@ -88,6 +96,25 @@ Deno.serve(async (request) => {
     if (adminCategoriesRequested) validateAdminCategoryIds(payload.ids);
     if (exportRequested && !(payload.cursor === null || (typeof payload.cursor === "string" && payload.cursor.length <= 512))) {
       throw new GatewayError(400, "INVALID_EXPORT_CURSOR");
+    }
+    if (forecastWitnessRequested) {
+      const { trip_id: tripId, client_observation_id: clientObservationId } = payload;
+      if (typeof tripId !== "string" || !TRIP_FORECAST_ID.test(tripId)
+        || typeof clientObservationId !== "string" || !TRIP_FORECAST_ID.test(clientObservationId)) {
+        throw new GatewayError(400, "TRIP_FORECAST_ID_INVALID");
+      }
+      let stored = false;
+      if (tripForecastWitnessEnabled()) {
+        const ownerId = await requireAuthenticatedUserId(request);
+        stored = await captureOwnTripForecastWitness(request, ownerId, tripId, clientObservationId);
+      }
+      const headers = new Headers(tripStorageReadinessHeaders(request, true));
+      headers.set("Cache-Control", "private, no-store");
+      if (stored) {
+        headers.set("X-RavRadar-Trip-Forecast-Receipt", "v1-stored");
+        headers.append("Access-Control-Expose-Headers", "x-ravradar-trip-forecast-receipt");
+      }
+      return new Response(null, { status: 204, headers });
     }
     const limit = Math.max(1, Math.min(200, Math.round(Number(payload.limit) || 100)));
     await enforceRateLimits(request, "trip-log", { minute: 12, hour: 120, globalDay: 5000 });
