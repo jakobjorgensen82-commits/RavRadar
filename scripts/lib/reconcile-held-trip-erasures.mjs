@@ -608,7 +608,8 @@ async function captureCurrentTripSnapshot(connection, bindings) {
 // management locks exclude restore, direct writes and schema changes. Normal
 // trip submissions and erasures remain open; two matching passes are required.
 export async function verifyCloudflarePortableTripReplay({
-  accountId, cloudflareToken, expectedBindings, expectedVersion, verifyRecoveryLock, fetchImpl = fetch,
+  accountId, cloudflareToken, expectedBindings, expectedVersion, verifyRecoveryLock,
+  archiveRoundTrip, d1ReadToken = cloudflareToken, fetchImpl = fetch,
 }) {
   let snapshot;
   try {
@@ -618,7 +619,7 @@ export async function verifyCloudflarePortableTripReplay({
       throw currentTripSnapshotError();
     }
     const before = await verifyExistingWorkerBindings(workerOptions);
-    const connection = { accountId, cloudflareToken, fetchImpl };
+    const connection = { accountId, cloudflareToken: d1ReadToken, fetchImpl };
     const first = await captureCurrentTripSnapshot(connection, before.bindings);
     snapshot = await captureCurrentTripSnapshot(connection, before.bindings);
     const after = await verifyExistingWorkerBindings(workerOptions);
@@ -634,6 +635,25 @@ export async function verifyCloudflarePortableTripReplay({
 
   const databases = [];
   try {
+    let archiveReceipt;
+    if (archiveRoundTrip !== undefined) {
+      const { sha256, variants } = snapshot;
+      const transfer = archiveRoundTrip(snapshot);
+      snapshot = null;
+      const archive = await transfer;
+      snapshot = archive.snapshot;
+      const { ciphertextBytes, byteExactReadback, anonymousDenied, cleanupVerified } = archive.receipt;
+      if (snapshot.sha256 !== sha256 || canonicalJson(snapshot.variants) !== canonicalJson(variants)
+        || retainedDigest(snapshot.rows, new Set()) !== sha256
+        || !Number.isSafeInteger(ciphertextBytes) || ciphertextBytes < 1
+        || byteExactReadback !== true || anonymousDenied !== true || cleanupVerified !== true
+        || await verifyRecoveryLock() !== true) {
+        throw currentTripSnapshotError();
+      }
+      verifyRetainedIdentities(snapshot.rows);
+      archiveReceipt = { ciphertextBytes, byteExactReadback, anonymousDenied, cleanupVerified };
+    }
+
     const { DatabaseSync } = await import('node:sqlite');
     const migrations = ['001_trip_observations', '002_owner_export_keyset', '003_owner_erasure_insert_guard']
       .map(name => readFileSync(new URL(`../../cloudflare/trip-gateway/migrations/${name}.sql`, import.meta.url), 'utf8'));
@@ -664,13 +684,51 @@ export async function verifyCloudflarePortableTripReplay({
     if (restored.sha256 !== snapshot.sha256) throw currentTripSnapshotError();
     const counts = [0, 0, 0];
     for (const tables of restored.rows) tables.forEach((rows, index) => { counts[index] += rows.length; });
+    if (archiveReceipt) {
+      await verifyErasureInPortableTripCopy(shards, restored);
+      return Object.freeze({ kind: 'TRIP_R2_ARCHIVE_REPLAY_VERIFIED', databases: shards.length,
+        observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2],
+        archive: archiveReceipt, isolatedSyntheticErasureReplayVerified: true });
+    }
     return Object.freeze({ kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', databases: shards.length,
       observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2] });
-  } catch {
+  } catch (error) {
+    if (archiveRoundTrip !== undefined && [
+      'TRIP_R2_PROBE_BUCKET_NOT_EMPTY',
+      'TRIP_R2_PROBE_READBACK_UNVERIFIED',
+      'TRIP_R2_PROBE_CLEANUP_UNVERIFIED',
+    ].includes(error?.code)) throw Object.assign(new Error(error.code), { stage: error.code });
     throw new Error('TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED');
   } finally {
     for (const database of databases) database.close();
   }
+}
+
+async function verifyErasureInPortableTripCopy(shards, retained) {
+  const ownerSubject = 'usr_v1_' + randomBytes(32).toString('base64url');
+  const clientId = randomBytes(16).toString('hex');
+  const payloadSha256 = sha256('{}');
+  const registration = await shards[0].prepare(
+    `insert into trip_observation_registry (client_observation_id, owner_subject, payload_sha256, target_database_index)
+      values (?, ?, ?, 0)`,
+  ).bind(clientId, ownerSubject, payloadSha256).run();
+  const trip = shards[0].prepare(
+    `insert into trip_observations (owner_subject, owner_kind, client_observation_id,
+      observed_at, submitted_at, payload_json, payload_sha256, source)
+      values (?, 'user', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '{}', ?, 'live')`,
+  ).bind(ownerSubject, clientId, payloadSha256);
+  if (registration.meta?.changes !== 1 || (await trip.run()).meta?.changes !== 1) throw retainedRowsError();
+  const epoch = sha256('RavRadar isolated portable trip erasure rehearsal');
+  const input = {
+    shards, epoch, retainedTripRows: retained.rows, retainedTripRowsSha256: retained.sha256,
+    readHoldEpoch: async () => epoch,
+    readJournalPage: async () => [{ owner_subject: ownerSubject }],
+  };
+  // The journal entry and hold exist only in the isolated SQLite copy.
+  const replay = await reconcileHeldTripErasures(input);
+  if (replay.owners !== 1 || replay.removedRows < 1) throw retainedRowsError();
+  await reconcileHeldTripErasures({ ...input, verifyOnly: true });
+  await assert.rejects(trip.run(), /TRIP_OWNER_ERASED/);
 }
 
 // The management caller owns the production lock. It binds the epoch to the

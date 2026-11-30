@@ -69,6 +69,8 @@ const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-uploa
   + ' scripts/test-trip-evidence-contract.mjs scripts/test-trip-evidence-storage-interruption.mjs'
   + ' scripts/test-public-page-resume-4.0.292.mjs';
 const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
+const TRIP_R2_PROBE_SOURCE_TEST='node --test scripts/test-portable-trip-r2-probe.mjs';
+const TRIP_R2_PROBE_PATHS=['scripts/lib/portable-trip-r2-probe.mjs','scripts/test-portable-trip-r2-probe.mjs'];
 const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
@@ -199,7 +201,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node --test scripts/test-account-statistics-assistant-callers.mjs',
   ],
   tripStorage:[TRIP_HYBRID_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
-  tripRecovery:[TRIP_RECOVERY_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
+  tripRecovery:[TRIP_RECOVERY_SOURCE_TEST,TRIP_R2_PROBE_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
   ownerErasure:[
     'node --test scripts/test-delete-trip-owner-data-readback.mjs',
   ],
@@ -580,6 +582,7 @@ const PATH_AREAS=freeze({
   tripRecovery:[
     'scripts/lib/reconcile-held-trip-erasures.mjs',
     'scripts/test-reconcile-held-trip-erasures.mjs',
+    ...TRIP_R2_PROBE_PATHS,
   ],
   ownerErasure:[
     'supabase/functions/_shared/trip-owner-erasure.js',
@@ -1559,9 +1562,9 @@ export function planSourceCurrentContractsFromGit(input){
       if(WEATHER_PROGRESS_RECOVERY_PATHS.has(file)
         &&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'))
         return refuse('CURRENT_WEATHER_PROGRESS_REQUIRES_EXISTING_REGULAR_SOURCE');
-      const addsShareZoneBundle=file===SHARE_ZONE_BUNDLE_MODULE
+      const addsReviewedSmallSource=(file===SHARE_ZONE_BUNDLE_MODULE||TRIP_R2_PROBE_PATHS.includes(file))
         &&row.status==='A'&&row.beforeMode==='000000'&&row.afterMode==='100644';
-      if(SMALL_USER_CONTRACT_PATHS.has(file)&&!addsShareZoneBundle
+      if(SMALL_USER_CONTRACT_PATHS.has(file)&&!addsReviewedSmallSource
         &&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'))
         return refuse('CURRENT_SMALL_USER_CONTRACT_REQUIRES_EXISTING_REGULAR_SOURCE');
       if(DMI_BUDGET_PATHS.has(file)&&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'))

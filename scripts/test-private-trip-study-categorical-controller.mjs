@@ -207,7 +207,10 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     writeFileSync(file,data,options){assert.match(file,/^\/tmp\/ravradar-private-trip-study-/);if(options?.flag==='wx')assert(!files.has(file));
       files.set(file,String(data));events.push('file:'+path.basename(file));}
   };
-  const run=(command,args)=>{
+  const run=(command,args,options)=>{
+    for(const name of ['TRIP_PORTABLE_R2_ACCESS_KEY_ID','TRIP_PORTABLE_R2_SECRET_ACCESS_KEY','CLOUDFLARE_AUDIT_API_TOKEN']){
+      assert.equal(options?.env?.[name],undefined);
+    }
     events.push(command+':'+args[0]);
     if(command==='git')return args[0]==='rev-parse'?(failure==='enable-main'?'c'.repeat(40):head)+'\n':'';
     if(command==='node'&&args[0]==='scripts/weather-source-gate.mjs')return failure==='enable-source'?'Source gate: required=true; reason=synthetic-refusal\n':'Source gate: required=false; reason=synthetic-exact-source\n';
@@ -288,13 +291,28 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
   let healthReads=0;
   const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,tripObservationSchemaVariant,
     exactRelativeModuleSpecifiers,verifyExistingWorkerBindings:attest,normalizeCloudflareGatewayUrl,
-    verifyCloudflarePortableTripReplay:async({accountId,cloudflareToken,expectedBindings,expectedVersion,verifyRecoveryLock})=>{
+    PORTABLE_TRIP_R2_PROBE_BUCKET:'ravradar-turlog-restaurering-proeve',
+    roundTripPortableTripSnapshot:async({snapshot,context,credentials})=>{
+      assert.equal(context.bucketId,'ravradar-turlog-restaurering-proeve');
+      assert.equal(context.attempt,1);
+      assert.equal(credentials.accountId,account);
+      assert.equal(credentials.accessKeyId,'fixture-r2-id');
+      assert.equal(credentials.secretAccessKey,'fixture-r2-secret');
+      events.push('portable:r2');
+      return{snapshot,receipt:{ciphertextBytes:128,byteExactReadback:true,anonymousDenied:true,cleanupVerified:true}};
+    },
+    verifyCloudflarePortableTripReplay:async({accountId,cloudflareToken,expectedBindings,expectedVersion,verifyRecoveryLock,archiveRoundTrip,d1ReadToken})=>{
       assert.equal(accountId,account);
       assert.equal(cloudflareToken,'SYNTHETIC_NOT_A_CREDENTIAL');
       assert.deepEqual(JSON.parse(JSON.stringify(expectedBindings)),config.d1_databases);
       assert.equal(expectedVersion,active);
       assert.equal(await verifyRecoveryLock(),true);
       events.push('portable:replay');
+      if(archiveRoundTrip){
+        assert.equal(d1ReadToken,'fixture-d1-read-token');
+        const attempt=await archiveRoundTrip({synthetic:true});
+        assert.equal(attempt.receipt.cleanupVerified,true);
+      }else assert.equal(d1ReadToken,undefined);
       assert.equal(await verifyRecoveryLock(),true);
       return{kind:'TRIP_CURRENT_ROWS_REPLAY_VERIFIED',databases:10,observations:2,registryEntries:2,erasureMarkers:1};
     },
@@ -387,6 +405,28 @@ test('private-study007: normal read-only plan inspects all ten and sends no DDL 
     assert.equal(drift.writes.length,0);
     assert(!drift.events.some(event=>event.startsWith('supabase:')||event==='worker:deploy'));
   }finally{drift.close();}
+});
+
+test('the scoped R2 rehearsal is manual, read-only for D1, and receives only its dedicated key',async()=>{
+  const envOverrides={TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY:'true',TRIP_PRIVATE_STUDY_VERIFY_R2_RECOVERY:'true',
+    TRIP_PORTABLE_R2_ACCESS_KEY_ID:'fixture-r2-id',TRIP_PORTABLE_R2_SECRET_ACCESS_KEY:'fixture-r2-secret',
+    CLOUDFLARE_AUDIT_API_TOKEN:'fixture-d1-read-token'};
+  const allowed=controllerFixture({mode:'plan',allow007:'false',envOverrides});
+  try{
+    await allowed.invoke();
+    assert.deepEqual(allowed.events.filter(x=>x.startsWith('portable:')),['portable:replay','portable:r2']);
+    assert.equal(allowed.writes.length,0);
+    assert(!allowed.events.some(x=>x==='worker:deploy'||x.startsWith('supabase:')));
+  }finally{allowed.close();}
+
+  for(const override of [{TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY:'false'},
+    {TRIP_PORTABLE_R2_ACCESS_KEY_ID:''},{CLOUDFLARE_AUDIT_API_TOKEN:''}]){
+    const refused=controllerFixture({mode:'plan',allow007:'false',envOverrides:{...envOverrides,...override}});
+    try{
+      await assert.rejects(refused.invoke(),error=>error.stage==='AUTHORITY');
+      assert.deepEqual(refused.events,[]);
+    }finally{refused.close();}
+  }
 });
 
 test('portable recovery replays current trips only in the manual locked plan with all apply flags off',async()=>{
