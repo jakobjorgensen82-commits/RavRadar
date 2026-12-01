@@ -500,7 +500,7 @@ async function checkExportButton({ fail = false, switchOwner = false, stop = nul
     close: () => { dialog.open = false; listeners.get('close')?.(); },
     cancel: () => { listeners.get('cancel')?.(); },
   };
-  const scope = { currentSession: () => ({ access_token: 'dummy', user: { id: owner } }), t: key => key,
+  const scope = { currentSession: () => ({ access_token: 'dummy', user: { id: owner } }), getLanguage: () => 'da', t: key => key,
     authIdentityEpoch: () => 0, // Explicit fixed-login facade; transitions have their own epoch target.
     getOwnTripExport: async (...args) => {
       if (readExport) return readExport(...args, { dialog, button });
@@ -839,7 +839,7 @@ async function scenario(boundary, action, fixture = {}) {
     addEventListener: (type, handler) => listeners.set(type, handler),
     removeEventListener(type, handler) { if (listeners.get(type) === handler) listeners.delete(type); } };
   const accountScope = {
-    ...auth, getOwnTripExport: serviceScope.getOwnTripExport, t: key => key, Blob,
+    ...auth, getOwnTripExport: serviceScope.getOwnTripExport, getLanguage: () => 'da', t: key => key, Blob,
     URL: { createObjectURL(blob) { blobs.push(blob); return 'blob:synthetic-only'; }, revokeObjectURL: value => revoked.push(value) },
     document: { createElement(tag) { assert.equal(tag, 'a'); return { click() { downloads += 1; } }; } },
     setTimeout(callback, delay) { assert.equal(delay, 0); jobs.push(Promise.resolve().then(callback)); },
@@ -1255,7 +1255,7 @@ async function scenario(action) {
   const dialog = { open: true, querySelector: () => content,
     addEventListener: (name, listener) => dialogListeners.set(name, listener),
     removeEventListener(name, listener) { if (dialogListeners.get(name) === listener) dialogListeners.delete(name); } };
-  const uiScope = { ...auth, getOwnTripExport: serviceScope.getOwnTripExport, t: key => key, Blob,
+  const uiScope = { ...auth, getOwnTripExport: serviceScope.getOwnTripExport, getLanguage: () => 'da', t: key => key, Blob,
     URL: { createObjectURL(blob) { blobs.push(blob); return 'blob:synthetic-only'; }, revokeObjectURL: href => revoked.push(href) },
     document: { createElement(tag) { assert.equal(tag, 'a'); return { click() { downloads++; } }; } },
     setTimeout(callback, delay) { assert.equal(delay, 0); jobs.push(Promise.resolve().then(callback)); },
