@@ -35,10 +35,14 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
   const legacyState = () => owner(`select pg_catalog.row_to_json(p) from (
     select oid,prosrc,proacl,proowner,prosecdef,proconfig from pg_catalog.pg_proc
     where oid='public.account_native_activity_token_hook(jsonb)'::regprocedure) p;`);
-  let rolesCreated = false, databaseCreated = false, firstError = null;
+  let ownerCreated = false, databaseCreated = false, firstError = null;
   try {
-    await psql('begin; create role postgres nologin noinherit bypassrls; create role supabase_auth_admin nologin noinherit; commit;');
-    rolesCreated = true;
+    // The preceding native phase owns this cluster-wide role. Reuse it without
+    // changing its capabilities or removing it before the later Auth fixtures.
+    assert.equal(await psql(`select not rolcanlogin and not rolinherit and not rolsuper and not rolbypassrls
+      from pg_catalog.pg_roles where rolname='${AUTH}';`), 't');
+    await psql('create role postgres nologin noinherit bypassrls;');
+    ownerCreated = true;
     await psql('create database ' + DATABASE + ' owner postgres;');
     databaseCreated = true;
     await owner(accountErasureNativeFixtureSql(repositoryRoot));
@@ -123,7 +127,7 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
   } finally {
     try {
       if (databaseCreated) await psql('drop database ' + DATABASE + ';');
-      if (rolesCreated) await psql('drop role postgres, supabase_auth_admin;');
+      if (ownerCreated) await psql('drop role postgres;');
     } catch (error) {
       if (!firstError) throw error;
     }
