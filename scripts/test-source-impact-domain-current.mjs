@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {analyzeSourceDomainInputs} from './source-impact-domain-inputs.mjs';
 import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} from './lib/account-automatic-off-source.mjs';
 import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION} from './lib/account-erasure-expert-address-source.mjs';
+import {BACKUP_ADMIN_PRIVACY_MIGRATION} from './lib/backup-admin-privacy-source.mjs';
 import {ACCOUNT_NOTICE_DELIVERY_MIGRATION,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,
   CHECKPOINT_BOUNDED_PRIVACY_MIGRATION} from './integrated-cutover-readiness.mjs';
 
@@ -21,7 +22,7 @@ test('current automatic account OFF inventory binds both SQL files and the sourc
   const {before, after, unchanged} = result.actualPostgresInput;
   let expectedSqlFiles = 85;
   for (const {filename,sha256} of [CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,
-    ACCOUNT_NOTICE_DELIVERY_MIGRATION,ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION]) {
+    ACCOUNT_NOTICE_DELIVERY_MIGRATION,ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION,BACKUP_ADMIN_PRIVACY_MIGRATION]) {
     const file = 'supabase/migrations/' + filename;
     const isInHead = execFileSync('git', ['ls-tree', head, '--', file], {
       cwd, encoding:'utf8', timeout:10_000,

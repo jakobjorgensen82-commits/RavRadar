@@ -7,17 +7,20 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 
 export const SUPABASE_DB_EXPORT_POLICY=Object.freeze({
-  project:'afqhhdrkjfjtpadntdzo',cliVersion:'2.117.0',
+  project:'afqhhdrkjfjtpadntdzo',cliVersion:'3.4.0',
+  sessionPooler:'aws-0-eu-west-1.pooler.supabase.com',postgresVersion:'17.12.0.000',
+  caSha256:'700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7',
   maximumFileBytes:1_000_000_000,maximumTotalBytes:2_000_000_000,
   maximumOperationMs:20*60_000,maximumChildMs:10*60_000,
   maximumDiagnosticBytes:1024*1024,termGraceMs:2000,killGraceMs:3000,
 });
 const P=SUPABASE_DB_EXPORT_POLICY;
 const FILES=['roles.sql','schema.sql','data.sql','history-schema.sql','history-data.sql'];
-const STAGES=['VERSION','LINK','ROLES','SCHEMA','DATA','HISTORY_SCHEMA','HISTORY_DATA'];
+export const SUPABASE_DB_EXPORT_STAGES=Object.freeze(['VERSION','ROLES','SCHEMA','DATA','HISTORY_SCHEMA','HISTORY_DATA']);
+const CA_FILE=new URL('./lib/supabase-prod-ca-2021.pem',import.meta.url);
 const failure=(reason,stage='PREFLIGHT',group=true)=>Object.assign(new Error('SUPABASE_DB_EXPORT_FAILED'),{
   code:'SUPABASE_DB_EXPORT_FAILED',reason,stage,processGroupTerminated:group,
-  externalDumpOutcome:stage==='PREFLIGHT'||stage==='VERSION'||stage==='LINK'?'NOT_STARTED':'UNKNOWN',
+  externalDumpOutcome:stage==='PREFLIGHT'||stage==='VERSION'?'NOT_STARTED':'UNKNOWN',
 });
 const need=(value,reason)=>{if(!value)throw failure(reason);};
 const identity=s=>({dev:String(s.dev),ino:String(s.ino)});
@@ -46,7 +49,8 @@ async function boundedCli(stage,args,c,timeoutMs,captureVersion=false){
   try{
     try{
       const previous=process.umask(0o077);
-      try{child=c.spawnImpl('supabase',args,{cwd:c.workspace,env:c.childEnv,shell:false,windowsHide:true,
+      try{child=c.spawnImpl('supabase',args,{cwd:c.workspace,
+        env:captureVersion?c.childEnv:{...c.childEnv,PGPASSWORD:c.password},shell:false,windowsHide:true,
         detached:true,stdio:['ignore','pipe','pipe']});}finally{process.umask(previous);}
     }catch{throw failure('SPAWN_FAILED',stage,true);}
     child.on('error',()=>{spawnFailed=true;fail('SPAWN_FAILED');});
@@ -100,23 +104,33 @@ export async function exportSupabaseDatabase({fileByteLimit=P.maximumFileBytes,t
   {env=process.env,spawnImpl=spawn,killImpl=process.kill.bind(process),processImpl=process,now=()=>performance.now(),delay=sleep}={}){
   const nodeVersion=processImpl.versions?.node;
   need(processImpl.platform==='linux'&&typeof nodeVersion==='string'&&Number(nodeVersion.split('.')[0])>=24,'LINUX_NODE24_REQUIRED');
-  need(typeof env.SUPABASE_ACCESS_TOKEN==='string'&&env.SUPABASE_ACCESS_TOKEN.length>0
-    &&typeof env.SUPABASE_DB_PASSWORD==='string'&&env.SUPABASE_DB_PASSWORD.length>0,'EXISTING_CREDENTIALS_REQUIRED');
+  need(typeof env.SUPABASE_DB_PASSWORD==='string'&&env.SUPABASE_DB_PASSWORD.length>0,'EXISTING_CREDENTIALS_REQUIRED');
   need(typeof env.PATH==='string'&&env.PATH.length>0,'CLI_PATH_REQUIRED');
   need(Number.isSafeInteger(fileByteLimit)&&fileByteLimit>0&&fileByteLimit<=P.maximumFileBytes
     &&Number.isSafeInteger(totalByteLimit)&&totalByteLimit>0&&totalByteLimit<=P.maximumTotalBytes,'BYTE_LIMITS');
+  const certificate=Buffer.from((await fs.readFile(CA_FILE,'ascii')).replaceAll('\r\n','\n'),'ascii');
+  need(crypto.createHash('sha256').update(certificate).digest('hex')===P.caSha256,'BACKUP_CA_IDENTITY');
   await directories(env.RUNNER_TEMP);const temp=await fs.realpath(env.RUNNER_TEMP);
   const root=await fs.mkdtemp(path.join(temp,'ravradar-db-export-'));need(inside(temp,root),'OWNED_ROOT');
   await fs.chmod(root,0o700);await directories(root);const rootId=identity(await fs.lstat(root,{bigint:true}));
   const workspace=path.join(root,'workspace'),out=path.join(root,'exports'),home=path.join(root,'home'),tmp=path.join(root,'tmp');
-  for(const dir of [workspace,out,home,tmp,path.join(workspace,'supabase')])await fs.mkdir(dir,{mode:0o700});
-  await fs.writeFile(path.join(workspace,'supabase','config.toml'),'project_id = "ravradar-db-backup"\n',{flag:'wx',mode:0o600});
-  const owned=[root,workspace,out,home,tmp,path.join(workspace,'supabase')],ownedIds=new Map();
+  const config=path.join(workspace,'supabase'),cliState=path.join(config,'.temp');
+  const owned=[root,workspace,out,home,tmp,config,cliState],ownedIds=new Map();
+  for(const dir of owned.slice(1))await fs.mkdir(dir,{mode:0o700});
+  // The explicit connection replaces project linking. Retain the same Postgres client image.
+  await fs.writeFile(path.join(config,'config.toml'),'project_id = "ravradar-db-backup"\n\n[db]\nmajor_version = 17\n',{flag:'wx',mode:0o600});
+  await fs.writeFile(path.join(cliState,'postgres-version'),P.postgresVersion+'\n',{flag:'wx',mode:0o600});
+  const caFile=path.join(workspace,'supabase-ca.pem');
+  await fs.writeFile(caFile,certificate,{flag:'wx',mode:0o600});
+  const remote=new URL('postgresql://postgres.'+P.project+'@'+P.sessionPooler+':5432/postgres');
+  remote.searchParams.set('sslmode','verify-full');
+  remote.searchParams.set('sslrootcert',caFile);
   for(const dir of owned)ownedIds.set(dir,identity(await fs.lstat(dir,{bigint:true})));
   const seen=new Map(),finished=new Map(),processes=[];
   const c={workspace,root,out,fileByteLimit,totalByteLimit,spawnImpl,killImpl,processImpl,now,delay,processes,started:now(),
+    password:env.SUPABASE_DB_PASSWORD,
     childEnv:{PATH:env.PATH,HOME:home,XDG_CONFIG_HOME:path.join(home,'.config'),TMPDIR:tmp,CI:'true',NO_COLOR:'1',
-      SUPABASE_ACCESS_TOKEN:env.SUPABASE_ACCESS_TOKEN,SUPABASE_DB_PASSWORD:env.SUPABASE_DB_PASSWORD}};
+      SUPABASE_EXPERIMENTAL_STACK:'0'}};
   c.audit=async()=>{
     for(const dir of owned){await directories(dir);const stat=await fs.lstat(dir,{bigint:true});
       need(sameId(ownedIds.get(dir),identity(stat)),'OWNED_DIRECTORY_CHANGED');
@@ -132,14 +146,13 @@ export async function exportSupabaseDatabase({fileByteLimit=P.maximumFileBytes,t
   const startedAt=new Date().toISOString();let stage='VERSION';
   try{
     const version=await boundedCli(stage,['--version'],c,10_000,true);need(version.trim()===P.cliVersion,'CLI_VERSION');
-    stage='LINK';await boundedCli(stage,['link','--project-ref',P.project],c,60_000);
     const exports=[['ROLES','roles.sql',['--role-only']],['SCHEMA','schema.sql',[]],['DATA','data.sql',['--data-only','--use-copy']],
       ['HISTORY_SCHEMA','history-schema.sql',['--schema','supabase_migrations']],['HISTORY_DATA','history-data.sql',['--schema','supabase_migrations','--data-only','--use-copy']]];
     const files=[];
     for(const [label,name,flags] of exports){
       stage=label;const file=path.join(out,name);need(!(await fs.lstat(file).catch(e=>{if(e.code==='ENOENT')return null;throw e;})),'OUTPUT_ALREADY_EXISTS');
       const remaining=P.maximumOperationMs-(now()-c.started);need(remaining>0,'OPERATION_DEADLINE');
-      await boundedCli(stage,['db','dump','--linked',...flags,'--file',file],c,Math.min(P.maximumChildMs,remaining));
+      await boundedCli(stage,['db','dump','--remote='+remote.href,...flags,'--file',file],c,Math.min(P.maximumChildMs,remaining));
       const entry=await fingerprint(file,c);finished.set(name,entry);files.push(entry);
     }
     await c.audit();
@@ -154,7 +167,7 @@ export async function exportSupabaseDatabase({fileByteLimit=P.maximumFileBytes,t
     const safe=error.code==='SUPABASE_DB_EXPORT_FAILED'?error:failure('LOCAL_EXPORT_FAILED',stage);
     safe.stage=stage;safe.workdir=root;
     // A CLI group receipt is NOT a Docker-daemon container termination receipt.
-    if(stage!=='VERSION'&&stage!=='LINK')safe.externalDumpOutcome='UNKNOWN';
+    if(stage!=='VERSION')safe.externalDumpOutcome='UNKNOWN';
     const body={status:'FAILED_CLOSED',code:safe.code,reason:safe.reason,stage:safe.stage,processGroupTerminated:safe.processGroupTerminated,
       externalDumpOutcome:safe.externalDumpOutcome,automaticRetry:false,partialFilesPreserved:true,processes};
     try{await directories(root);need(sameId(rootId,identity(await fs.lstat(root,{bigint:true}))),'OWNED_DIRECTORY_CHANGED');
@@ -168,4 +181,4 @@ async function main(){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)
   main().catch(e=>{console.error(JSON.stringify({status:'FAILED_CLOSED',code:'SUPABASE_DB_EXPORT_FAILED',reason:e.code==='SUPABASE_DB_EXPORT_FAILED'?e.reason:'LOCAL_EXPORT_FAILED',
-    stage:STAGES.includes(e.stage)?e.stage:'PREFLIGHT',processGroupTerminated:e.processGroupTerminated===true,externalDumpOutcome:e.externalDumpOutcome||'NOT_STARTED',workdir:e.workdir||null}));process.exitCode=1;});
+    stage:SUPABASE_DB_EXPORT_STAGES.includes(e.stage)?e.stage:'PREFLIGHT',processGroupTerminated:e.processGroupTerminated===true,externalDumpOutcome:e.externalDumpOutcome||'NOT_STARTED',workdir:e.workdir||null}));process.exitCode=1;});
