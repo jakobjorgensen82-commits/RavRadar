@@ -1788,14 +1788,14 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     const authClaim=createdAt=>rpc('service_role',`public.claim_account_erasure_auth('${op}','${fixtureActorId}',
       null,'${attempt}',${sqlString(createdAt)},'${subject}')`);
     await assert.rejects(()=>authClaim(mismatch),{code:'SQLSTATE_40001'});
-    const claim=await authClaim(rediscovered);
-    assert.equal(claim.shouldIssueDelete,true);
-    assert.equal(claim.operationId,op);
-    assert.equal(claim.state,'AUTH_ATTEMPTED');
-    assert.equal(claim.targetUserId,toErase.id);
-    assert.equal(claim.authAttemptId,attempt);
-    assert.equal(claim.authUserCreatedAt,rediscovered);
-    assert.equal(claim.d1OwnerSubject,subject);
+    const authReservation=await authClaim(rediscovered);
+    assert.equal(authReservation.shouldIssueDelete,true);
+    assert.equal(authReservation.operationId,op);
+    assert.equal(authReservation.state,'AUTH_ATTEMPTED');
+    assert.equal(authReservation.targetUserId,toErase.id);
+    assert.equal(authReservation.authAttemptId,attempt);
+    assert.equal(authReservation.authUserCreatedAt,rediscovered);
+    assert.equal(authReservation.d1OwnerSubject,subject);
     try { await auth(c,p,'/admin/users/'+toErase.id,{token:p.service,body:{should_soft_delete:false},method:'DELETE'}); }
     catch { /* An unknown DELETE reply grants only exact absence readback. */ }
     const absent=await adminRead(toErase.id);
