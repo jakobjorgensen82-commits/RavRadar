@@ -419,6 +419,13 @@ export async function coordinateTargetedSourceProducer(){
   assert.equal(currentJob(await finalGet('JOB',jobRoute),current),current.jobId);
   await assertTargetedEventMergeBinding({pullMergeSha:freshPull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
     readMergeRef:()=>finalGet('MERGE_REF',eventMergeRefRoute),finalRead:true});
+  if(freshPull.merge_commit_sha===null){
+    // While GitHub recalculates the PR projection, the merge ref may still
+    // point to the event commit even if main has moved on.
+    const mainRef=await finalGet('MAIN_REF',`/repos/${current.repository}/git/ref/heads/main`);
+    assert(mainRef?.ref==='refs/heads/main'&&mainRef.object?.type==='commit'
+      &&mainRef.object.sha===changeBase.pullBaseCommit,'SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED');
+  }
   assert(isDeepStrictEqual(controlReview,
     readCurrentChangeReview(freshPull,reviewInput(),changeBase.pullBaseCommit)),
     'SOURCE_TARGETED_CONTROL_REVIEW_MOVED');
