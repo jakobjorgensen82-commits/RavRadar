@@ -16,7 +16,8 @@ import {pipeline} from 'node:stream/promises';
 import {accountErasureCatalogQuery,accountErasureCheckReference,readAccountErasureSource} from './verify-account-erasure-schema.mjs';
 import {accountErasureNativeFixtureSql} from './lib/account-erasure-outbox-native-fixture.mjs';
 import {restoredAccountErasureComparisonSql,restoredAccountErasureFenceRecoverySql,restoredAccountErasureJournalStageSql,
-  restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope} from './lib/pg-restore-account-erasure-comparison.mjs';
+  restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope,
+  restoredAccountErasureFenceRecoveryScope} from './lib/pg-restore-account-erasure-comparison.mjs';
 import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 import {externalOwnerSubject} from '../supabase/functions/_shared/trip-storage.js';
 import {exerciseIsolatedTripErasureSqlite} from './lib/isolated-trip-erasure-sqlite.mjs';
@@ -72,7 +73,7 @@ function localUrl(raw,kind){
     &&u.pathname==='/postgres','LOCAL_DATABASE_URL');
   need(u.port===(kind==='api'?'54321':'54322'),'LOCAL_PORT_REQUIRED');return u;
 }
-function ownedContainer(info,project,service,archive=false){
+function ownedContainer(info,project,service,archive=false,{stopped=false}={}){
   need(/^[a-f0-9]{64}$/.test(info?.Id??''),'CONTAINER_ID');
   need(info.Name==='/supabase_'+service+'_'+project.id,'CONTAINER_NAME');
   need(info.Config?.Labels?.['com.supabase.cli.project']===project.id,'CONTAINER_PROJECT_LABEL');
@@ -85,7 +86,12 @@ function ownedContainer(info,project,service,archive=false){
   }
   need(published===(archive||service==='auth'?0:1),'CONTAINER_PORT_COUNT');
   if(archive)need(info.NetworkSettings.Networks[project.network]?.NetworkID===project.networkId,'ARCHIVE_CONTAINER_NETWORK_ID');
-  need(info.State?.Running===true&&info.State?.Health?.Status==='healthy','CONTAINER_NOT_HEALTHY');return info.Id;
+  if(stopped){
+    const state=info.State;
+    need(archive&&service==='auth'&&state?.Status==='exited'&&state.Running===false&&state.Pid===0
+      &&state.Restarting===false&&state.Paused===false&&state.Dead===false,'ARCHIVE_AUTH_NOT_STOPPED');
+  }else need(info.State?.Running===true&&info.State?.Health?.Status==='healthy','CONTAINER_NOT_HEALTHY');
+  return info.Id;
 }
 function ownedArchiveNetwork(info,c,p){
   return info?.Name===p.network&&info.Id===p.networkId&&info.Internal===true
@@ -93,6 +99,30 @@ function ownedArchiveNetwork(info,c,p){
 }
 function isolatedArchiveNetwork(info,c,p){
   need(ownedArchiveNetwork(info,c,p)&&Object.keys(info.Containers??{}).length===0,'ARCHIVE_NETWORK_NOT_ISOLATED');
+}
+async function verifyStoppedArchiveAuth(c,p,read=jsonCommand){
+  need(c.archive===true&&p.side==='B'&&/^[1-9][0-9]{0,18}-1$/.test(c.owner??'')
+    &&p.id==='rr_restore_'+c.owner.replace('-','_')+'_b'&&p.network==='rr-restore-'+c.owner+'-b'
+    &&p.startAttempted===true&&p.networkCreated===true&&p.closed!==true
+    &&[p.auth,p.db,p.kong,p.networkId].every(value=>/^[a-f0-9]{64}$/.test(value??''))
+    &&new Set([p.auth,p.db,p.kong,p.networkId]).size===4,'ARCHIVE_STOPPED_AUTH_TARGET');
+  const [network,...extraNetworks]=await read(c,'ARCHIVE_FENCE_NETWORK',['network','inspect',p.networkId]);
+  need(extraNetworks.length===0&&ownedArchiveNetwork(network,c,p)&&network.Driver==='bridge'&&network.Scope==='local'
+    &&Object.keys(network.Containers??{}).length===2
+    &&network.Containers[p.db]?.Name==='supabase_db_'+p.id&&network.Containers[p.kong]?.Name==='supabase_kong_'+p.id,
+    'ARCHIVE_STOPPED_AUTH_NETWORK');
+  const [info,...extraContainers]=await read(c,'ARCHIVE_FENCE_STOPPED_AUTH',['inspect',p.auth]);
+  need(extraContainers.length===0&&ownedContainer(info,p,'auth',true,{stopped:true})===p.auth
+    &&/^sha256:[a-f0-9]{64}$/.test(c.images?.auth?.id??'')&&info.Image===c.images.auth.id,
+    'ARCHIVE_STOPPED_AUTH_IDENTITY');
+  need(info.HostConfig&&(info.HostConfig.NetworkMode===p.network||info.HostConfig.NetworkMode===p.networkId)
+    &&info.HostConfig.PublishAllPorts===false&&Object.keys(info.HostConfig.PortBindings??{}).length===0,
+    'ARCHIVE_STOPPED_AUTH_PORTS');
+  const {StartedAt,FinishedAt}=info.State;
+  need(Number.isFinite(Date.parse(StartedAt))&&Number.isFinite(Date.parse(FinishedAt))
+    &&Date.parse(StartedAt)>0&&Date.parse(FinishedAt)>=Date.parse(StartedAt)
+    &&Number.isSafeInteger(info.RestartCount)&&info.RestartCount>=0,'ARCHIVE_STOPPED_AUTH_LIFECYCLE');
+  return {startedAt:StartedAt,finishedAt:FinishedAt,restartCount:info.RestartCount};
 }
 function archiveServiceEndpoint(info,network,c,p,service){
   need(['db','kong'].includes(service),'ARCHIVE_SERVICE_KIND');
@@ -588,6 +618,15 @@ function laterErasureJournalSelection(env,{archive,inventoryOnly}){
   const match=/^rr-supabase-restore-v1:([a-f0-9]{64})$/.exec(input);
   need(match&&match[1]!==archiveSelection(env),'ARCHIVE_ERASURE_JOURNAL_COMMITMENT');
   return match[1];
+}
+function archiveFenceRecoverySelection(env,{archive,inventoryOnly},laterJournalCommitment){
+  const flag=env.RESTORE_RECOVER_MISSING_ACCOUNT_FENCES;
+  if(flag===undefined||flag==='false')return false;
+  need(flag==='true'&&archive===true&&inventoryOnly===false
+    &&/^[a-f0-9]{64}$/.test(laterJournalCommitment??'')
+    &&laterJournalCommitment===laterErasureJournalSelection(env,{archive,inventoryOnly}),
+    'ARCHIVE_ERASURE_FENCE_RECOVERY_BINDING');
+  return true;
 }
 
 async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env,archive=null,comparisonSide=null}={}){
@@ -2608,8 +2647,7 @@ async function archiveErasureComparisonInput(c,restored,journal,parity,{prepareF
   }
   // Only release the exact COPY after the whole journal input and ignored tail
   // have verified their original byte hashes, format and file identity.
-  // The write-capable variant is preparation for a private isolated test. No
-  // dispatch selects it until an owned, stopped Auth target can be bound.
+  // The write-capable variant still needs the target-side Auth-stop readback.
   const statement=prepareFenceRecovery
     ?restoredAccountErasureFenceRecoverySql(restored.captureWindow.completedAt,journal.captureWindow.completedAt)
     :restoredAccountErasureComparisonSql(restored.captureWindow.completedAt);
@@ -2648,8 +2686,39 @@ function readArchiveErasureComparison(bytes,{withOlderCapture=false}={}){
   return report;
 }
 
-function archiveErasureJournalReport(result,error,closed){
-  const outcome={...result,scope:restoredAccountErasureComparisonScope,reopenAuthority:false,ownedDockerClosed:closed};
+const successfulArchiveFenceRecovery=new Set(['ERASURE_FENCE_RESTORED_ISOLATED','ERASURE_FENCE_ALREADY_PRESENT_ISOLATED']);
+function readArchiveErasureFenceRecovery(bytes){
+  need(Buffer.isBuffer(bytes)&&bytes.length<=8192,'ARCHIVE_ERASURE_FENCE_REPORT_BOUND');
+  let report;
+  try{report=JSON.parse(bytes.toString('utf8'));}catch{need(false,'ARCHIVE_ERASURE_FENCE_REPORT_JSON');}
+  need(report&&Object.keys(report).sort().join(',')==='comparison,d1AcknowledgementCopied,insertedFences,reopenAuthority,scope,status'
+    &&report.scope===restoredAccountErasureFenceRecoveryScope&&report.d1AcknowledgementCopied===false&&report.reopenAuthority===false
+    &&Number.isSafeInteger(report.insertedFences)&&report.insertedFences>=0,'ARCHIVE_ERASURE_FENCE_REPORT_SHAPE');
+  const comparison=report.comparison===null?null:
+    readArchiveErasureComparison(Buffer.from(JSON.stringify(report.comparison)),{withOlderCapture:true});
+  if(successfulArchiveFenceRecovery.has(report.status)){
+    need(comparison?.status==='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL'
+      &&report.insertedFences<=comparison.pgStagesAfterOlderCapture
+      &&(report.insertedFences>0)===(report.status==='ERASURE_FENCE_RESTORED_ISOLATED'),
+      'ARCHIVE_ERASURE_FENCE_REPORT_STATUS');
+  }else need(report.insertedFences===0&&(report.status==='ERASURE_FENCE_UNVERIFIED'
+    ||comparison!==null&&report.status===comparison.status&&report.status!=='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL'),
+  'ARCHIVE_ERASURE_FENCE_REPORT_STATUS');
+  return report;
+}
+
+async function recoverOwnedArchiveFences(c,p,input,{read=jsonCommand,run=command}={}){
+  const stopped=await verifyStoppedArchiveAuth(c,p,read);
+  const restored=await run(c,'ARCHIVE_ERASURE_FENCE_RECOVERY','docker',archiveBootstrapPsqlArguments(c,p),{input,maxMs:90_000});
+  const after=await verifyStoppedArchiveAuth(c,p,read);
+  need(stopped.startedAt===after.startedAt&&stopped.finishedAt===after.finishedAt
+    &&stopped.restartCount===after.restartCount,'ARCHIVE_STOPPED_AUTH_MOVED');
+  return {...readArchiveErasureFenceRecovery(restored),ownedAuthStayedStopped:true};
+}
+
+function archiveErasureJournalReport(result,error,closed,{recoverMissingFences=false}={}){
+  const scope=recoverMissingFences?restoredAccountErasureFenceRecoveryScope:restoredAccountErasureComparisonScope;
+  const outcome={...result,scope,reopenAuthority:false,ownedDockerClosed:closed};
   if(!error)return outcome;
   return {...outcome,...(result?{comparisonStatus:result.status}:{}),status:'FAILED_CLOSED',
     firstFailure:{stage:error.stage,code:error.code}};
@@ -2857,10 +2926,11 @@ SELECT value FROM pg_temp.rr_restore_check_diagnostic_capture;
     retainedDirectAndReplicaAlwaysTriggerViolationsRefused:true,sameBuilderAndPsqlReader:true};
 }
 
-async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null}={}){
+async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null,recoverMissingFences=false}={}){
   const compareJournal=laterJournalCommitment!==null;
   need(!compareJournal||/^[a-f0-9]{64}$/.test(laterJournalCommitment)
     &&laterJournalCommitment!==indexCommitmentSha256,'ARCHIVE_ERASURE_JOURNAL_COMMITMENT');
+  need(typeof recoverMissingFences==='boolean'&&(!recoverMissingFences||compareJournal),'ARCHIVE_ERASURE_FENCE_RECOVERY_BINDING');
   await startProject(c,b);
   need((await query(c,b,'ARCHIVE_TARGET_EMPTY','select to_jsonb((select count(*) from auth.users)=0);'))===true,'ARCHIVE_TARGET_NOT_EMPTY');
   await auditArchiveSystemRoles(c,b,indexCommitmentSha256);
@@ -2877,7 +2947,8 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
   if(compareJournal){
     c.stage='ARCHIVE_ERASURE_JOURNAL_INPUT';
     const journal=await materializeArchiveInputs(c,laterJournalCommitment,{comparisonSide:'journal'});
-    const input=await archiveErasureComparisonInput(c,archive,journal,parity);
+    const input=await archiveErasureComparisonInput(c,archive,journal,parity,{prepareFenceRecovery:recoverMissingFences});
+    if(recoverMissingFences)return recoverOwnedArchiveFences(c,b,input);
     // Both temporary journal COPY and aggregate SELECT run in one owned
     // transaction. This inspection ends before the ordinary Auth restart.
     const report=await command(c,'ARCHIVE_ERASURE_JOURNAL_COMPARISON','docker',archiveBootstrapPsqlArguments(c,b),{input,maxMs:90_000});
@@ -3023,6 +3094,7 @@ async function archiveInventoryFixture(c,indexCommitmentSha256,temp,rootIdentity
 async function fixture({archive=false,inventoryOnly=false}={}){
   need(typeof inventoryOnly==='boolean'&&(!inventoryOnly||archive===true),'ARCHIVE_INVENTORY_MODE');
   const laterJournalCommitment=laterErasureJournalSelection(process.env,{archive,inventoryOnly});
+  const recoverMissingFences=archiveFenceRecoverySelection(process.env,{archive,inventoryOnly},laterJournalCommitment);
   need(process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'
     &&process.env.RUNNER_OS==='Linux'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch','HOSTED_LINUX_ONLY');
   need(process.env.GITHUB_REPOSITORY==='jakobjorgensen82-commits/RavRadar'&&process.env.GITHUB_RUN_ATTEMPT==='1','FIXED_REPOSITORY_ATTEMPT');
@@ -3047,7 +3119,7 @@ async function fixture({archive=false,inventoryOnly=false}={}){
     const [a,b]=projects;
     if(archive){
       await requireArchiveCurrentMain(c);
-      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment});
+      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment,recoverMissingFences});
     }else{
     await startProject(c,a);
     const migrations=path.join(a.dir,'supabase/migrations');await fs.mkdir(migrations,{recursive:true,mode:0o700});
@@ -3115,9 +3187,11 @@ async function fixture({archive=false,inventoryOnly=false}={}){
       &&st.dev===rootIdentity.dev&&st.ino===rootIdentity.ino&&inside(temp,await fs.realpath(root)),'SCRATCH_IDENTITY');
       await fs.rm(root,{recursive:true,force:false});}catch(e){error??=safeError(e,'SCRATCH_CLEANUP');}
     const report=laterJournalCommitment===null?restorePublicReport(c,result,error,closed)
-      :archiveErasureJournalReport(result,error,closed);
+      :archiveErasureJournalReport(result,error,closed,{recoverMissingFences});
     console.log(JSON.stringify(report));
-    if(error||laterJournalCommitment!==null&&report.status!=='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL')process.exitCode=1;
+    const journalPassed=recoverMissingFences?successfulArchiveFenceRecovery.has(report.status)
+      :report.status==='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL';
+    if(error||laterJournalCommitment!==null&&!journalPassed)process.exitCode=1;
   }
 }
 
@@ -4628,8 +4702,20 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     const archive={archive:true,inventoryOnly:false};
     assert.equal(laterErasureJournalSelection(env,archive),'b'.repeat(64));
     assert.equal(laterErasureJournalSelection({...env,RESTORE_LATER_JOURNAL_INDEX_COMMITMENT:''},archive),null);
+    const recovering={...env,RESTORE_RECOVER_MISSING_ACCOUNT_FENCES:'true'};
+    assert.equal(archiveFenceRecoverySelection(recovering,archive,'b'.repeat(64)),true);
+    assert.equal(archiveFenceRecoverySelection(env,archive,'b'.repeat(64)),false);
+    assert.equal(archiveFenceRecoverySelection({...recovering,RESTORE_RECOVER_MISSING_ACCOUNT_FENCES:'false'},archive,'b'.repeat(64)),false);
+    for(const input of [null,'a'.repeat(64),'c'.repeat(64)]){
+      assert.throws(()=>archiveFenceRecoverySelection(recovering,archive,input),{code:'ARCHIVE_ERASURE_FENCE_RECOVERY_BINDING'});
+    }
+    for(const flag of ['','1','TRUE']){
+      assert.throws(()=>archiveFenceRecoverySelection({...recovering,RESTORE_RECOVER_MISSING_ACCOUNT_FENCES:flag},archive,'b'.repeat(64)),
+        {code:'ARCHIVE_ERASURE_FENCE_RECOVERY_BINDING'});
+    }
     for(const mode of [{archive:false,inventoryOnly:false},{archive:true,inventoryOnly:true}]){
       assert.throws(()=>laterErasureJournalSelection(env,mode),{code:'ARCHIVE_ERASURE_JOURNAL_MODE'});
+      assert.throws(()=>archiveFenceRecoverySelection(recovering,mode,'b'.repeat(64)),{code:'ARCHIVE_ERASURE_FENCE_RECOVERY_BINDING'});
     }
     for(const input of [restored,'b'.repeat(64),later.toUpperCase()]){
       assert.throws(()=>laterErasureJournalSelection({...env,RESTORE_LATER_JOURNAL_INDEX_COMMITMENT:input},archive),
@@ -4639,12 +4725,15 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     const [guard,...afterGuard]=workflow.split('      - uses: actions/checkout@v7');
     const rest=afterGuard.join('');
     assert.equal((workflow.match(/inputs\.later_journal_index_commitment/g)??[]).length,2);
+    assert.equal((workflow.match(/inputs\.recover_missing_account_fences/g)??[]).length,2);
     assert.match(guard,/test "\$RESTORE_MODE" = archive\n[^\n]*\^rr-supabase-restore-v1:\[a-f0-9\]\{64\}\$[^\n]*\n[^\n]* != "\$RESTORE_ARCHIVE_INDEX_COMMITMENT"/);
+    assert.match(guard,/case "\$RESTORE_RECOVER_MISSING_ACCOUNT_FENCES" in\s+false\) ;;\s+true\)\s+test "\$RESTORE_MODE" = archive\s+test -n "\$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT"/);
     const [beforeArchive,archiveStep]=rest.split('      - name: Materialize the exact authenticated archive and restore only to owned local PostgreSQL');
     assert(!beforeArchive.includes('RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
     const [manualStep,inventoryStep]=archiveStep.split('      - name: Read only the authenticated archive vendor-target inventory without Docker or SQL');
     assert.match(manualStep,/RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: \$\{\{ inputs\.later_journal_index_commitment \}\}/);
     assert(!inventoryStep.includes('RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
+    assert(!inventoryStep.includes('RESTORE_RECOVER_MISSING_ACCOUNT_FENCES')&&!beforeArchive.includes('RESTORE_RECOVER_MISSING_ACCOUNT_FENCES'));
     const refusal={status:'ERASURE_STAGE_UNRESOLVED',stagedUnconfirmed:1,reopenAuthority:false};
     assert.deepEqual(archiveErasureJournalReport(refusal,null,true),{
       ...refusal,scope:restoredAccountErasureComparisonScope,ownedDockerClosed:true,
@@ -4655,9 +4744,10 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     assert.equal(cleanup.reopenAuthority,false);
     assert.equal(JSON.stringify(cleanup).includes('private-sentinel'),false);
     const {runCurrentDatabaseArchiveRestore}=await import('./run-autonomous-supabase-backup.mjs');
-    assert.throws(()=>runCurrentDatabaseArchiveRestore(env,{execute(_node,_arguments,options){
+    assert.throws(()=>runCurrentDatabaseArchiveRestore(recovering,{execute(_node,_arguments,options){
       assert(!Object.hasOwn(options.env,'RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
-      return Buffer.from(JSON.stringify(archiveErasureJournalReport(refusal,null,true)));
+      assert(!Object.hasOwn(options.env,'RESTORE_RECOVER_MISSING_ACCOUNT_FENCES'));
+      return Buffer.from(JSON.stringify(archiveErasureJournalReport(refusal,null,true,{recoverMissingFences:true})));
     }}),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_NOT_VERIFIED'});
   });
   test('synthetic restore replay binds exact Auth generation and qualified absence without widening archive routes',()=>{
@@ -4761,6 +4851,16 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     assert.equal(readTimed({...historical,status:'ERASURE_FENCE_UNVERIFIED',missingFences:1}).missingFences,1);
     assert.equal(readTimed({...historical,status:'ERASURE_STAGE_UNRESOLVED',stagedUnconfirmed:1,pgStagesAfterOlderCapture:1}).stagedUnconfirmed,1);
     assert.equal(readTimed({...historical,status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL',authAbsencesAfterOlderCapture:1}).reopenAuthority,false);
+    const fence={scope:restoredAccountErasureFenceRecoveryScope,status:'ERASURE_FENCE_RESTORED_ISOLATED',insertedFences:1,
+      comparison:{...historical,status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL',authAbsencesAfterOlderCapture:1,pgStagesAfterOlderCapture:1},
+      d1AcknowledgementCopied:false,reopenAuthority:false};
+    const readFence=report=>readArchiveErasureFenceRecovery(Buffer.from(JSON.stringify(report)));
+    assert.deepEqual(readFence(fence),fence);
+    assert.deepEqual(readFence({...fence,status:'ERASURE_FENCE_ALREADY_PRESENT_ISOLATED',insertedFences:0}).comparison,fence.comparison);
+    for(const changed of [{comparison:historical},{insertedFences:2},{insertedFences:0},{comparison:null}]){
+      assert.throws(()=>readFence({...fence,...changed}),{code:'ARCHIVE_ERASURE_FENCE_REPORT_STATUS'});
+    }
+    assert.throws(()=>readFence({...fence,d1AcknowledgementCopied:true}),{code:'ARCHIVE_ERASURE_FENCE_REPORT_SHAPE'});
   });
   test('archive relation preflight: full COPY/setval inventory and valid same-transaction primary/history reports',async()=>{
     const data="\\restrict fixtureToken\nSET statement_timeout = 0;\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\n"
@@ -5010,6 +5110,60 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       x=>{x.Labels['ravradar.synthetic.restore.owner']='other';},x=>{x.Containers={unexpected:{}};}]){
       const changed=structuredClone(n);edit(changed);assert.throws(()=>isolatedArchiveNetwork(changed,c,p),e=>e.code==='ARCHIVE_NETWORK_NOT_ISOLATED');}
   });
+  test('archive fence write requires the exact stopped Auth container and its owned internal network',async()=>{
+    const c={archive:true,owner:'17-1',images:{auth:{id:'sha256:'+'f'.repeat(64)}}};
+    const p={side:'B',id:'rr_restore_17_1_b',network:'rr-restore-17-1-b',networkId:'a'.repeat(64),
+      auth:'b'.repeat(64),db:'c'.repeat(64),kong:'d'.repeat(64),startAttempted:true,networkCreated:true};
+    const net={Name:p.network,Id:p.networkId,Internal:true,Driver:'bridge',Scope:'local',
+      Labels:{'ravradar.synthetic.restore.owner':c.owner},
+      Containers:{[p.db]:{Name:'supabase_db_'+p.id},[p.kong]:{Name:'supabase_kong_'+p.id}}};
+    const info={Id:p.auth,Name:'/supabase_auth_'+p.id,Image:c.images.auth.id,RestartCount:0,
+      Config:{Labels:{'com.supabase.cli.project':p.id}},
+      State:{Status:'exited',Running:false,Pid:0,Restarting:false,Paused:false,Dead:false,
+        StartedAt:'2026-12-01T10:00:00.123456789Z',FinishedAt:'2026-12-01T10:00:01.123456789Z'},
+      NetworkSettings:{Networks:{[p.network]:{NetworkID:p.networkId,EndpointID:'',IPAddress:''}},Ports:null},
+      HostConfig:{NetworkMode:p.networkId,PublishAllPorts:false,PortBindings:{}}};
+    const read=(network,container)=>async(_c,stage,args)=>{
+      if(stage==='ARCHIVE_FENCE_NETWORK'){
+        assert.deepEqual(args,['network','inspect',p.networkId]);return [network];
+      }
+      assert.equal(stage,'ARCHIVE_FENCE_STOPPED_AUTH');
+      assert.deepEqual(args,['inspect',p.auth]);return [container];
+    };
+    assert.deepEqual(await verifyStoppedArchiveAuth(c,p,read(net,info)),
+      {startedAt:info.State.StartedAt,finishedAt:info.State.FinishedAt,restartCount:0});
+    for(const [key,edit,code] of [
+      ['container',x=>{x.Id='e'.repeat(64);},'ARCHIVE_STOPPED_AUTH_IDENTITY'],
+      ['container',x=>{x.Image='sha256:'+'e'.repeat(64);},'ARCHIVE_STOPPED_AUTH_IDENTITY'],
+      ['container',x=>{x.State.Running=true;x.State.Status='running';x.State.Pid=4;},'ARCHIVE_AUTH_NOT_STOPPED'],
+      ['container',x=>{x.Config.Labels['com.supabase.cli.project']='other';},'CONTAINER_PROJECT_LABEL'],
+      ['container',x=>{x.NetworkSettings.Networks[p.network].NetworkID='e'.repeat(64);},'ARCHIVE_CONTAINER_NETWORK_ID'],
+      ['container',x=>{x.HostConfig.PortBindings={'9999/tcp':[{HostPort:'9999'}]};},'ARCHIVE_STOPPED_AUTH_PORTS'],
+      ['network',x=>{x.Internal=false;},'ARCHIVE_STOPPED_AUTH_NETWORK'],
+      ['network',x=>{x.Containers[p.auth]={Name:'supabase_auth_'+p.id};},'ARCHIVE_STOPPED_AUTH_NETWORK'],
+    ]){
+      const observed=structuredClone({network:net,container:info});edit(observed[key]);
+      await assert.rejects(()=>verifyStoppedArchiveAuth(c,p,read(observed.network,observed.container)),{code});
+    }
+    const input=Buffer.from('synthetic pre-bound input'),calls=[];
+    const hold={scope:restoredAccountErasureFenceRecoveryScope,status:'ERASURE_FENCE_UNVERIFIED',
+      insertedFences:0,comparison:null,d1AcknowledgementCopied:false,reopenAuthority:false};
+    const run=async(_c,stage,bin,args,options)=>{
+      calls.push(stage);assert.equal(bin,'docker');assert.deepEqual(args,archiveBootstrapPsqlArguments(c,p));
+      assert.equal(options.input,input);return Buffer.from(JSON.stringify(hold));
+    };
+    const unexpected={...net,Internal:false};
+    await assert.rejects(()=>recoverOwnedArchiveFences(c,p,input,{read:read(unexpected,info),run}),{code:'ARCHIVE_STOPPED_AUTH_NETWORK'});
+    assert.deepEqual(calls,[]);
+    const observe=async(...args)=>{calls.push(args[1]);return read(net,info)(...args);};
+    assert.deepEqual(await recoverOwnedArchiveFences(c,p,input,{read:observe,run}),{...hold,ownedAuthStayedStopped:true});
+    assert.deepEqual(calls,['ARCHIVE_FENCE_NETWORK','ARCHIVE_FENCE_STOPPED_AUTH','ARCHIVE_ERASURE_FENCE_RECOVERY',
+      'ARCHIVE_FENCE_NETWORK','ARCHIVE_FENCE_STOPPED_AUTH']);
+    const moved=structuredClone(info);moved.State.FinishedAt='2026-12-01T10:00:01.123456790Z';
+    let observedAuth=0;
+    const observeMove=async(...args)=>read(net,args[1]==='ARCHIVE_FENCE_STOPPED_AUTH'&&observedAuth++===1?moved:info)(...args);
+    await assert.rejects(()=>recoverOwnedArchiveFences(c,p,input,{read:observeMove,run}),{code:'ARCHIVE_STOPPED_AUTH_MOVED'});
+  });
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   need(process.argv.length===3,'ONE_FIXED_MODE');
@@ -5024,8 +5178,9 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   });
   else if(process.argv[2]==='--run-archive-restore')await fixture({archive:true}).catch(e=>{
     const failure=safeError(e,'PREFLIGHT');
-    const report=process.env.RESTORE_LATER_JOURNAL_INDEX_COMMITMENT
-      ?archiveErasureJournalReport(null,failure,false)
+    const recoverMissingFences=process.env.RESTORE_RECOVER_MISSING_ACCOUNT_FENCES==='true';
+    const report=process.env.RESTORE_LATER_JOURNAL_INDEX_COMMITMENT||recoverMissingFences
+      ?archiveErasureJournalReport(null,failure,false,{recoverMissingFences})
       :{status:'FAILED_CLOSED',scope:'authenticated-archive-isolated-sql-restore',
         firstFailure:failure,productionBackupVerified:false,freeReady:false};
     console.log(JSON.stringify(report));process.exitCode=1;

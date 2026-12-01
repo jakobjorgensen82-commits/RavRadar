@@ -20,6 +20,10 @@ on:
         description: Optional later authenticated archive commitment for an isolated erasure comparison; archive only
         type: string
         default: ''
+      recover_missing_account_fences:
+        description: Test restoring missing account fences into the isolated copy; requires both archive commitments
+        type: boolean
+        default: false
       archive_confirmation:
         description: RESTORE-PRIVATE-ARCHIVE-IN-ISOLATED-LOCAL-POSTGRES; archive modes only
         type: string
@@ -50,6 +54,7 @@ jobs:
           RESTORE_MODE: ${{ inputs.restore_mode }}
           RESTORE_ARCHIVE_INDEX_COMMITMENT: ${{ inputs.archive_index_commitment }}
           RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: ${{ inputs.later_journal_index_commitment }}
+          RESTORE_RECOVER_MISSING_ACCOUNT_FENCES: ${{ inputs.recover_missing_account_fences }}
           RESTORE_ARCHIVE_CONFIRMATION: ${{ inputs.archive_confirmation }}
         run: |
           set -euo pipefail
@@ -77,6 +82,14 @@ jobs:
             [[ "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT" =~ ^rr-supabase-restore-v1:[a-f0-9]{64}$ ]]
             test "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT" != "$RESTORE_ARCHIVE_INDEX_COMMITMENT"
           fi
+          case "$RESTORE_RECOVER_MISSING_ACCOUNT_FENCES" in
+            false) ;;
+            true)
+              test "$RESTORE_MODE" = archive
+              test -n "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT"
+              ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.expected_head }}
@@ -128,6 +141,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head }}
           RESTORE_ARCHIVE_INDEX_COMMITMENT: ${{ inputs.archive_index_commitment }}
           RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: ${{ inputs.later_journal_index_commitment }}
+          RESTORE_RECOVER_MISSING_ACCOUNT_FENCES: ${{ inputs.recover_missing_account_fences }}
           RESTORE_ARCHIVE_CONFIRMATION: ${{ inputs.archive_confirmation }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}

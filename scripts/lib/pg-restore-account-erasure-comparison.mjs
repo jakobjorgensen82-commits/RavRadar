@@ -5,6 +5,7 @@ import { readAccountErasureSource } from '../verify-account-erasure-schema.mjs';
 // This query neither transports that evidence nor changes the restored rows.
 export const restoredAccountErasureJournalTable = 'pg_temp.rr_restore_erasure_journal';
 export const restoredAccountErasureComparisonScope = 'ISOLATED_POSTGRES_ARCHIVE_JOURNAL_COMPARISON';
+export const restoredAccountErasureFenceRecoveryScope = 'ISOLATED_POSTGRES_ARCHIVE_FENCE_RECOVERY';
 export const restoredAccountErasureJournalStageSql = `create temp table ${restoredAccountErasureJournalTable}
   (like public.account_erasure_operations including all) on commit drop;`;
 const exactAuthGeneration = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6}0{0,3})?Z$';
@@ -99,8 +100,8 @@ export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = nu
 }
 
 // Private restore preparation only. A caller must bind this to the authenticated
-// COPY, original parity and an owned database with Auth held stopped. The normal
-// archive dispatch deliberately uses the read-only comparison above.
+// COPY, original parity and an owned database with Auth held stopped. The default
+// archive path uses the read-only comparison above.
 export function restoredAccountErasureFenceRecoverySql(olderCaptureCompletedAt, laterCaptureCompletedAt) {
   const cutoff = archiveCaptureTime(olderCaptureCompletedAt), latest = archiveCaptureTime(laterCaptureCompletedAt);
   if (olderCaptureCompletedAt >= laterCaptureCompletedAt) throw new TypeError('ARCHIVE_ERASURE_CAPTURE_ORDER');
@@ -193,14 +194,14 @@ begin
     end if;
   end if;
   insert into ${result} values (jsonb_build_object(
-    'scope','ISOLATED_POSTGRES_ARCHIVE_FENCE_RECOVERY','status',outcome,
+    'scope','${restoredAccountErasureFenceRecoveryScope}','status',outcome,
     'comparison',coalesce(after_report,before_report),'insertedFences',inserted,
     'd1AcknowledgementCopied',false,'reopenAuthority',false));
 exception
   when check_violation or unique_violation or lock_not_available or sqlstate '55000' then
     -- The exception subtransaction rolls back every tentative insert before reporting HOLD.
     insert into ${result} values (jsonb_build_object(
-      'scope','ISOLATED_POSTGRES_ARCHIVE_FENCE_RECOVERY','status','ERASURE_FENCE_UNVERIFIED',
+      'scope','${restoredAccountErasureFenceRecoveryScope}','status','ERASURE_FENCE_UNVERIFIED',
       'comparison',before_report,'insertedFences',0,'d1AcknowledgementCopied',false,'reopenAuthority',false));
 end;
 $restore_fence$;
