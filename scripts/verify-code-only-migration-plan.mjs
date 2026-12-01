@@ -233,6 +233,9 @@ const automaticAccountOffModes = [
   '--qualify-account-session-activity-guard-source',
   '--read-account-session-activity-guard-before',
   '--read-account-session-activity-guard-installed',
+  '--qualify-statistics-preference-profile-share-source',
+  '--read-statistics-preference-profile-share-before',
+  '--read-statistics-preference-profile-share-installed',
 ];
 if (automaticAccountOffModes.includes(appProofMode)) {
   try {
@@ -247,7 +250,9 @@ if (automaticAccountOffModes.includes(appProofMode)) {
     const delivery = appProofMode.includes('account-notice-delivery');
     const expert = appProofMode.includes('account-erasure-expert-address');
     const sessionGuard = appProofMode.includes('account-session-activity-guard');
-    const confirmation = sessionGuard ? 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD'
+    const statisticsShare = appProofMode.includes('statistics-preference-profile-share');
+    const confirmation = statisticsShare ? 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE'
+      : sessionGuard ? 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD'
       : expert ? 'APPLY-ACCOUNT-EXPERT-ADDRESS'
       : delivery ? 'APPLY-ACCOUNT-NOTICE-DELIVERY' : 'APPLY-AUTOMATIC-ACCOUNT-OFF';
     assert.equal(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION, confirmation);
@@ -255,7 +260,28 @@ if (automaticAccountOffModes.includes(appProofMode)) {
     const head = execFileSync('git', ['rev-parse', 'HEAD^{commit}'], {encoding:'utf8', timeout:10000}).trim();
     assert.equal(head, process.env.GITHUB_SHA);
 
-    if (appProofMode === '--qualify-account-session-activity-guard-source') {
+    if (appProofMode === '--qualify-statistics-preference-profile-share-source') {
+      const qualified=await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
+      const {qualifiedStatisticsPreferenceProfileShare}=await import('./source-impact-full-baseline.mjs');
+      const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:migration}=await import('./lib/statistics-preference-profile-share-source.mjs');
+      const native=qualifiedStatisticsPreferenceProfileShare(qualified);
+      assert.equal(qualified.mergeCommit,head);
+      assert.equal(native?.candidateCommit,head);
+      assert.equal(native.migrationSha256,migration.sha256);
+      assert.equal(native.receipt.migrationSha256,migration.sha256);
+      assert.equal(native.receipt.setterBodySha256,migration.setterBodySha256);
+      for(const check of ['sqlExecuted','actualPostgres','catalogIdentityPreserved','predecessorRefusalVerified',
+        'roleAndRevisionSemanticsVerified','automationOff','ledgerRollbackVerified']) assert.equal(native.receipt[check],true);
+      console.log(JSON.stringify({kind:'QUALIFIED_STATISTICS_PREFERENCE_PROFILE_SHARE_SOURCE',migrationSha256:migration.sha256,
+        status:native.status,executedInThisRun:native.executedInThisRun,activationAuthority:false}));
+    } else if (statisticsShare) {
+      const {verifyInstalledAccountSessionActivityGuardSchema}=await import('./read-fixed-account-activity-hook.mjs');
+      const {verifyInstalledStatisticsPreferenceProfileShareSchema}=await import('./verify-account-assistant-schema.mjs');
+      const phase=appProofMode==='--read-statistics-preference-profile-share-before'?'before':'installed';
+      const accessToken=process.env.SUPABASE_ACCESS_TOKEN;
+      await verifyInstalledAccountSessionActivityGuardSchema({phase:'installed-off',accessToken});
+      console.log(JSON.stringify(await verifyInstalledStatisticsPreferenceProfileShareSchema({phase,accessToken})));
+    } else if (appProofMode === '--qualify-account-session-activity-guard-source') {
       const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
       const {qualifiedAccountSessionActivityGuard} = await import('./source-impact-full-baseline.mjs');
       const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION} = await import('./lib/account-session-activity-guard-source.mjs');
@@ -334,7 +360,8 @@ if (automaticAccountOffModes.includes(appProofMode)) {
       }
     }
   } catch {
-    const failure = appProofMode.includes('account-session-activity-guard') ? 'ACCOUNT_SESSION_ACTIVITY_GUARD_INSTALL_REFUSED'
+    const failure = appProofMode.includes('statistics-preference-profile-share') ? 'STATISTICS_PREFERENCE_PROFILE_SHARE_INSTALL_REFUSED'
+      : appProofMode.includes('account-session-activity-guard') ? 'ACCOUNT_SESSION_ACTIVITY_GUARD_INSTALL_REFUSED'
       : appProofMode.includes('account-erasure-expert-address') ? 'ACCOUNT_EXPERT_ADDRESS_INSTALL_REFUSED'
       : appProofMode.includes('account-notice-delivery') ? 'ACCOUNT_NOTICE_DELIVERY_INSTALL_REFUSED' : 'AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED';
     console.error(failure, appProofMode);

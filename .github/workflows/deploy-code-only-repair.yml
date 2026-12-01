@@ -830,7 +830,7 @@ jobs:
             --dry-run "$RUNNER_TEMP/code-only-current-installed-dry-run.txt" \
             --migrations-directory "${{ steps.migration-view.outputs.workdir }}/supabase/migrations"
           env -u SUPABASE_DB_PASSWORD node scripts/integrated-cutover-readiness.mjs verify-db
-          env -u SUPABASE_DB_PASSWORD node scripts/verify-statistics-preference-revision-schema.mjs
+          env -u SUPABASE_DB_PASSWORD node scripts/verify-statistics-preference-revision-schema.mjs --current
 
       - name: Require actually installed native-original-continuity without SQL replay
         if: env.RAVRADAR_NATIVE_ORIGINAL_CONTINUITY_SOURCE_ACTIVE == 'true' && env.RAVRADAR_NATIVE_ORIGINAL_CONTINUITY_PHASE == 'installed'
@@ -890,7 +890,7 @@ jobs:
           import { assertSavedPrivateRuntimeCheckpointReconcileRequest } from './scripts/reconcile-private-runtime-checkpoint.mjs';
           import { assertLastMileEnclosureMigrationsApplied, assertLastMileEnclosureMigrationPlan,
             verifyIntegratedDatabaseReadback } from './scripts/integrated-cutover-readiness.mjs';
-          import { verifyInstalledStatisticsPreferenceRevisionSchema } from './scripts/verify-account-assistant-schema.mjs';
+          import { verifyInstalledStatisticsPreferenceProfileShareSchema } from './scripts/verify-account-assistant-schema.mjs';
           assertSavedPrivateRuntimeCheckpointReconcileRequest();
           const migrationListText = await fs.readFile(process.env.RUNNER_TEMP + '/code-only-migrations-before.txt', 'utf8');
           const dryRunText = await fs.readFile(process.env.RUNNER_TEMP + '/code-only-saved-last-mile-dry-run.txt', 'utf8');
@@ -900,7 +900,9 @@ jobs:
           assert.deepEqual(plan.pendingVersions, []);
           await verifyIntegratedDatabaseReadback({ url: process.env.SUPABASE_URL,
             serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY, sourcePhase: 'last-mile-enclosure' });
-          const schema = await verifyInstalledStatisticsPreferenceRevisionSchema({ accessToken: process.env.SUPABASE_ACCESS_TOKEN });
+          const schema = await verifyInstalledStatisticsPreferenceProfileShareSchema({
+            accessToken: process.env.SUPABASE_ACCESS_TOKEN, phase:'current',
+          });
           assert.equal(schema.status, 'ACCOUNT_STATISTICS_REVISION_SCHEMA_MATCH');
           assert.equal(schema.schemaVersion, 2);
           await fs.appendFile(process.env.GITHUB_ENV, 'RAVRADAR_LAST_MILE_ENCLOSURE_PHASE=installed\n');
@@ -1917,6 +1919,7 @@ jobs:
               --migration-list "$RUNNER_TEMP/code-only-migrations-applied.txt" \
               --dry-run "$RUNNER_TEMP/code-only-statistics-installed-dry-run.txt" \
               --migrations-directory "${{ steps.migration-view.outputs.workdir }}/supabase/migrations"
+            node scripts/verify-statistics-preference-revision-schema.mjs --current
           else
             RAVRADAR_ESTABLISHED_NATIVE_CURRENT_ORIGIN_UPGRADE_OPT_IN=false node scripts/verify-established-native-current-origin-plan.mjs \
               --phase installed --migration-list "$RUNNER_TEMP/code-only-migrations-applied.txt" \
@@ -1924,8 +1927,8 @@ jobs:
               --migrations-directory "${{ steps.migration-view.outputs.workdir }}/supabase/migrations"
             echo "RAVRADAR_ESTABLISHED_NATIVE_CURRENT_ORIGIN_UPGRADE_OPT_IN=false" >> "$GITHUB_ENV"
             echo "RAVRADAR_ESTABLISHED_NATIVE_CURRENT_ORIGIN_PHASE=installed" >> "$GITHUB_ENV"
+            node scripts/verify-statistics-preference-revision-schema.mjs
           fi
-          node scripts/verify-statistics-preference-revision-schema.mjs
 
       - name: Read unchanged Candidate quality before owner-export upgrade
         if: env.RAVRADAR_USERDATA_PREWRITE_REQUIRED == 'true'

@@ -274,6 +274,10 @@ select jsonb_build_object('schemaVersion',2,
 `;
 
 export async function verifyStatisticsPreferenceRevisionCatalogMetadata(document) {
+  return verifyStatisticsPreferenceRevisionMetadata(document,REVISED_BODY_SHA256.set_own_statistics_preference);
+}
+
+async function verifyStatisticsPreferenceRevisionMetadata(document,setterBodySha256) {
   const accountSource=await readStatisticsRevisionPrefix();
   requireMetadata(keys(document,['schemaVersion','tables','functions']) && document.schemaVersion===2
     && keys(document.tables,TABLES) && keys(document.functions,REVISION_FUNCTIONS));
@@ -302,7 +306,7 @@ export async function verifyStatisticsPreferenceRevisionCatalogMetadata(document
     requireMetadata(keys(m,['present','sameNameCount','kind','language','result','arguments','variadic',
       'strict','returnsSet','definer','volatility','configuration','bodySha256','publicExecute',
       'unexpectedAcl','anonExecute','authenticatedExecute','serviceExecute']));
-    let expectedBodySha=REVISED_BODY_SHA256[name];
+    let expectedBodySha=name==='set_own_statistics_preference'?setterBodySha256:REVISED_BODY_SHA256[name];
     if(!expectedBodySha) {
       const mark='create function public.'+name+'()';
       requireMetadata(accountSource.split(mark).length===2);
@@ -332,7 +336,59 @@ export async function verifyStatisticsPreferenceRevisionCatalogMetadata(document
 
 export async function verifyInstalledStatisticsPreferenceRevisionSchema(options) {
   requireMetadata(keys(options,['accessToken']) || keys(options,['accessToken','fetchImpl']));
-  const {accessToken,fetchImpl=globalThis.fetch}=options;
+  return readRevisionMetadata(options,statisticsPreferenceRevisionCatalogQuery,verifyStatisticsPreferenceRevisionCatalogMetadata);
+}
+
+export async function statisticsPreferenceProfileShareCatalogQuery() {
+  const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:migration,readStatisticsPreferenceProfileShareSql} =
+    await import('./lib/statistics-preference-profile-share-source.mjs');
+  await readStatisticsPreferenceProfileShareSql();
+  return String.raw`
+with ledger as (
+  select version,name,statements from supabase_migrations.schema_migrations
+  where version in ('20261013230000','20261201101600','${migration.version}') or name='${migration.name}'
+), candidate as (
+  select version,name,statements from ledger
+  where version='${migration.version}' or name='${migration.name}'
+)
+select pg_catalog.jsonb_build_object('catalog',c.metadata,'ledger',pg_catalog.jsonb_build_object(
+  'revisionInstalled',exists(select 1 from ledger where version='20261013230000'),
+  'sessionGuardInstalled',exists(select 1 from ledger where version='20261201101600'),
+  'matchingRows',(select count(*) from candidate),
+  'exactRows',(select count(*) from candidate m where m.version='${migration.version}' and m.name='${migration.name}'
+    and pg_catalog.cardinality(m.statements)=${migration.ledgerStatementCount}
+    and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+      pg_catalog.btrim(pg_catalog.replace(m.statements[${migration.ledgerStatementCount}],E'\r\n',E'\n'),E'; \n\r\t'),'UTF8')),'hex')
+      ='${migration.setterStatementSha256}'))) as metadata
+from (${statisticsPreferenceRevisionCatalogQuery.trim().slice(0,-1)}) c;`;
+}
+
+export async function verifyStatisticsPreferenceProfileShareCatalogMetadata(document,phase) {
+  const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:migration} =
+    await import('./lib/statistics-preference-profile-share-source.mjs');
+  requireMetadata(['current','before','installed'].includes(phase) && keys(document,['catalog','ledger']));
+  const {catalog,ledger}=document;
+  requireMetadata(keys(ledger,['revisionInstalled','sessionGuardInstalled','matchingRows','exactRows'])
+    && ledger.revisionInstalled===true && typeof ledger.sessionGuardInstalled==='boolean'
+    && (phase==='current' || ledger.sessionGuardInstalled===true));
+  const installed=ledger.matchingRows===1 && ledger.exactRows===1;
+  requireMetadata(installed ? phase!=='before' && ledger.sessionGuardInstalled===true
+    : phase!=='installed' && ledger.matchingRows===0 && ledger.exactRows===0);
+  const report=await verifyStatisticsPreferenceRevisionMetadata(catalog,installed
+    ?migration.setterBodySha256:REVISED_BODY_SHA256.set_own_statistics_preference);
+  return Object.freeze({...report,statisticsPreferenceProfileShareInstalled:installed,
+    ...(installed?{migrationVersion:migration.version,migrationSha256:migration.sha256}:{})});
+}
+
+export async function verifyInstalledStatisticsPreferenceProfileShareSchema(options) {
+  requireMetadata(keys(options,['accessToken','phase']) || keys(options,['accessToken','phase','fetchImpl']));
+  const {phase,...transport}=options;
+  requireMetadata(['current','before','installed'].includes(phase));
+  return readRevisionMetadata(transport,await statisticsPreferenceProfileShareCatalogQuery(),
+    document=>verifyStatisticsPreferenceProfileShareCatalogMetadata(document,phase));
+}
+
+async function readRevisionMetadata({accessToken,fetchImpl=globalThis.fetch},query,verify) {
   requireMetadata(typeof accessToken==='string' && accessToken.length>0 && !/[\r\n]/.test(accessToken)
     && typeof fetchImpl==='function');
   const controller=new AbortController();
@@ -345,7 +401,7 @@ export async function verifyInstalledStatisticsPreferenceRevisionSchema(options)
     const response=await bounded(fetchImpl(ENDPOINT,{method:'POST',redirect:'error',
       cache:'no-store',credentials:'omit',signal:controller.signal,
       headers:{authorization:'Bearer '+accessToken,'content-type':'application/json'},
-      body:JSON.stringify({query:statisticsPreferenceRevisionCatalogQuery,read_only:true})}));
+      body:JSON.stringify({query,read_only:true})}));
     requireMetadata(response.status===201 && !response.redirected && response.body);
     const length=response.headers.get('content-length');
     requireMetadata(length===null || (/^\d+$/.test(length) && Number(length)<=32768));
@@ -358,6 +414,6 @@ export async function verifyInstalledStatisticsPreferenceRevisionSchema(options)
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,count)));
     const rows=Array.isArray(value)?value:keys(value,['result'])?value.result:keys(value,['data'])?value.data:null;
     requireMetadata(Array.isArray(rows) && rows.length===1 && keys(rows[0],['metadata']));
-    return await bounded(verifyStatisticsPreferenceRevisionCatalogMetadata(rows[0].metadata));
+    return await bounded(verify(rows[0].metadata));
   } finally {clearTimeout(timer);controller.abort();}
 }

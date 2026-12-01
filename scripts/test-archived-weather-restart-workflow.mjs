@@ -36,6 +36,12 @@ test('raw current repair keeps authenticated SQL security frames before historic
   assert.notEqual(rawCurrentPagesCodeOnly,actualPagesCodeOnly);
   assert.throws(()=>inverseNativeOriginalContinuityWorkflow(rawCurrentPagesCodeOnly));
   assertCurrentRepairSqlSecurityFrames(rawCurrentPagesCodeOnly);
+  const installed=named(rawCurrentPagesCodeOnly,'Require the current exact installed source and empty SQL plan before private work').text;
+  assert.match(installed,/node scripts\/verify-statistics-preference-revision-schema\.mjs --current/);
+  const saved=named(rawCurrentPagesCodeOnly,'Require already-installed last-mile saved-weather contracts without replay').text;
+  assert.match(saved,/await verifyInstalledStatisticsPreferenceProfileShareSchema\(\{[\s\S]*?phase:'current'/);
+  const postwrite=named(rawCurrentPagesCodeOnly,'Read back migration and database binding').text;
+  assert.match(postwrite,/if test "\$\{RAVRADAR_CURRENT_INSTALLED_CODE_ONLY_SOURCE_ACTIVE:-false\}" = true; then[\s\S]*?--verify-current-installed-plan[\s\S]*?node scripts\/verify-statistics-preference-revision-schema\.mjs --current\s+else[\s\S]*?node scripts\/verify-statistics-preference-revision-schema\.mjs\s+fi/);
   const legacy='Apply exact dry-run-verified post-cutover binding';
   const native='Complete exact native-original binding after artifacts and fresh authentic originals';
   const main='Reconfirm current main before the database binding write';

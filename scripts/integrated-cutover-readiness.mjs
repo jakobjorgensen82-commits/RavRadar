@@ -114,6 +114,8 @@ export const TRIP_ERASURE_RECOVERY_SQL = Object.freeze({
 import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION,readAccountErasureExpertAddressSql} from './lib/account-erasure-expert-address-source.mjs';
 import {BACKUP_ADMIN_PRIVACY_MIGRATION,readBackupAdminPrivacySql} from './lib/backup-admin-privacy-source.mjs';
 import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION,readAccountSessionActivityGuardSql} from './lib/account-session-activity-guard-source.mjs';
+import {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION,readStatisticsPreferenceProfileShareSql}
+  from './lib/statistics-preference-profile-share-source.mjs';
 export const ACCOUNT_NOTICE_DELIVERY_MIGRATION = Object.freeze({
   version: '20261128142000',
   filename: '20261128142000_account_notice_webhook_delivery.sql',
@@ -855,7 +857,7 @@ function assistantLaterH0Rows(migrationListText){
 function fixedAssistantRows(migrationListText,profile,{
   allowPendingTripRecovery=false,allowPendingAutomaticOff=false,allowPendingDistinctPrivacy=false,
   allowPendingNoticeDelivery=false,allowPendingExpertAddress=false,allowPendingBackupAdminPrivacy=false,
-  allowPendingAccountSessionActivityGuard=false,
+  allowPendingAccountSessionActivityGuard=false,allowPendingStatisticsPreferenceProfileShare=false,
 }={}){
   assert(profile===ISSUED_ASSISTANT587_ROWS||profile===PUBLIC587_SUCCESSOR_ROWS||profile===PUBLIC588_SUCCESSOR_ROWS||profile===PUBLIC590_SUCCESSOR_ROWS||profile===PUBLIC591_SUCCESSOR_ROWS||profile===INSTALLED593_ORIGINAL591_ROWS||profile===SCALAR597_LATER_H0_ROWS||profile===ASSISTANT_AFTER597_ROWS||profile===ASSISTANT_AFTER598_ROWS||profile===ASSISTANT_AFTER599_ROWS||profile===ASSISTANT_AFTER601_ROWS);
   const required=profile.required();
@@ -925,6 +927,13 @@ function fixedAssistantRows(migrationListText,profile,{
       assert(local.has(sessionGuardVersion)&&remote.has(backupPrivacyVersion)
         &&(remote.has(sessionGuardVersion)||allowPendingAccountSessionActivityGuard),
         'Account session guard requires exact source and installed backup privacy metadata');
+    }
+    const {version:statisticsShareVersion}=STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION;
+    offVersions.add(statisticsShareVersion);
+    if(local.has(statisticsShareVersion)||remote.has(statisticsShareVersion)){
+      assert(local.has(statisticsShareVersion)&&remote.has(sessionGuardVersion)
+        &&(remote.has(statisticsShareVersion)||allowPendingStatisticsPreferenceProfileShare),
+        'Statistics preference profile SHARE requires exact source and installed account session guard');
     }
   }
   if(profile===ASSISTANT_AFTER599_ROWS){
@@ -1265,6 +1274,23 @@ export async function assertAccountSessionActivityGuardMigrationPlan({migrationL
   const predecessor=BACKUP_ADMIN_PRIVACY_MIGRATION;
   assert(local.has(version)&&staged.versionToFilename.get(version)===filename);
   assert(remote.has(predecessor.version)&&staged.versionToFilename.get(predecessor.version)===predecessor.filename);
+  const pendingVersions=remote.has(version)?[]:[version];
+  assert.deepEqual([...local].filter(item=>!remote.has(item)),pendingVersions);
+  assert.deepEqual(parseSupabaseDryRunMigrationFilenames(dryRunText),pendingVersions.length?[filename]:[]);
+  return Object.freeze({pendingVersions:Object.freeze(pendingVersions)});
+}
+
+export async function assertStatisticsPreferenceProfileShareMigrationPlan({migrationListText,dryRunText,migrationsDirectory}){
+  assert(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR);
+  ACTIVE.requireOutput();
+  const {local,remote}=fixedAssistantRows(migrationListText,ASSISTANT_AFTER601_ROWS,{
+    allowPendingStatisticsPreferenceProfileShare:true,
+  });
+  const {version,filename}=STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION;
+  const staged=await inspectMigrationSources({migrationsDirectory});
+  assert(local.has(version)&&staged.versionToFilename.get(version)===filename);
+  assert(remote.has(ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version)
+    &&staged.versionToFilename.get(ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version)===ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.filename);
   const pendingVersions=remote.has(version)?[]:[version];
   assert.deepEqual([...local].filter(item=>!remote.has(item)),pendingVersions);
   assert.deepEqual(parseSupabaseDryRunMigrationFilenames(dryRunText),pendingVersions.length?[filename]:[]);
@@ -1790,6 +1816,11 @@ export async function inspectMigrationSources({ migrationsDirectory = MIGRATIONS
       assert.equal(versionToFilename.get(ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version),ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.filename);
       await readAccountSessionActivityGuardSql(migrationsDirectory);
     }
+    const statisticsShare=STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION;
+    if(versionToFilename.has(statisticsShare.version)){
+      assert.equal(versionToFilename.get(statisticsShare.version),statisticsShare.filename);
+      await readStatisticsPreferenceProfileShareSql(migrationsDirectory);
+    }
   }
   return Object.freeze({
     filenames: Object.freeze(filenames),
@@ -1810,7 +1841,7 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
   includeAccountErasureSource = false, includeAccountNativeReceiptSource = false, includeTripErasureRecoverySource = false,
   includeAutomaticAccountOffSource = false, includeCheckpointDistinctPrivacySource = false,
   includeAccountNoticeDeliverySource = false, includeAccountErasureExpertAddressSource = false, includeBackupAdminPrivacySource = false,
-  includeAccountSessionActivityGuardSource = false,
+  includeAccountSessionActivityGuardSource = false, includeStatisticsPreferenceProfileShareSource = false,
   sourcePhase = DEFAULT_CUTOVER_SOURCE_PHASE } = {}) {
   assert.equal(typeof includeAccountErasureSource,'boolean');
   assert.equal(typeof includeAccountNativeReceiptSource,'boolean');
@@ -1821,13 +1852,15 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
   assert.equal(typeof includeAccountErasureExpertAddressSource, 'boolean');
   assert.equal(typeof includeBackupAdminPrivacySource, 'boolean');
   assert.equal(typeof includeAccountSessionActivityGuardSource, 'boolean');
-  if(includeBackupAdminPrivacySource || includeAccountSessionActivityGuardSource){
+  assert.equal(typeof includeStatisticsPreferenceProfileShareSource,'boolean');
+  if(includeBackupAdminPrivacySource || includeAccountSessionActivityGuardSource || includeStatisticsPreferenceProfileShareSource){
     assert.equal(sourcePhase,'assistant-after601-successor');
     assert(!includeAccountNoticeDeliverySource&&!includeAccountErasureExpertAddressSource
       &&!includeAutomaticAccountOffSource&&!includeTripErasureRecoverySource&&!includeAccountErasureSource
       &&!includeAccountNativeReceiptSource&&!includeStatisticsPreferenceRevisionSource&&!includeCheckpointDistinctPrivacySource
-      &&!(includeBackupAdminPrivacySource&&includeAccountSessionActivityGuardSource),
-      'Backup privacy metadata and account session guard each use a separate exact schema plan');
+      &&[includeBackupAdminPrivacySource,includeAccountSessionActivityGuardSource,includeStatisticsPreferenceProfileShareSource]
+        .filter(Boolean).length===1,
+      'Select exactly one ancillary account schema plan');
   }
   if (includeAccountNoticeDeliverySource || includeAccountErasureExpertAddressSource) {
     assert.equal(sourcePhase, 'assistant-after601-successor');
@@ -1913,6 +1946,10 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
   if(includeAccountSessionActivityGuardSource){
     const sql=await readAccountSessionActivityGuardSql();
     await fs.writeFile(path.join(migrationsDirectory,ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.filename),sql,{flag:'wx'});
+  }
+  if(includeStatisticsPreferenceProfileShareSource){
+    const sql=await readStatisticsPreferenceProfileShareSql();
+    await fs.writeFile(path.join(migrationsDirectory,STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.filename),sql,{flag:'wx'});
   }
   if (includeAutomaticAccountOffSource) {
     for (const migration of ACCOUNT_AUTOMATIC_OFF_MIGRATIONS) {
@@ -2145,6 +2182,12 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       assert(remote.has(BACKUP_ADMIN_PRIVACY_MIGRATION.version),'Installed account session guard requires installed backup privacy metadata');
       const sql=await readAccountSessionActivityGuardSql();
       await fs.writeFile(path.join(migrationsDirectory,ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.filename),sql,{flag:'wx'});
+      continue;
+    }
+    if(sourcePhase==='assistant-after601-successor'&&version===STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.version){
+      assert(remote.has(ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version),'Installed preference SHARE requires installed account session guard');
+      const sql=await readStatisticsPreferenceProfileShareSql();
+      await fs.writeFile(path.join(migrationsDirectory,STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.filename),sql,{flag:'wx'});
       continue;
     }
     assert.ok(migrationChronologicalKey(version) < firstUniqueCutoverVersion,
@@ -3084,7 +3127,8 @@ async function runCli() {
       includeAccountNoticeDeliverySource:process.argv.includes('--account-notice-delivery-source'),
       includeAccountErasureExpertAddressSource:process.argv.includes('--account-erasure-expert-address-source'),
       includeBackupAdminPrivacySource:process.argv.includes('--backup-admin-privacy-source'),
-      includeAccountSessionActivityGuardSource:process.argv.includes('--account-session-activity-guard-source') });
+      includeAccountSessionActivityGuardSource:process.argv.includes('--account-session-activity-guard-source'),
+      includeStatisticsPreferenceProfileShareSource:process.argv.includes('--statistics-preference-profile-share-source') });
     console.log(`Temporary Supabase cutover view prepared with ${REQUIRED_CUTOVER_MIGRATIONS.length} exact source migrations.`);
     assert.ok(prepared.migrationsDirectory);
     return;
@@ -3108,9 +3152,10 @@ async function runCli() {
     console.log(JSON.stringify(plan));
     return;
   }
-  if(command==='backup-admin-privacy-plan'||command==='account-session-activity-guard-plan'){
+  if(['backup-admin-privacy-plan','account-session-activity-guard-plan','statistics-preference-profile-share-plan'].includes(command)){
     const assertPlan=command==='backup-admin-privacy-plan'
-      ?assertBackupAdminPrivacyMigrationPlan:assertAccountSessionActivityGuardMigrationPlan;
+      ?assertBackupAdminPrivacyMigrationPlan:command==='account-session-activity-guard-plan'
+      ?assertAccountSessionActivityGuardMigrationPlan:assertStatisticsPreferenceProfileShareMigrationPlan;
     const plan=await assertPlan({
       migrationListText:await fs.readFile(argumentValue('--migration-list'),'utf8'),
       dryRunText:await fs.readFile(argumentValue('--dry-run'),'utf8'),

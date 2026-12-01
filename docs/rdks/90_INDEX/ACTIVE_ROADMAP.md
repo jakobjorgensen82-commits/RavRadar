@@ -1,3 +1,9 @@
+## Statistikpræference og login under kontoaktivitet
+
+Den additive kandidat giver den eksisterende statistik-RPC en delt profillås og låser selve præferencerækken før revisionskontrol. Den isolerede GoTrue-prøve har bekræftet login og fornyelse under et åbent første valg samt den fortsatte eksklusive lås ved normal sletteforberedelse.
+
+ROOT kvalificerer den samlede kilde via normal FULL og den målrettede PostgreSQL-prøve. Efter installeret og genlæst SQL91 kan det eksisterende konto-installationsjob optage alene `20261201150000`. Session guard og automatisk varsling og sletning skal være slået fra før og efter installation. Den aktuelle code-only læsning afstemmer migrationshistorik og faktisk setter i samme kataloglæsning. De historiske læsere beholder deres udstedte kontrakt. Aktivitetsaktivering kræver fortsat den særskilte normale ejerprøve.
+
 ## Samlet 602-levering efter 601
 
 1. Afslut faktisk 601-kvalifikation, almindeligt nyt 601-vejr og den eksisterende V1-Functions opdateret til 601.

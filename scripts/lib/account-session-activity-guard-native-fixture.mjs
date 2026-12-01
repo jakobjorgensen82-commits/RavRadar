@@ -19,7 +19,7 @@ const ABORTED = '70b2cf68-7b08-4dd1-8906-000000000004';
 // SQL qualification on the existing owned PostgreSQL socket. The Auth table
 // models the checked vendor columns and grants. Actual GoTrue is qualified
 // separately by the isolated Auth fixture, never by these SQL calls.
-export async function exerciseAccountSessionActivityGuard({psql, runSql, repositoryRoot}) {
+export async function exerciseAccountSessionActivityGuard({psql, runSql, repositoryRoot, includeStatisticsPreferenceProfileShare=false}) {
   assert.equal(await psql("select current_setting('listen_addresses');"), '');
   assert.equal(await psql('select inet_server_addr() is null;'), 't');
   assert.equal(await psql('select current_user;'), 'rr_native_test');
@@ -82,6 +82,8 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
           ('account_session_activity_admission','account_session_activity_verification'));`), 't');
     assert.equal(await owner(`select not exists(select 1 from unnest(array['anon','authenticated','service_role','supabase_auth_admin']) as r(role_name)
       where pg_catalog.has_function_privilege(r.role_name,'public.account_session_activity_guard()','EXECUTE'));`), 't');
+    const statisticsPreferenceProfileShare=includeStatisticsPreferenceProfileShare
+      ?await qualifyStatisticsPreferenceProfileShare({owner,asRole,runSql,psql,migrations}):undefined;
     for (const role of ['anon', 'authenticated', 'service_role']) {
       assert.equal((await runSql(asRole(role, hook))).sqlState, '42501');
     }
@@ -120,6 +122,7 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
       migrationSha256: ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.sha256,
       sqlExecuted: true, actualPostgres: true, defaultOff: true, legacyHookBodyAndAclPreserved: true,
       roleGuardsVerified: true, sessionBindingVerified: true, rollbackVerified: true,
+      ...(statisticsPreferenceProfileShare?{statisticsPreferenceProfileShare}:{}),
     };
   } catch (error) {
     firstError = error;
@@ -132,4 +135,71 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
       if (!firstError) throw error;
     }
   }
+}
+
+async function qualifyStatisticsPreferenceProfileShare({owner,asRole,runSql,psql,migrations}) {
+  const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION,readStatisticsPreferenceProfileShareSql} =
+    await import('./statistics-preference-profile-share-source.mjs');
+  const migration=STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION;
+  const sql=await readStatisticsPreferenceProfileShareSql(migrations);
+  const {statisticsPreferenceProfileShareCatalogQuery,verifyStatisticsPreferenceProfileShareCatalogMetadata} =
+    await import('../verify-account-assistant-schema.mjs');
+  const statements=sql.split(/\n(?=set local statement_timeout|do \$predecessor\$|create or replace function public\.set_own_statistics_preference)/)
+    .map(statement=>statement.trim());
+  assert.equal(statements.length,migration.ledgerStatementCount);
+  const ledgerInsert=`insert into supabase_migrations.schema_migrations(version,name,statements)
+    values('${migration.version}','${migration.name}',array[${statements.map(statement=>`$fixture_statement$${statement}$fixture_statement$`).join(',')}]);`;
+  const timeoutCheck=(lock,statement)=>`do $fixture_timeouts$ begin
+    if current_setting('lock_timeout')<>'${lock}' or current_setting('statement_timeout')<>'${statement}' then
+      raise exception 'STATISTICS_PREFERENCE_FIXTURE_TIMEOUTS'; end if;
+    end $fixture_timeouts$;`;
+  // psql files auto-commit individual commands. Wrap the owned replay to
+  // mirror the linked CLI batch, which shares one transaction with the ledger.
+  const batch=`set lock_timeout='11s'; set statement_timeout='47s';
+    begin; ${sql} ${timeoutCheck('5s','30s')} ${ledgerInsert} commit; ${timeoutCheck('11s','47s')}`;
+  const catalog=async()=>JSON.parse(await owner(`select pg_catalog.jsonb_build_object(
+    'bodySha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+      pg_catalog.btrim(prosrc,E' \\n\\r\\t'),'UTF8')),'hex'),
+    'identity',pg_catalog.jsonb_build_array(oid,proowner,proacl::text,proconfig))
+    from pg_catalog.pg_proc where oid='public.set_own_statistics_preference(boolean,bigint)'::regprocedure;`));
+  const off=()=>owner(`select (select not session_guard_enabled and not notices_enabled from public.account_inactivity_policy)
+    and (select not enabled from public.account_automatic_notice_policy)
+    and (select not enabled from public.account_automatic_erasure_policy);`);
+  const request=(role,call)=>asRole(role,`begin; select pg_catalog.set_config('request.jwt.claim.sub','${USER}',true),
+    pg_catalog.set_config('request.jwt.claim.role','${role}',true); select ${call}; commit;`);
+  const setter=(role,args)=>request(role,`public.set_own_statistics_preference(${args})`);
+  const result=async sql=>JSON.parse((await psql(sql)).trim().split('\n').at(-1));
+  assert.equal(await off(),'t');
+  const before=await catalog();
+  await owner(`create schema supabase_migrations;
+    create table supabase_migrations.schema_migrations(version text primary key,name text,statements text[]);
+    insert into supabase_migrations.schema_migrations(version) values('20261013230000'),('20261201101600');
+    insert into supabase_migrations.schema_migrations(version,name) values('${migration.version}','synthetic_duplicate');`);
+  const rollback=await runSql(asRole(OWNER,batch));
+  assert.equal(rollback.code,3);assert.equal(rollback.sqlState,'23505');
+  assert.deepEqual(await catalog(),before);
+  assert.equal(await owner(`select name='synthetic_duplicate' and statements is null
+    from supabase_migrations.schema_migrations where version='${migration.version}';`),'t');
+  await owner(`delete from supabase_migrations.schema_migrations where version='${migration.version}' and name='synthetic_duplicate';`);
+  await owner(batch);
+  const ledger=JSON.parse(await owner(await statisticsPreferenceProfileShareCatalogQuery()));
+  assert.equal((await verifyStatisticsPreferenceProfileShareCatalogMetadata(ledger,'installed')).migrationSha256,migration.sha256);
+  const installed=await catalog();
+  assert.deepEqual(installed,{...before,bodySha256:migration.setterBodySha256});
+  assert.notEqual(before.bodySha256,installed.bodySha256);
+  const replay=await runSql(asRole(OWNER,batch));
+  assert.equal(replay.code,3);assert.equal(replay.sqlState,'P0001');
+  assert.deepEqual(await catalog(),installed);
+  for(const role of ['anon','service_role']) assert.equal((await runSql(setter(role,'true,0'))).sqlState,'42501');
+  for(const [args,state] of [['true,null','40001'],['false,1','40001'],['false,-1','22023']])
+    assert.equal((await runSql(setter('authenticated',args))).sqlState,state);
+  assert.equal(await owner(`select not exists(select 1 from public.account_statistics_preferences where user_id='${USER}');`),'t');
+  assert.deepEqual(await result(setter('authenticated','true,0')),{enabled:true,source:'stored',revision:'1'});
+  assert.equal((await runSql(setter('authenticated','true,0'))).sqlState,'40001');
+  assert.deepEqual(await result(setter('authenticated','false,0')),{enabled:false,source:'stored',revision:'2'});
+  assert.deepEqual(await result(request('authenticated','public.disable_own_statistics_preference()')),{enabled:false,source:'stored',revision:'3'});
+  assert.equal(await off(),'t');
+  return {migrationSha256:migration.sha256,setterBodySha256:migration.setterBodySha256,sqlExecuted:true,
+    actualPostgres:true,catalogIdentityPreserved:true,predecessorRefusalVerified:true,roleAndRevisionSemanticsVerified:true,
+    automationOff:true,ledgerRollbackVerified:true};
 }
