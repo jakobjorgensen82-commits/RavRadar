@@ -4,7 +4,7 @@ import {
   buildPublicWeatherSourceAge, RAVSCORE_PUBLIC_WEATHER_SOURCE_COMPONENTS,
 } from '../../js/core/ravscore-public-weather-source-age.js';
 import { normalizeForecastHourly } from './dmi-forecast-store.mjs';
-import { eligibleDmiForecastComponentSource } from './ravscore-production-adapters.mjs';
+import { eligibleDmiForecastComponentSource, verifiedDmiNativeComponentSource } from './ravscore-production-adapters.mjs';
 import { qualifiedWeatherReserveCandidates } from './weather-reserve-admission.mjs';
 
 // Log-only projection. Never copy runtime objects, provider messages, keys,
@@ -332,10 +332,32 @@ export function summarizeLf7CurrentHistory(expectedParts, observedParts) {
     replayCountsOnlyForObservedHistory: true, ...counts };
 }
 
-export function safeWaterTemperatureEligibility({ part, referenceAt, sourceRows, finalRows, expectedDmiIdentity, componentInputs }) {
+export function safeWaterTemperatureEligibility({
+  part, referenceAt, sourceRows, finalRows, expectedDmiIdentity, componentInputs, nativeRowsByScope,
+}) {
   const component = 'waterTemperature';
   const forecastHours = RAVSCORE_PUBLIC_FORECAST_HOURS - 4;
   const referenceMs = Date.parse(referenceAt);
+  const endMs = referenceMs + forecastHours * 3_600_000;
+  const dmiNativeEndpoints = {};
+  for (const scope of ['active', 'protected', 'historical']) {
+    const rows = nativeRowsByScope?.[scope];
+    if (!rows) {
+      dmiNativeEndpoints[scope] = null;
+      continue;
+    }
+    const counts = { stored: 0, verified: 0 };
+    for (const row of Object.values(rows)) {
+      const rowMs = Date.parse(row?.time);
+      if (!(rowMs >= referenceMs && rowMs < endMs) || !Number.isFinite(row['water-temperature'])) continue;
+      counts.stored++;
+      if (verifiedDmiNativeComponentSource(row.sources?.waterTemperature, row.time, component, expectedDmiIdentity)) {
+        counts.verified++;
+      }
+    }
+    dmiNativeEndpoints[scope] = counts;
+  }
+  const dmiMaterialization = { materializedHours: 0, eligibleBracketHours: 0, unobservedHours: 0 };
   const dmiByTime = new Map(normalizeForecastHourly(sourceRows, { limit: Number.MAX_SAFE_INTEGER })
     .map(row => [row.time, row]));
   const finalByTime = new Map(finalRows.map(row => [row.time, row]));
@@ -347,6 +369,13 @@ export function safeWaterTemperatureEligibility({ part, referenceAt, sourceRows,
   };
   for (let hour = 0; hour < forecastHours; hour++) {
     const time = new Date(referenceMs + hour * 3_600_000).toISOString();
+    const dmi = dmiByTime.get(time);
+    const materialized = Number.isFinite(dmi?.waterTemperatureC);
+    const eligibleBracket = materialized
+      && eligibleDmiForecastComponentSource(dmi.sources?.waterTemperature, time, component, expectedDmiIdentity);
+    if (!dmi) dmiMaterialization.unobservedHours++;
+    if (materialized) dmiMaterialization.materializedHours++;
+    if (eligibleBracket) dmiMaterialization.eligibleBracketHours++;
     const final = finalByTime.get(time);
     if (!final) { selected.unobserved++; continue; }
     if (Number.isFinite(final.waterTemperatureC)) {
@@ -357,13 +386,9 @@ export function safeWaterTemperatureEligibility({ part, referenceAt, sourceRows,
       continue;
     }
     selected.missing++;
-    const dmi = dmiByTime.get(time);
     if (!dmi) missingInputEvidence.dmi.unobserved++;
-    else if (!Number.isFinite(dmi.waterTemperatureC)) missingInputEvidence.dmi.noSavedValue++;
-    else {
-      const eligible = eligibleDmiForecastComponentSource(dmi.sources?.waterTemperature, time, component, expectedDmiIdentity);
-      missingInputEvidence.dmi[eligible ? 'eligible' : 'notEligible']++;
-    }
+    else if (!materialized) missingInputEvidence.dmi.noSavedValue++;
+    else missingInputEvidence.dmi[eligibleBracket ? 'eligible' : 'notEligible']++;
     const candidates = qualifiedWeatherReserveCandidates(componentInputs, { part, validTime: time, component });
     for (const [provider, index] of [['copernicus', componentInputs.copernicusComponentIndex],
       ['open-meteo', componentInputs.openMeteoComponentIndex]]) {
@@ -373,5 +398,5 @@ export function safeWaterTemperatureEligibility({ part, referenceAt, sourceRows,
       else counts.noEligibleCandidate++;
     }
   }
-  return { partId: part.partId, forecastHours, selected, missingInputEvidence };
+  return { partId: part.partId, forecastHours, selected, missingInputEvidence, dmiNativeEndpoints, dmiMaterialization };
 }

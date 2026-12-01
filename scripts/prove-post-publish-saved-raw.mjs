@@ -79,16 +79,21 @@ async function compareCompactProgress(env) {
   const plan = JSON.parse(rawPlan);
   requireProof(plan.status === 'READ_EXACT' && typeof plan.older?.key === 'string' && plan.keeper);
   const view = await readPublishedProgressPreservationInputs();
+  let routes;
   const comparison = await compareAuthenticatedCompactProgress({
     archiveRoot: path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive'), snapshotKey: plan.older.key,
     masterSecret: env.SUPABASE_SERVICE_ROLE_KEY,
-  }, view.compareProgressMembers);
+  }, members => view.compareProgressMembers(members, summary => { routes = summary; }));
   const scope = { runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
   const receipt = projectCompactProgressPreservation({ scope, plan, comparison,
     pairSha256: rawRotationPairDigest({ ...view.boundary, ...view.published }) });
   if (receipt) await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
-  else console.log('COMPACT_PROGRESS_HAS_UNPROVED_ORIGINALS');
+  else {
+    const { CURRENT, PREVIOUS, changed, absent, unprovedRoles } = routes;
+    console.log('COMPACT_PROGRESS_HAS_UNPROVED_ORIGINALS '
+      + JSON.stringify({ CURRENT, PREVIOUS, changed, absent, unprovedRoles }));
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

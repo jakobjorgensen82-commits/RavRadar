@@ -56,16 +56,41 @@ test('temperature trace counts missing inputs separately and omits the four oute
     time: new Date(Date.parse(referenceAt) + offset * 3_600_000).toISOString(),
     waterTemperatureC, waterTemperatureProvenance,
   });
-  const result = safeWaterTemperatureEligibility({
-    part: { partId: 'public-part', waterPoint: [12, 55] }, referenceAt, expectedDmiIdentity: null,
+  const watchedPart = { partId: 'public-part', zoneId: 'synthetic-zone', waterPoint: [12, 55] };
+  const identity = dmiExpectedIdentityForPart(watchedPart);
+  const native = offset => {
+    const { time } = hour(offset);
+    const proof = { ...identity, provider: 'dmi', fallback: false, collection: 'dkss_idw',
+      collectionFamily: 'marine', component: 'waterTemperature', componentKind: 'marine-water-temperature-scalar',
+      fieldSet: ['water-temperature'], optionalFieldSet: [], modelRun: referenceAt, nativeValidTime: time,
+      leadTimeHours: offset, itemId: 'synthetic-sst-' + offset, acquiredAt: referenceAt,
+      assetIdentitySha256: 'a'.repeat(64), gridDefinitionSha256: 'b'.repeat(64), gridPoint: [12, 55], distanceKm: 0,
+      spatialSelection: 'nearest-valid-grid-cell-no-spatial-interpolation', spatialSemanticsVersion: 1,
+      verticalLayer: 'surface:0', verticalLayerRankM: 0 };
+    return { time, 'water-temperature': 7.123, sources: { waterTemperature: proof } };
+  };
+  const endpoints = [native(3), native(5)];
+  const { hourly: materialized } = buildDmiMarineComponentwiseHourly({
+    ocean: endpoints.map(row => ({ step: row.time, 'water-temperature': row['water-temperature'], provenance: row.sources })),
+    generatedAt: referenceAt, startAt: referenceAt, hours: 6, expectedIdentity: identity,
+  });
+  assert.equal(materialized[4].sources.waterTemperature.nativeSteps.length, 2);
+  const wrongPart = native(4);
+  wrongPart.sources.waterTemperature.entityId = 'PART::different-part';
+  const input = {
+    part: watchedPart, referenceAt, expectedDmiIdentity: identity,
     componentInputs: { copernicusComponentIndex: null, openMeteoComponentIndex: null },
-    sourceRows: [{ ...hour(0, 7.123), sources: { waterTemperature: { provider: 'unverified-provider' } } }, hour(1, null)],
+    sourceRows: [{ ...hour(0, 7.123), sources: { waterTemperature: { provider: 'unverified-provider' } } },
+      hour(1, null), ...materialized.slice(3, 5)],
+    nativeRowsByScope: { active: { first: endpoints[0], second: endpoints[1], wrongPart,
+      before: native(-1), outer: native(114), nonNumeric: { ...native(6), 'water-temperature': '7.123' } }, protected: {} },
     finalRows: [hour(0, null), hour(1, null), hour(2, null), hour(3, 7.123, { provider: 'dmi', status: 'verified' }),
       hour(4, 7.123, { provider: 'not-for-output', status: 'verified' }),
       hour(5, 7.123, { provider: 'copernicus', status: 'verified' }),
       hour(6, 7.123, { provider: 'open-meteo', status: 'verified' }),
       hour(114, null)],
-  });
+  };
+  const result = safeWaterTemperatureEligibility(input);
   assert.deepEqual(result, {
     partId: 'public-part', forecastHours: 114,
     selected: { dmi: 1, copernicus: 1, 'open-meteo': 1, unknownSource: 1, missing: 3, unobserved: 107 },
@@ -74,7 +99,31 @@ test('temperature trace counts missing inputs separately and omits the four oute
       copernicus: { eligible: 0, noEligibleCandidate: 0, indexUnavailable: 3 },
       'open-meteo': { eligible: 0, noEligibleCandidate: 0, indexUnavailable: 3 },
     },
+    dmiNativeEndpoints: { active: { stored: 3, verified: 2 }, protected: { stored: 0, verified: 0 }, historical: null },
+    dmiMaterialization: { materializedHours: 3, eligibleBracketHours: 2, unobservedHours: 110 },
   });
+
+  const traceStart = source.indexOf('if (RAVSCORE_CURRENT_TRACE_PATH && WATER_TEMPERATURE_TRACE_PARTS.has(part.partId))');
+  const traceEnd = source.indexOf('const sourceAgeHour', traceStart);
+  assert.ok(traceStart > 0 && traceEnd > traceStart);
+  const runTrace = (partId, selection) => {
+    const reports = [];
+    const bulkId = identity.entityId;
+    vm.runInNewContext(source.slice(traceStart, traceEnd), {
+      part: { ...watchedPart, partId }, zoneId: watchedPart.zoneId, bulkId, partDmiIdentity: identity,
+      partForecastStartAt: referenceAt, RAVSCORE_CURRENT_TRACE_PATH: 'fixture',
+      WATER_TEMPERATURE_TRACE_PARTS: new Set([watchedPart.partId]), initialSelection: { source: selection },
+      bulkCache: { zones: { [bulkId]: { hourly: input.nativeRowsByScope.active } } },
+      deployedBulkCache: { zones: {} }, historicalDmiBulkCache: null, safeWaterTemperatureEligibility,
+      componentInputs: input.componentInputs, waterTemperatureEligibility: reports,
+      record: { hourly: input.sourceRows }, hourly: input.finalRows,
+    });
+    return reports;
+  };
+  assert.deepEqual(runTrace(watchedPart.partId, 'ORDINARY'), [result]);
+  assert.deepEqual(runTrace(watchedPart.partId, 'POINT_ACTIVATION')[0].dmiNativeEndpoints,
+    { ...result.dmiNativeEndpoints, protected: null });
+  assert.deepEqual(runTrace('unwatched-part', 'ORDINARY'), []);
 });
 
 test('normal PART production plans on current central identity and passes the prepared indexes into scoring', async () => {

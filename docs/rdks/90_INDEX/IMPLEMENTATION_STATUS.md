@@ -1,3 +1,7 @@
+## 1. december — isoleret sammenligning af backup og slettejournal
+
+I den manuelle prøve af en backup kan et ekstra arkiv-id vælge en nyere, autentificeret slettejournal. Prøven gendanner først den ældre kopi isoleret og undersøger derefter, om journalens bekræftede sletninger stadig findes i den. Kun status og optællinger vises. Ingen konti åbnes, ingen backupkvittering udstedes, og prøven vedrører kun journalen i det valgte arkiv. Kildekontrol og afprøvning med to faktiske arkiver afventer.
+
 ## 1. december — datoen fra Top 20 følger med til zonen
 
 Den offentlige prognose fra #434 viste lørdagens anbefaling i Top 20, men åbnede tirsdagens prognose i den valgte zone. Zonepanelet får nu datoen fra Top 20 og viser dagens bedste time eller beskeden om manglende anbefaling. Kortet vender fortsat tilbage til nu. Et efterfølgende dagvalg i panelet bevares, når zonen tegnes igen. Den lokale kortprøve dækker begge jagtformer og tre sprog. Offentlig levering og en gentagelse af browserprøven afventer.

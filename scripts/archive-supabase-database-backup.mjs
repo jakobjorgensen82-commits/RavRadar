@@ -235,7 +235,7 @@ function validateIndex(raw,pointer){
     need(offset===f.cipherBytes,'CHUNK_LENGTH');
   }
   if(chunked)need(ordinal<=CIPHER.parts&&wireBytes<=CIPHER.wireBytes,'R2_CAPTURE_HEADROOM');
-  return{index:x,manifest:m,manifestBytes,receiptBytes,completedAt:receipt.completedAt,chunked,cipherPartCount:ordinal,wireBytes};
+  return{index:x,manifest:m,manifestBytes,receiptBytes,startedAt:receipt.startedAt,completedAt:receipt.completedAt,chunked,cipherPartCount:ordinal,wireBytes};
 }
 const GET_SUFFIX='?document_key=eq.'+P.locatorKey+'&select=document_key,payload,version&limit=2';
 function locatorRows(rows){need(Array.isArray(rows)&&rows.length<=1,'LOCATOR_ROWS');if(!rows.length)return null;const r=rows[0];
@@ -459,7 +459,7 @@ async function bootstrap(c,indexSha256,materialization=null,roleGrantAudit=null)
       if(binary.subarray(0,INDEX_MAGIC.length).equals(INDEX_MAGIC)){diagnostics.legacyRequiresDbPointer++;if(indexSha256!==null)fail('BOOTSTRAP_LEGACY_REQUIRES_DB_POINTER');continue;}
       const pointer=selfIndexHeader(binary).pointer;pointer.index=descriptor;
       const opened=openIndex(binary,pointer,c.env),group=validateIndex(opened,pointer);candidates.push(candidateSummary(pointer,group));
-      if(indexSha256!==null)selected={pointer,opened};
+      if(indexSha256!==null)selected={pointer,opened,captureWindow:{startedAt:group.startedAt,completedAt:group.completedAt}};
     }catch(e){if(indexSha256!==null)throw e;const code=typeof e.code==='string'&&/^[A-Z][A-Z0-9_]*$/.test(e.code)?e.code:'INVALID_OR_UNSUPPORTED_INDEX';
       diagnostics.invalidOrUnsupported[code]=(diagnostics.invalidOrUnsupported[code]??0)+1;}
   }
@@ -478,7 +478,8 @@ async function bootstrap(c,indexSha256,materialization=null,roleGrantAudit=null)
   if(materialization){
     const sql=await materializeLocalDatabaseBackup({directory,destination:materialization.destination,manifestSha256:selected.pointer.manifestSha256},materialization.dependencies);
     return{...result,...sql,status:'R2_BOOTSTRAP_FIVE_SQL_FILES_MATERIALIZED_ONLY',selectionRequired:false,
-      ...(restoreCommitment===null?{indexSha256}:{indexCommitmentSha256:restoreCommitment}),remoteArchiveVerified:true};
+      ...(restoreCommitment===null?{indexSha256}:{indexCommitmentSha256:restoreCommitment}),remoteArchiveVerified:true,
+      ...(materialization.includeCaptureWindow?{captureWindow:selected.captureWindow}:{})};
   }
   return{...result,status:'R2_BOOTSTRAP_AUTHENTICATED_SQL_BYTE_ROUNDTRIP_ONLY',selectionRequired:false,indexSha256,remoteArchiveVerified:true,
     files:verified.files,totalSqlBytes:verified.totalSqlBytes,directory};
@@ -794,13 +795,15 @@ export async function rotateSupabaseDatabaseBackups({reserveIndexSha256,reserveI
 }
 
 export async function runSupabaseDatabaseArchive(options={},dependencies={}){
-  const {mode='discover',exportOptions={},indexSha256=null,indexCommitmentSha256=null,destination=null}=options;
+  const {mode='discover',exportOptions={},indexSha256=null,indexCommitmentSha256=null,destination=null,includeCaptureWindow=false}=options;
   need(['capture','discover','bootstrap','materialize'].includes(mode),'EXPLICIT_BACKUP_MODE');
   need(indexSha256===null||(['bootstrap','materialize'].includes(mode)&&hash(indexSha256)),'BOOTSTRAP_SHA');
   need(indexCommitmentSha256===null||mode==='materialize'&&indexSha256===null&&hash(indexCommitmentSha256),'MATERIALIZATION_COMMITMENT');
+  need(includeCaptureWindow===false||includeCaptureWindow===true&&mode==='materialize'&&indexCommitmentSha256!==null,
+    'MATERIALIZATION_CAPTURE_WINDOW_OPTIONS');
   if(mode==='materialize'){
     fields(options,Object.keys(options),'MATERIALIZATION_OPTIONS');
-    need(Object.keys(options).every(key=>['mode','destination','indexSha256','indexCommitmentSha256'].includes(key)),'MATERIALIZATION_OPTIONS');
+    need(Object.keys(options).every(key=>['mode','destination','indexSha256','indexCommitmentSha256','includeCaptureWindow'].includes(key)),'MATERIALIZATION_OPTIONS');
     need((dependencies.processImpl??process).platform==='linux','MATERIALIZATION_LINUX_REQUIRED');
     need(typeof destination==='string'&&path.isAbsolute(destination),'MATERIALIZATION_TARGET');
     need(dependencies.signal===undefined||dependencies.signal instanceof AbortSignal,'MATERIALIZATION_SIGNAL');
@@ -814,7 +817,7 @@ export async function runSupabaseDatabaseArchive(options={},dependencies={}){
     if(mode==='materialize'){
       const remaining=Math.min(P.maximumMs,P.maximumMs-(Date.now()-c.state.started));need(remaining>0,'REMOTE_DEADLINE');
       const horizon=AbortSignal.timeout(remaining),signal=dependencies.signal===undefined?horizon:AbortSignal.any([dependencies.signal,horizon]);
-      materialization={destination,indexCommitmentSha256,dependencies:{env,signal,processImpl:dependencies.processImpl??process}};
+      materialization={destination,indexCommitmentSha256,includeCaptureWindow,dependencies:{env,signal,processImpl:dependencies.processImpl??process}};
     }
     return mode==='capture'?await capture(c,exportOptions,{...dependencies,env}):bootstrapMode
       ?await bootstrap(c,indexSha256,materialization):await discover(c,materialization);
