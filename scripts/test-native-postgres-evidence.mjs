@@ -3860,7 +3860,8 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const expertFile='supabase/migrations/'+expert.filename;
   const expertAddress=treeFor(head).paths.has(expertFile);
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
-  const backupPrivacy=treeFor(head).paths.has('supabase/migrations/'+backup.filename);
+  const backupFile='supabase/migrations/'+backup.filename;
+  const backupPrivacy=treeFor(head).paths.has(backupFile);
   assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount
     +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy));
   assert.equal(current.complete,true);
@@ -3946,10 +3947,25 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
     assert.equal(current.accountErasureExpertAddressMigrationSha256,expert.sha256);
     await assert.rejects(capture(variant(expertFile,appendTo(expertFile,'\n-- changed expert SQL\n'))),
       /Account erasure expert address SQL input changed/);
-    const previous=await capture(variant(expertFile,null));
-    assert.equal(previous.sqlFiles,88);
-    assert.equal(previous.accountNoticeWebhookMigrationSha256,delivery.sha256);
-    assert.equal(previous.accountErasureExpertAddressMigrationSha256,undefined);
+    const predecessor=capture(variant(expertFile,null));
+    if(backupPrivacy)await assert.rejects(predecessor,/Backup admin privacy requires exact predecessor and native fixture/);
+    else{
+      const previous=await predecessor;
+      assert.equal(previous.sqlFiles,88);
+      assert.equal(previous.accountNoticeWebhookMigrationSha256,delivery.sha256);
+      assert.equal(previous.accountErasureExpertAddressMigrationSha256,undefined);
+    }
+  }
+  if(backupPrivacy){
+    assert.equal(current.backupAdminPrivacyMigrationSha256,backup.sha256);
+    await assert.rejects(capture(variant(backupFile,appendTo(backupFile,'\n-- changed backup privacy SQL\n'))),
+      /Backup admin privacy SQL input changed/);
+    await assert.rejects(capture(variant('scripts/lib/backup-admin-privacy-native-fixture.mjs',null)),
+      /Backup admin privacy requires exact predecessor and native fixture/);
+    const previous=await capture(variant(backupFile,null));
+    assert.equal(previous.sqlFiles,89);
+    assert.equal(previous.backupAdminPrivacyMigrationSha256,undefined);
+    assert.equal(previous.accountErasureExpertAddressMigrationSha256,expert.sha256);
   }
 
   const scope='js/core/package.json';
