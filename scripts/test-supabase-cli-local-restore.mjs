@@ -1215,12 +1215,19 @@ async function syntheticStatisticsPreferenceSql(root){
     need(parts.length===3&&parts[1].trim().endsWith(';'),'NATIVE_SESSION_STATS_SOURCE_BLOCK');
     return parts[1];
   };
-  const setter=block(2);
+  const setter=block(2).trim();
+  const canonical=accountErasureNativeFixtureSql(root,{nativeAuth:true});
+  const column=block(0).trim().match(/^alter table public\.account_statistics_preferences\n  add column ([^\n;]+);$/)?.[1];
+  const sourceTable=table?.replace('enabled boolean not null\n);','enabled boolean not null,\n  '+column+'\n);');
+  const sourceSetter=[setter,block(5).trim(),block(6).trim()].join('\n');
+  need(column&&sourceTable!==table&&canonical.split(sourceTable).length===2
+    &&canonical.split(sourceSetter).length===2,'NATIVE_SESSION_STATS_CANONICAL_DRIFT');
   const exclusive='  perform 1 from public.profiles where id = own_user_id for update;';
   const rowRead='  select revision into stored_revision from public.account_statistics_preferences';
   const exclusiveComment='  -- One existing owner row serializes even the first absent-preference insert.';
   need(table&&[exclusive,rowRead,exclusiveComment].every(text=>setter.split(text).length===2),'NATIVE_SESSION_STATS_SOURCE_EDGES');
-  const candidate=setter.replace('create function','create or replace function')
+  const restore=setter.replace('create function','create or replace function');
+  const candidate=restore
     .replace(exclusiveComment,'  -- The profile lock is shared with Auth. First writes serialize on the preference row.')
     .replace(exclusive,exclusive.replace('for update','for share'))
     .replace(rowRead,[
@@ -1228,8 +1235,43 @@ async function syntheticStatisticsPreferenceSql(root){
       '    values (own_user_id, false, 0) on conflict (user_id) do nothing;',
       rowRead,
     ].join('\n'));
-  return {installed:[table,block(0),setter,block(5),block(6)].join('\n'),candidate};
+  const bodySha=definition=>{
+    const parts=definition.split('$$');
+    need(parts.length===3,'NATIVE_SESSION_STATS_SOURCE_BODY');
+    return sha(Buffer.from(parts[1]));
+  };
+  return {restore,candidate,originalBodySha256:bodySha(restore),candidateBodySha256:bodySha(candidate)};
 }
+const SYNTHETIC_STATISTICS_PREFERENCE_CATALOG_SQL=`
+  select coalesce((select jsonb_build_object(
+    'bodySha256',encode(sha256(convert_to(f.prosrc,'UTF8')),'hex'),
+    'definer',f.prosecdef and f.proconfig=array['search_path=""'] and f.prorettype='jsonb'::regtype
+      and f.proargnames=array['p_enabled','p_expected_revision'] and f.pronargdefaults=0
+      and f.prolang=(select oid from pg_catalog.pg_language where lanname='plpgsql'),
+    'owned',f.proowner=current_user::regrole and t.relowner=current_user::regrole,
+    'acl',f.proacl::text,'tableAcl',t.relacl::text,
+    'canonicalAcl',has_function_privilege('authenticated',f.oid,'EXECUTE')
+      and not has_function_privilege('anon',f.oid,'EXECUTE')
+      and not exists(select 1 from pg_catalog.aclexplode(f.proacl) where grantee=0)
+      and not exists(select 1 from pg_catalog.aclexplode(t.relacl) where grantee=0)
+      and not exists(select 1 from unnest(array['anon','authenticated']) r(role_name)
+        where has_table_privilege(r.role_name,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    'tableShape',t.relkind='r' and t.relrowsecurity,
+    'columns',(select jsonb_agg(jsonb_build_array(a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,
+        pg_get_expr(d.adbin,d.adrelid)) order by a.attnum)
+      from pg_catalog.pg_attribute a left join pg_catalog.pg_attrdef d
+        on d.adrelid=a.attrelid and d.adnum=a.attnum
+      where a.attrelid=t.oid and a.attnum>0 and not a.attisdropped),
+    'constraints',(select array_agg(k.contype order by k.contype)=array['c','f','p']::"char"[]
+      and bool_and(k.convalidated and not k.condeferrable and case k.contype
+        when 'c' then pg_get_constraintdef(k.oid,true)='CHECK (revision >= 0)'
+        when 'f' then k.conkey=array[1]::smallint[] and k.confrelid='public.profiles'::regclass
+          and k.confkey=array[1]::smallint[] and k.confdeltype='c'
+        when 'p' then k.conkey=array[1]::smallint[]
+        else false end) from pg_catalog.pg_constraint k where k.conrelid=t.oid))
+    from pg_catalog.pg_class t cross join pg_catalog.pg_proc f
+    where t.oid=to_regclass('public.account_statistics_preferences')
+      and f.oid=to_regprocedure('public.set_own_statistics_preference(boolean,bigint)')),'null'::jsonb);`;
 function syntheticNativeStorageConfig(p){
   need(p.side==='B'&&/^rr_restore_[1-9][0-9]*_1_b$/.test(p.id)&&p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_STORAGE_B_PROJECT');
   const original=config(p.id,true,false),marker='\n[storage]\nenabled = false\n';
@@ -2168,7 +2210,14 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       and (select not enabled from public.account_automatic_erasure_policy where singleton));`),true);
     const preference=await syntheticStatisticsPreferenceSql(source.root);
     const preferenceSql=text=>psql(c,p,'NATIVE_SESSION_STATS_SQL',Buffer.from(text+'\n'),{ranges:new Map()});
-    await preferenceSql(preference.installed);
+    const preferenceCatalog=()=>value(SYNTHETIC_STATISTICS_PREFERENCE_CATALOG_SQL);
+    const originalPreference=await preferenceCatalog();
+    need(originalPreference?.bodySha256===preference.originalBodySha256&&originalPreference.definer
+      &&originalPreference.owned&&originalPreference.canonicalAcl&&originalPreference.tableShape
+      &&originalPreference.constraints,'NATIVE_SESSION_STATS_INSTALLED_CATALOG');
+    assert.deepEqual(originalPreference.columns,[
+      ['user_id','uuid',true,null],['enabled','boolean',true,null],['revision','bigint',true,'0'],
+    ]);
     const statsTarget=await fresh();
     await flags(statsTarget.id);
     const statsIssued=await login(statsTarget);
@@ -2218,7 +2267,6 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(await preferenceAbsent(),true);
     pass('B15_ORIGINAL_STATS_FIRST_CHOICE_BLOCKS_GO_TRUE_LOGIN_AND_REFRESH');
 
-    await preferenceSql(preference.candidate);
     const committedWitness=async(session,revision)=>{
       const observed=await snapshot(statsTarget.id);
       need(observed.activity===String(revision)&&observed.calls===revision&&observed.sessions===2
@@ -2231,18 +2279,32 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
         and mod(a.last_native_issue_xact::text::numeric,4294967296)=s.xmin::text::numeric));`),true);
     };
     let afterStats;
-    await withHeldRpc(choice,{},async()=>{
-      assert.equal(await preferenceAbsent(),true);
-      afterStats=await login(statsTarget);
-      const session=syntheticIssuedJwtClaims(afterStats.access_token,statsTarget.id).sessionId;
-      await committedWitness(session,2);
-      afterStats=await refreshStats(afterStats);
-      assert.equal(syntheticIssuedJwtClaims(afterStats.access_token,statsTarget.id).sessionId,session);
-      await committedWitness(session,3);
-      assert.equal(await preferenceAbsent(),true);
-    });
-    assert.equal(await value(`select to_jsonb(exists(select 1 from public.account_statistics_preferences
-      where user_id='${statsTarget.id}' and enabled and revision=1));`),true);
+    const restorePreference=async()=>{
+      await preferenceSql(preference.restore);
+      assert.deepEqual(await preferenceCatalog(),originalPreference);
+    };
+    await preferenceSql(preference.candidate);
+    try{
+      assert.deepEqual(await preferenceCatalog(),{...originalPreference,bodySha256:preference.candidateBodySha256});
+      await withHeldRpc(choice,{},async()=>{
+        assert.equal(await preferenceAbsent(),true);
+        afterStats=await login(statsTarget);
+        const session=syntheticIssuedJwtClaims(afterStats.access_token,statsTarget.id).sessionId;
+        await committedWitness(session,2);
+        afterStats=await refreshStats(afterStats);
+        assert.equal(syntheticIssuedJwtClaims(afterStats.access_token,statsTarget.id).sessionId,session);
+        await committedWitness(session,3);
+        assert.equal(await preferenceAbsent(),true);
+      });
+      assert.equal(await value(`select to_jsonb(exists(select 1 from public.account_statistics_preferences
+        where user_id='${statsTarget.id}' and enabled and revision=1));`),true);
+    }catch(error){
+      const failedStage=c.stage;
+      try{await restorePreference();}catch{}
+      c.stage=failedStage;
+      throw error;
+    }
+    await restorePreference();
     pass('B15_SHARED_STATS_FIRST_CHOICE_PRESERVES_GO_TRUE_LOGIN_REFRESH_AND_NATIVE_WITNESS');
 
     const beforeErasureLock=await snapshot(statsTarget.id);
@@ -2258,7 +2320,6 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(await value(`select to_jsonb(not exists(select 1 from public.account_erasure_operations
       where operation_id='${operation}'));`),true);
     pass('B16_REAL_ERASURE_PREPARATION_STILL_EXCLUDES_GO_TRUE_ISSUANCE');
-    await preferenceSql('drop function public.set_own_statistics_preference(boolean,bigint); drop table public.account_statistics_preferences;');
 
     const witnessTarget=await fresh();
     await flags(witnessTarget.id);
@@ -3641,6 +3702,13 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     assert.equal(sha(Buffer.from(existing.slice(0,boundary))),'68c09f952644e8e773b4de17f57cc9ce75e871f8cc028d994a0add485a433701',
       'The original49+17 default setup literal remains byte-identical');
     assert.equal(existing.slice(boundary),canonical.slice(canonical.indexOf(marker),canonical.indexOf('-- ACCOUNT_ASSISTANT_SCHEMA_GENERATED_END')));
+    const preference=await syntheticStatisticsPreferenceSql(source.root);
+    const setter='function public.set_own_statistics_preference(';
+    assert.equal(native.split('create table public.account_statistics_preferences (').length,2);
+    assert.equal(native.split('create '+setter).length,2);
+    assert(native.includes(preference.restore.replace('create or replace ','create ')));
+    assert(preference.candidate.startsWith('create or replace '+setter));
+    assert.notEqual(preference.candidateBodySha256,preference.originalBodySha256);
     assert(existing.includes('create table auth.users(id uuid primary key)'));
     assert(existing.includes('create function auth.uid()'));
     assert(!/\b(?:create|alter|drop)\s+(?:schema|extension)\b|\b(?:create|alter|drop)\s+(?:table|function|trigger|policy)\s+(?:if\s+not\s+exists\s+)?(?:auth|storage|extensions)\./i.test(native),
