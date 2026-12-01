@@ -2093,8 +2093,36 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     need(refreshSnapshot.calls===2&&refreshSnapshot.activity==='4'&&refreshSnapshot.sessions===1,
       'NATIVE_SESSION_OBSERVER_REFRESH_COEXISTENCE');
     pass('B11_REAL_AUTH_SESSION_OBSERVER_AND_HOOK_BOTH_CAPTURE');
-    await psql(c,p,'NATIVE_SESSION_WITNESS_FIXTURE',await fs.readFile(
-      path.join(source.root,'scripts/fixtures/account-session-activity-witness.sql')));
+    await sql(`drop trigger account_session_activity_observer on auth.sessions;
+      drop function public.account_session_activity_observer();`);
+    const {readFixedNativeActivityReceiptSource}=await import('./lib/account-native-activity-receipt-source.mjs');
+    const nativeReceipt=readFixedNativeActivityReceiptSource();
+    await psql(c,p,'NATIVE_SESSION_RECEIPT_BASELINE',Buffer.from(nativeReceipt.sql));
+    const witnessAppend=await fs.readFile(path.join(source.root,'scripts/fixtures/account-session-activity-witness.sql'));
+    const installWitness=()=>psql(c,p,'NATIVE_SESSION_WITNESS_FIXTURE',witnessAppend);
+    await sql('update public.account_automatic_erasure_policy set enabled=true where singleton;');
+    await assert.rejects(installWitness,{code:'SQLSTATE_P0001'});
+    await sql('update public.account_automatic_erasure_policy set enabled=false where singleton;');
+    await installWitness();
+    const witnessCatalog=await value(`select jsonb_build_object(
+      'guardOff',(select not session_guard_enabled and not notices_enabled from public.account_inactivity_policy where singleton),
+      'autoOff',(select not enabled from public.account_automatic_notice_policy where singleton)
+        and (select not enabled from public.account_automatic_erasure_policy where singleton),
+      'nativeReceiptHookBody',(select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+        pg_catalog.btrim(prosrc,E' \\n\\r\\t'), 'UTF8')), 'hex') from pg_catalog.pg_proc
+        where oid='public.account_native_activity_token_hook(jsonb)'::regprocedure),
+      'deferred',exists(select 1 from pg_catalog.pg_trigger where tgrelid='auth.sessions'::regclass
+        and tgname='account_session_activity_verification' and tgdeferrable and tginitdeferred and tgenabled='O'),
+      'private',not exists(select 1 from unnest(array['anon','authenticated','service_role','supabase_auth_admin']) as roles(name)
+        where pg_catalog.has_function_privilege(roles.name,'public.account_session_activity_guard()','EXECUTE')));`);
+    assert.deepEqual(witnessCatalog,{guardOff:true,autoOff:true,nativeReceiptHookBody:nativeReceipt.hookBodySha256,deferred:true,private:true});
+    const guardOffTarget=await fresh();
+    await flags(guardOffTarget.id);
+    await login(guardOffTarget);
+    const guardOffState=await snapshot(guardOffTarget.id);
+    need(guardOffState.activity==='1'&&guardOffState.coverage==='CAPTURING','NATIVE_SESSION_GUARD_OFF_LOGIN');
+    pass('B14_EXACT_MANAGED_APPEND_INSTALLS_OFF_AND_PRESERVES_NATIVE_RECEIPT_HOOK');
+    await sql('update public.account_inactivity_policy set session_guard_enabled=true where singleton;');
     const witnessTarget=await fresh();
     await flags(witnessTarget.id);
     const issuedWithWitness=await login(witnessTarget);
