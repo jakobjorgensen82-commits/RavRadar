@@ -2,7 +2,7 @@ name: Private RavRadar trip weather study
 
 on:
   schedule:
-    - cron: '47 6 1 * *'
+    - cron: '47 6 1-2 * *'
   workflow_dispatch:
     inputs:
       operation:
@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$PRIVATE_STUDY_EVENT_NAME" == schedule ]]; then
-            test "$PRIVATE_STUDY_EVENT_SCHEDULE" = '47 6 1 * *'
+            test "$PRIVATE_STUDY_EVENT_SCHEDULE" = '47 6 1-2 * *'
             test "$PRIVATE_STUDY_OPERATION" = export
             test "${PRIVATE_STUDY_EXPORT_MODE:-ordinary}" = ordinary
             test -z "$PRIVATE_STUDY_ENABLE_CONFIRMATION$PRIVATE_STUDY_FROZEN_MONTH$PRIVATE_STUDY_FROZEN_BINDING_SHA256$PRIVATE_STUDY_FROZEN_REPORT_SHA256"
