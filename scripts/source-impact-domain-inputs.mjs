@@ -478,7 +478,7 @@ export function analyzeSourceDomainInputs(input){
         ...(automaticAccountOff.get(ref)?[AUTOMATIC_ACCOUNT_OFF_SOURCE]:[]),
         ...(trees.get(ref).has(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE)?[ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE]:[]),
         ...[BACKUP_ADMIN_PRIVACY_SOURCE,BACKUP_ADMIN_PRIVACY_FIXTURE].filter(file=>trees.get(ref).has(file)),
-        ...(accountSessionActivityGuard.get(ref)?[ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE,ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE]:[])]:p.postgresModules;};
+        ...[ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE,ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE].filter(file=>trees.get(ref).has(file))]:p.postgresModules;};
     // All SQL stays in the real PG inventory; the known76th row grants no reuse.
     assert.equal(sql(input.baselineCommit).length,has601AppSchema
       ?77+2*Number(noticePresent(input.baselineCommit))+Number(receiptPresent(input.baselineCommit))+Number(usesAssistantBrowserProfile)

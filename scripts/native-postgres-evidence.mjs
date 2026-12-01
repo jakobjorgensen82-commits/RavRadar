@@ -2365,10 +2365,10 @@ async function captureAssistantNativePgInput(options,after601){
       'Backup admin privacy SQL input changed');
   }
   const accountSessionActivityGuard=index.has(ACCOUNT_SESSION_ACTIVITY_GUARD_SQL);
-  const accountSessionActivityGuardModules=accountSessionActivityGuard?
-    [ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE,ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE]:[];
+  const accountSessionActivityGuardModules=[ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE,ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE]
+    .filter(file=>index.has(file));
   if(accountSessionActivityGuard){
-    assert(backupAdminPrivacy&&accountSessionActivityGuardModules.every(file=>index.has(file)),
+    assert(backupAdminPrivacy&&accountSessionActivityGuardModules.length===2,
       'Account session activity guard requires exact SQL90 predecessor and native fixture');
     load([ACCOUNT_SESSION_ACTIVITY_GUARD_SQL]);
     const source=await read(ACCOUNT_SESSION_ACTIVITY_GUARD_SQL);
