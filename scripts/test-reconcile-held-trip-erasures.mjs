@@ -388,6 +388,25 @@ test('recovery replays a pending erasure on a rolled-back data shard while ordin
   assert.deepEqual(await verifyOnly(), {
     kind: 'TRIP_RESTORE_ERASURE_JOURNAL_READBACK_VERIFIED', epoch: restoreIdentity.epoch, owners: 1, retainedTripRowsSha256,
   });
+  const mutablePlan = structuredClone(resumedPlan);
+  let mutated = false;
+  const boundReadback = await reconcileCloudflareHeldTripErasures({
+    ...provider, restorePlan: mutablePlan, verifyOnly: true,
+    async fetchImpl(input, init) {
+      if (!mutated && new URL(input).pathname === '/rest/v1/rpc/read_trip_erasure_recovery_hold') {
+        mutated = true;
+        mutablePlan.intentId = '90000000-0000-4000-8000-000000000005';
+        mutablePlan.heldAt = '2026-08-26T11:56:00Z';
+        mutablePlan.targets.length = 0;
+      }
+      return provider.fetchImpl(input, init);
+    },
+  });
+  assert.equal(mutated, true);
+  assert.deepEqual(boundReadback, {
+    kind: 'TRIP_RESTORE_ERASURE_JOURNAL_READBACK_VERIFIED', epoch: restoreIdentity.epoch, owners: 1, retainedTripRowsSha256,
+  });
+  assert.equal(d1Writes, writesAfterReplay, 'The authenticated plan must survive awaited readback without issuing writes');
   const erasedInTarget = live.active[targetIndex].prepare(
     'select * from trip_owner_erasure_tombstones where owner_subject = ?'
   ).get(erased.subject);
