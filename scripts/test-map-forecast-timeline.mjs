@@ -858,8 +858,9 @@ try{
     cases++;
   }
   class Button {
-    constructor(dataset={}){this.dataset=dataset;this.events=new Map();this.classList={toggle(){}};}
+    constructor(dataset={}){this.dataset=dataset;this.events=new Map();this.attributes=new Map();this.classList={toggle(){}};}
     addEventListener(event,callback){this.events.set(event,callback);}
+    setAttribute(name,value){this.attributes.set(name,value);}
     click(){this.events.get('click')?.();}
   }
   const mapCallbacks=[...appSource.matchAll(/zone=>\{noteForecastShareUserIntent\(\);openZone\(zone,\{scroll:false\}\);\}/g)].map(row=>row[0]);
@@ -867,9 +868,19 @@ try{
   for(const language of ['da','de','en'])for(const mode of ['waders','beach']){
     globalThis.localStorage={getItem:()=>language};
     const panelCalls=[],shareCalls=[],loaded=[],errors=[];
-    const panel={innerHTML:'',hidden:true,querySelector:selector=>selector==='.zone-header'
-      ?{insertAdjacentElement:(_position,button)=>{panel.shareButton=button;}}:null,addEventListener(){},removeEventListener(){},
-      prepend(){},scrollIntoView(){},replaceChildren(){this.innerHTML='';}};
+    const panel={innerHTML:'',hidden:true,querySelector(selector){
+      if(selector==='.zone-header')return {insertAdjacentElement:(_position,button)=>{panel.shareButton=button;}};
+      if(selector!=='[data-forecast-section]')return null;
+      const payload=this.innerHTML.match(/class="forecast-payload">([^<]+)</)?.[1];
+      if(!payload)return null;
+      this.forecastButtons=[...this.innerHTML.matchAll(/class="forecast-score-day [^"]*" data-day-index="(\d+)"/g)]
+        .map(row=>new Button({dayIndex:row[1]}));
+      this.forecastDetail={innerHTML:''};
+      return {
+        querySelector:selector=>selector==='.forecast-payload'?{textContent:payload}:this.forecastDetail,
+        querySelectorAll:()=>this.forecastButtons,
+      };
+    },addEventListener(){},removeEventListener(){},prepend(){},scrollIntoView(){},replaceChildren(){this.innerHTML='';}};
     const list={style:{setProperty(){}},buttons:[],querySelectorAll:()=>list.buttons,
       set innerHTML(html){this.html=html;this.buttons=[...html.matchAll(/data-zone-id="([^"]+)"/g)].map(row=>new Button({zoneId:row[1]}));}};
     const national={tabs:[],querySelector:()=>list,querySelectorAll:()=>national.tabs,
@@ -961,6 +972,14 @@ try{
     const summary=JSON.parse(panel.innerHTML.match(/class="forecast-payload">([^<]+)</)[1]);
     assert.equal(summary[0].date,forecastDateKeyInTimeZone(freshNow),'Calendar remains based on real Now');
     assert.equal(summary.length,5);assert.equal(summary.flatMap(day=>day.hours).length,118);
+    const selectedDay=Number(lastTab.dataset.dayIndex);
+    assert.equal(summary[selectedDay].best.hour.time,last);
+    assert.equal(panel.forecastButtons[selectedDay].attributes.get('aria-selected'),'true',
+      'The zone forecast tab opened directly from Top20 matches the selected national day');
+    const automaticDetail=panel.forecastDetail.innerHTML;
+    assert.ok(automaticDetail.includes(t('score.bestTime')));
+    panel.forecastButtons[selectedDay].click();
+    assert.equal(panel.forecastDetail.innerHTML,automaticDetail,'Direct selection renders the same best hour as a manual click');
     assert.equal(list.html,selectedDayMarkup,'National selected day and ranking markup are unchanged');
     assert.deepEqual(loaded,[firstButton.dataset.zoneId]);
     assert.equal(uiState.conditions.publicRuntimeAvailability.selectedReferenceAt,generatedAt);
@@ -978,6 +997,18 @@ try{
     assert.equal(controller.snapshot().committedTime,generatedAt);
     assert.equal(controller.snapshot().requestedTime,generatedAt);
     assert.equal(panelCalls.at(-1)[5].mapForecastTime,null);assert.match(panel.innerHTML,/data-forecast-section/);
+    assert.equal(panel.forecastButtons[selectedDay].attributes.get('aria-selected'),'true',
+      'An earlier map fetch cannot change the zone forecast day after Top20 opens it');
+    const unavailableDay=summary.findIndex((day,index)=>index>0&&!day.best.recommended);
+    assert.ok(unavailableDay>0);
+    context.openZone(uiState.selectedZone,{forecastDate:summary[unavailableDay].date});
+    assert.equal(panel.forecastButtons[unavailableDay].attributes.get('aria-selected'),'true');
+    assert.ok(panel.forecastDetail.innerHTML.includes(t('score.noBestTime')));
+    panel.forecastButtons[selectedDay].click();
+    context.renderSelectedZone();
+    assert.equal(panel.forecastButtons[selectedDay].attributes.get('aria-selected'),'true',
+      'A later explicit zone-tab choice persists when the Top20-opened panel re-renders');
+    assert.equal(controller.snapshot().committedTime,generatedAt);
     assert.equal(errors.length,0);assert.equal(JSON.stringify(live),before,'Original live input is unchanged');
     // The actual caller's fresh timeline check, not a synthetic age predicate,
     // rejects both copy/share after the real selected hour has rolled out.

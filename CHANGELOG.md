@@ -1,3 +1,7 @@
+## 4.0.603 — åbn den valgte Top 20-dag
+
+- Et klik på en zone i Top 20 åbner den samme dato i zonens femdagesprognose. Kortets tidsskyder vender fortsat tilbage til nu.
+
 ## Drift — kontrol af kontoaktivitet klargjort
 
 - En kommende databaseændring kan opdage, at et gennemført login mangler i aktivitetsloggen. Før kontrollen kan bruges til inaktivitetsvarsling, afventer almindelig installation og kontrol af gendannelse.
