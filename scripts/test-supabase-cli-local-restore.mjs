@@ -2052,6 +2052,27 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:afterInstallLogin.refresh_token}});
     assert.equal((await snapshot(afterInstallTarget.id)).calls,2);
     pass('B10_INERT_OBSERVER_INSTALL_PRESERVES_NATIVE_LOGIN_AND_REFRESH');
+    const activeObserverTarget=await fresh();
+    await flags(activeObserverTarget.id);
+    // This leaves both automatic-account switches off and attaches the exact
+    // observer body only to this owned B fixture user. The normal Auth hook
+    // remains installed so its contribution can be counted independently.
+    await sql(`drop trigger account_session_activity_observer on auth.sessions;
+      create trigger account_session_activity_observer
+      after insert or update of refreshed_at on auth.sessions for each row
+      when (new.user_id = '${activeObserverTarget.id}'::uuid)
+      execute function public.account_session_activity_observer();`);
+    const observedLogin=await login(activeObserverTarget);
+    const observedSession=syntheticIssuedJwtClaims(observedLogin.access_token,activeObserverTarget.id).sessionId;
+    const loginSnapshot=await snapshot(activeObserverTarget.id);
+    need(loginSnapshot.calls===1&&loginSnapshot.activity==='2'&&loginSnapshot.sessions===1,
+      'NATIVE_SESSION_OBSERVER_LOGIN_COEXISTENCE');
+    const observedRefresh=await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:observedLogin.refresh_token}});
+    assert.equal(syntheticIssuedJwtClaims(observedRefresh.access_token,activeObserverTarget.id).sessionId,observedSession);
+    const refreshSnapshot=await snapshot(activeObserverTarget.id);
+    need(refreshSnapshot.calls===2&&refreshSnapshot.activity==='4'&&refreshSnapshot.sessions===1,
+      'NATIVE_SESSION_OBSERVER_REFRESH_COEXISTENCE');
+    pass('B11_REAL_AUTH_SESSION_OBSERVER_AND_HOOK_BOTH_CAPTURE');
     return Object.freeze({kind:'SYNTHETIC_B_GENUINE_AUTH198_POSITIVE_NATIVE_CAPTURE',authImage:IMAGES.auth,
       sourceSha256:source.sha256,noticeSourceSha256:source.noticeSha256,manualSourceSha256:manual.sha256,
       exactFunctionBodiesVerified:true,appScaffoldingSynthetic:true,realTwoYearHistoryVerified:false,
