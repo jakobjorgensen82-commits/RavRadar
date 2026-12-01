@@ -1710,7 +1710,9 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     await assert.rejects(()=>stageAutomatic(cancelledWork,toKeep),{code:'SQLSTATE_22023'});
     assert.equal(await remains(toKeep),true);
     automaticCases.push('CURRENT_AUTH_BINDING_AND_LOGIN_FIRST_RACE');
-    await sql(`insert into public.observations(id,user_id) values (7281,'${toErase.id}');`);
+    await sql(`insert into public.observations(id,user_id) values (7281,'${toErase.id}');
+      insert into public.account_statistics_preferences(user_id,enabled) values ('${toErase.id}',false);
+      insert into public.user_permissions(user_id,enabled) values ('${toErase.id}',false);`);
     const compareRestoredJournal=async journalSql=>readArchiveErasureComparison(Buffer.from(JSON.stringify(
       await value(restoredAccountErasureJournalStageSql+'\n'+journalSql+'\n'+restoredAccountErasureComparisonSql()),
     )));
@@ -1728,6 +1730,9 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(oldCopy.matchingAuthGenerations,1);
     assert.equal(oldCopy.survivingProfiles,1);
     assert.equal(oldCopy.survivingObservations,1);
+    assert.equal(oldCopy.survivingAccountActivityJournal,1);
+    assert.equal(oldCopy.survivingStatisticsPreferences,1);
+    assert.equal(oldCopy.survivingUserPermissions,1);
     assert.equal(oldCopy.missingFences,1);
     assert.equal(oldCopy.unrelatedControlPresent,true);
     assert.equal(oldCopy.reopenAuthority,false);
@@ -1766,7 +1771,8 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       scope:'ISOLATED_POSTGRES_ARCHIVE_JOURNAL_COMPARISON',status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL',
       confirmedTargets:1,stagedUnconfirmed:0,survivingAuthUsers:0,matchingAuthGenerations:0,unresolvedAuthGenerations:0,
       survivingProfiles:0,survivingSessions:0,
-      survivingRefreshTokens:0,survivingIdentities:0,survivingObservations:0,missingFences:0,
+      survivingRefreshTokens:0,survivingIdentities:0,survivingObservations:0,
+      survivingAccountActivityJournal:0,survivingStatisticsPreferences:0,survivingUserPermissions:0,missingFences:0,
       authUuidFencePresent:true,unrelatedControlPresent:true,reopenAuthority:false,
     });
     automaticCases.push('REAL_AUTH_DELETE_AND_PENDING_WITHOUT_D1_ACK');
@@ -2565,7 +2571,8 @@ function readArchiveErasureComparison(bytes){
   let report;
   try{report=JSON.parse(bytes.toString('utf8'));}catch{need(false,'ARCHIVE_ERASURE_REPORT_JSON');}
   const counts=['confirmedTargets','stagedUnconfirmed','survivingAuthUsers','matchingAuthGenerations','unresolvedAuthGenerations',
-    'survivingProfiles','survivingSessions','survivingRefreshTokens','survivingIdentities','survivingObservations','missingFences'];
+    'survivingProfiles','survivingSessions','survivingRefreshTokens','survivingIdentities','survivingObservations',
+    'survivingAccountActivityJournal','survivingStatisticsPreferences','survivingUserPermissions','missingFences'];
   need(report&&Object.keys(report).sort().join(',')===
       [...counts,'scope','status','authUuidFencePresent','unrelatedControlPresent','reopenAuthority'].sort().join(',')
     &&report.scope===restoredAccountErasureComparisonScope&&report.reopenAuthority===false

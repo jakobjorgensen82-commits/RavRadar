@@ -35,6 +35,9 @@ export function restoredAccountErasureComparisonSql() {
       (select count(*) from auth.refresh_tokens as t join confirmed as j on t.user_id::text = j.target_user_id::text) as tokens,
       (select count(*) from auth.identities as i join confirmed as j on i.user_id = j.target_user_id) as identities,
       (select count(*) from public.observations as o join confirmed as j on o.user_id = j.target_user_id) as observations,
+      (select count(*) from public.account_activity_journal as a join confirmed as j on a.user_id = j.target_user_id) as activity_rows,
+      (select count(*) from public.account_statistics_preferences as s join confirmed as j on s.user_id = j.target_user_id) as preference_rows,
+      (select count(*) from public.user_permissions as p join confirmed as j on p.user_id = j.target_user_id) as permission_rows,
       (select count(*) from confirmed as j where not exists (
         select from public.account_erasure_operations as old
         where old.operation_id = j.operation_id and old.target_user_id = j.target_user_id
@@ -60,7 +63,8 @@ export function restoredAccountErasureComparisonSql() {
     'scope', '${restoredAccountErasureComparisonScope}',
     'status', case
       when users > matched_generations then 'RESTORED_AUTH_GENERATION_UNVERIFIED'
-      when users + profiles + sessions + tokens + identities + observations > 0 then 'CONFIRMED_ERASURE_PRESENT'
+      when users + profiles + sessions + tokens + identities + observations + activity_rows + preference_rows + permission_rows > 0
+        then 'CONFIRMED_ERASURE_PRESENT'
       when staged_unconfirmed > 0 then 'ERASURE_STAGE_UNRESOLVED'
       when confirmed_targets = 0 then 'NO_QUALIFYING_ERASURES'
       when missing_fences > 0 or not auth_uuid_fence_present then 'ERASURE_FENCE_UNVERIFIED'
@@ -72,6 +76,8 @@ export function restoredAccountErasureComparisonSql() {
     'unresolvedAuthGenerations', users - matched_generations,
     'survivingProfiles', profiles, 'survivingSessions', sessions,
     'survivingRefreshTokens', tokens, 'survivingIdentities', identities, 'survivingObservations', observations,
+    'survivingAccountActivityJournal', activity_rows, 'survivingStatisticsPreferences', preference_rows,
+    'survivingUserPermissions', permission_rows,
     'missingFences', missing_fences, 'authUuidFencePresent', auth_uuid_fence_present,
     'unrelatedControlPresent', unrelated_control_present, 'reopenAuthority', false
   ) from counts;`;
