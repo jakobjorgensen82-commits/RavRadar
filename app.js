@@ -10,7 +10,7 @@ import { submitTripEvidenceObservation, syncPendingObservations } from "./js/ser
 import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.603&auth-tabs=20261129";
 import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.603";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.603";
-import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.603&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128";
+import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.603&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128&top20-zone-day=20261201";
 import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.603&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&trip-statistics-confirmation=20261201";
 import { openDeveloperDialog } from "./js/ui/developer-panel.js?v=4.0.603&trip-owner=20261129&trip-forecast=20261129";
 import { askRavRadar, quickQuestions, ravQuestionNeedsConditionDetails, classifyRavQuestion, assistantTopicForQuestion, assistantLocalFollowupAnswer, assistantPublicFollowupQuestion } from "./js/services/rav-assistant.js?v=4.0.603&locale=topic-tab-raman-20261127";
@@ -27,7 +27,7 @@ const incomingForecastShare=readForecastShare(location.href);
 if(incomingForecastShare.status==='valid'){
   setLanguage(incomingForecastShare.selection.language);applyDocumentTranslations();
 }
-const state = { mode:"waders", selectedZone:null, zoneLayer:null, zones:null, conditions:{ available:false,zones:{} }, flowArrows:null, currentScores:new Map(), forecastGroups:new Map(), forecastRenderId:0 };
+const state = { mode:"waders", selectedZone:null, selectedZoneForecastDate:null, zoneLayer:null, zones:null, conditions:{ available:false,zones:{} }, flowArrows:null, currentScores:new Map(), forecastGroups:new Map(), forecastRenderId:0 };
 const RUNTIME_SNAPSHOT_TEXT = Object.freeze({
   da:Object.freeze({
     ageUnknown:'Prognose for {time}.',
@@ -248,13 +248,20 @@ function renderSelectedZone() {
           &&timeline.times.includes(selection.time);
       }catch{return false;}
     }});
-  bindZoneInfoInteractions(infoPanel,state.selectedZone,state.mode,history,{onShowLocalParts:showSelectedZoneParts});
+  bindZoneInfoInteractions(infoPanel,state.selectedZone,state.mode,history,{
+    onShowLocalParts:showSelectedZoneParts,
+    forecastDate:state.selectedZoneForecastDate,
+    onForecastDayChange:state.selectedZoneForecastDate
+      ? date=>{state.selectedZoneForecastDate=date;}
+      : undefined,
+  });
   infoPanel.querySelector("[data-close-zone]")?.addEventListener("click",()=>{noteForecastShareUserIntent();closeZone();});
 }
 
-function openZone(zone,{scroll=true}={}) {
+function openZone(zone,{scroll=true,forecastDate=null}={}) {
   resetAssistantTopic();
   state.selectedZone=zone;
+  state.selectedZoneForecastDate=forecastDate;
   selectedZonePartsVisible=false;
   state.zoneLayer?.selectZone?.(zone.id);
   document.body.classList.add("zone-focus");
@@ -270,6 +277,7 @@ function closeZone() {
   forecastShareControlCleanup();forecastShareControlCleanup=()=>{};
   resetAssistantTopic();
   state.selectedZone=null;
+  state.selectedZoneForecastDate=null;
   compactZoneDetail=null;compactZoneFailure=null;
   selectedZonePartsVisible=false;
   state.zoneLayer?.selectZone?.(null);
@@ -391,7 +399,7 @@ async function renderNationalForecast() {
   if(renderId!==state.forecastRenderId)return false;
 
   const list=nationalForecast.querySelector(".national-forecast-list");
-  const render=index=>{nationalForecast.querySelectorAll(".national-day-tab").forEach((button,i)=>button.classList.toggle("active",i===index)); const rows=data[index].rows; list.style.setProperty("--national-column-rows",String(Math.max(1,Math.min(10,rows.length)))); list.innerHTML=rows.length?rows.map((item,i)=>`<button type="button" class="national-zone-row" data-zone-id="${item.zone.id}"><span class="rank">${i+1}</span><span><strong>${item.zone.name}</strong><small>${item.recommended?(item.isNow?t('forecast.bestNow'):t('forecast.bestAt',{time:formatDateTime(item.hour.time,{hour:'2-digit',minute:'2-digit'})})):t('forecast.seeHourly')}</small><small class="ranking-best-place">${t('ranking.bestPlace')}: ${item.result.score}</small>${scoreQualityMarker(item.result)}</span><b class="rank-score ${scoreRating(item.rankingDisplayScore).level}" title="${t('ranking.areaScore')}">${item.rankingDisplayScore}${exceptionalScoreMark(item.rankingDisplayScore)}</b></button>`).join(""):`<p class="ranking-empty">${t('forecast.noData')}</p>`; list.querySelectorAll("button").forEach(button=>button.addEventListener("click",()=>{noteForecastShareUserIntent();mapForecast.now();openZone(state.zones.features.find(f=>f.properties.id===button.dataset.zoneId).properties);}));};
+  const render=index=>{nationalForecast.querySelectorAll(".national-day-tab").forEach((button,i)=>button.classList.toggle("active",i===index)); const {date,rows}=data[index]; list.style.setProperty("--national-column-rows",String(Math.max(1,Math.min(10,rows.length)))); list.innerHTML=rows.length?rows.map((item,i)=>`<button type="button" class="national-zone-row" data-zone-id="${item.zone.id}"><span class="rank">${i+1}</span><span><strong>${item.zone.name}</strong><small>${item.recommended?(item.isNow?t('forecast.bestNow'):t('forecast.bestAt',{time:formatDateTime(item.hour.time,{hour:'2-digit',minute:'2-digit'})})):t('forecast.seeHourly')}</small><small class="ranking-best-place">${t('ranking.bestPlace')}: ${item.result.score}</small>${scoreQualityMarker(item.result)}</span><b class="rank-score ${scoreRating(item.rankingDisplayScore).level}" title="${t('ranking.areaScore')}">${item.rankingDisplayScore}${exceptionalScoreMark(item.rankingDisplayScore)}</b></button>`).join(""):`<p class="ranking-empty">${t('forecast.noData')}</p>`; list.querySelectorAll("button").forEach(button=>button.addEventListener("click",()=>{noteForecastShareUserIntent();mapForecast.now();openZone(state.zones.features.find(f=>f.properties.id===button.dataset.zoneId).properties,{forecastDate:date});}));};
   nationalForecast.querySelectorAll(".national-day-tab").forEach((button,index)=>button.addEventListener("click",()=>render(index))); render(0);
   return true;
 }

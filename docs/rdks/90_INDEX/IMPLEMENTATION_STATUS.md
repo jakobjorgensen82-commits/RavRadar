@@ -1,3 +1,7 @@
+## 1. december — datoen fra Top 20 følger med til zonen
+
+Den offentlige prognose fra #434 viste lørdagens anbefaling i Top 20, men åbnede tirsdagens prognose i den valgte zone. Zonepanelet får nu datoen fra Top 20 og viser dagens bedste time eller beskeden om manglende anbefaling. Kortet vender fortsat tilbage til nu. Et efterfølgende dagvalg i panelet bevares, når zonen tegnes igen. Den lokale kortprøve dækker begge jagtformer og tre sprog. Offentlig levering og en gentagelse af browserprøven afventer.
+
 ## 1. december — kontrol af kontoaktivitet ved login
 
 Den nye databaseændring klargør en kontrol af, at Supabase registrerer et gennemført login i den samme databasetransaktion. Den almindelige registrering fører fortsat aktivitetsloggen. Hvis kontrollen senere er slået til og et login mangler registrering, bliver grundlaget for at kalde kontoen inaktiv underkendt, og et ventende varsel annulleres. Kontrollens egen kontakt og begge automatiske kontofunktioner starter slået fra.

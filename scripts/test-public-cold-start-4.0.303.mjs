@@ -116,12 +116,15 @@ const tripForecastTag = '&trip-forecast=20261129';
 const previousTripForecastSuffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag + tripForecastTag;
 const previousZoneLinkSuffix = previousTripForecastSuffix + '&zone-link=20261201';
 const statisticsConfirmationTag = '&trip-statistics-confirmation=20261201';
+const previousStatisticsConfirmationSuffix = previousZoneLinkSuffix + statisticsConfirmationTag;
+const top20ZoneDayTag = '&top20-zone-day=20261201';
 const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
 assert.ok(suffix, 'The public page must load a versioned bootstrap.');
 const startupCacheParams = new URLSearchParams(suffix);
 assert.equal(startupCacheParams.get('v'), releaseVersion);
 assert.equal(startupCacheParams.get('zone-link'), '20261201');
 assert.equal(startupCacheParams.get('trip-statistics-confirmation'), '20261201');
+assert.equal(startupCacheParams.get('top20-zone-day'), '20261201');
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
@@ -162,7 +165,8 @@ assert.ok(workerTransportTag);
 const workerAssets = worker.replaceAll('${APP_VERSION}', releaseVersion)
   .replaceAll('${COMPACT_MAP}', workerMapTag).replaceAll('${PUBLIC_JSON_TRANSPORT}', workerTransportTag);
 const previousZonePanel = `./js/ui/info-panel.js?v=${releaseVersion}&ui=zone-panels-20261027&map=${workerMapTag}`;
-const zonePanel = previousZonePanel + waterLevelCardTag;
+const previousWaterLevelZonePanel = previousZonePanel + waterLevelCardTag;
+const zonePanel = previousWaterLevelZonePanel + top20ZoneDayTag;
 assert.ok(app.includes(`"${zonePanel}"`));
 assert.ok(workerAssets.includes(zonePanel));
 assert.ok(workerAssets.includes(`./js/ui/account-panel.js${accountPanelSuffix}`));
@@ -260,6 +264,7 @@ const previousDeliveredAssets = [
   [previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag, 'previous-trip-owner'],
   [previousTripForecastSuffix, 'previous-trip-forecast'],
   [previousZoneLinkSuffix, 'previous-zone-link'],
+  [previousStatisticsConfirmationSuffix, 'previous-statistics-confirmation'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
@@ -347,12 +352,15 @@ assert.ok(precached.includes(zonePanel));
 const previousZonePanelUrl = new URL(previousZonePanel, origin).href;
 const zonePanelUrl = new URL(zonePanel, origin).href;
 cached.set(previousZonePanelUrl, new Response('previous-zone-panel'));
+const previousWaterLevelZonePanelUrl = new URL(previousWaterLevelZonePanel, origin).href;
+cached.set(previousWaterLevelZonePanelUrl, new Response('previous-water-level-zone-panel'));
 for (let pass = 0; pass < 2; pass++) {
   let response;
   handlers.get('fetch')({request:{method:'GET',mode:'cors',url:zonePanelUrl},respondWith:value => {response=value;}});
   assert.equal(await (await response).text(), `new:${zonePanelUrl}`);
 }
 assert.equal(await cached.get(previousZonePanelUrl).clone().text(), 'previous-zone-panel');
+assert.equal(await cached.get(previousWaterLevelZonePanelUrl).clone().text(), 'previous-water-level-zone-panel');
 const oldHelpUrl = `${origin}/js/services/rav-assistant-public-help.js?v=${releaseVersion}&ui=public-help-20261120`;
 const previousPublishedHelpPath = `./js/services/rav-assistant-public-help.js?v=${releaseVersion}&ui=public-help-20261123&followup=daylight-20261122`;
 const previousOriginHelpPath = previousPublishedHelpPath.replace('ui=public-help-20261123', 'ui=public-help-20261123-origin-and-net');
