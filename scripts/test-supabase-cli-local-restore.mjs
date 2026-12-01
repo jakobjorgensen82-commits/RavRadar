@@ -1423,7 +1423,6 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     'initialOff',(select not notices_enabled and coverage_status='UNKNOWN' and not delivery_qualified
       from public.account_inactivity_policy where singleton));`);
   assert.deepEqual(catalog,{bodies:source.bodies,definers:true,hookAcl:true,kernelPrivate:true,browserAcl:true,noAuthTrigger:true,initialOff:true});
-  await restartSyntheticBWithNativeHook(c,p);
   const pending=[],cases=[];
   const track=promise=>{pending.push(promise);promise.catch(()=>{});return promise;};
   const sql=async text=>(await psql(c,p,'NATIVE_ACTIVITY_SQL',Buffer.from(text+'\n'))).toString().trim();
@@ -1486,6 +1485,38 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
   // All asynchronous native/psql calls are owned and settled before outer B cleanup.
   let firstError=null;
   try{
+    // B starts without the Auth hook. Compare real issuer commits with the app
+    // journal while the hook is off, before the existing restart with capture.
+    const gapUser=await fresh();
+    const beforeGap=await snapshot(gapUser.id);
+    const gapLogin=await login(gapUser);
+    const gapSession=syntheticIssuedJwtClaims(gapLogin.access_token,gapUser.id).sessionId;
+    const sessionState=()=>value(`select jsonb_build_object('count',count(*),
+      'refreshedMicros',max((extract(epoch from refreshed_at)*1000000)::bigint)::text)
+      from auth.sessions where user_id='${gapUser.id}' and id='${gapSession}';`);
+    const afterLogin=await sessionState();
+    need(afterLogin.count===1,'NATIVE_ACTIVITY_NO_HOOK_LOGIN_SESSION');
+    const refreshGap=async()=>{
+      const reply=await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:gapLogin.refresh_token}});
+      need(syntheticIssuedJwtClaims(reply.access_token,gapUser.id).sessionId===gapSession,
+        'NATIVE_ACTIVITY_NO_HOOK_REFRESH_SESSION');
+      return reply;
+    };
+    await refreshGap();
+    const afterRefresh=await sessionState();
+    const reused=await refreshGap();
+    const afterReuse=await sessionState();
+    need(afterRefresh.count===1&&afterReuse.count===1&&typeof afterRefresh.refreshedMicros==='string'
+      &&typeof afterReuse.refreshedMicros==='string'&&BigInt(afterReuse.refreshedMicros)>BigInt(afterRefresh.refreshedMicros),
+      'NATIVE_ACTIVITY_NO_HOOK_REFRESH_COMMIT');
+    const duringGap=await snapshot(gapUser.id);
+    assert.deepEqual(duringGap,{...beforeGap,sessions:1});
+    await auth(c,p,'/logout?scope=global',{method:'POST',token:reused.access_token,status:204});
+    assert.deepEqual(await sessionState(),{count:0,refreshedMicros:null});
+    assert.deepEqual(await snapshot(gapUser.id),beforeGap);
+    pass('B0_AUTH_SESSIONS_OBSERVABLE_WITHOUT_HOOK_AND_REMOVED_ON_LOGOUT');
+
+    await restartSyntheticBWithNativeHook(c,p);
     const target=await fresh();await flags(target.id);let notice=await qualify(target),before=await snapshot(target.id);
     const issued=await login(target);syntheticIssuedJwtClaims(issued.access_token,target.id);
     let after=await snapshot(target.id);need(BigInt(after.activity)===BigInt(before.activity)+1n&&after.calls===1,'NATIVE_ACTIVITY_PASSWORD_COMMIT');
