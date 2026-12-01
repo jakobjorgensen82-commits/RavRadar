@@ -707,6 +707,30 @@ try{
     const from=appSource.indexOf(start),to=appSource.indexOf(end,from+start.length);
     assert.ok(from>=0&&to>from,'Normal zone caller boundary absent: '+start);return appSource.slice(from,to);
   };
+  const expectedLinkedZone = { id: 'DK-B05-21', zoneStatus: 'active' };
+  const inactiveLinkedZone = { id: 'DK-B05-20', zoneStatus: 'inactive' };
+  const linkedZones = { features: [expectedLinkedZone, inactiveLinkedZone].map(properties => ({ properties })) };
+  class LegacyURLSearchParams extends URLSearchParams {
+    get size() { return undefined; }
+  }
+  const startupLink = fragment('  const linkedZoneParams =', '\n  openForecastShareSelection({');
+  for (const [search, intent, selectedZone, shouldOpen] of [
+    ['?zone=DK-B05-21', 0, null, true],
+    ['?zone=DK-B05-20', 0, null, false],
+    ['?zone=UNKNOWN', 0, null, false],
+    ['?zone=DK-B05-21&zone=DK-B05-21', 0, null, false],
+    ['?share=forecast&zone=DK-B05-21', 0, null, false],
+    ['?zone=DK-B05-21', 1, null, false],
+    ['?zone=DK-B05-21', 0, expectedLinkedZone, false],
+  ]) {
+    const opened = [];
+    vm.runInNewContext(startupLink, {
+      URLSearchParams: LegacyURLSearchParams, location: { search }, zones: linkedZones, forecastShareUserIntent: intent,
+      state: { selectedZone }, openZone: zone => opened.push(zone),
+    });
+    assert.deepEqual(opened, shouldOpen ? [expectedLinkedZone] : []);
+    cases++;
+  }
   // Actual assistant/trip callbacks, with deferred original data and fake UI/transport.
   {
     const part={id:'P1',zoneId:'Z1',name:'Testkyst'};

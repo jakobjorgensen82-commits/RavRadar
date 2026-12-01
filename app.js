@@ -842,6 +842,12 @@ try {
   performance.mark?.('ravradar:ready');
   coreViewReady=true;
   completeInitialDataReady(true);
+  const linkedZoneParams = new URLSearchParams(location.search);
+  const linkedZoneId = [...linkedZoneParams.keys()].length === 1 ? linkedZoneParams.get('zone') : null;
+  if (linkedZoneId && forecastShareUserIntent === 0 && !state.selectedZone) {
+    const linkedZone = zones.features.find(({ properties }) => properties.id === linkedZoneId && properties.zoneStatus === 'active');
+    if (linkedZone) openZone(linkedZone.properties);
+  }
   openForecastShareSelection({incoming:incomingForecastShare,controller:mapForecast,zones:state.zones,
     setMode,openZone,notice:showForecastShareNotice,language:getLanguage(),
     isStillRequested:()=>forecastShareUserIntent===0&&!state.selectedZone});

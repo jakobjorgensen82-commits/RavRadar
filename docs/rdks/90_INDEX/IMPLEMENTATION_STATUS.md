@@ -1,3 +1,7 @@
+## 1. december — åbning af en zone fra retningskontrollen
+
+Når en administrator vælger Vis på hovedkortet fra retningskontrollen, åbner det korte zonelink den aktive zone med den aktuelle prognose og brugerens valgte jagtform. En ugyldig eller inaktiv zone åbner oversigten. Tidsbundne prognoselinks følger deres eksisterende indlæsning. Ændringen afventer GitHub-kontrol og udgivelse.
+
 ## 1. december — fasthold gendannelsesplanen under kontrol af turlageret
 
 Efter verifikation af det krypterede arkiv bruger gendannelsen arkivets identitet, tidspunkt, berørte databaser og rækkekontrolsum, også efter ventetid på Cloudflare og Supabase. Den skrivefri kontrol er afprøvet lokalt med et ændret kalderobjekt under et opslag. Den følger fortsat det allerede verificerede arkiv. Det historiske Cloudflare-udfald og gendannelse fra en bevaret produktionskopi kræver fortsat særskilt driftsbevis.
