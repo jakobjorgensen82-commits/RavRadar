@@ -414,15 +414,15 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
         ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference']],
       ['verified', true, true, [allowedPreference, allowedPreference], true, 204,
         ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
-      ['verified default', true, true, [defaultPreference, defaultPreference], true, 204,
-        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
+      ['implicit default cannot bind', true, true, [defaultPreference], true, 204,
+        ['auth', 'cap', 'preference']],
       ['verified but no write', true, true, [allowedPreference, allowedPreference], true, 204,
         ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
     ]) {
       authenticated = signedIn;
       canBind = exists;
       permitQuota = label !== 'quota reached';
-      storeWitness = label === 'verified' || label === 'verified default';
+      storeWitness = label === 'verified';
       preference = pref.slice();
       env.TRIP_FORECAST_WITNESS_ENABLED = String(enabled);
       seen.length = 0;

@@ -152,7 +152,8 @@ async function assertFreshJobConsent(q, databases, row, info, request) {
   }
 }
 async function assertBasis(q, databases, row, info, request) {
-  const requiresForecastWitness = row.model_binding_json === forecastWitnessJobBinding(request.modelBinding);
+  const explicitPreference = row.model_binding_json === forecastWitnessJobBinding(request.modelBinding, { explicitPreference: true });
+  const requiresForecastWitness = explicitPreference || row.model_binding_json === forecastWitnessJobBinding(request.modelBinding);
   if (row.period_start !== request.period.start || row.period_end !== request.period.end
     || row.binding_sha256 !== info.bindingSha || row.policy_sha256 !== POLICY_ANCHOR.policy_sha256
     || row.accounting_sha256 !== POLICY_ANCHOR.accounting_sha256
@@ -160,7 +161,13 @@ async function assertBasis(q, databases, row, info, request) {
     || Date.parse(row.source_cutoff) > Date.parse(request.preferenceSnapshot.snapshotAt)) fail('AGGREGATE_JOB_BINDING_CHANGED');
   await assertFreshJobConsent(q, databases, row, info, request);
   if (['FAILED','INVALIDATED'].includes(row.phase)) fail('AGGREGATE_JOB_TERMINAL');
-  return requiresForecastWitness;
+  return { requiresForecastWitness, explicitPreference };
+}
+
+function allowedSubjects(request, explicitPreference) {
+  return new Set(request.preferenceSnapshot.accounts
+    .filter(account => account.enabled && (!explicitPreference || account.source === 'stored'))
+    .map(account => account.ownerSubject));
 }
 
 async function issueExistingRequest(q,databases,request,row,now) {
@@ -228,7 +235,8 @@ export async function startTripWeatherAggregateJob(databases, request, { now = D
       and not exists(select 1 from trip_weather_aggregate_jobs where job_key=?)
       and not exists(select 1 from trip_weather_aggregate_releases where period_start=?)`,
     [info.key,request.period.start,request.period.end,request.preferenceSnapshot.snapshotAt,AGGREGATE_JOB_EXECUTION.id,info.bindingSha,
-      requireForecastWitness ? forecastWitnessJobBinding(request.modelBinding) : canonicalJson(request.modelBinding),
+      requireForecastWitness ? forecastWitnessJobBinding(request.modelBinding, { explicitPreference: true })
+        : canonicalJson(request.modelBinding),
       POLICY_ANCHOR.policy_sha256,POLICY_ANCHOR.accounting_sha256,info.preferenceSha,erasureSha,
       info.erasureRevision,request.preferenceSnapshot.accounts.length,info.erasureRevision,info.key,request.period.start]);
     row = await read(q, control, info.key);
@@ -250,7 +258,7 @@ const leasePredicate = `job_key=? and revision=? and phase='SCANNING' and lease_
 export async function advanceTripWeatherAggregateJob(databases, request, { now = Date.now() } = {}) {
   const q = execution(databases), control = databases[0], info = await metadata(q, databases, request, now);
   let job = await read(q, control, info.key); if (!job) fail('AGGREGATE_JOB_MISSING');
-  const requiresForecastWitness = await assertBasis(q, databases, job, info, request);
+  const { requiresForecastWitness, explicitPreference } = await assertBasis(q, databases, job, info, request);
   const sourceFields = requiresForecastWitness ? WITNESS_ROW_FIELDS : ROW_FIELDS;
   if (job.phase === 'READY_INPUT') return progress(job);
   if (job.lease_token !== null && job.lease_until_ms > now) fail('AGGREGATE_JOB_BUSY');
@@ -283,7 +291,7 @@ export async function advanceTripWeatherAggregateJob(databases, request, { now =
     if (range.length) {
       const meta = range[0];
       if (!exact(meta, [...META_FIELDS,'payload_bytes']) || !integer(meta.payload_bytes, Number.MAX_SAFE_INTEGER)) fail('AGGREGATE_STORED_INTEGRITY_INVALID');
-      const allowed = new Set(request.preferenceSnapshot.accounts.filter(account => account.enabled).map(account => account.ownerSubject));
+      const allowed = allowedSubjects(request, explicitPreference);
       const erasedRows = await q.all(control, 'select owner_subject from trip_owner_erasure_tombstones where owner_subject=?', [meta.owner_subject]);
       if (erasedRows.length > 1 || erasedRows.some(row => !exact(row, ['owner_subject']) || row.owner_subject !== meta.owner_subject)) fail('AGGREGATE_TOMBSTONE_INVALID');
       const erased = new Set(erasedRows.map(row => row.owner_subject));
@@ -380,7 +388,7 @@ export async function advanceTripWeatherAggregateJob(databases, request, { now =
 export async function collectReadyTripWeatherAggregateJob(databases, request, { now = Date.now() } = {}) {
   const q = execution(databases), control = databases[0], info = await metadata(q, databases, request, now);
   const job = await read(q, control, info.key); if (!job) fail('AGGREGATE_JOB_MISSING');
-  const requiresForecastWitness = await assertBasis(q, databases, job, info, request);
+  const { requiresForecastWitness, explicitPreference } = await assertBasis(q, databases, job, info, request);
   const sourceFields = requiresForecastWitness ? WITNESS_ROW_FIELDS : ROW_FIELDS;
   if (job.phase !== 'READY_INPUT') fail('AGGREGATE_JOB_NOT_READY');
   if (job.lease_token !== null) fail('AGGREGATE_JOB_STATE_INVALID');
@@ -415,7 +423,7 @@ export async function collectReadyTripWeatherAggregateJob(databases, request, { 
   })) fail('AGGREGATE_TOMBSTONE_INVALID');
   if (await sha256Hex(canonicalJson(tombstones.map(item => item.owner_subject))) !== job.initial_erasure_sha256) fail('AGGREGATE_OWNER_SET_CHANGED');
   const erased = new Set(tombstones.map(item => item.owner_subject));
-  const allowed = new Set(request.preferenceSnapshot.accounts.filter(item => item.enabled).map(item => item.ownerSubject));
+  const allowed = allowedSubjects(request, explicitPreference);
   const selected = new Map(), seen = new Set(), tripIds = new Set();
   const state = { rowsRead: 0, payloadBytes: 0, after: '' };
   const recheckExclusions = { preference: 0, erased: 0, synthetic: 0, ineligible: 0, repeatContributor: 0 };

@@ -108,9 +108,11 @@ const LEGACY_ROWS = Object.freeze([
 ].map(row => Object.freeze(row)));
 const SHA = /^[a-f0-9]{64}$/;
 const VERIFIED_FORECAST_INPUT = 'VERIFIED_FORECAST_WITNESS_V1';
+const VERIFIED_FORECAST_STORED_PREFERENCE = 'VERIFIED_FORECAST_WITNESS_STORED_PREFERENCE_V1';
 
-export function forecastWitnessJobBinding(modelBinding) {
-  return canonicalJson({ inputPolicy: VERIFIED_FORECAST_INPUT, modelBinding });
+export function forecastWitnessJobBinding(modelBinding, { explicitPreference = false } = {}) {
+  const inputPolicy = explicitPreference ? VERIFIED_FORECAST_STORED_PREFERENCE : VERIFIED_FORECAST_INPUT;
+  return canonicalJson({ inputPolicy, modelBinding });
 }
 const fail = () => { throw new Error('AGGREGATE_JOB_ORIGINAL_BINDING_INVALID'); };
 
@@ -130,9 +132,11 @@ export async function readAggregateJobOriginalBinding(serialized, digest) {
       || new TextEncoder().encode(serialized).length > 4096) fail();
     let value;
     try { value = JSON.parse(serialized); } catch { fail(); }
-    binding = value?.inputPolicy === VERIFIED_FORECAST_INPUT ? value.modelBinding : value;
+    const explicitPreference = value?.inputPolicy === VERIFIED_FORECAST_STORED_PREFERENCE;
+    binding = explicitPreference || value?.inputPolicy === VERIFIED_FORECAST_INPUT ? value.modelBinding : value;
     if (!isExactCalibrationModelBinding(binding)
-      || (canonicalJson(binding) !== serialized && forecastWitnessJobBinding(binding) !== serialized)) fail();
+      || (canonicalJson(binding) !== serialized
+        && forecastWitnessJobBinding(binding, { explicitPreference }) !== serialized)) fail();
   }
   if (!isExactCalibrationModelBinding(binding)
     || await sha256Hex(canonicalJson(binding)) !== digest) fail();

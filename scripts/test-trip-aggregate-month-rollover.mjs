@@ -278,11 +278,12 @@ test('normal persisted model binding survives later releases without retagging o
   const request=(enabled=true,revision='0')=>({schemaVersion:1,period:previousClosedAggregateMonth(clock),modelBinding:binding,
     preferenceSnapshot:{schemaVersion:2,snapshotAt:new Date(clock).toISOString(),accounts:[{ownerSubject:owner.subject,
       enabled,revision,source:revision==='0'?'default':'stored'}]}});
-  const setup=async(tuple,{legacy=false,badDigest=false,badJson=false}={})=>{
+  const setup=async(tuple,{legacy=false,witnessV1=false,badDigest=false,badJson=false}={})=>{
     const rows=[];
     for(const [n,origin]of [[188,'self-reported'],[189,'synthetic-test']]){
       const payload=createSyntheticTripPayload(n,{observation_origin:origin,featureInput:{modelBinding:tuple}});
-      rows.push([0,{...await externalTripRecord({owner,payload,source:'supabase-migration'}),
+      const source=witnessV1&&origin==='self-reported'?'live':'supabase-migration';
+      rows.push([0,{...await externalTripRecord({owner,payload,source}),
         created_at:new Date(now-60000).toISOString()}]);
     }
     const f=fixture(rows,{bindingProposal:!legacy});fixtures.push(f);
@@ -295,7 +296,10 @@ test('normal persisted model binding survives later releases without retagging o
     const values=[key,req.period.start,req.period.end,req.preferenceSnapshot.snapshotAt,'rr-private-input-scan-v1-UNISSUED',
       badDigest?'0'.repeat(64):digest,POLICY_ANCHOR.policy_sha256,POLICY_ANCHOR.accounting_sha256,
       await sha256Hex(canonicalJson(req.preferenceSnapshot.accounts)),await sha256Hex(canonicalJson([])),0,1];
-    if(!legacy){names.push('model_binding_json');values.push(badJson?canonicalJson(binding):canonicalJson(tuple));}
+    if(!legacy){
+      names.push('model_binding_json');
+      values.push(badJson?canonicalJson(binding):witnessV1?forecastWitnessJobBinding(tuple):canonicalJson(tuple));
+    }
     f.dbs[0].prepare('insert into trip_weather_aggregate_jobs ('+names.join(',')+') values ('+names.map(()=>'?').join(',')+')').run(...values);
     if(legacy)f.dbs[0].exec(proposal);
     const original=f.originals(),header=f.header();
@@ -335,8 +339,8 @@ test('normal persisted model binding survives later releases without retagging o
     return{f,key,header,original,post,invoke,calls,preferences,replyMutation};
   };
   try{
-    for(const [tuple,legacy]of [[prior,true],[prior,false],[future,false]]){
-      clock=now;const x=await setup(tuple,{legacy});
+    for(const [tuple,options]of [[prior,{legacy:true}],[prior,{}],[future,{}],[prior,{witnessV1:true}]]){
+      clock=now;const x=await setup(tuple,options);
       clock=Date.UTC(new Date(now).getUTCFullYear(),new Date(now).getUTCMonth()+1,1)+1000;
       const report=await x.invoke();
       assert.deepEqual(report.modelBinding,tuple);assert.deepEqual(report.period,period);
@@ -357,7 +361,7 @@ test('normal persisted model binding survives later releases without retagging o
         .run(canonicalJson(binding),x.key),/AGGREGATE_JOB_ORIGINAL_BINDING_IMMUTABLE/);
       const next=await x.post(path,request());assert.equal(next.status,200);
       const created=x.f.dbs[0].prepare('select model_binding_json,binding_sha256 from trip_weather_aggregate_jobs where job_key<>?').get(x.key);
-      assert.equal(created.model_binding_json,forecastWitnessJobBinding(binding));
+      assert.equal(created.model_binding_json,forecastWitnessJobBinding(binding,{explicitPreference:true}));
       assert.equal(created.binding_sha256,await sha256Hex(canonicalJson(binding)));
       assert.deepEqual(x.f.accounting(),[1,1],'ny PENDING må ikke resample eller nulstille kvoten');
     }
@@ -746,13 +750,20 @@ test('new private jobs admit only forecasts verified before their immutable cuto
   const cutoff = new Date(now).toISOString();
   const createdAt = new Date(now - 60000).toISOString();
   const later = now + 30000;
+  const implicitOwner = await externalOwnerSubject({ userId: uuid(9001),
+    secret: 'synthetic-input-scan-pseudonym-secret-only-00000000' });
   const request = { schemaVersion: 1, period, modelBinding: binding, preferenceSnapshot: {
     schemaVersion: 2, snapshotAt: cutoff,
-    accounts: [{ ownerSubject: owner.subject, enabled: true, revision: '0', source: 'default' }],
+    accounts: [owner.subject, implicitOwner.subject].sort().map(ownerSubject => ({
+      ownerSubject, enabled: true, revision: '0', source: ownerSubject === owner.subject ? 'stored' : 'default',
+    })),
   } };
   const resumed = { ...request, preferenceSnapshot: { ...request.preferenceSnapshot, snapshotAt: new Date(later).toISOString() } };
   const placements = [];
-  for (const [id, witness] of [[810, null], [811, proof(cutoff)], [812, proof(createdAt)]]) {
+  for (const [id, witness, subject] of [
+    [810, null, owner], [811, proof(cutoff), owner], [812, proof(createdAt), owner],
+    [813, proof(createdAt), implicitOwner],
+  ]) {
     const warnings = id === 812 ? {
       calibration_eligible: false,
       data_quality_flags: [PUBLIC_EMERGENCY_LAST_COMPLETE_QUALITY_FLAG],
@@ -761,7 +772,7 @@ test('new private jobs admit only forecasts verified before their immutable cuto
       },
     } : {};
     const payload = createSyntheticTripPayload(id, { observation_origin: 'self-reported', ...warnings });
-    placements.push([0, { ...await externalTripRecord({ owner, payload, source: 'live' }),
+    placements.push([0, { ...await externalTripRecord({ owner: subject, payload, source: 'live' }),
       created_at: createdAt, forecast_witness: witness }]);
   }
   for (const requireForecastWitness of [false, true]) {
@@ -779,8 +790,11 @@ test('new private jobs admit only forecasts verified before their immutable cuto
       }
       const ready = await collect(f.d1, resumed, { now: later });
       assert.equal(result.phase, 'READY_INPUT');
-      const winner = f.dbs[0].prepare('select client_observation_id from trip_weather_aggregate_job_winners').get();
-      assert.equal(winner.client_observation_id, uuid(requireForecastWitness ? 812 : 810));
+      assert.deepEqual(plain(f.dbs[0].prepare(
+        'select client_observation_id from trip_weather_aggregate_job_winners order by client_observation_id').all()),
+        (requireForecastWitness ? [812] : [810, 813]).map(id => ({ client_observation_id: uuid(id) })));
+      assert.equal(ready.exclusions.preference, requireForecastWitness ? 1 : 0);
+      assert.equal(ready.selected.has(implicitOwner.subject), !requireForecastWitness);
       assert.equal(ready.exclusions.ineligible, requireForecastWitness ? 2 : 1);
       if (requireForecastWitness) assert.equal(ready.selected.get(owner.subject).calibrationEligible, false);
       assert.deepEqual(f.originals(), originals);
