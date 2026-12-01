@@ -88,6 +88,44 @@ async function qualifyCurrentAccountErasureChecks(receiptMode=false){
   return {manual:facit.checkReference,inactivity:inactivity?.checkReference??null,receipt};
 }
 const appProofMode=process.argv[2];
+const backupAdminPrivacyQualification=appProofMode==='--qualify-backup-admin-privacy-source';
+if(backupAdminPrivacyQualification||appProofMode==='--read-backup-admin-privacy-installed'){
+  try{
+    assert.equal(process.argv.length,3);
+    assert.equal(process.env.GITHUB_EVENT_NAME,'workflow_dispatch');
+    assert.equal(process.env.GITHUB_REF,'refs/heads/main');
+    assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
+    assert.equal(process.env.GITHUB_REPOSITORY,'jakobjorgensen82-commits/RavRadar');
+    assert.equal(process.env.GITHUB_JOB,'apply-trip-recovery-schema');
+    assert.equal(process.env.GITHUB_WORKFLOW_REF,
+      'jakobjorgensen82-commits/RavRadar/.github/workflows/apply-weather-model-binding-only.yml@refs/heads/main');
+    assert.equal(process.env.RAVRADAR_TRIP_RECOVERY_SCHEMA_CONFIRMATION,'APPLY-BACKUP-ADMIN-PRIVACY');
+    const head=execFileSync('git',['rev-parse','HEAD^{commit}'],{encoding:'utf8',timeout:10000}).trim();
+    assert.match(head,/^[a-f0-9]{40}$/);
+    assert.equal(head,process.env.GITHUB_SHA);
+    if(backupAdminPrivacyQualification){
+      const qualified=await qualifyExactMergedFullSource(process.env.RAVRADAR_BACKUP_ADMIN_PRIVACY_SOURCE_REFERENCE);
+      const {qualifiedBackupAdminPrivacy}=await import('./source-impact-full-baseline.mjs');
+      const {BACKUP_ADMIN_PRIVACY_MIGRATION}=await import('./lib/backup-admin-privacy-source.mjs');
+      const native=qualifiedBackupAdminPrivacy(qualified);
+      assert.equal(qualified.mergeCommit,head);
+      assert.equal(native?.candidateCommit,head);
+      assert.equal(native.migrationSha256,BACKUP_ADMIN_PRIVACY_MIGRATION.sha256);
+      assert(native.receipt.actualPostgres&&native.receipt.sqlExecuted&&native.receipt.readOnlyServiceRoleMetadata
+        &&native.receipt.matchesExistingTableGrants&&native.receipt.publicRolesDenied);
+      console.log(JSON.stringify({kind:'QUALIFIED_BACKUP_ADMIN_PRIVACY_SOURCE',migrationSha256:native.migrationSha256,
+        status:native.status,executedInThisRun:native.executedInThisRun}));
+    }else{
+      const {verifyInstalledBackupAdminPrivacy}=await import('./lib/private-trip-study-admin-transport.mjs');
+      console.log(JSON.stringify(await verifyInstalledBackupAdminPrivacy({supabaseUrl:process.env.SUPABASE_URL,
+        serviceRoleKey:process.env.SUPABASE_SERVICE_ROLE_KEY,publishableKey:process.env.SUPABASE_PUBLISHABLE_KEY})));
+    }
+  }catch{
+    console.error(backupAdminPrivacyQualification?'BACKUP_ADMIN_PRIVACY_SOURCE_PROOF_REQUIRED':'BACKUP_ADMIN_PRIVACY_READBACK_REQUIRED');
+    process.exitCode=1;
+  }
+  process.exit(process.exitCode??0);
+}
 const tripRecoveryQualification = appProofMode === '--qualify-trip-erasure-recovery-source';
 if (tripRecoveryQualification || appProofMode === '--read-trip-erasure-recovery-installed') {
   try {

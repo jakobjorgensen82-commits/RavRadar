@@ -5,6 +5,7 @@ import { assertPrivateTripStudyReport as assertPrivateNoisyProposal } from '../.
 import {assertClosedAggregatePeriod} from '../../supabase/functions/_shared/trip-aggregate-contract.js';
 import {canonicalJson,sha256Hex} from '../../supabase/functions/_shared/trip-storage.js';
 const PROJECT='afqhhdrkjfjtpadntdzo',BASE='https://'+PROJECT+'.supabase.co';
+export const BACKUP_ADMIN_PRIVACY_RPC_PATH='/rest/v1/rpc/read_ravradar_backup_admin_privacy';
 const fail=code=>{throw new Error(code);};
 // Fixed management READ ONLY query: catalogue/ACL/function definitions, never accounts.
 export const PRIVATE_STUDY_ADMIN_ACCESS_SQL=`select jsonb_build_object(
@@ -69,17 +70,40 @@ export function assertPrivateStudyAdminAccess(rows){
   }
   return true;
 }
-async function boundedJson(url,init,fetchImpl,maximum=32768){
+async function boundedJson(url,init,fetchImpl,maximum=32768,expectedStatuses){
   const controller=new AbortController();let reader;const timer=setTimeout(()=>controller.abort(),15000);
   try{return await Promise.race([(async()=>{
     const response=await fetchImpl(url,{...init,redirect:'error',cache:'no-store',credentials:'omit',signal:controller.signal});
-    if(response.redirected||!response.ok)fail('PRIVATE_STUDY_TRANSPORT_REJECTED');
+    if(response.redirected||(expectedStatuses?!expectedStatuses.includes(response.status):!response.ok))fail('PRIVATE_STUDY_TRANSPORT_REJECTED');
     reader=response.body?.getReader();if(!reader){if(response.status===201||response.status===204)return null;fail('PRIVATE_STUDY_TRANSPORT_INVALID');}let total=0;const chunks=[];
     for(;;){const part=await reader.read();if(part.done)break;if((total+=part.value.byteLength)>maximum)fail('PRIVATE_STUDY_TRANSPORT_BOUND');chunks.push(part.value);}
     const text=Buffer.concat(chunks).toString('utf8');return text?JSON.parse(text):null;
   })(),new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(Error('PRIVATE_STUDY_TRANSPORT_TIMEOUT')),{once:true}))]);}
   finally{clearTimeout(timer);controller.abort();try{void reader?.cancel().catch(()=>{});}catch{}}
 }
+export async function verifyInstalledBackupAdminPrivacy({supabaseUrl,serviceRoleKey,publishableKey,fetchImpl=fetch}){
+  if(String(supabaseUrl).replace(/\/$/,'')!==BASE||typeof serviceRoleKey!=='string'||serviceRoleKey.length<32
+    ||typeof publishableKey!=='string'||publishableKey.length<32||publishableKey===serviceRoleKey)
+    fail('BACKUP_ADMIN_PRIVACY_CONFIGURATION');
+  const endpoint=BASE+BACKUP_ADMIN_PRIVACY_RPC_PATH;
+  const rows=await boundedJson(endpoint,{method:'GET',headers:buildSupabaseAdminHeaders(serviceRoleKey)},fetchImpl,32768,[200]);
+  if(!Array.isArray(rows)||rows.length!==1||!rows[0]
+    ||Object.keys(rows[0]).sort().join(',')!=='current_access,history_access,metadata,prepared_access,version_metadata')
+    fail('BACKUP_ADMIN_PRIVACY_METADATA');
+  const {metadata,version_metadata:history,current_access,history_access,prepared_access}=rows[0];
+  if(current_access!==true||history_access!==true||typeof prepared_access!=='boolean'
+    ||!Array.isArray(history?.policies)||history.policies.length!==2)
+    fail('BACKUP_ADMIN_PRIVACY_ACCESS');
+  assertPrivateStudyAdminAccess([{metadata}]);
+  const aliases={ravradar_admin_document_versions_read:'ravradar_admin_documents_read',
+    ravradar_ravscore_checkpoint_versions_no_direct_read:'ravradar_ravscore_checkpoint_no_direct_read'};
+  if(!history.policies.every(policy=>Object.hasOwn(aliases,policy?.name)))fail('BACKUP_ADMIN_PRIVACY_METADATA');
+  assertPrivateStudyAdminAccess([{metadata:{...history,policies:history.policies.map(policy=>({...policy,name:aliases[policy.name]}))}}]);
+  const denial=await boundedJson(endpoint,{method:'GET',headers:{apikey:publishableKey}},fetchImpl,4096,[401,403]);
+  if(denial?.code!=='42501')fail('BACKUP_ADMIN_PRIVACY_ANONYMOUS_DENIAL_UNVERIFIED');
+  return {kind:'BACKUP_ADMIN_PRIVACY_READBACK',serviceRoleMetadataVerified:true,anonymousPermissionDenied:true,preparedAccess:prepared_access};
+}
+
 export async function publishPrivateTripStudyAdmin(report,{serviceRoleKey,accessToken,fetchImpl=fetch}={}){
   await assertPrivateNoisyProposal(report);const period=assertClosedAggregatePeriod(report.period);
   if(typeof serviceRoleKey!=='string'||serviceRoleKey.length<32

@@ -20,7 +20,7 @@ function normalExportTransport(temp,{failFile=null}={}){
   const spawnImpl=(command,args,options)=>{
     calls.push({command,args,options});const child=Object.assign(new EventEmitter(),{pid:++pid,stdout:new PassThrough(),stderr:new PassThrough(),unref(){}});alive.add(pid);
     queueMicrotask(async()=>{let code=0;try{
-      if(args[0]==='--version')child.stdout.write('2.117.0\n');
+      if(args[0]==='--version')child.stdout.write('3.4.0\n');
       else if(args[0]==='db'){const file=args[args.indexOf('--file')+1];await fs.writeFile(file,sql(path.basename(file)),{mode:0o600,flag:'wx'});if(path.basename(file)===failFile)code=1;}
     }catch{code=1;}alive.delete(child.pid);child.stdout.end();child.stderr.end();child.emit('exit',code,null);child.emit('close',code,null);});return child;
   };
@@ -34,7 +34,7 @@ async function writeManifest(directory,m){await fs.writeFile(path.join(directory
 async function rejectsCode(fn,code){await assert.rejects(fn,e=>e.code===code);}
 
 test('same normal five-file caller feeds gzip/GCM and exact SQL hashes; no Auth, R2 or Free authority',async t=>{
-  const f=normalExportTransport(await host(t)),r=await captureLocalDatabaseBackup({},f.dependencies());assert.equal(f.calls.length,7);
+  const f=normalExportTransport(await host(t)),r=await captureLocalDatabaseBackup({},f.dependencies());assert.equal(f.calls.length,6);
   const m=await manifest(r.directory);assert.equal(m.context.purpose,'SUPABASE_DATABASE_BACKUP/v1');assert.equal(m.context.project,'afqhhdrkjfjtpadntdzo');
   assert.equal(m.context.sourceHead,'a'.repeat(40));assert.equal(m.context.runId,'12345');assert.equal(m.context.runAttempt,'1');
   assert.deepEqual(m.files.map(x=>x.file),['roles.sql','schema.sql','data.sql','history-schema.sql','history-data.sql']);
@@ -81,7 +81,7 @@ test('unknown/nonzero process receipt cannot qualify local sealing',async t=>{
 });
 test('normal dump failure prevents the sealing stage entirely, with no external write path',async t=>{
   const temp=await host(t),f=normalExportTransport(temp,{failFile:'roles.sql'});await assert.rejects(()=>captureLocalDatabaseBackup({},f.dependencies()),e=>e.code==='SUPABASE_DB_EXPORT_FAILED');
-  assert.equal(f.calls.length,3);const roots=await fs.readdir(temp);assert.equal(roots.length,1);assert.ok(!(await fs.readdir(path.join(temp,roots[0]))).some(n=>n.startsWith('sealed-db-export-')));
+  assert.equal(f.calls.length,2);const roots=await fs.readdir(temp);assert.equal(roots.length,1);assert.ok(!(await fs.readdir(path.join(temp,roots[0]))).some(n=>n.startsWith('sealed-db-export-')));
 });
 test('hosted-only capture refuses self-hosted before normal CLI or private operation creation',async t=>{
   const temp=await host(t),f=normalExportTransport(temp);f.env.RUNNER_ENVIRONMENT='self-hosted';await rejectsCode(()=>captureLocalDatabaseBackup({},f.dependencies()),'HOSTED_VM_REQUIRED');assert.equal(f.calls.length,0);assert.deepEqual(await fs.readdir(temp),[]);
@@ -112,7 +112,7 @@ test('explicit materialization uses the normal shared decrypt/hash sink and writ
   assert.deepEqual((await fs.readdir(target.destination)).sort(),['roles.sql','schema.sql','data.sql','history-schema.sql','history-data.sql'].sort());
   for(const file of r.files){const b=await fs.readFile(path.join(target.destination,file.file)),st=await fs.lstat(path.join(target.destination,file.file),{bigint:true});assert.ok(b.equals(sql(file.file)));assert.equal(file.sha256,sha(b));assert.equal(file.bytes,b.length);assert.equal(st.nlink,1n);
     if(process.platform==='linux'){assert.equal(st.mode&0o077n,0n);assert.equal(st.uid,BigInt(process.getuid()));}}
-  assert.ok(!JSON.stringify(r).includes('INSERT')&&!JSON.stringify(r).includes('synthetic-existing-db-backup-master'));assert.equal(entry.f.calls.length,7,'no new CLI execution');
+  assert.ok(!JSON.stringify(r).includes('INSERT')&&!JSON.stringify(r).includes('synthetic-existing-db-backup-master'));assert.equal(entry.f.calls.length,6,'no new CLI execution');
   assert.ok((await fs.readFile(path.join(entry.directory,'manifest.json'))).equals(before));assert.equal((await verifyLocalDatabaseBackup({directory:entry.directory},{env:entry.f.env})).manifestSha256,r.manifestSha256);
 });
 test('materialization wrong pin, unsupported platform, prior abort or extra options refuse without target files',async t=>{
