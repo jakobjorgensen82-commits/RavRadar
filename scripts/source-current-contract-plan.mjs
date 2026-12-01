@@ -717,6 +717,23 @@ export function isFixedAssistant1712WorkflowAddition(before,after){
   return after===expected;
 }
 
+export function retainsTripWorkerSourceHistory(before,after){
+  const heading='\n  repair-existing-worker:\n';
+  const start=before.indexOf(heading);
+  if(start<0)return false;
+  let worker=before.slice(start);
+  const edits=[
+    ["          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main\n","          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main\n"],
+    ["          git fetch --no-tags --depth=1 origin \"$legacy_source_head\"\n","          git fetch --no-tags origin \"$legacy_source_head\"\n"],
+    ["if: always() && (steps.source-record.outcome == 'success' || (steps.source-proof.outcome == 'success' && steps.source-proof.outputs.required == 'false'))","if: always() && ((steps.source-record.outcome == 'success' && steps.source-gate.outcome == 'success') || (steps.source-proof.outcome == 'success' && steps.source-proof.outputs.required == 'false'))"],
+  ];
+  for(const [oldValue,newValue]of edits){
+    if(worker.split(oldValue).length!==2)return false;
+    worker=worker.replace(oldValue,()=>newValue);
+  }
+  return after===before.slice(0,start)+worker;
+}
+
 export function currentWorkflowTargets(relative){
   assert.equal(arguments.length,1);
   if(typeof relative!=='string'||!/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(relative))return null;
@@ -1544,11 +1561,16 @@ export function planSourceCurrentContractsFromGit(input){
         &&!isAdditiveOwnedCacheNativeWorkflowChange(
           readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file)))
         return refuse('CURRENT_VALIDATION_WORKFLOW_REQUIRES_FULL');
-      if(file==='.github/workflows/deploy-trip-storage.yml'
-        &&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'
-          ||!isFixedAssistant1712WorkflowAddition(
-            readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file))))
-        return refuse('CURRENT_FIXED_ASSISTANT_DIAGNOSTIC_WORKFLOW_REQUIRES_FULL');
+      let tripWorkerHistoryOnly=false;
+      if(file==='.github/workflows/deploy-trip-storage.yml'){
+        if(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644')
+          return refuse('CURRENT_FIXED_ASSISTANT_DIAGNOSTIC_WORKFLOW_REQUIRES_FULL');
+        const before=readCommittedText(input.baselineCommit,file);
+        const after=readCommittedText(input.candidateCommit,file);
+        tripWorkerHistoryOnly=retainsTripWorkerSourceHistory(before,after);
+        if(!tripWorkerHistoryOnly&&!isFixedAssistant1712WorkflowAddition(before,after))
+          return refuse('CURRENT_FIXED_ASSISTANT_DIAGNOSTIC_WORKFLOW_REQUIRES_FULL');
+      }
       if(pathAreas.get(file)?.includes('ownedCacheNative')
         &&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'))
         return refuse('CURRENT_OWNED_CACHE_NATIVE_REQUIRES_EXISTING_REGULAR_SOURCE');
@@ -1610,7 +1632,7 @@ export function planSourceCurrentContractsFromGit(input){
       const pagesAndSupportOnly=file===WEATHER_BUILD&&!supportOnly&&isPagesAndSupportOnlyWeatherBuildChange(
         readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file));
       const areas=(recoveryAreas??(recoveryScope?['dmiCollectionRecovery']:dmiAreas))??(supportOnly?['workflowSupport']:pagesAndSupportOnly?['pages','workflowSupport']:
-        pathAreas.get(file)??(/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
+        tripWorkerHistoryOnly?['tripStorage']:pathAreas.get(file)??(/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
       if(!areas){unknown.push(file);continue;}
       for(const area of areas){if(!selected.has(area))selected.set(area,[]);selected.get(area).push(file);}
       if(HISTORICAL_UPDATER_PATHS.has(file)||WEATHER_OPERATION_PATHS.has(file)||sourceControlPaths.has(file)||TRIP_R2_PROBE_PATHS.includes(file)||historicalPaths.has(file)||areas.includes('compatibility')||areas.includes('assistantEdge')||areas.includes('assistantDiagnostic')||areas.includes('assistantDiagnostic1712')||areas.includes('accountActivityHookRead')||areas.includes('mailOwnerProbe')||areas.includes('currentInstalledCodeOnly')||areas.includes('workflowSupport')||areas.includes('weatherPublication')||areas.includes('dmiBudget')||areas.includes('dmiCollectionRecovery')||areas.includes('adminHistory')||areas.includes('sharing')||areas.includes('privateStudy')||areas.includes('tripStorage')||areas.includes('tripRecovery')||areas.includes('releaseMetadata')||areas.includes('ownerErasure')||areas.includes('weatherProgressRecovery')||areas.includes('ownedCacheNative')||file.startsWith('scripts/test-'))

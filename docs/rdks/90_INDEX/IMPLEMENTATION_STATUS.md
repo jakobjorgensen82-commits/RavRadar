@@ -1,3 +1,7 @@
+## 1. december — bevar Git-historikken ved installation af den eksisterende turlogserver
+
+Installationskørsel #78 stoppede før ændringer af turlageret. Jobbet hentede hele Git-historikken og begrænsede den derefter til ét commit. Kildekontrollen kunne derfor hverken bekræfte den godkendte rettelse eller aflæse dens forælder til en ny kontrol. Den afgrænsede turloginstallation genopfrisker nu hovedgrenen med historikken bevaret. Kun en bestået kontrol kan gemme en kvittering til genbrug i vejrjobbet. Fejlede kontroller fremgår stadig af installationsloggen. Rettelsen afventer GitHub-kontrol og en faktisk installation.
+
 ## 1. december — åbning af en zone fra retningskontrollen
 
 Når en administrator vælger Vis på hovedkortet fra retningskontrollen, åbner det korte zonelink den aktive zone med den aktuelle prognose og brugerens valgte jagtform. En ugyldig eller inaktiv zone åbner oversigten. Tidsbundne prognoselinks følger deres eksisterende indlæsning. Ændringen afventer GitHub-kontrol og udgivelse.
