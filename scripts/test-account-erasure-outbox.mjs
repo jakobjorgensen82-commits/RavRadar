@@ -547,6 +547,13 @@ test('automatic OFF workflow has one bounded write followed by authoritative rea
    '--account-session-activity-guard-source','--read-account-session-activity-guard-before',
    'supabase db push --linked --skip-vault','--read-account-session-activity-guard-installed'];
  for(let index=1;index<guardOrder.length;index++)assert(migration.indexOf(guardOrder[index])>migration.indexOf(guardOrder[index-1]));
+ const statisticsShare='APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE';
+ assert(migration.includes(statisticsShare));
+ assert(!edge.includes(statisticsShare));
+ const shareOrder=['--qualify-statistics-preference-profile-share-source','--statistics-preference-profile-share-source',
+   '--read-statistics-preference-profile-share-before','supabase db push --linked --skip-vault',
+   '--read-statistics-preference-profile-share-installed'];
+ for(let index=1;index<shareOrder.length;index++)assert(migration.indexOf(shareOrder[index])>migration.indexOf(shareOrder[index-1]));
 });
 
 test('account notice SQL alone is installable and the normal ledger admits it only once applied', async () => {
@@ -556,11 +563,14 @@ test('account notice SQL alone is installable and the normal ledger admits it on
   const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert} = await import('./lib/account-erasure-expert-address-source.mjs');
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup} = await import('./lib/backup-admin-privacy-source.mjs');
   const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard,readAccountSessionActivityGuardSql} = await import('./lib/account-session-activity-guard-source.mjs');
+  const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share,readStatisticsPreferenceProfileShareSql} =
+    await import('./lib/statistics-preference-profile-share-source.mjs');
   const {
     ACCOUNT_NOTICE_DELIVERY_MIGRATION: notice, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION: privacy,
     CHECKPOINT_BOUNDED_PRIVACY_MIGRATION: bounded,
     CHECKPOINT_SCALAR_WALK_MIGRATION: scalar, TRIP_ERASURE_RECOVERY_SQL: trip, REQUIRED_CUTOVER_MIGRATIONS,
-    assertAccountNoticeDeliveryMigrationPlan, assertAccountSessionActivityGuardMigrationPlan, assertSupabaseMigrationsApplied,
+    assertAccountNoticeDeliveryMigrationPlan, assertAccountSessionActivityGuardMigrationPlan,
+    assertStatisticsPreferenceProfileShareMigrationPlan, assertSupabaseMigrationsApplied,
     hydrateTemporaryRemoteMigrationHistory, prepareTemporarySupabaseCutoverWorkdir,
   } = await import('./integrated-cutover-readiness.mjs');
   const temp = await fs.promises.mkdtemp(join(tmpdir(), 'ravradar-notice-ledger-'));
@@ -644,11 +654,74 @@ test('account notice SQL alone is installable and the normal ledger admits it on
     });
     assert.equal(await readAccountSessionActivityGuardSql(ordinaryAfterGuard.migrationsDirectory),await readAccountSessionActivityGuardSql());
     assertSupabaseMigrationsApplied(guardInstalledBefore+guardInstalled);
+    const shareView=await prepareTemporarySupabaseCutoverWorkdir({
+      workdir:join(temp,'share-profile'),includeStatisticsPreferenceProfileShareSource:true,
+    });
+    const ordinaryAfterShare=await prepareTemporarySupabaseCutoverWorkdir({workdir:join(temp,'after-share-profile')});
+    await assert.rejects(fs.promises.access(join(ordinaryAfterShare.migrationsDirectory,share.filename)),{code:'ENOENT'});
+    await assert.rejects(prepareTemporarySupabaseCutoverWorkdir({workdir:join(temp,'mixed'),
+      includeStatisticsPreferenceProfileShareSource:true,includeAccountSessionActivityGuardSource:true}));
+    const afterGuardHistory=guardHistory+'\n | '+guard.version+' | state';
+    const sharePending='\n'+share.version+' | | pending';
+    const shareInstalled='\n'+share.version+' | '+share.version+' | state';
+    const shareDry=dry+'Would push these migrations:\n • '+share.filename+'\nFinished supabase db push.';
+    await hydrateTemporaryRemoteMigrationHistory({workdir:shareView.workdir,migrationListText:afterGuardHistory+sharePending});
+    const planShare=(migrationListText,dryRunText)=>assertStatisticsPreferenceProfileShareMigrationPlan({
+      migrationListText,dryRunText,migrationsDirectory:shareView.migrationsDirectory,
+    });
+    assert.deepEqual((await planShare(guardInstalledBefore+guardInstalled+sharePending,shareDry)).pendingVersions,[share.version]);
+    await assert.rejects(planShare(guardInstalledBefore+sharePending,shareDry));
+    await assert.rejects(planShare(guardInstalledBefore+guardInstalled+sharePending,guardDry));
+    await assert.rejects(planShare(guardInstalledBefore+guardPending+sharePending,shareDry));
+    assert.throws(()=>assertSupabaseMigrationsApplied(guardInstalledBefore+guardInstalled+sharePending));
+    assert.deepEqual((await planShare(guardInstalledBefore+guardInstalled+shareInstalled,noop)).pendingVersions,[]);
+    await hydrateTemporaryRemoteMigrationHistory({workdir:ordinaryAfterShare.workdir,
+      migrationListText:afterGuardHistory+'\n | '+share.version+' | state'});
+    assert.equal(await readStatisticsPreferenceProfileShareSql(ordinaryAfterShare.migrationsDirectory),await readStatisticsPreferenceProfileShareSql());
+    assertSupabaseMigrationsApplied(guardInstalledBefore+guardInstalled+shareInstalled);
+    await fs.promises.appendFile(join(shareView.migrationsDirectory,share.filename),'-- corrupt SQL');
+    await assert.rejects(planShare(guardInstalledBefore+guardInstalled+sharePending,shareDry));
     await fs.promises.appendFile(join(targeted.migrationsDirectory, notice.filename), '-- corrupt SQL');
     await assert.rejects(plan(unchecked() + pendingRow, pending), /Exact account notice delivery SQL required/);
   } finally {
     await fs.promises.rm(temp, {recursive:true, force:true});
   }
+});
+
+test('statistics profile SHARE current readback requires the exact ledger and setter together',async()=>{
+  const {buildStatisticsPreferenceRevision}=await import('./build-statistics-preference-revision.mjs');
+  const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share}=await import('./lib/statistics-preference-profile-share-source.mjs');
+  const {statisticsPreferenceRevisionCatalogQuery,statisticsPreferenceProfileShareCatalogQuery,
+    verifyInstalledStatisticsPreferenceRevisionSchema,verifyInstalledStatisticsPreferenceProfileShareSchema,
+  }=await import('./verify-account-assistant-schema.mjs');
+  const {afterExpected:original}=await buildStatisticsPreferenceRevision();
+  const candidate=structuredClone(original);
+  candidate.functions.set_own_statistics_preference.bodySha256=share.setterBodySha256;
+  const query=await statisticsPreferenceProfileShareCatalogQuery();
+  assert.match(query,new RegExp(share.setterStatementSha256));
+  assert.doesNotMatch(query,/\b(?:from|join)\s+public\.account_/i);
+  const send=(document,expectedQuery)=>async(_url,init)=>{
+    assert.deepEqual(JSON.parse(init.body),{query:expectedQuery,read_only:true});
+    return new Response(JSON.stringify([{metadata:document}]),{status:201});
+  };
+  const legacy=catalog=>verifyInstalledStatisticsPreferenceRevisionSchema({accessToken:'synthetic',
+    fetchImpl:send(catalog,statisticsPreferenceRevisionCatalogQuery)});
+  const read=(phase,catalog,ledger)=>verifyInstalledStatisticsPreferenceProfileShareSchema({accessToken:'synthetic',phase,
+    fetchImpl:send({catalog,ledger},query)});
+  const before={revisionInstalled:true,sessionGuardInstalled:true,matchingRows:0,exactRows:0};
+  const installed={...before,matchingRows:1,exactRows:1};
+  assert.equal((await legacy(original)).schemaVersion,2);
+  await assert.rejects(legacy(candidate),/ACCOUNT_ASSISTANT_CATALOG_MISMATCH/);
+  assert.equal((await read('current',original,{...before,sessionGuardInstalled:false})).statisticsPreferenceProfileShareInstalled,false);
+  assert.equal((await read('before',original,before)).statisticsPreferenceProfileShareInstalled,false);
+  assert.equal((await read('installed',candidate,installed)).migrationSha256,share.sha256);
+  assert.equal((await read('current',candidate,installed)).migrationVersion,share.version);
+  for(const [phase,catalog,ledger] of [
+    ['current',candidate,before],['current',original,installed],['current',candidate,{...installed,exactRows:0}],
+    ['current',candidate,{...installed,matchingRows:2}],['current',candidate,{...installed,revisionInstalled:false}],
+    ['current',candidate,{...installed,sessionGuardInstalled:false}],['installed',original,before],
+    ['before',candidate,installed],['before',original,{...before,sessionGuardInstalled:false}],
+  ]) await assert.rejects(read(phase,catalog,ledger),/ACCOUNT_ASSISTANT_CATALOG_MISMATCH/);
 });
 
 test('trip recovery install qualification requires the exact owned workflow and FULL reference',async()=>{

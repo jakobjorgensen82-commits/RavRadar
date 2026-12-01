@@ -31,6 +31,11 @@ const qualifiedAccountNoticeDeliveryByResult=new WeakMap();
 const qualifiedAccountErasureExpertAddressByResult=new WeakMap();
 const qualifiedBackupAdminPrivacyByResult=new WeakMap();
 const qualifiedAccountSessionActivityGuardByResult=new WeakMap();
+const qualifiedStatisticsPreferenceProfileShareByResult=new WeakMap();
+export function qualifiedStatisticsPreferenceProfileShare(result) {
+  const value=result&&typeof result==='object'?qualifiedStatisticsPreferenceProfileShareByResult.get(result):null;
+  return value?structuredClone(value):null;
+}
 export function qualifiedAccountSessionActivityGuard(result) {
   const value = result && typeof result === 'object' ? qualifiedAccountSessionActivityGuardByResult.get(result) : null;
   return value ? structuredClone(value) : null;
@@ -437,6 +442,17 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
         status:native.status,
         executedInThisRun:native.executedInThisRun,
         receipt:structuredClone(native.report.accountSessionActivityGuard),
+      });
+    }
+    if (input.candidateCommit === reference.mergeCommit
+      && [ASSISTANT_AFTER601_EXECUTED_V2_KIND, ASSISTANT_AFTER601_REUSE_V2_KIND].includes(native.kind)
+      && native.nativeInput?.sqlFiles===92 && native.report.statisticsPreferenceProfileShare){
+      qualifiedStatisticsPreferenceProfileShareByResult.set(result,{
+        candidateCommit:input.candidateCommit,
+        migrationSha256:native.nativeInput.statisticsPreferenceProfileShareMigrationSha256,
+        status:native.status,
+        executedInThisRun:native.executedInThisRun,
+        receipt:structuredClone(native.report.statisticsPreferenceProfileShare),
       });
     }
     return result;

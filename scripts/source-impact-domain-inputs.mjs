@@ -9,6 +9,7 @@ import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} from './lib/account-automatic-off-sour
 import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION} from './lib/account-erasure-expert-address-source.mjs';
 import {BACKUP_ADMIN_PRIVACY_MIGRATION} from './lib/backup-admin-privacy-source.mjs';
 import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION} from './lib/account-session-activity-guard-source.mjs';
+import {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION} from './lib/statistics-preference-profile-share-source.mjs';
 import {
   ASSISTANT_AFTER599_BINDING as FAMILY601,
   ASSISTANT_AFTER601_BINDING,
@@ -53,6 +54,8 @@ export const BACKUP_ADMIN_PRIVACY_FIXTURE='scripts/lib/backup-admin-privacy-nati
 export const ACCOUNT_SESSION_ACTIVITY_GUARD_SQL='supabase/migrations/'+ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.filename;
 export const ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE='scripts/lib/account-session-activity-guard-source.mjs';
 export const ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE='scripts/lib/account-session-activity-guard-native-fixture.mjs';
+export const STATISTICS_PREFERENCE_PROFILE_SHARE_SQL='supabase/migrations/'+STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.filename;
+export const STATISTICS_PREFERENCE_PROFILE_SHARE_SOURCE='scripts/lib/statistics-preference-profile-share-source.mjs';
 const TRIP_ERASURE_RECOVERY_SQL='supabase/migrations/20261127095500_trip_owner_erasure_intents.sql';
 const TRIP_ERASURE_RECOVERY_FIXTURE='scripts/lib/trip-erasure-recovery-native-fixture.mjs';
 const AUTOMATIC_ACCOUNT_OFF_SOURCE='scripts/lib/account-automatic-off-source.mjs';
@@ -461,6 +464,18 @@ export function analyzeSourceDomainInputs(input){
         'DOMAIN_ACCOUNT_SESSION_ACTIVITY_GUARD_INPUT_CHANGED');
       return [ref,1];
     }));
+    const statisticsPreferenceProfileShare=new Map(refs.map(ref=>{
+      const tree=trees.get(ref),row=tree.get(STATISTICS_PREFERENCE_PROFILE_SHARE_SQL);
+      if(!row)return [ref,0];
+      assert(accountSessionActivityGuard.get(ref)===1
+        &&[row,tree.get(STATISTICS_PREFERENCE_PROFILE_SHARE_SOURCE)]
+          .every(input=>input?.mode==='100644'&&input.type==='blob'),
+        'DOMAIN_STATISTICS_PREFERENCE_PROFILE_SHARE_INPUT_INCOMPLETE');
+      load([row.blob],'INPUT');
+      assert.equal(sha(raw(ref,STATISTICS_PREFERENCE_PROFILE_SHARE_SQL)),STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.sha256,
+        'DOMAIN_STATISTICS_PREFERENCE_PROFILE_SHARE_INPUT_CHANGED');
+      return [ref,1];
+    }));
     const receiptPresent=ref=>{
       const present=trees.get(ref).has(NATIVE_RECEIPT_SQL);
       assert.equal(trees.get(ref).has(NATIVE_RECEIPT_SOURCE),present,'DOMAIN_PARTIAL_NATIVE_RECEIPT_SOURCE');
@@ -468,7 +483,7 @@ export function analyzeSourceDomainInputs(input){
       if(present)assert(has601AppSchema&&offPresent(ref)&&noticePresent(ref)&&
         sql(ref).length===80+Number(usesAssistantBrowserProfile)+scalarWalk.get(ref)+Number(tripRecoveryPresent(ref))
           +automaticAccountOff.get(ref)+checkpointPrivacy.get(ref)+deliveryWebhook.get(ref)+expertAddress.get(ref)+backupAdminPrivacy.get(ref)
-          +accountSessionActivityGuard.get(ref),
+          +accountSessionActivityGuard.get(ref)+statisticsPreferenceProfileShare.get(ref),
         'DOMAIN_NATIVE_RECEIPT_REQUIRES_WHOLE80');
       return present;
     };
@@ -478,13 +493,15 @@ export function analyzeSourceDomainInputs(input){
         ...(automaticAccountOff.get(ref)?[AUTOMATIC_ACCOUNT_OFF_SOURCE]:[]),
         ...(trees.get(ref).has(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE)?[ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE]:[]),
         ...[BACKUP_ADMIN_PRIVACY_SOURCE,BACKUP_ADMIN_PRIVACY_FIXTURE].filter(file=>trees.get(ref).has(file)),
-        ...[ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE,ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE].filter(file=>trees.get(ref).has(file))]:p.postgresModules;};
+        ...[ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE,ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE].filter(file=>trees.get(ref).has(file)),
+        ...(trees.get(ref).has(STATISTICS_PREFERENCE_PROFILE_SHARE_SOURCE)?[STATISTICS_PREFERENCE_PROFILE_SHARE_SOURCE]:[])]:p.postgresModules;};
     // All SQL stays in the real PG inventory; the known76th row grants no reuse.
     assert.equal(sql(input.baselineCommit).length,has601AppSchema
       ?77+2*Number(noticePresent(input.baselineCommit))+Number(receiptPresent(input.baselineCommit))+Number(usesAssistantBrowserProfile)
         +scalarWalk.get(input.baselineCommit)+Number(tripRecoveryPresent(input.baselineCommit))
         +automaticAccountOff.get(input.baselineCommit)+checkpointPrivacy.get(input.baselineCommit)+deliveryWebhook.get(input.baselineCommit)
         +expertAddress.get(input.baselineCommit)+backupAdminPrivacy.get(input.baselineCommit)+accountSessionActivityGuard.get(input.baselineCommit)
+        +statisticsPreferenceProfileShare.get(input.baselineCommit)
       :is599?75+Number(offPresent(input.baselineCommit)):is598?74:is597?73:72,
       'DOMAIN_BASELINE_PROFILE_SQL_COUNT');
     if(is597||is598||is599||is601){assert.equal(modelData.get(input.baselineCommit).C.manifest.files.length,101,'DOMAIN_BASELINE_MODEL_MEMBERSHIP');

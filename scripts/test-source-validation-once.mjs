@@ -90,7 +90,9 @@ assert.deepEqual(sourceCommandsForChangedPaths(['scripts/audit-pages-artifact-pr
   ['node scripts/test-pages-artifact-privacy.mjs','node scripts/test-forecast-share-projection.mjs',
     'node scripts/test-ravscore-operational-pages-deployment.mjs --public-verification-only']);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/verify-code-only-migration-plan.mjs',
-  'scripts/lib/account-erasure-outbox-native-fixture.mjs','scripts/test-account-erasure-outbox.mjs']),
+  'scripts/lib/account-erasure-outbox-native-fixture.mjs','scripts/test-account-erasure-outbox.mjs',
+  'scripts/lib/statistics-preference-profile-share-source.mjs',
+  'scripts/verify-statistics-preference-revision-schema.mjs']),
   ['node --test scripts/test-account-erasure-outbox.mjs']);
 assert.deepEqual(sourceCommandsForChangedPaths(['supabase/functions/trip-log/index.ts',
   'supabase/functions/_shared/account-lifecycle.js','supabase/functions/_shared/inactivity-notice-mail.mjs']),
