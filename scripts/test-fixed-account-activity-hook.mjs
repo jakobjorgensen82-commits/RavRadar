@@ -798,11 +798,20 @@ test('session guard installer checks the exact before and installed OFF phases u
       checkExpressionSemanticsVerified:true,
       observerEnabled:false,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,
     });
+    const observed = structuredClone(rows);
+    observed[0].metadata.policy.coverageStatus = 'CAPTURING';
+    observed[0].metadata.policy.coverageStartedNull = false;
+    assert.equal((await inspect(phase,observed)).catalogVerified,true);
+    observed[0].metadata.policy.coverageStatus = 'INVALID';
+    assert.equal((await inspect(phase,observed)).catalogVerified,true);
   }
   const refused = /ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_REFUSED/;
   await assert.rejects(inspect('before',installed),refused);
   await assert.rejects(inspect('installed-off',before),refused);
   for (const change of [
+    row => { row.metadata.policy.noticesEnabled = true; },
+    row => { row.metadata.policy.deliveryQualified = true; },
+    row => { row.metadata.policy.coverageStatus = 'CAPTURING'; },
     row => { row.sessionGuard.observerEnabled = true; },
     row => { row.sessionGuard.observerDefaultsOff = false; },
     row => { row.sessionGuard.automaticNoticesOff = false; },

@@ -1,3 +1,9 @@
+## 1. december — kontrol af kontoaktivitet ved login
+
+Den nye databaseændring klargør en kontrol af, at Supabase registrerer et gennemført login i den samme databasetransaktion. Den almindelige registrering fører fortsat aktivitetsloggen. Hvis kontrollen senere er slået til og et login mangler registrering, bliver grundlaget for at kalde kontoen inaktiv underkendt, og et ventende varsel annulleres. Kontrollens egen kontakt og begge automatiske kontofunktioner starter slået fra.
+
+Den almindelige installation kontrollerer først, om den præcise migration mangler, og genlæser derefter det installerede skema. En isoleret Supabase-prøve har kørt den præcise migration gennem tilmelding, login, fornyelse og afbrudt login. GitHub-kvalifikation, installation, gendannelsesprøve og verifikation i produktion afventer.
+
 ## 1. december — bekræft statistiktilvalg i Konto
 
 Når kontoen viser et standardvalg, kan brugeren selv bekræfte det. Det eksisterende gemmekald kontrollerer kontoen og den viste revision. Dansk, tysk og engelsk følger Konto-panelet på dets nye cacheadresse. Den lokale opstarts- og kontoprøve dækker gamle cacheadresser, genåbning og fravalg fra en anden fane. Statistikbehandlingen er slået fra. GitHub-kontrol og offentlig levering afventer.

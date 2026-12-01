@@ -398,7 +398,7 @@ export function verifyAccountInactivityCheckReference(value,{postgresMajor}={}){
 export function verifyAccountInactivityCatalogMetadata(input,{source=readAccountInactivitySource(),expectedCheckReference}={}){
  return verifyAccountInactivityCatalog(input,source,expectedCheckReference,inactivityColumns);
 }
-function verifyAccountInactivityCatalog(input,source,expectedCheckReference,expectedColumns){
+function verifyAccountInactivityCatalog(input,source,expectedCheckReference,expectedColumns,allowObservedOffCoverage=false){
  const rows=typeof input==='string'?JSON.parse(input):input;
  inactivityNeed(Array.isArray(rows)&&rows.length===1&&keys(rows[0],['metadata']));const value=rows[0].metadata;
  inactivityNeed(keys(value,['tables','functions','checks','activeIndex','policy'])&&keys(value.tables,Object.keys(inactivityColumns)));
@@ -422,12 +422,18 @@ function verifyAccountInactivityCatalog(input,source,expectedCheckReference,expe
    &&row.serviceExecute===inactivityServer.has(name)&&row.authAdminExecute===(name==='account_native_activity_token_hook')&&row.unexpectedAcl===false);
  }
  const index=value.activeIndex;inactivityNeed(keys(index,['unique','valid','ready','keys','predicate'])&&index.unique===true&&index.valid===true&&index.ready===true&&index.keys==='2'&&index.predicate==="(state <> 'CANCELLED'::text)");
- inactivityNeed(keys(value.policy,['rows','noticesEnabled','coverageStatus','coverageStartedNull','deliveryQualified'])&&value.policy.rows===1&&value.policy.noticesEnabled===false&&value.policy.coverageStatus==='UNKNOWN'&&value.policy.coverageStartedNull===true&&value.policy.deliveryQualified===false);
+ const policy=value.policy;
+ inactivityNeed(keys(policy,['rows','noticesEnabled','coverageStatus','coverageStartedNull','deliveryQualified'])
+   &&policy.rows===1&&policy.noticesEnabled===false&&policy.deliveryQualified===false);
+ const coverageShapeMatches=policy.coverageStatus==='UNKNOWN'&&policy.coverageStartedNull===true
+   ||allowObservedOffCoverage&&(policy.coverageStatus==='CAPTURING'&&policy.coverageStartedNull===false
+     ||policy.coverageStatus==='INVALID'&&typeof policy.coverageStartedNull==='boolean');
+ inactivityNeed(coverageShapeMatches);
  inactivityNeed(keys(value.checks,['format','postgresMajor','definitions']));
  const checkReference=verifyAccountInactivityCheckReference({...value.checks,definitionsSha256:hash(JSON.stringify(value.checks.definitions))});
  if(expectedCheckReference!==undefined){const expected=verifyAccountInactivityCheckReference(expectedCheckReference);assert.deepEqual(checkReference.definitions,expected.definitions,'ACCOUNT_INACTIVITY_CHECK_SEMANTICS_MISMATCH');}
  return {schemaVersion:1,kind:'ACCOUNT_INACTIVITY_OFF_CATALOG',migrations:source.migrations.map(({sql,...row})=>row),catalogVerified:true,
-  checkReference,checkExpressionSemanticsVerified:expectedCheckReference!==undefined,coverageStatus:'UNKNOWN',noticesEnabled:false,deliveryQualified:false,
+  checkReference,checkExpressionSemanticsVerified:expectedCheckReference!==undefined,coverageStatus:policy.coverageStatus,noticesEnabled:false,deliveryQualified:false,
   automaticDeletionEnabled:false,authHookConfigurationInspected:false,productionActivityContinuityProved:false};
 }
 
@@ -534,7 +540,9 @@ export function verifyAccountSessionActivityGuardCatalogMetadata(input,{
    }
  }
  const source=installed?{...receiptSource,bodies:{...receiptSource.bodies,account_native_activity_capture:append.captureBodySha256}}:receiptSource;
- const catalog=verifyAccountInactivityCatalog([{metadata}],source,expectedCheckReference,installed?sessionGuardColumns:inactivityColumns);
+ const catalog=verifyAccountInactivityCatalog(
+   [{metadata}],source,expectedCheckReference,installed?sessionGuardColumns:inactivityColumns,true,
+ );
  sessionGuardNeed(metadata.functions.account_native_activity_token_hook.owner==='postgres');
  return {kind:'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG',phase,catalogVerified:true,
    checkExpressionSemanticsVerified:catalog.checkExpressionSemanticsVerified,

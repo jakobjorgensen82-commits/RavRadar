@@ -1,3 +1,7 @@
+## Drift — kontrol af kontoaktivitet klargjort
+
+- En kommende databaseændring kan opdage, at et gennemført login mangler i aktivitetsloggen. Før kontrollen kan bruges til inaktivitetsvarsling, afventer almindelig installation og kontrol af gendannelse.
+
 ## 4.0.603 — bekræft statistiktilvalg i Konto
 
 - Når feltet er markeret som standard, kan du bekræfte dit tilvalg direkte. Kontoen kvitterer, når valget er gemt, og du kan stadig fravælge det samme sted.
