@@ -2813,7 +2813,8 @@ function scoreCoastalPartsRuntime(
         { ...part, zoneId },
       );
       if (retainedCurrentTransition) currentSourceDomainTransitions[part.partId] = retainedCurrentTransition;
-      if (RAVSCORE_CURRENT_TRACE_PATH && CURRENT_HISTORY_COMPARISON_PARTS.has(part.partId)) {
+      if (RAVSCORE_CURRENT_TRACE_PATH
+        && (zoneId === 'DK-B05-17' || CURRENT_HISTORY_COMPARISON_PARTS.has(part.partId))) {
         try {
           currentHistoryComparison.push({
             partId: part.partId,
