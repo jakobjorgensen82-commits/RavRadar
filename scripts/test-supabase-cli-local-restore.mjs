@@ -15,7 +15,7 @@ import {Readable,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {accountErasureCatalogQuery,accountErasureCheckReference,readAccountErasureSource} from './verify-account-erasure-schema.mjs';
 import {accountErasureNativeFixtureSql} from './lib/account-erasure-outbox-native-fixture.mjs';
-import {restoredAccountErasureComparisonSql,restoredAccountErasureJournalStageSql,
+import {restoredAccountErasureComparisonSql,restoredAccountErasureFenceRecoverySql,restoredAccountErasureJournalStageSql,
   restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope} from './lib/pg-restore-account-erasure-comparison.mjs';
 import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 import {externalOwnerSubject} from '../supabase/functions/_shared/trip-storage.js';
@@ -2591,7 +2591,7 @@ async function verifyArchiveDataParity(c,p,archive){
   return {status:'PASS',scope:actual.scope,digest:sha(Buffer.from(JSON.stringify({files:archive.files.filter(f=>['data.sql','history-data.sql'].includes(f.file)),...expected})))};
 }
 
-async function archiveErasureComparisonInput(c,restored,journal,parity){
+async function archiveErasureComparisonInput(c,restored,journal,parity,{prepareFenceRecovery=false}={}){
   need(parity?.status==='PASS'&&parity.scope==='AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES'
     &&/^[a-f0-9]{64}$/.test(parity.digest??''),'ARCHIVE_ERASURE_ORIGINAL_PARITY');
   need(restored.comparisonSide==='restored'&&journal.comparisonSide==='journal'
@@ -2608,7 +2608,12 @@ async function archiveErasureComparisonInput(c,restored,journal,parity){
   }
   // Only release the exact COPY after the whole journal input and ignored tail
   // have verified their original byte hashes, format and file identity.
-  chunks.push(Buffer.from(restoredAccountErasureComparisonSql(restored.captureWindow.completedAt)+'\n'));
+  // The write-capable variant is preparation for a private isolated test. No
+  // dispatch selects it until an owned, stopped Auth target can be bound.
+  const statement=prepareFenceRecovery
+    ?restoredAccountErasureFenceRecoverySql(restored.captureWindow.completedAt,journal.captureWindow.completedAt)
+    :restoredAccountErasureComparisonSql(restored.captureWindow.completedAt);
+  chunks.push(Buffer.from(statement+'\n'));
   return Buffer.concat(chunks);
 }
 
@@ -4722,6 +4727,11 @@ ${syntheticNativeActivityInstrumentationSql()}`);
         +canary+'\\.\n'+restoredAccountErasureComparisonSql(cutoff)+'\n')));
       assert(input.includes(`auth_absent_at > timestamptz '${cutoff}'`));
       assert(input.includes(`pg_staged_at > timestamptz '${cutoff}'`));
+      assert(!input.includes('ISOLATED_POSTGRES_ARCHIVE_FENCE_RECOVERY'));
+      const prepared=await archiveErasureComparisonInput(c,restored,journal,parity,{prepareFenceRecovery:true});
+      assert(prepared.includes(`pg_staged_at <= timestamptz '${cutoff}'`));
+      assert(prepared.includes(`auth_absent_at > timestamptz '${journal.captureWindow.completedAt}'`));
+      assert(prepared.includes("'d1AcknowledgementCopied',false,'reopenAuthority',false"));
       await assert.rejects(()=>archiveErasureComparisonInput(c,{
         ...restored,captureWindow:{completedAt:journal.captureWindow.startedAt},
       },journal,parity),{code:'ARCHIVE_ERASURE_JOURNAL_NOT_LATER'});
@@ -4729,6 +4739,7 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       const file=path.join(journal.directory,'data.sql');
       await fs.writeFile(file,(await fs.readFile(file,'utf8')).replace('secret-row','tamper-row'));
       await assert.rejects(()=>archiveErasureComparisonInput(c,restored,journal,parity),{code:'ARCHIVE_SQL_SHA'});
+      await assert.rejects(()=>archiveErasureComparisonInput(c,restored,journal,parity,{prepareFenceRecovery:true}),{code:'ARCHIVE_SQL_SHA'});
     },{comparisonSide:'journal',fileSql:{'data.sql':inventoryData+copy,'history-data.sql':inventoryHistory}});
     for(const [suffix,code] of [
       ['', 'ARCHIVE_ERASURE_JOURNAL_COPY_MISSING'],

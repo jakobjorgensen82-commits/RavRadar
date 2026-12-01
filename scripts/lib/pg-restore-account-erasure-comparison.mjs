@@ -7,15 +7,19 @@ export const restoredAccountErasureJournalTable = 'pg_temp.rr_restore_erasure_jo
 export const restoredAccountErasureComparisonScope = 'ISOLATED_POSTGRES_ARCHIVE_JOURNAL_COMPARISON';
 export const restoredAccountErasureJournalStageSql = `create temp table ${restoredAccountErasureJournalTable}
   (like public.account_erasure_operations including all) on commit drop;`;
+const exactAuthGeneration = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6}0{0,3})?Z$';
 
-export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = null) {
-  if (olderCaptureCompletedAt !== null && (typeof olderCaptureCompletedAt !== 'string'
-    || olderCaptureCompletedAt.length !== 24 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(olderCaptureCompletedAt))) {
+function archiveCaptureTime(time) {
+  if (typeof time !== 'string' || time.length !== 24 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(time)) {
     throw new TypeError('ARCHIVE_ERASURE_CAPTURE_COMPLETION');
   }
+  return `timestamptz '${time}'`;
+}
+
+export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = null) {
   // The authenticated receipt records milliseconds. Compare the journal's
   // native timestamps in PostgreSQL so events a microsecond later still count.
-  const cutoff = olderCaptureCompletedAt === null ? null : `timestamptz '${olderCaptureCompletedAt}'`;
+  const cutoff = olderCaptureCompletedAt === null ? null : archiveCaptureTime(olderCaptureCompletedAt);
   const guardHash = readAccountErasureSource().bodies.account_erasure_auth_uuid_guard;
   return `with confirmed as materialized (
     select operation_id, target_user_id, pg_staged_at, auth_user_created_at, auth_absent_at
@@ -25,7 +29,7 @@ export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = nu
   ), restored_users as materialized (
     select case
       -- Do not round a more precise recorded provider timestamp to a different generation.
-      when j.auth_user_created_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6}0{0,3})?Z$'
+      when j.auth_user_created_at ~ '${exactAuthGeneration}'
         then u.created_at is not distinct from j.auth_user_created_at::timestamptz
       else false
     end as generation_matches
@@ -92,4 +96,113 @@ export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = nu
     'missingFences', missing_fences, 'authUuidFencePresent', auth_uuid_fence_present,
     'unrelatedControlPresent', unrelated_control_present, 'reopenAuthority', false
   ) from counts;`;
+}
+
+// Private restore preparation only. A caller must bind this to the authenticated
+// COPY, original parity and an owned database with Auth held stopped. The normal
+// archive dispatch deliberately uses the read-only comparison above.
+export function restoredAccountErasureFenceRecoverySql(olderCaptureCompletedAt, laterCaptureCompletedAt) {
+  const cutoff = archiveCaptureTime(olderCaptureCompletedAt), latest = archiveCaptureTime(laterCaptureCompletedAt);
+  if (olderCaptureCompletedAt >= laterCaptureCompletedAt) throw new TypeError('ARCHIVE_ERASURE_CAPTURE_ORDER');
+  const comparison = 'pg_temp.rr_restore_erasure_fence_comparison', result = 'pg_temp.rr_restore_erasure_fence_result';
+  const journal = restoredAccountErasureJournalTable;
+  return `create temp view ${comparison} as ${restoredAccountErasureComparisonSql(olderCaptureCompletedAt)}
+create temp table ${result}(report jsonb) on commit drop;
+do $restore_fence$
+declare
+  before_report jsonb; after_report jsonb; outcome text; inserted integer := 0; exact_inserted integer := 0;
+  control_id uuid; control_data jsonb;
+begin
+  -- Block ordinary local and Auth writers for the entire check/write/readback.
+  -- This lock is not permission to start Auth or release a recovery hold.
+  lock table public.account_erasure_operations, auth.users, auth.sessions, auth.refresh_tokens, auth.identities,
+    public.profiles, public.observations, public.account_activity_journal, public.account_statistics_preferences,
+    public.user_permissions, public.account_lifecycle_activity, public.account_inactivity_notices,
+    public.account_automatic_erasure_admissions, public.app_user_roles, public.handbook_reviews,
+    public.handbook_review_versions, public.admin_documents, public.admin_document_versions, public.admin_audit_log,
+    auth.scim_users in share row exclusive mode nowait;
+  select jsonb_build_object into strict before_report from ${comparison};
+  outcome := before_report->>'status';
+  if outcome in ('ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL','ERASURE_FENCE_UNVERIFIED')
+    and before_report->>'authUuidFencePresent' = 'true' and before_report->>'unrelatedControlPresent' = 'true' then
+    outcome := 'ERASURE_FENCE_UNVERIFIED';
+    -- Existing operations may be read through unchanged only on exact immutable
+    -- identity. A prior D1 acknowledgement is never rewritten or copied.
+    if not exists (
+      select from ${journal} j join public.account_erasure_operations h
+        on h.operation_id = j.operation_id or h.target_user_id = j.target_user_id
+      where j.auth_absent_at is not null and (
+        h.operation_id <> j.operation_id or h.target_user_id <> j.target_user_id or
+        (h.requested_by,h.mode,h.pg_staged_at,h.auth_user_created_at,h.auth_claimed_at,h.auth_absent_at,
+          h.auth_attempt_id,h.auth_attempt_ids,h.d1_owner_subject) is distinct from
+        (j.requested_by,j.mode,j.pg_staged_at,j.auth_user_created_at,j.auth_claimed_at,j.auth_absent_at,
+          j.auth_attempt_id,j.auth_attempt_ids,j.d1_owner_subject)
+      )
+    ) and not exists (
+      select from ${journal} j where j.auth_absent_at is not null and (
+        exists(select from public.account_lifecycle_activity where user_id = j.target_user_id)
+        or exists(select from public.account_inactivity_notices where target_user_id = j.target_user_id)
+        or exists(select from public.account_automatic_erasure_admissions where operation_id = j.operation_id)
+        or exists(select from public.app_user_roles where user_id = j.target_user_id)
+        or exists(select from public.handbook_reviews where j.target_user_id in (created_by,resolved_by))
+        or exists(select from public.handbook_review_versions where changed_by = j.target_user_id)
+        or exists(select from public.admin_documents where updated_by = j.target_user_id)
+        or exists(select from public.admin_document_versions where created_by = j.target_user_id)
+        or exists(select from public.admin_audit_log where actor_id = j.target_user_id)
+        or exists(select from auth.scim_users where user_id = j.target_user_id)
+        or public.account_erasure_storage_hold(j.target_user_id) is not null
+      )
+    ) and not exists (
+      select from ${journal} j where j.auth_absent_at is not null
+        and not exists (select from public.account_erasure_operations h where h.operation_id = j.operation_id)
+        and (j.pg_staged_at <= ${cutoff} or j.auth_absent_at <= ${cutoff} or j.auth_absent_at > ${latest}
+          or j.hold_reason is not null
+          or not coalesce(case when j.auth_user_created_at ~ '${exactAuthGeneration}'
+            and pg_catalog.pg_input_is_valid(j.auth_user_created_at, 'timestamp with time zone')
+            then j.auth_user_created_at::timestamptz <= j.pg_staged_at end,false))
+    ) then
+      select u.id, jsonb_build_array(to_jsonb(u),to_jsonb(p)) into strict control_id,control_data
+      from auth.users u join public.profiles p on p.id = u.id
+      where p.is_active and not exists(select from ${journal} j where j.target_user_id = u.id)
+      order by u.id limit 1;
+      if (before_report->>'missingFences')::integer > 0 then
+        -- Normal installed write guards stay active. In particular a copied
+        -- trip recovery hold vetoes this whole INSERT, without release/retry.
+        with restored as (insert into public.account_erasure_operations(
+          operation_id,target_user_id,requested_by,mode,state,activity_first,activity_last,
+          profile_was_active,prepared_at,updated_at,pg_staged_at,pg_rows_removed,
+          auth_attempt_id,auth_attempt_ids,auth_user_created_at,auth_claimed_at,auth_absent_at,d1_owner_subject,d1_ack_at,d1_deleted_count
+        ) select operation_id,target_user_id,requested_by,mode,'AUTH_ABSENT_D1_PENDING',activity_first,activity_last,
+          profile_was_active,prepared_at,updated_at,pg_staged_at,pg_rows_removed,
+          auth_attempt_id,auth_attempt_ids,auth_user_created_at,auth_claimed_at,auth_absent_at,d1_owner_subject,null,null
+        from ${journal} j where j.auth_absent_at is not null
+          and not exists (select from public.account_erasure_operations h where h.operation_id = j.operation_id)
+          returning *)
+        select count(*),count(*) filter (where to_jsonb(h) is not distinct from
+          to_jsonb(j) || jsonb_build_object('state','AUTH_ABSENT_D1_PENDING','d1_ack_at',null,'d1_deleted_count',null))
+          into inserted,exact_inserted from restored h left join ${journal} j using (operation_id);
+      end if;
+      select jsonb_build_object into strict after_report from ${comparison};
+      if inserted <> exact_inserted or inserted <> (before_report->>'missingFences')::integer
+        or after_report is distinct from (before_report || jsonb_build_object('missingFences',0,'status','ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL'))
+        or (select jsonb_build_array(to_jsonb(u),to_jsonb(p)) from auth.users u
+          join public.profiles p on p.id = u.id where u.id = control_id) is distinct from control_data then
+        raise exception 'ISOLATED_ERASURE_FENCE_READBACK' using errcode = '23514';
+      end if;
+      outcome := case when inserted > 0 then 'ERASURE_FENCE_RESTORED_ISOLATED' else 'ERASURE_FENCE_ALREADY_PRESENT_ISOLATED' end;
+    end if;
+  end if;
+  insert into ${result} values (jsonb_build_object(
+    'scope','ISOLATED_POSTGRES_ARCHIVE_FENCE_RECOVERY','status',outcome,
+    'comparison',coalesce(after_report,before_report),'insertedFences',inserted,
+    'd1AcknowledgementCopied',false,'reopenAuthority',false));
+exception
+  when check_violation or unique_violation or lock_not_available or sqlstate '55000' then
+    -- The exception subtransaction rolls back every tentative insert before reporting HOLD.
+    insert into ${result} values (jsonb_build_object(
+      'scope','ISOLATED_POSTGRES_ARCHIVE_FENCE_RECOVERY','status','ERASURE_FENCE_UNVERIFIED',
+      'comparison',before_report,'insertedFences',0,'d1AcknowledgementCopied',false,'reopenAuthority',false));
+end;
+$restore_fence$;
+select report from ${result};`;
 }
