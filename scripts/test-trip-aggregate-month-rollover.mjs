@@ -870,14 +870,18 @@ test('categorical report preserves global ledger and owner delivery without lega
     assert.deepEqual(plain(f.dbs[0].prepare('select * from trip_weather_aggregate_account_charges order by owner_subject').all()),oldCharges);
     assert.deepEqual(await invoke(),legacy,'a frozen binary month is not resampled into a160-cell report');
     assert.deepEqual(f.accounting(),[1,10]);
-    clock=boundary+1000;
+    const scheduleMonth=new Date(boundary);
+    clock=Date.UTC(scheduleMonth.getUTCFullYear(),scheduleMonth.getUTCMonth(),1,6,47);
+    assert.deepEqual(previousClosedAggregateMonth(clock),following);
     const report=await invoke();
     assert.equal(report.schemaVersion,3,'normal anchored producer must issue the distinct categorical format');
     assert.equal(report.cells.length,160);assert.equal(new Set(report.cells.map(c=>c.cell)).size,160);
     assert.equal(report.policyId,CATEGORICAL_POLICY.id);assert.notEqual(report.policySha256,legacy.policySha256);
     assert.equal(report.effortStatus,'ALL_VALIDATED_REPORTED_EFFORT_UNADJUSTED');await assertPrivateTripStudyReport(report);
     assert(Buffer.byteLength(canonicalJson(report))<32768,'normal private transport keeps its existing byte bound');
-    assert.deepEqual(await invoke(),report,'replay of a categorical month must not resample/recharge');
+    clock=Date.UTC(scheduleMonth.getUTCFullYear(),scheduleMonth.getUTCMonth(),2,6,47);
+    assert.deepEqual(previousClosedAggregateMonth(clock),following,'The reserve day uses the same closed UTC month');
+    assert.deepEqual(await invoke(),report,'The reserve day reuses the same frozen report without a new charge');
     assert.deepEqual(f.accounting(),[2,20]);
     const totals=plain(f.dbs[0].prepare('select owner_subject,sum(budget_units) units from trip_weather_aggregate_account_charges group by owner_subject').all());
     assert.equal(totals.length,10);assert(totals.every(row=>row.units===8));
@@ -974,7 +978,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
       calls.read++;
       assert.equal(config.timeout,60000);assert.equal(config.maxBuffer,65536);
       if(command==='node'&&args[0]==='scripts/deploy-private-trip-study.mjs'){
-        assert.equal(config.env.GITHUB_EVENT_NAME,'schedule');assert.equal(config.env.PRIVATE_STUDY_EVENT_SCHEDULE,'47 6 1 * *');
+        assert.equal(config.env.GITHUB_EVENT_NAME,'schedule');assert.equal(config.env.PRIVATE_STUDY_EVENT_SCHEDULE,'47 6 1-2 * *');
         assert.equal(config.env.TRIP_PRIVATE_STUDY_MODE,'plan');assert.equal(config.env.CLOUDFLARE_API_TOKEN,secret);
         for(const key of ['TRIP_PRIVATE_STUDY_APPLY_ALLOWED','TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED',
           'TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED','TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED'])assert.equal(config.env[key],'false');
@@ -1387,14 +1391,14 @@ test('binary cell ordering preserves closed keys, candidates, noise order and fr
 });
 
 test('private-study monthly schedule uses the actual fixed publisher without activation or retry', async () => {
-  const scheduled = { GITHUB_EVENT_NAME:'schedule', PRIVATE_STUDY_EVENT_SCHEDULE:'47 6 1 * *',
+  const scheduled = { GITHUB_EVENT_NAME:'schedule', PRIVATE_STUDY_EVENT_SCHEDULE:'47 6 1-2 * *',
     PRIVATE_STUDY_EXPORT_MODE:'ordinary' };
   const success = await invokePrivateStudyOperatorFixture({ env:scheduled });
   assert.equal(success.failure,null);
   assert.equal(success.receipt?.kind,'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED');
   assert.deepEqual(success.calls,{read:5,aggregate:1,publish:1});
   const cases = [
-    { env:{...scheduled,PRIVATE_STUDY_EVENT_SCHEDULE:'48 6 1 * *'},phase:'AUTHORITY' },
+    { env:{...scheduled,PRIVATE_STUDY_EVENT_SCHEDULE:'48 6 1-2 * *'},phase:'AUTHORITY' },
     { env:{...scheduled,PRIVATE_STUDY_EVENT_SCHEDULE:''},phase:'AUTHORITY' },
     { env:{...scheduled,GITHUB_EVENT_NAME:'push'},phase:'AUTHORITY' },
     { env:{...scheduled,GITHUB_REF:'refs/heads/foreign'},phase:'AUTHORITY' },
@@ -1427,11 +1431,11 @@ test('private-study monthly schedule uses the actual fixed publisher without act
 
 test('private-study monthly workflow only selects ordinary export and preserves the normal locks', () => {
   const source = fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8');
-  assert(source.includes("  schedule:\n    - cron: '47 6 1 * *'\n"));
+  assert(source.includes("  schedule:\n    - cron: '47 6 1-2 * *'\n"));
   assert(source.includes("github.event_name == 'schedule' && 'export' || inputs.operation"));
   assert(source.includes("github.event_name == 'schedule' && 'ordinary' || inputs.export_mode"));
   assert(source.includes("PRIVATE_STUDY_EVENT_SCHEDULE: " + '$' + '{{ github.event.schedule || ' + "'' }}"));
-  assert(source.includes("test \"$PRIVATE_STUDY_EVENT_SCHEDULE\" = '47 6 1 * *'"));
+  assert(source.includes("test \"$PRIVATE_STUDY_EVENT_SCHEDULE\" = '47 6 1-2 * *'"));
   assert.match(source,/group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
   const upgrade = source.slice(source.indexOf('  private-study-upgrade:'),source.indexOf('  private-study-export:'));
   const dispatch = upgrade.match(/^    if: \$\{\{ (.+) \}\}$/m);
@@ -1448,7 +1452,7 @@ test('private-study monthly workflow only selects ordinary export and preserves 
 
 
 test('private-study monthly OFF is a successful no-op before account or aggregate inputs',async()=>{
-  const env={GITHUB_EVENT_NAME:'schedule',PRIVATE_STUDY_EVENT_SCHEDULE:'47 6 1 * *'};
+  const env={GITHUB_EVENT_NAME:'schedule',PRIVATE_STUDY_EVENT_SCHEDULE:'47 6 1-2 * *'};
   const off=await invokePrivateStudyOperatorFixture({env,activation:'off'});
   assert.equal(off.failure,null);assert.equal(off.exitCode,undefined);
   assert.equal(off.receipt.kind,'PRIVATE_STUDY_MONTHLY_SKIPPED');assert.equal(off.receipt.status,'SKIPPED_PRIVATE_AGGREGATION_OFF');

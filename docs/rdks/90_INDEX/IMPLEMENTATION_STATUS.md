@@ -55,6 +55,10 @@ Kildekontrollen i #1849 stoppede, mens #425 på samme hovedversion endnu ikke ha
 
 Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme afgrænsede ventefunktion inden for det eksisterende GitHub-opslagsbudget. Først derefter kan en verificeret grundkontrol danne grundlag for at køre de relevante prøver på ny. Den almindelige vejrkørsels kildekontrol beholder sin direkte kontrol.
 
+## 1. december — én reservedag til den private månedsrapport
+
+Det planlagte job får også en kørsel den 2. Begge dage vælger samme lukkede UTC-måned, så en allerede gemt rapport genbruges. En kørsel med privat aggregering slået fra stopper før kontoopslag. Kandidaten afventer levering og den første planlagte driftskørsel.
+
 ## 29. november — Tænd og sluk prognosebevis særskilt
 
 - [x] Tilføj de to valg i det eksisterende private statistikworkflow. Verificér lokalt præcist projekt, D1, schema, Worker-OFF, Edge-genlæsning og stop ved uafklaret skrivning.

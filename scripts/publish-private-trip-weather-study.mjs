@@ -48,7 +48,7 @@ export async function publishOwnerPrivateTripStudy(){
   try {
   const env=process.env;
   const manual=env.GITHUB_EVENT_NAME==='workflow_dispatch'&&!env.PRIVATE_STUDY_EVENT_SCHEDULE;
-  const scheduled=env.GITHUB_EVENT_NAME==='schedule'&&env.PRIVATE_STUDY_EVENT_SCHEDULE==='47 6 1 * *'
+  const scheduled=env.GITHUB_EVENT_NAME==='schedule'&&env.PRIVATE_STUDY_EVENT_SCHEDULE==='47 6 1-2 * *'
     &&(env.PRIVATE_STUDY_EXPORT_MODE||'ordinary')==='ordinary'
     &&['PRIVATE_STUDY_FROZEN_MONTH','PRIVATE_STUDY_FROZEN_BINDING_SHA256','PRIVATE_STUDY_FROZEN_REPORT_SHA256'].every(key=>!env[key]);
   if(process.argv.length!==2||(!manual&&!scheduled)||env.GITHUB_WORKFLOW!=='Private RavRadar trip weather study'

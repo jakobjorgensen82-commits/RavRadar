@@ -171,7 +171,7 @@ export async function deployPrivateTripStudy(){
   delete env.CLOUDFLARE_AUDIT_API_TOKEN;
   delete env.TRIP_PORTABLE_R2_ACCESS_KEY_ID;
   delete env.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY;
-  const scheduledPlan=env.GITHUB_EVENT_NAME==='schedule'&&env.PRIVATE_STUDY_EVENT_SCHEDULE==='47 6 1 * *'
+  const scheduledPlan=env.GITHUB_EVENT_NAME==='schedule'&&env.PRIVATE_STUDY_EVENT_SCHEDULE==='47 6 1-2 * *'
     &&env.TRIP_PRIVATE_STUDY_MODE==='plan'&&env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION===''
     &&[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
       env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED].every(value=>value==='false');

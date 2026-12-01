@@ -464,7 +464,7 @@ test('portable recovery replays current trips only in the manual locked plan wit
   }finally{fx.close();}
 
   for(const overrides of [{mode:'deliver'},{mode:'enable'},{allow004:'true'},{allow005:'true'},
-    {allow006:'true'},{allow007:'true'},{eventName:'schedule',eventSchedule:'47 6 1 * *'}]){
+    {allow006:'true'},{allow007:'true'},{eventName:'schedule',eventSchedule:'47 6 1-2 * *'}]){
     const refused=controllerFixture({...options,...overrides});
     try{
       await assert.rejects(refused.invoke(),error=>error.stage==='AUTHORITY');
@@ -668,7 +668,7 @@ test('private-study enable: raw workflow and controller are exact additive succe
 test('private-study monthly plan proves actual OFF or ON with no DDL or mutation',async()=>{
   for(const workerOff of [true,false]){
     const fx=controllerFixture({state:'EXACT_004_005_006_007',mode:'plan',allow007:'false',workerOff,
-      eventName:'schedule',eventSchedule:'47 6 1 * *'});
+      eventName:'schedule',eventSchedule:'47 6 1-2 * *'});
     try{
       const out=await fx.invoke();
       assert.equal(out.operation,'READ_ONLY_PLAN');assert.equal(out.privateAggregationEnabled,!workerOff);
@@ -683,9 +683,9 @@ test('private-study monthly plan proves actual OFF or ON with no DDL or mutation
 });
 
 test('private-study monthly plan rejects unknown flag, bad authority and incomplete ON without writes',async()=>{
-  const valid={state:'EXACT_004_005_006_007',mode:'plan',allow007:'false',eventName:'schedule',eventSchedule:'47 6 1 * *'};
+  const valid={state:'EXACT_004_005_006_007',mode:'plan',allow007:'false',eventName:'schedule',eventSchedule:'47 6 1-2 * *'};
   for(const change of [
-    {eventSchedule:'48 6 1 * *'},{mode:'enable'}, {allow007:'true'}, {eventName:'workflow_dispatch'},
+    {eventSchedule:'48 6 1-2 * *'},{mode:'enable'}, {allow007:'true'}, {eventName:'workflow_dispatch'},
     {envOverrides:{GITHUB_RUN_ATTEMPT:'2'}},
     {failure:'plan-off-binding-missing'},{failure:'plan-off-binding-drift'},
     {failure:'monthly-unknown-flag'}, {state:'EXACT_004_005_006',workerOff:false},
@@ -848,7 +848,7 @@ test('private-study witness toggle: no write under invalid authority, absent sch
   for(const [options,stage] of [
     [{confirmation:''},'AUTHORITY'],
     [{confirmation:'SET_PRIVATE_FORECAST_WITNESS_OFF'},'AUTHORITY'],
-    [{eventName:'schedule',eventSchedule:'47 6 1 * *'},'AUTHORITY'],
+    [{eventName:'schedule',eventSchedule:'47 6 1-2 * *'},'AUTHORITY'],
     [{envOverrides:{GITHUB_RUN_ATTEMPT:'2'}},'AUTHORITY'],
     [{failure:'enable-main'},'MAIN_CHANGED'],
     [{failure:'enable-source'},'SOURCE_PROOF'],
