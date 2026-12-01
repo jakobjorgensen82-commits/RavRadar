@@ -1009,8 +1009,9 @@ export async function reconcileCloudflareHeldTripErasures({
   });
   const gateway = normalizeCloudflareGatewayUrl(gatewayUrl);
   const baseUrl = `https://${projectRef}.supabase.co`;
-  const heldAt = timestampKey(restorePlan.heldAt);
-  const matchesRestoreHold = hold => hold?.intentId === restorePlan.intentId && timestampKey(hold.heldAt) === heldAt;
+  const { intentId, retainedTripRowsSha256, targets } = retainedArchivePlan;
+  const heldAt = timestampKey(retainedArchivePlan.heldAt);
+  const matchesRestoreHold = hold => hold?.intentId === intentId && timestampKey(hold.heldAt) === heldAt;
 
   async function verifyRecoveryHoldEpoch() {
     try {
@@ -1070,14 +1071,14 @@ export async function reconcileCloudflareHeldTripErasures({
   });
   const journalUrl = `${baseUrl}/rest/v1/rpc/read_trip_erasure_restore_subjects`;
   const journalHeaders = recoveryServiceHeaders(serviceKey);
-  const restoredShardIndexes = restorePlan.targets.map(target =>
+  const restoredShardIndexes = targets.map(target =>
     boundDatabases.findIndex(binding => binding.database_id === target.databaseId));
 
   return reconcileHeldTripErasures({
-    shards, epoch, retainedTripRowsSha256: restorePlan.retainedTripRowsSha256, retainedTripRows,
+    shards, epoch, retainedTripRowsSha256, retainedTripRows,
     variants: retainedArchivePlan.variants, restoredShardIndexes, readHoldEpoch: verifyRecoveryHoldEpoch, verifyOnly,
     readJournalPage: cursor => request(journalUrl, journalHeaders, {
-      p_hold_id: restorePlan.intentId, p_restore_from: restoreFrom, p_capture_at: captureAt, p_after_subject: cursor,
+      p_hold_id: intentId, p_restore_from: restoreFrom, p_capture_at: captureAt, p_after_subject: cursor,
     }, 'TRIP_RESTORE_JOURNAL_UNVERIFIED'),
   });
 }

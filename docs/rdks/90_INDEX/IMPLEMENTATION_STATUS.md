@@ -1,3 +1,7 @@
+## 1. december — fasthold gendannelsesplanen under kontrol af turlageret
+
+Efter verifikation af det krypterede arkiv bruger gendannelsen arkivets identitet, tidspunkt, berørte databaser og rækkekontrolsum, også efter ventetid på Cloudflare og Supabase. Den skrivefri kontrol er afprøvet lokalt med et ændret kalderobjekt under et opslag. Den følger fortsat det allerede verificerede arkiv. Det historiske Cloudflare-udfald og gendannelse fra en bevaret produktionskopi kræver fortsat særskilt driftsbevis.
+
 ## 30. november — samme rækkefølge for Git-ankre i PostgreSQL-beviser
 
 En genlæsning på dansk Windows afviste et autentisk kontrolbevis, fordi systemets sprogregler flyttede en hexadecimal hash i listen over Git-ankre. Kildelæseren sorterer nu disse identiteter tegn for tegn. Den eksisterende kontrol af alle ankre, SQL-filer og øvrige input gælder fortsat. Hvis GitHub afviser et tidligere fuldt kontrolbevis, angiver loggen nu det trin, der stoppede genlæsningen. Loggen medtager kun trinnets faste navn.
