@@ -8,10 +8,17 @@ export const restoredAccountErasureComparisonScope = 'ISOLATED_POSTGRES_ARCHIVE_
 export const restoredAccountErasureJournalStageSql = `create temp table ${restoredAccountErasureJournalTable}
   (like public.account_erasure_operations including all) on commit drop;`;
 
-export function restoredAccountErasureComparisonSql() {
+export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = null) {
+  if (olderCaptureCompletedAt !== null && (typeof olderCaptureCompletedAt !== 'string'
+    || olderCaptureCompletedAt.length !== 24 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(olderCaptureCompletedAt))) {
+    throw new TypeError('ARCHIVE_ERASURE_CAPTURE_COMPLETION');
+  }
+  // The authenticated receipt records milliseconds. Compare the journal's
+  // native timestamps in PostgreSQL so events a microsecond later still count.
+  const cutoff = olderCaptureCompletedAt === null ? null : `timestamptz '${olderCaptureCompletedAt}'`;
   const guardHash = readAccountErasureSource().bodies.account_erasure_auth_uuid_guard;
   return `with confirmed as materialized (
-    select operation_id, target_user_id, pg_staged_at, auth_user_created_at
+    select operation_id, target_user_id, pg_staged_at, auth_user_created_at, auth_absent_at
     from ${restoredAccountErasureJournalTable}
     where pg_staged_at is not null and auth_absent_at is not null
       and state in ('AUTH_ABSENT_D1_PENDING', 'COMPLETE')
@@ -25,7 +32,9 @@ export function restoredAccountErasureComparisonSql() {
     from auth.users as u join confirmed as j on u.id = j.target_user_id
   ), counts as (
     select
-      (select count(*) from confirmed) as confirmed_targets,
+      (select count(*) from confirmed) as confirmed_targets,${cutoff === null ? '' : `
+      (select count(*) from confirmed where auth_absent_at > ${cutoff}) as auth_absences_after_capture,
+      (select count(*) from ${restoredAccountErasureJournalTable} where pg_staged_at > ${cutoff}) as pg_stages_after_capture,`}
       (select count(*) from ${restoredAccountErasureJournalTable} as j
         where j.pg_staged_at is not null and j.auth_absent_at is null) as staged_unconfirmed,
       (select count(*) from restored_users) as users,
@@ -68,10 +77,12 @@ export function restoredAccountErasureComparisonSql() {
       when staged_unconfirmed > 0 then 'ERASURE_STAGE_UNRESOLVED'
       when confirmed_targets = 0 then 'NO_QUALIFYING_ERASURES'
       when missing_fences > 0 or not auth_uuid_fence_present then 'ERASURE_FENCE_UNVERIFIED'
-      when not unrelated_control_present then 'UNRELATED_CONTROL_UNVERIFIED'
+      when not unrelated_control_present then 'UNRELATED_CONTROL_UNVERIFIED'${cutoff === null ? '' : `
+      when auth_absences_after_capture = 0 then 'NO_AUTH_ABSENCE_AFTER_OLDER_CAPTURE'`}
       else 'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL'
     end,
-    'confirmedTargets', confirmed_targets, 'stagedUnconfirmed', staged_unconfirmed,
+    'confirmedTargets', confirmed_targets, 'stagedUnconfirmed', staged_unconfirmed,${cutoff === null ? '' : `
+    'authAbsencesAfterOlderCapture', auth_absences_after_capture, 'pgStagesAfterOlderCapture', pg_stages_after_capture,`}
     'survivingAuthUsers', users, 'matchingAuthGenerations', matched_generations,
     'unresolvedAuthGenerations', users - matched_generations,
     'survivingProfiles', profiles, 'survivingSessions', sessions,
