@@ -3108,10 +3108,22 @@ async function selfTest(){
     assert.match(sql,/from supabase_migrations\.schema_migrations/);
     assert.deepEqual([...sql.matchAll(/execute \$rr_auth_trigger\$create (?:constraint )?trigger (\w+)/g)].map(match=>match[1]),
       ['account_erasure_auth_uuid_insert_guard','account_session_activity_admission','account_session_activity_verification']);
-    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V1',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',legacySignup:'UNQUALIFIED'};
+    const restoreBlocks=[...sql.matchAll(/do \$rr_auth_restore\$([\s\S]+?)\$rr_auth_restore\$;/g)];
+    assert.equal(restoreBlocks.length,2);
+    for(const [,block] of restoreBlocks){
+      const steps=['P01A2','pg_catalog.pg_default_acl','P01A5','execute $rr_auth_revoke$revoke all on function',
+        'pg_catalog.has_function_privilege','P01A6','execute $rr_auth_trigger$create'];
+      const positions=steps.map(step=>block.indexOf(step));
+      assert(positions.every((at,i)=>at>=0&&(i===0||at>positions[i-1])));
+    }
+    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V2',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',
+      legacySignup:'UNQUALIFIED',defaultExecuteRemoved:{erasureUuid:true,sessionActivity:false}};
     assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(report))),report);
-    assert.throws(()=>readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify({...report,legacySignup:'REATTACHED'}))),
-      /ARCHIVE_MANAGED_AUTH_TRIGGER_REPORT/);
+    for(const invalid of [{...report,legacySignup:'REATTACHED'},
+      {...report,defaultExecuteRemoved:{erasureUuid:true,sessionActivity:true}},
+      {...report,defaultExecuteRemoved:{erasureUuid:true,sessionActivity:'false'}}])
+      assert.throws(()=>readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(invalid))),
+        /ARCHIVE_MANAGED_AUTH_TRIGGER_REPORT/);
   });
 
 

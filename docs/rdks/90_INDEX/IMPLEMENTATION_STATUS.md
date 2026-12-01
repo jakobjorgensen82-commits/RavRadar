@@ -1,3 +1,7 @@
+## 2. december — standardrettigheder ved isoleret databasegendannelse
+
+Prøve #81 stoppede før genstart af Auth, da katalogkontrollen af den gendannede beskyttelsesfunktion ikke bestod. En isoleret PostgreSQL-prøve har reproduceret det samme afslag med Supabases standardrettigheder. Efter kontrol af funktionens identitet og arkivets migrationsjournal kan gendannelsen genanvende migrationens tilbagekaldelse, når de ekstra rettigheder svarer til de kendte standardrettigheder. Direkte og effektive rettigheder kontrolleres før tilknytning af triggerne. Kvitteringen angiver, om tilbagekaldelsen var nødvendig for hver gruppe. Årsagen i det konkrete arkiv og en fuld gendannelse af det skal stadig efterprøves.
+
 ## 1. december — læs profiltriggeren og den aktuelle Auth-hook
 
 Den eksisterende skrivefri kataloglæsning bruger nu det installerede SQL91-skema med sessionsværnet slået fra. Den viser den kendte profiltrigger og en afgrænset status for den aktuelle Auth-hook uden at læse brugerdata. Oplysningerne gælder aflæsningstidspunktet. Profiltriggeren og hookens konfiguration i arkiv #122 og #12 er fortsat uafklarede. Lokal kontrol er gennemført. Genlæsning i drift afventer.
