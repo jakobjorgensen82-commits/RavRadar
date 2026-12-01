@@ -846,8 +846,11 @@ test('categorical report preserves global ledger and owner delivery without lega
     const fetchImpl=async(input,init={})=>{
       const url=new URL(input);
       if(url.hostname==='synthetic.supabase.co'){
-        if(url.pathname==='/rest/v1/profiles')return new Response(JSON.stringify(identities.map((_,i)=>({id:uuid(30000+i)}))),{headers:{'content-range':'0-9/10'}});
-        assert.equal(url.pathname,'/rest/v1/account_statistics_preferences');return new Response('[]',{headers:{'content-range':'*/0'}});
+        const profiles=url.pathname==='/rest/v1/profiles';
+        assert(profiles || url.pathname==='/rest/v1/account_statistics_preferences');
+        const rows=identities.map((_,i)=>profiles ? {id:uuid(30000+i)}
+          : {user_id:uuid(30000+i),enabled:true,revision:'1'});
+        return new Response(JSON.stringify(rows),{headers:{'content-range':'0-9/10'}});
       }
       assert.equal(url.hostname,'synthetic-categorical.workers.dev');
       const at=f.trace.length,response=await handleRequest(new Request(url,init),env),count=queryCount(f.trace.slice(at));
@@ -1361,8 +1364,10 @@ test('binary cell ordering preserves closed keys, candidates, noise order and fr
         const fetchImpl=async(input,init={})=>{
           const url=new URL(input);
           if(url.hostname==='synthetic.supabase.co'){
-            const rows=url.pathname==='/rest/v1/profiles'?Array.from({length:amount},(_,i)=>({id:uuid(50000+i)})):[];
-            assert(['/rest/v1/profiles','/rest/v1/account_statistics_preferences'].includes(url.pathname));
+            const profiles=url.pathname==='/rest/v1/profiles';
+            assert(profiles || url.pathname==='/rest/v1/account_statistics_preferences');
+            const rows=Array.from({length:amount},(_,i)=>profiles ? {id:uuid(50000+i)}
+              : {user_id:uuid(50000+i),enabled:true,revision:'1'});
             return new Response(JSON.stringify(rows),{headers:{'content-range':rows.length?`0-${rows.length-1}/${rows.length}`:'*/0'}});
           }
           assert.equal(url.hostname,'synthetic-cell-order.workers.dev');const offset=f.trace.length;
