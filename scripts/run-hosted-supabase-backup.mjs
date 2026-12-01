@@ -95,7 +95,7 @@ export function runHostedSupabaseBackup({phase='preflight',automatic=false}={},d
         bucketCreatedThisOperation:r.writeOutcome==='CREATED'&&r.postCount===1,archiveWrittenThisOperation:false,centralLocatorWrittenThisOperation:false,fullDatabaseBackupVerified:false,authRestoreVerified:false,freeReady:false};}
     if(operation!=='bootstrap')bucket('read-only',true);if(operation==='capture'){mainHead();localDocker();}mainHead();stage=operation;
     const childEnv=pick(env,[...BASE_ENV,...CONTEXT_ENV,'SUPABASE_SERVICE_ROLE_KEY','RAVRADAR_R2_ACCOUNT_ID','RAVRADAR_R2_ACCESS_KEY_ID','RAVRADAR_R2_SECRET_ACCESS_KEY',
-      ...(operation==='bootstrap'?[]:['SUPABASE_URL','SUPABASE_ACCESS_TOKEN']),...(operation==='capture'?['SUPABASE_DB_PASSWORD']:[])]);
+      ...(operation==='bootstrap'?[]:['SUPABASE_URL']),...(operation==='capture'?['SUPABASE_ACCESS_TOKEN','SUPABASE_DB_PASSWORD']:[])]);
     const args=['scripts/archive-supabase-database-backup.mjs','--'+operation];if(selector)args.push(selector);
     const r=parsedChild(args,childEnv,operation==='capture'?'BACKUP_CAPTURE_OUTCOME_UNKNOWN':'SUPABASE_BACKUP_CHILD_FAILED');
     const expected=operation==='capture'?'REMOTE_AUTHENTICATED_SQL_BYTE_ROUNDTRIP_ONLY':operation==='discover'?'CENTRAL_DISCOVERY_AUTHENTICATED_SQL_BYTE_ROUNDTRIP_ONLY'

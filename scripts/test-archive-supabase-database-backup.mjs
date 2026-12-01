@@ -8,7 +8,7 @@ import {gzipSync,gunzipSync} from 'node:zlib';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {runSupabaseDatabaseArchive as run,auditSupabaseDatabaseArchiveRoleGrant as auditGrant,FIXED_844_ROLE_GRANT_COMMITMENTS as commitments,DB_REMOTE_BACKUP_POLICY as P,DB_BOOTSTRAP_POLICY as B} from './archive-supabase-database-backup.mjs';
-import {PRIVATE_STUDY_ADMIN_FUNCTIONS} from './lib/private-trip-study-admin-transport.mjs';
+import {BACKUP_ADMIN_PRIVACY_RPC_PATH,PRIVATE_STUDY_ADMIN_FUNCTIONS} from './lib/private-trip-study-admin-transport.mjs';
 import {databaseRestoreCommitment} from './supabase-backup-lifecycle.mjs';
 import {inspectDatabaseBackupPlan} from './inspect-supabase-database-backup.mjs';
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
@@ -29,7 +29,7 @@ function catalogue(){const metadata={rls:true,ownerRestricted:true,anonSelect:fa
     qual:"public.is_ravradar_owner() or public.has_ravradar_permission('full_admin') or public.has_ravradar_permission(public.ravradar_document_permission(document_key))"},
   {name:'ravradar_ravscore_checkpoint_no_direct_read',permissive:'RESTRICTIVE',roles:['authenticated'],command:'SELECT',qual:"document_key <> 'ravscore-continuation-checkpoint'"}],functions:clone(PRIVATE_STUDY_ADMIN_FUNCTIONS)};
   const version=clone(metadata);version.policies[0].name='ravradar_admin_document_versions_read';version.policies[1].name='ravradar_ravscore_checkpoint_versions_no_direct_read';
-  return[{metadata,version_metadata:version,current_access:true}];}
+  return[{metadata,version_metadata:version,current_access:true,history_access:true,prepared_access:true}];}
 const databaseStorage={
   projectDatabaseBytes:420_000_000,
   clusterDatabaseBytes:440_000_000,
@@ -62,17 +62,20 @@ function fixture(temp,behavior={}){
     if(u.hostname==='api.supabase.com'){
       assert.ok(!behavior.denySupabase,'bootstrap must never contact Supabase');assert.equal(method,'POST');
       const request=JSON.parse(body);
-      if(request.read_only===true){
-        assert.equal(u.pathname,'/v1/projects/afqhhdrkjfjtpadntdzo/database/query');
-        assert.deepEqual(Object.keys(request),['query','read_only']);
-        assert.match(request.query,/pg_catalog.pg_database_size\(oid\)/);
-        assert.match(request.query,/pg_total_relation_size\('public.admin_document_versions'::regclass\)/);
-        const row={...Object.fromEntries(Object.entries(databaseStorage).map(([name,value])=>[name,String(value)])),
-          completeDatabaseInventory:true};
-        behavior.changeDatabaseInventory?.(row);
-        return json([row],201);
-      }
-      assert.ok(request.query.includes('has_table_privilege'));
+      assert.equal(request.read_only,true);
+      assert.equal(u.pathname,'/v1/projects/afqhhdrkjfjtpadntdzo/database/query');
+      assert.deepEqual(Object.keys(request),['query','read_only']);
+      assert.match(request.query,/pg_catalog.pg_database_size\(oid\)/);
+      assert.match(request.query,/pg_total_relation_size\('public.admin_document_versions'::regclass\)/);
+      const row={...Object.fromEntries(Object.entries(databaseStorage).map(([name,value])=>[name,String(value)])),
+        completeDatabaseInventory:true};
+      behavior.changeDatabaseInventory?.(row);
+      return json([row],201);
+    }
+    if(u.href===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH){
+      assert.ok(!behavior.denySupabase,'bootstrap must never contact Supabase');
+      assert.equal(method,'GET');assert.equal(body,undefined);
+      assert.equal(headers.get('apikey'),env.SUPABASE_SERVICE_ROLE_KEY);
       return json(behavior.catalogue?.()??catalogue(),behavior.catalogueStatus??200);
     }
     if(u.origin===P.project&&u.pathname==='/rest/v1/admin_document_versions'){
@@ -289,8 +292,8 @@ test('capture preflight binds hosted Linux and exact run context before even the
 });
 test('capture preflight never replaces fresh privacy/locator/bucket checks after all five normal dumps',async t=>{
   const {f}=await captured(t),firstPut=f.calls.findIndex(c=>c.method==='PUT');assert.ok(firstPut>0);
-  const before=f.calls.slice(0,firstPut);assert.ok(before.some(c=>c.childrenAtRequest===0&&new URL(c.url).hostname==='api.supabase.com'));
-  assert.ok(before.some(c=>c.childrenAtRequest===7&&new URL(c.url).hostname==='api.supabase.com'));
+  const before=f.calls.slice(0,firstPut);assert.ok(before.some(c=>c.childrenAtRequest===0&&c.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH));
+  assert.ok(before.some(c=>c.childrenAtRequest===7&&c.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH));
   for(const count of [0,7]){assert.ok(before.some(c=>c.childrenAtRequest===count&&c.method==='HEAD'&&new URL(c.url).pathname==='/'+P.bucket));
     assert.ok(before.some(c=>c.childrenAtRequest===count&&new URL(c.url).searchParams.get('list-type')==='2'));}
   let reads=0;const temp=await host(t),blocked=fixture(temp,{catalogue:()=>{const rows=catalogue();if(++reads===2)rows[0].metadata.anonSelect=true;return rows;}});
@@ -527,33 +530,34 @@ test('archive materialization: actual CLI rejects incomplete or caller manifest 
   }
 });
 
-test('database-query HTTP201 success passes backup privacy before unchanged missing-locator refusal',async t=>{
-  const f=fixture(await host(t),{catalogueStatus:201});
+test('catalogue RPC passes backup privacy without a management token',async t=>{
+  const f=fixture(await host(t),{catalogueStatus:200});
+  delete f.env.SUPABASE_ACCESS_TOKEN;
   await rejectCode(()=>run({mode:'discover'},f.dependencies()),'LOCATOR_MISSING');
   assert.equal(f.children.length,0);assert.equal(writeCalls(f).length,0);
-  assert(f.calls.some(c=>new URL(c.url).origin===P.project&&c.method==='GET'));
+  assert(f.calls.some(c=>new URL(c.url).pathname==='/rest/v1/admin_documents'&&c.method==='GET'));
 });
-test('database-query HTTP status and malformed201 backup privacy stop before CLI archive or locator writes',async t=>{
-  for(const status of [401,403,429,500,204]){
+test('catalogue RPC HTTP status and invalid metadata stop before CLI archive or locator writes',async t=>{
+  for(const status of [401,403,429,500,201,204]){
     const f=fixture(await host(t),{catalogueStatus:status});
     await rejectCode(()=>run({mode:'discover'},f.dependencies()),'LOCATOR_PRIVACY');
     assert.equal(f.children.length,0);assert.equal(writeCalls(f).length,0);assert.equal(f.calls.length,1);
   }
   for(const change of [r=>r[0].metadata.anonSelect=true,r=>r[0].version_metadata.policies[0].qual='true',
     r=>r[0].metadata.functions[2].source="select 'synthetic-private-never-log';",r=>r[0].current_access=false]){
-    const f=fixture(await host(t),{catalogueStatus:201,catalogue:()=>{const rows=catalogue();change(rows);return rows;}});
+    const f=fixture(await host(t),{catalogueStatus:200,catalogue:()=>{const rows=catalogue();change(rows);return rows;}});
     await assert.rejects(()=>run({mode:'discover'},f.dependencies()));
     assert.equal(f.children.length,0);assert.equal(writeCalls(f).length,0);assert.equal(f.calls.length,1);
   }
   for(const catalogue of [()=>({data:[]}),()=>[]]){
-    const f=fixture(await host(t),{catalogueStatus:201,catalogue});
+    const f=fixture(await host(t),{catalogueStatus:200,catalogue});
     await rejectCode(()=>run({mode:'discover'},f.dependencies()),'LOCATOR_PRIVACY');
     assert.equal(f.children.length,0);assert.equal(writeCalls(f).length,0);
   }
 });
 
-test('database-query HTTP201 wrong RLS remains refused before backup mutations',async t=>{
-  const f=fixture(await host(t),{catalogueStatus:201,catalogue:()=>{const rows=catalogue();rows[0].metadata.rls=false;return rows;}});
+test('catalogue RPC wrong RLS remains refused before backup mutations',async t=>{
+  const f=fixture(await host(t),{catalogueStatus:200,catalogue:()=>{const rows=catalogue();rows[0].metadata.rls=false;return rows;}});
   await rejectCode(()=>run({mode:'discover'},f.dependencies()),'LOCATOR_PRIVACY');
   assert.equal(f.children.length,0);assert.equal(writeCalls(f).length,0);assert.equal(f.calls.length,1);
 });
@@ -1039,10 +1043,10 @@ test('opt-in stock inspection qualifies only two complete distinct archives with
   assert.equal(reads.filter(call=>new URL(call.url).searchParams.get('list-type')==='2').length,1);
   assert.equal(reads.some(call=>call.method==='GET'&&new URL(call.url).pathname.endsWith('.part')),false);
   const posts=reads.filter(call=>call.method==='POST');
-  assert.equal(posts.length,2);
+  assert.equal(posts.length,1);
   assert(posts.every(call=>new URL(call.url).hostname==='api.supabase.com'));
-  assert(posts.some(call=>JSON.parse(call.body).query.startsWith('with current_privacy as')));
   assert(posts.some(call=>JSON.parse(call.body).read_only===true));
+  assert.equal(reads.filter(call=>call.method==='GET'&&call.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH).length,1);
 
   const audit=clone(f.oldLocators);
   f.oldLocators.length=0;

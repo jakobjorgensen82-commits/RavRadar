@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {runHostedSupabaseBackup as run} from './run-hosted-supabase-backup.mjs';
 import {FIXED_844_ROLE_GRANT_COMMITMENTS as commitments} from './archive-supabase-database-backup.mjs';
-const workflow=fs.readFileSync(new URL('../.github/workflows/backup-supabase-database.yml',import.meta.url),'utf8');
+const workflow=fs.readFileSync(new URL('../.github/workflows/backup-supabase-database.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const realController=fs.readFileSync(new URL('./archive-supabase-database-backup.mjs',import.meta.url),'utf8');
 const workflowName='Back up RavRadar Supabase database',captureConfirmation='CAPTURE-PRIVATE-SUPABASE-DATABASE-BACKUP';
 const roleGrantConfirmation='AUDIT-EXACT-844-ARCHIVE-ROLES-GRANT-READ-ONLY';
@@ -75,6 +75,7 @@ test('hosted backup workflow: exact qualified lock/source order, readonly defaul
   assert.match(workflow,/version: 2\.117\.0/);assert.equal((workflow.match(/if: inputs.operation == 'capture'/g)||[]).length,2);
   assert(!/upload-artifact|continue-on-error|always\(\)|\|\| true|^\s+container:|restore-to-prod|prune|monitor-trip-storage/m.test(workflow));
   assert.match(workflow,/inputs.operation == 'capture' && secrets.SUPABASE_DB_PASSWORD \|\| ''/);
+  assert.match(workflow,/SUPABASE_ACCESS_TOKEN: \$\{\{ inputs.operation == 'capture' && secrets.SUPABASE_ACCESS_TOKEN \|\| '' \}\}/);
   assert.match(workflow,/inputs.operation != 'bootstrap' && secrets.CLOUDFLARE_API_TOKEN \|\| ''/);
 });
 test('hosted backup caller: default execute only reads fixed bucket; exact403 has no CLI, SQL, Docker or archive call',()=>{
@@ -180,6 +181,8 @@ test('hosted backup caller: bootstrap preserves DB-independent read-only scope a
     for(const key of ['SUPABASE_URL','SUPABASE_ACCESS_TOKEN','SUPABASE_DB_PASSWORD','CLOUDFLARE_API_TOKEN','GITHUB_TOKEN'])assert.equal(f.controllerCalls[0].options.env[key],undefined);
     assert.equal(r.remoteArchiveVerified,!!selected);assert.equal(r.diagnostics.listedObjects,6);assert.equal(r.diagnostics.nonIndexSqlFrames,5);assert.ok(!JSON.stringify(r).includes('never-log'));}
   const f=fixture({SUPABASE_BACKUP_OPERATION:'discover'}),r=f.invoke();assert.equal(r.remoteArchiveVerified,true);assert.equal(r.centralLocatorVerified,true);assert.equal(r.archiveWrittenThisOperation,false);assert.equal(r.centralLocatorWrittenThisOperation,false);
+  assert.equal(f.controllerCalls[0].options.env.SUPABASE_ACCESS_TOKEN,undefined);
+  assert.equal(f.controllerCalls[0].options.env.SUPABASE_DB_PASSWORD,undefined);
 });
 test('hosted backup caller: no child boolean may upgrade transport evidence into Auth restore, full backup or FreeReady',()=>{
   const f=fixture(captureEnv(),{falseAuthority:true});code(()=>f.invoke(),'SUPABASE_BACKUP_CHILD_RECEIPT');assert.equal(f.controllerCalls.length,1);

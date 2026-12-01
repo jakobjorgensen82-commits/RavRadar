@@ -6,8 +6,8 @@ import {gzipSync,gunzipSync} from 'node:zlib';
 import {pathToFileURL} from 'node:url';
 import {captureLocalDatabaseBackup,verifyLocalDatabaseBackup,materializeLocalDatabaseBackup,auditLocalDatabaseBackupRoleGrant,DB_LOCAL_CARRIER_POLICY as LOCAL,DB_BACKUP_CIPHER_LIMITS as CIPHER} from './seal-supabase-database-export.mjs';
 import {createR2PrivateReadDenialStorage} from './lib/r2-private-read-denial-storage.mjs';
-import {createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
-import {PRIVATE_STUDY_ADMIN_ACCESS_SQL,assertPrivateStudyAdminAccess} from './lib/private-trip-study-admin-transport.mjs';
+import {buildSupabaseAdminHeaders,createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
+import {BACKUP_ADMIN_PRIVACY_RPC_PATH,assertPrivateStudyAdminAccess} from './lib/private-trip-study-admin-transport.mjs';
 import {verifyDatabaseBackupReserve,confirmDatabaseBackupMain,databaseRestoreCommitment,databaseReserveReceiptReady} from './supabase-backup-lifecycle.mjs';
 
 export const DB_REMOTE_BACKUP_POLICY=Object.freeze({project:'https://afqhhdrkjfjtpadntdzo.supabase.co',bucket:'ravradar-supabase-backup',
@@ -89,11 +89,7 @@ async function readLocal(file,max){const named=await fs.lstat(file,{bigint:true}
     const buffer=Buffer.alloc(64*1024),chunks=[];let count=0;for(;;){const r=await h.read(buffer,0,buffer.length,null);if(!r.bytesRead)break;count+=r.bytesRead;need(count<=max,'LOCAL_FILE_BOUND');chunks.push(Buffer.from(buffer.subarray(0,r.bytesRead)));}
     const after=await h.stat({bigint:true}),fresh=await fs.lstat(file,{bigint:true});need(count===Number(before.size)&&['dev','ino','size','mtimeNs','ctimeNs'].every(k=>before[k]===after[k]&&after[k]===fresh[k])&&fresh.isFile()&&!fresh.isSymbolicLink()&&fresh.nlink===1n,'LOCAL_FILE_CHANGED');return Buffer.concat(chunks,count);
   }finally{await h.close();}}
-const ACCESS_SQL=`with current_privacy as (${PRIVATE_STUDY_ADMIN_ACCESS_SQL.trim().replace(/;$/,'')}),
-version_privacy as (${PRIVATE_STUDY_ADMIN_ACCESS_SQL.trim().replace(/;$/,'').replaceAll('admin_documents','admin_document_versions')})
-select current_privacy.metadata,version_privacy.metadata as version_metadata,
-(has_table_privilege('service_role','public.admin_documents','SELECT') and has_table_privilege('service_role','public.admin_documents','INSERT') and has_table_privilege('service_role','public.admin_documents','UPDATE')) as current_access
-from current_privacy,version_privacy`;
+const PRIVACY_URL=P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH;
 const CATALOGUE_URL='https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query';
 const STORAGE_SQL=`with database_sizes as (
   select pg_catalog.pg_database_size(oid) as bytes from pg_catalog.pg_database
@@ -125,10 +121,12 @@ async function readDatabaseStorage(c) {
     &&measured.projectDatabaseBytes<=measured.clusterDatabaseBytes,'BACKUP_STOCK_DATABASE_SIZE_PARITY');
   return measured;
 }
-async function privacy(c){need(typeof c.env.SUPABASE_ACCESS_TOKEN==='string'&&c.env.SUPABASE_ACCESS_TOKEN.length>=20,'CATALOGUE_TOKEN_REQUIRED');
-  const response=await c.fetch(CATALOGUE_URL,{method:'POST',headers:{Authorization:'Bearer '+c.env.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({query:ACCESS_SQL})});
-  need(response.status===200||response.status===201,'LOCATOR_PRIVACY');const rows=parse(Buffer.from(await response.arrayBuffer()),'LOCATOR_PRIVACY');need(Array.isArray(rows)&&rows.length===1,'LOCATOR_PRIVACY');
-  fields(rows[0],['metadata','version_metadata','current_access'],'LOCATOR_PRIVACY');need(rows[0].current_access===true,'LOCATOR_SERVICE_ACCESS');
+async function privacy(c){
+  const response=await c.fetch(PRIVACY_URL,{method:'GET',headers:buildSupabaseAdminHeaders(c.env.SUPABASE_SERVICE_ROLE_KEY)});
+  need(response.status===200,'LOCATOR_PRIVACY');const rows=parse(Buffer.from(await response.arrayBuffer()),'LOCATOR_PRIVACY');need(Array.isArray(rows)&&rows.length===1,'LOCATOR_PRIVACY');
+  fields(rows[0],['metadata','version_metadata','current_access','history_access','prepared_access'],'LOCATOR_PRIVACY');
+  need(typeof rows[0].history_access==='boolean'&&typeof rows[0].prepared_access==='boolean','LOCATOR_PRIVACY');
+  need(rows[0].current_access===true,'LOCATOR_SERVICE_ACCESS');
   try{assertPrivateStudyAdminAccess([{metadata:rows[0].metadata}]);const version=rows[0].version_metadata,aliases={'ravradar_admin_document_versions_read':'ravradar_admin_documents_read','ravradar_ravscore_checkpoint_versions_no_direct_read':'ravradar_ravscore_checkpoint_no_direct_read'};
     need(Array.isArray(version?.policies)&&version.policies.length===2&&version.policies.every(p=>Object.hasOwn(aliases,p.name)),'LOCATOR_PRIVACY');
     assertPrivateStudyAdminAccess([{metadata:{...version,policies:version.policies.map(p=>({...p,name:aliases[p.name]}))}}]);
@@ -138,16 +136,17 @@ function clients(env,fetchImpl,{bootstrap=false,readOnly=false,rotation=false,re
   const state={started:Date.now(),writes:new Set(),unknown:false,fatal:null,readBytes:0,bootstrap,listing:null,searchDeadline:null,objectReadBound:P.maximumObjectBytes,archiveCreates:0,locatorWrites:0,candidateReadBytes:0},host=String(env.RAVRADAR_R2_ACCOUNT_ID)+'.eu.r2.cloudflarestorage.com';
   const guarded=async(url,options={})=>{
     if(state.unknown)fail('DB_BACKUP_WRITE_OUTCOME_UNKNOWN');if(state.fatal)fail(state.fatal);need(Date.now()-state.started<P.maximumMs,'REMOTE_DEADLINE');if(state.searchDeadline&&Date.now()>=state.searchDeadline){state.fatal='BOOTSTRAP_DEADLINE';fail(state.fatal);}
-    const u=new URL(url),method=String(options.method||'GET').toUpperCase(),management=u.href===CATALOGUE_URL&&method==='POST'
-      &&(options.body===JSON.stringify({query:ACCESS_SQL})
-        ||readOnly&&storageInspection&&options.body===STORAGE_QUERY_BODY);
+    const u=new URL(url),method=String(options.method||'GET').toUpperCase();
+    const management=readOnly&&storageInspection&&u.href===CATALOGUE_URL&&method==='POST'
+      &&options.body===STORAGE_QUERY_BODY;
+    const catalogueRead=u.href===PRIVACY_URL&&method==='GET'&&options.body==null;
     const versions=rotation&&u.origin===P.project&&u.pathname==='/rest/v1/admin_document_versions',
       admin=u.origin===P.project&&u.pathname==='/rest/v1/admin_documents',r2=u.protocol==='https:'&&u.hostname===host&&(u.pathname==='/'+P.bucket||u.pathname.startsWith('/'+P.bucket+'/'));
     if(bootstrap)need(r2&&(['GET','HEAD'].includes(method)||receiptWrite&&method==='PUT'
       &&u.search===''&&new Headers(options.headers).has('authorization')
       &&u.pathname==='/'+P.bucket+'/'+state.restoreReceiptPath),'BOOTSTRAP_R2_READ_ONLY');
     if(readOnly)need(management||['GET','HEAD'].includes(method),'MATERIALIZATION_READ_ONLY');
-    need(management||admin||versions||r2,'NETWORK_SURFACE');need(management||admin||versions?['GET','POST','PATCH'].includes(method):['GET','HEAD','PUT',...(rotation?['DELETE']:[])].includes(method),'NETWORK_METHOD');
+    need(management||catalogueRead||admin||versions||r2,'NETWORK_SURFACE');need(management||catalogueRead||admin||versions?['GET','POST','PATCH'].includes(method):['GET','HEAD','PUT',...(rotation?['DELETE']:[])].includes(method),'NETWORK_METHOD');
     if(method==='DELETE')need(rotation&&r2&&u.search===''&&new Headers(options.headers).has('authorization')
       &&state.retirementPaths?.has(u.pathname.slice(P.bucket.length+2)),'RETIREMENT_EXACT_PATH');
     if(versions){const q=u.searchParams;need(method==='GET'

@@ -106,7 +106,7 @@ jobs:
           SUPABASE_BACKUP_INDEX_SHA: ${{ inputs.index_sha }}
           SUPABASE_URL: ${{ (inputs.operation == 'capture' || inputs.operation == 'discover') && secrets.SUPABASE_URL || '' }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ (inputs.operation == 'capture' || inputs.operation == 'discover' || inputs.operation == 'bootstrap') && secrets.SUPABASE_SERVICE_ROLE_KEY || '' }}
-          SUPABASE_ACCESS_TOKEN: ${{ (inputs.operation == 'capture' || inputs.operation == 'discover') && secrets.SUPABASE_ACCESS_TOKEN || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ inputs.operation == 'capture' && secrets.SUPABASE_ACCESS_TOKEN || '' }}
           SUPABASE_DB_PASSWORD: ${{ inputs.operation == 'capture' && secrets.SUPABASE_DB_PASSWORD || '' }}
           CLOUDFLARE_API_TOKEN: ${{ inputs.operation != 'bootstrap' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
