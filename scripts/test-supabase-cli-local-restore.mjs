@@ -1032,13 +1032,17 @@ function authRequestShape(c,p,route,body,method,status){
   const adminUser=/^\/admin\/users\/([a-f0-9-]{36})$/i.exec(route),refresh=route==='/token?grant_type=refresh_token';
   const original=['/admin/users','/token?grant_type=password','/user'].includes(route);
   const logout=c.archive===false&&p.side==='B'&&route==='/logout?scope=global';
-  need(original||c.archive===false&&p.side==='B'&&(refresh||logout||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
+  const magicLink=c.archive===false&&p.side==='B'&&route==='/admin/generate_link';
+  need(original||c.archive===false&&p.side==='B'&&(refresh||logout||magicLink||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
+  need(!magicLink||status===200&&body?.type==='magiclink'&&Object.keys(body).sort().join(',')==='email,type'
+    &&/^owned-native-[a-f0-9]{32}@example[.]invalid$/.test(body.email),'AUTH_MAGIC_LINK_SHAPE');
   const actualMethod=method??(body?'POST':'GET'),readback=Array.isArray(status);
   need(!logout||actualMethod==='POST'&&body===null&&status===204,'AUTH_LOGOUT_SHAPE');
   need(adminUser?actualMethod==='GET'&&body===null||actualMethod==='DELETE'
       &&body?.should_soft_delete===false&&Object.keys(body).length===1
     :actualMethod===(route==='/user'?'GET':'POST'),'AUTH_METHOD');
   need(!readback||adminUser&&actualMethod==='GET'&&JSON.stringify(status)==='[200,404]','AUTH_READBACK_STATUS');
+  if(magicLink)return {method:actualMethod,admin:true,readback,kind:'MAGIC_LINK_CREATE'};
   return {method:actualMethod,admin:route==='/admin/users'||Boolean(adminUser),readback,
     kind:adminUser?(actualMethod==='DELETE'?'DELETE':'ADMIN_USER'):logout?'LOGOUT':refresh?'REFRESH':route==='/admin/users'?'CREATE':route==='/user'?'USER':'PASSWORD'};
 }
@@ -1091,6 +1095,30 @@ function syntheticIssuedJwtClaims(token,userId){
     &&claims.exp>Date.now()/1000,'SYNTHETIC_AUTH_JWT_CLAIMS');
   // Decoding an actual issuer response is not a signature/revocation assertion.
   return Object.freeze({userId,sessionId:claims.session_id,expiresAt:claims.exp});
+}
+async function verifySyntheticBMagicLink(c,p,target,beforeVerify){
+  need(c.archive===false&&p.side==='B'&&p.id==='rr_restore_'+c.owner.replace('-','_')+'_b'
+    &&p.dir===path.join(c.root,'B')&&p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_MAGIC_LINK_SYNTHETIC_B');
+  const api=localUrl(p.api.href,'api');
+  // Use GoTrue's normal admin link generator to avoid SMTP. Exercise the same
+  // implicit GET verification as the app's magic link without following redirects.
+  const generated=await auth(c,p,'/admin/generate_link',{token:p.service,body:{email:target.email,type:'magiclink'}});
+  need(generated?.id===target.id&&generated.verification_type==='magiclink'
+    &&/^[a-f0-9]{56}$/.test(generated.hashed_token),'NATIVE_ACTIVITY_MAGIC_LINK_GENERATE');
+  await beforeVerify();
+  const callback='http://127.0.0.1:3000/';
+  const verify=new URL('/auth/v1/verify',api);
+  verify.search=new URLSearchParams({token:generated.hashed_token,type:'magiclink',redirect_to:callback});
+  c.stage='B_AUTH_MAGIC_LINK_VERIFY';
+  const remaining=c.deadline-Date.now();need(remaining>0,'OPERATION_DEADLINE');
+  const response=await fetch(verify,{redirect:'manual',signal:AbortSignal.timeout(Math.min(10_000,remaining))});
+  await response.body?.cancel();
+  const location=response.headers.get('location');
+  need(response.status===303&&typeof location==='string'&&location.length<=24_000,'NATIVE_ACTIVITY_MAGIC_LINK_CALLBACK');
+  const resolved=new URL(location);
+  const fragment=new URLSearchParams(resolved.hash.slice(1));resolved.hash='';
+  need(resolved.href===callback&&fragment.get('type')==='magiclink','NATIVE_ACTIVITY_MAGIC_LINK_REDIRECT');
+  return syntheticIssuedJwtClaims(fragment.get('access_token'),target.id).sessionId;
 }
 function syntheticAuthCountsSql(intent){
   need(intent&&Object.keys(intent).sort().join(',')==='operationId,sessionId,userId'
@@ -1681,6 +1709,17 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
 
     await restartSyntheticBWithNativeHook(c,p);
     await checkV2Issuance(true);
+    const magicTarget=await fresh();await flags(magicTarget.id);
+    const beforeMagic=await snapshot(magicTarget.id);
+    const magicSession=await verifySyntheticBMagicLink(c,p,magicTarget,async()=>{
+      assert.deepEqual(await snapshot(magicTarget.id),beforeMagic);
+    });
+    const afterMagic=await snapshot(magicTarget.id);
+    need(afterMagic.sessions===1&&afterMagic.calls===1&&afterMagic.activity==='1'&&afterMagic.journal!==null,
+      'NATIVE_ACTIVITY_MAGIC_LINK_COMMIT');
+    need(await value(`select to_jsonb(exists(select 1 from auth.sessions
+      where user_id='${magicTarget.id}' and id='${magicSession}'));`),'NATIVE_ACTIVITY_MAGIC_LINK_SESSION');
+    pass('B1_MAGIC_LINK_CALLBACK_CREATES_SESSION_AND_CAPTURES_ACTIVITY');
     const target=await fresh();await flags(target.id);let notice=await qualify(target),before=await snapshot(target.id);
     const issued=await login(target);syntheticIssuedJwtClaims(issued.access_token,target.id);
     let after=await snapshot(target.id);need(BigInt(after.activity)===BigInt(before.activity)+1n&&after.calls===1,'NATIVE_ACTIVITY_PASSWORD_COMMIT');
