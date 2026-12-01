@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readAccountErasureExpertAddressSql} from './lib/account-erasure-expert-address-source.mjs';
+import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION} from './lib/account-session-activity-guard-source.mjs';
 export const ACCOUNT_ERASURE_MIGRATION = 'supabase/migrations/20261116181500_account_erasure_outbox_off.sql';
 export const ACCOUNT_ERASURE_APP_MIGRATION = Object.freeze({version:'20261116181500',
  id:'20261116181500_account_erasure_outbox_off',filename:'20261116181500_account_erasure_outbox_off.sql'});
@@ -317,6 +318,11 @@ const inactivityColumns=Object.freeze({
  account_inactivity_notices:[['notice_id','uuid',true,false,0],['target_user_id','uuid',true,false,0],['requested_by','uuid',true,false,0],['state','text',true,false,0],['hold_reason','text',false,false,0],['revision','int8',true,true,0],['activity_revision','int8',false,false,0],['activity_at','timestamptz',false,false,0],['coverage_epoch','uuid',false,false,0],['created_at','timestamptz',true,true,0],['attempt_id','uuid',false,false,0],['attempt_ids','_uuid',true,true,1],['recipient_digest','text',false,false,0],['auth_user_created_at','text',false,false,0],['claimed_at','timestamptz',false,false,0],['provider_id','uuid',false,false,0],['accepted_at','timestamptz',false,false,0],['delivered_at','timestamptz',false,false,0],['delete_not_before','timestamptz',false,false,0]],
 });
 const inactivityCheckCounts=Object.freeze({account_inactivity_policy:4,account_lifecycle_activity:2,account_inactivity_notices:11});
+const sessionGuardColumns = Object.freeze({
+  ...inactivityColumns,
+  account_inactivity_policy: [...inactivityColumns.account_inactivity_policy, ['session_guard_enabled','bool',true,true,0]],
+  account_lifecycle_activity: [...inactivityColumns.account_lifecycle_activity, ['last_native_issue_xact','xid8',false,false,0]],
+});
 const inactivityNeed=condition=>assert(condition,'ACCOUNT_INACTIVITY_CATALOG_MISMATCH');
 export function readAccountInactivitySource(root=ROOT){
  const migrations=ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS.map(row=>{
@@ -390,6 +396,9 @@ export function verifyAccountInactivityCheckReference(value,{postgresMajor}={}){
  return Object.freeze(structuredClone(value));
 }
 export function verifyAccountInactivityCatalogMetadata(input,{source=readAccountInactivitySource(),expectedCheckReference}={}){
+ return verifyAccountInactivityCatalog(input,source,expectedCheckReference,inactivityColumns);
+}
+function verifyAccountInactivityCatalog(input,source,expectedCheckReference,expectedColumns,allowObservedOffCoverage=false){
  const rows=typeof input==='string'?JSON.parse(input):input;
  inactivityNeed(Array.isArray(rows)&&rows.length===1&&keys(rows[0],['metadata']));const value=rows[0].metadata;
  inactivityNeed(keys(value,['tables','functions','checks','activeIndex','policy'])&&keys(value.tables,Object.keys(inactivityColumns)));
@@ -397,7 +406,7 @@ export function verifyAccountInactivityCatalogMetadata(input,{source=readAccount
   inactivityNeed(keys(table,['present','regular','rls','forceRls','owner','ownerBypassesRls','columns','foreignKeys','checks','constraintCount','primaryKey','policies','userTriggers','unexpectedAcl','unexpectedColumnAcl','directAccess']));
   owner??=table.owner;const foreign=name==='account_lifecycle_activity';
   inactivityNeed(table.present===true&&table.regular===true&&table.rls===true&&table.forceRls===true&&['postgres','rr_native_test'].includes(table.owner)&&table.owner===owner&&table.ownerBypassesRls===true
-   &&JSON.stringify(table.columns)===JSON.stringify(inactivityColumns[name])&&table.checks===inactivityCheckCounts[name]
+   &&JSON.stringify(table.columns)===JSON.stringify(expectedColumns[name])&&table.checks===inactivityCheckCounts[name]
    &&table.constraintCount===inactivityCheckCounts[name]+1+Number(foreign)&&table.primaryKey===1&&table.policies===0&&table.userTriggers===0
    &&table.unexpectedAcl===false&&table.unexpectedColumnAcl===false&&table.directAccess===false
    &&JSON.stringify(table.foreignKeys)===JSON.stringify(foreign?['FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE']:null));
@@ -413,13 +422,131 @@ export function verifyAccountInactivityCatalogMetadata(input,{source=readAccount
    &&row.serviceExecute===inactivityServer.has(name)&&row.authAdminExecute===(name==='account_native_activity_token_hook')&&row.unexpectedAcl===false);
  }
  const index=value.activeIndex;inactivityNeed(keys(index,['unique','valid','ready','keys','predicate'])&&index.unique===true&&index.valid===true&&index.ready===true&&index.keys==='2'&&index.predicate==="(state <> 'CANCELLED'::text)");
- inactivityNeed(keys(value.policy,['rows','noticesEnabled','coverageStatus','coverageStartedNull','deliveryQualified'])&&value.policy.rows===1&&value.policy.noticesEnabled===false&&value.policy.coverageStatus==='UNKNOWN'&&value.policy.coverageStartedNull===true&&value.policy.deliveryQualified===false);
+ const policy=value.policy;
+ inactivityNeed(keys(policy,['rows','noticesEnabled','coverageStatus','coverageStartedNull','deliveryQualified'])
+   &&policy.rows===1&&policy.noticesEnabled===false&&policy.deliveryQualified===false);
+ const coverageShapeMatches=policy.coverageStatus==='UNKNOWN'&&policy.coverageStartedNull===true
+   ||allowObservedOffCoverage&&(policy.coverageStatus==='CAPTURING'&&policy.coverageStartedNull===false
+     ||policy.coverageStatus==='INVALID'&&typeof policy.coverageStartedNull==='boolean');
+ inactivityNeed(coverageShapeMatches);
  inactivityNeed(keys(value.checks,['format','postgresMajor','definitions']));
  const checkReference=verifyAccountInactivityCheckReference({...value.checks,definitionsSha256:hash(JSON.stringify(value.checks.definitions))});
  if(expectedCheckReference!==undefined){const expected=verifyAccountInactivityCheckReference(expectedCheckReference);assert.deepEqual(checkReference.definitions,expected.definitions,'ACCOUNT_INACTIVITY_CHECK_SEMANTICS_MISMATCH');}
  return {schemaVersion:1,kind:'ACCOUNT_INACTIVITY_OFF_CATALOG',migrations:source.migrations.map(({sql,...row})=>row),catalogVerified:true,
-  checkReference,checkExpressionSemanticsVerified:expectedCheckReference!==undefined,coverageStatus:'UNKNOWN',noticesEnabled:false,deliveryQualified:false,
+  checkReference,checkExpressionSemanticsVerified:expectedCheckReference!==undefined,coverageStatus:policy.coverageStatus,noticesEnabled:false,deliveryQualified:false,
   automaticDeletionEnabled:false,authHookConfigurationInspected:false,productionActivityContinuityProved:false};
+}
+
+const sessionGuardNeed = condition => assert(condition,'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_MISMATCH');
+const sessionGuardTriggers = ['account_session_activity_admission','account_session_activity_verification'];
+
+export function readAccountSessionActivityGuardSource(root=ROOT) {
+ const descriptor=ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION;
+ const file=path.join(root,'supabase/migrations',descriptor.filename);
+ const stat=fs.lstatSync(file);
+ sessionGuardNeed(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=16_384);
+ const bytes=fs.readFileSync(file);
+ sessionGuardNeed(bytes.length===stat.size);
+ const sql=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replaceAll('\r\n','\n');
+ const migrationSha256=hash(sql);
+ sessionGuardNeed(migrationSha256===descriptor.sha256);
+ const bodies=[...sql.matchAll(/create (?:or replace )?function public\.(\w+)\([^;]*?\bas \$(\w+)\$\n([\s\S]*?)\n\$\2\$;/g)];
+ sessionGuardNeed(bodies.length===2&&bodies[0][1]==='account_native_activity_capture'&&bodies[1][1]==='account_session_activity_guard');
+ return {migrationSha256,captureBodySha256:hash(bodies[0][3].trim()),guardBodySha256:hash(bodies[1][3].trim())};
+}
+
+export function accountSessionActivityGuardCatalogQuery(receiptQuery) {
+ sessionGuardNeed(typeof receiptQuery==='string'&&Buffer.byteLength(receiptQuery,'utf8')<=65536);
+ return String.raw`with managed_session as (
+   select c.oid, attributes.attnum as refresh_column,
+     c.relkind='r' and pg_catalog.pg_get_userbyid(c.relowner)='supabase_auth_admin'
+     and pg_catalog.has_schema_privilege('postgres','auth','USAGE')
+     and pg_catalog.has_table_privilege('postgres',c.oid,'TRIGGER')
+     and attributes.atttypid='pg_catalog.timestamp'::regtype
+     and 2=(select count(*) from pg_catalog.pg_attribute a where a.attrelid=c.oid and a.attnum>0
+       and not a.attisdropped and a.attname in ('id','user_id') and a.atttypid='pg_catalog.uuid'::regtype)
+     and not exists(select 1 from (values ('anon'),('authenticated'),('service_role')) as roles(name)
+       where pg_catalog.has_table_privilege(roles.name,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+       or pg_catalog.has_any_column_privilege(roles.name,c.oid,'INSERT,UPDATE')) as qualified
+   from pg_catalog.pg_class c join pg_catalog.pg_attribute attributes on attributes.attrelid=c.oid
+   where c.oid=pg_catalog.to_regclass('auth.sessions') and attributes.attname='refreshed_at'
+     and attributes.attnum>0 and not attributes.attisdropped
+ ), guard_functions as (
+   select pg_catalog.jsonb_build_object(
+     'identityMatches', p.pronargs=0 and p.prokind='f' and p.prorettype='pg_catalog.trigger'::regtype
+       and p.prosecdef and not p.proretset and p.provolatile='v' and l.lanname='plpgsql'
+       and p.proconfig=array['search_path=""','lock_timeout=250ms']
+       and owner.rolname='postgres' and (owner.rolsuper or owner.rolbypassrls),
+     'private', not exists(select 1 from pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+       where a.grantee<>p.proowner)
+       and not exists(select 1 from (values ('anon'),('authenticated'),('service_role'),('supabase_auth_admin')) as roles(name)
+         where pg_catalog.has_function_privilege(roles.name,p.oid,'EXECUTE')),
+     'bodySha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+       pg_catalog.btrim(replace(p.prosrc,E'\r\n',E'\n'),E' \n\r\t'),'UTF8')),'hex')) as metadata
+   from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid=p.prolang join pg_catalog.pg_roles owner on owner.oid=p.proowner
+   where p.pronamespace='public'::regnamespace and p.proname='account_session_activity_guard'
+ ), guard_triggers as (
+   select t.tgname, pg_catalog.jsonb_build_object(
+     'name',t.tgname,'bindingMatches',t.tgrelid=s.oid
+       and t.tgfoid=pg_catalog.to_regprocedure('public.account_session_activity_guard()')
+       and not t.tgisinternal and t.tgenabled='O' and t.tgparentid=0 and t.tgnargs=0
+       and t.tgqual is null and t.tgoldtable is null and t.tgnewtable is null
+       and t.tgattr::text=s.refresh_column::text and t.tgconstrrelid=0 and t.tgconstrindid=0,
+     'timingMatches',case t.tgname
+       when 'account_session_activity_admission' then t.tgtype=23 and t.tgconstraint=0 and not t.tgdeferrable and not t.tginitdeferred
+       when 'account_session_activity_verification' then t.tgtype=21 and t.tgdeferrable and t.tginitdeferred
+         and exists(select 1 from pg_catalog.pg_constraint k where k.oid=t.tgconstraint and k.contype='t'
+           and k.conname=t.tgname and k.conrelid=s.oid and k.condeferrable and k.condeferred)
+       else false end) as metadata
+   from pg_catalog.pg_trigger t left join managed_session s on s.oid=t.tgrelid
+   where t.tgname in ('account_session_activity_admission','account_session_activity_verification')
+     or t.tgfoid=pg_catalog.to_regprocedure('public.account_session_activity_guard()')
+ )
+ select receipt.*, pg_catalog.jsonb_build_object(
+   'managedSessionQualified',(select qualified from managed_session),
+   'functions',coalesce((select pg_catalog.jsonb_agg(metadata) from guard_functions),'[]'::jsonb),
+   'triggers',coalesce((select pg_catalog.jsonb_agg(metadata order by tgname) from guard_triggers),'[]'::jsonb),
+   'observerEnabled',(select pg_catalog.to_jsonb(p)->'session_guard_enabled' from public.account_inactivity_policy p where singleton),
+   'observerDefaultsOff',(select pg_catalog.pg_get_expr(d.adbin,d.adrelid,false)='false'
+     from pg_catalog.pg_attribute a join pg_catalog.pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+     where a.attrelid='public.account_inactivity_policy'::regclass and a.attname='session_guard_enabled'
+       and a.attnum>0 and not a.attisdropped),
+   'automaticNoticesOff',(select count(*)=1 and bool_and(singleton and not enabled) from public.account_automatic_notice_policy),
+   'automaticErasureOff',(select count(*)=1 and bool_and(singleton and not enabled) from public.account_automatic_erasure_policy)) as "sessionGuard"
+ from (`+receiptQuery.trim().replace(/;$/,'')+`) as receipt;`;
+}
+
+export function verifyAccountSessionActivityGuardCatalogMetadata(input,{
+ phase, receiptSource, expectedCheckReference,
+}) {
+ sessionGuardNeed(phase==='before'||phase==='installed-off');
+ sessionGuardNeed(Array.isArray(input)&&input.length===1&&keys(input[0],['metadata','sessionGuard']));
+ const {metadata,sessionGuard}=input[0];
+ const installed=phase==='installed-off';
+ sessionGuardNeed(keys(sessionGuard,['managedSessionQualified','functions','triggers','observerEnabled','observerDefaultsOff','automaticNoticesOff','automaticErasureOff'])
+   &&sessionGuard.managedSessionQualified===true&&sessionGuard.automaticNoticesOff===true&&sessionGuard.automaticErasureOff===true
+   &&sessionGuard.observerEnabled===(installed?false:null)
+   &&sessionGuard.observerDefaultsOff===(installed?true:null)
+   &&Array.isArray(sessionGuard.functions)&&sessionGuard.functions.length===Number(installed)
+   &&Array.isArray(sessionGuard.triggers)&&sessionGuard.triggers.length===(installed?sessionGuardTriggers.length:0));
+ const append=readAccountSessionActivityGuardSource();
+ if(installed) {
+   const [guard]=sessionGuard.functions;
+   sessionGuardNeed(keys(guard,['identityMatches','private','bodySha256'])&&guard.identityMatches===true
+     &&guard.private===true&&guard.bodySha256===append.guardBodySha256);
+   for(const [index,trigger] of sessionGuard.triggers.entries()) {
+     sessionGuardNeed(keys(trigger,['name','bindingMatches','timingMatches'])&&trigger.name===sessionGuardTriggers[index]
+       &&trigger.bindingMatches===true&&trigger.timingMatches===true);
+   }
+ }
+ const source=installed?{...receiptSource,bodies:{...receiptSource.bodies,account_native_activity_capture:append.captureBodySha256}}:receiptSource;
+ const catalog=verifyAccountInactivityCatalog(
+   [{metadata}],source,expectedCheckReference,installed?sessionGuardColumns:inactivityColumns,true,
+ );
+ sessionGuardNeed(metadata.functions.account_native_activity_token_hook.owner==='postgres');
+ return {kind:'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG',phase,catalogVerified:true,
+   checkExpressionSemanticsVerified:catalog.checkExpressionSemanticsVerified,
+   observerEnabled:false,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false};
 }
 export async function verifyInstalledAccountInactivitySchema(options){
  inactivityNeed(keys(options,['accessToken','expectedCheckReference'])||keys(options,['accessToken','expectedCheckReference','fetchImpl']));

@@ -34,7 +34,7 @@ const sqlText = text => String(text).replace(/\r\n?/g, '\n');
 const NATIVE_PSQL_PHASES = new Set(['NATIVE_SETUP', 'CAS200_MIGRATION',
   'BASELINE_FIXTURES', 'BASELINE_ADMISSION', 'BASELINE_CAS_CASES',
   'ACCOUNT213', 'CURRENT220', 'STATISTICS230', 'NATIVE_IDENTITY0600', 'CURRENT_MEMORY_WARMUP',
-  'ESTABLISHED_NATIVE_CURRENT_ORIGIN', 'LAST_MILE_ENCLOSURE', 'ACCOUNT_STATISTICS_ASSISTANT', 'NATIVE_ORIGINAL_CONTINUITY', 'ASSISTANT_LATER_H0', 'ASSISTANT_PUBLIC587_SUCCESSOR', 'ASSISTANT_PUBLIC588_SUCCESSOR', 'ASSISTANT_PUBLIC590_SUCCESSOR', 'ASSISTANT_AFTER597_SUCCESSOR', 'ASSISTANT_AFTER598_SUCCESSOR', 'ASSISTANT_AFTER599_SUCCESSOR', 'ASSISTANT_AFTER601_SUCCESSOR', 'ACCOUNT_ERASURE_APP', 'ACCOUNT_NATIVE_RECEIPT_APP80', 'TRIP_ERASURE_RECOVERY_FIXTURE', 'BACKUP_ADMIN_PRIVACY_FIXTURE', 'UNKNOWN']);
+  'ESTABLISHED_NATIVE_CURRENT_ORIGIN', 'LAST_MILE_ENCLOSURE', 'ACCOUNT_STATISTICS_ASSISTANT', 'NATIVE_ORIGINAL_CONTINUITY', 'ASSISTANT_LATER_H0', 'ASSISTANT_PUBLIC587_SUCCESSOR', 'ASSISTANT_PUBLIC588_SUCCESSOR', 'ASSISTANT_PUBLIC590_SUCCESSOR', 'ASSISTANT_AFTER597_SUCCESSOR', 'ASSISTANT_AFTER598_SUCCESSOR', 'ASSISTANT_AFTER599_SUCCESSOR', 'ASSISTANT_AFTER601_SUCCESSOR', 'ACCOUNT_ERASURE_APP', 'ACCOUNT_NATIVE_RECEIPT_APP80', 'TRIP_ERASURE_RECOVERY_FIXTURE', 'BACKUP_ADMIN_PRIVACY_FIXTURE', 'ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE', 'UNKNOWN']);
 const NATIVE_PSQL_STATES = Object.freeze({
   '22003':'SQL_RANGE', '22023':'SQL_PARAMETER', '22P02':'SQL_TEXT_FORMAT',
   '23502':'SQL_NOT_NULL', '23503':'SQL_FOREIGN_KEY', '23505':'SQL_UNIQUE',
@@ -1250,6 +1250,12 @@ select public.native_checkpoint_attempt(${baseline},${version},(select payload f
         const { exerciseBackupAdminPrivacy } = await import('./backup-admin-privacy-native-fixture.mjs');
         const backupAdminPrivacy = await exerciseBackupAdminPrivacy({ psql, runSql });
         assistantAfter601Successor = { ...assistantAfter601Successor, backupAdminPrivacy };
+      }
+      if (files.includes('20261201101600_account_session_activity_guard_off.sql')) {
+        nativePhase = 'ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE';
+        const { exerciseAccountSessionActivityGuard } = await import('./account-session-activity-guard-native-fixture.mjs');
+        const accountSessionActivityGuard = await exerciseAccountSessionActivityGuard({ psql, runSql, repositoryRoot });
+        assistantAfter601Successor = { ...assistantAfter601Successor, accountSessionActivityGuard };
       }
       if (files.includes(TRIP_ERASURE_RECOVERY_MIGRATION)) {
         nativePhase = 'TRIP_ERASURE_RECOVERY_FIXTURE';
