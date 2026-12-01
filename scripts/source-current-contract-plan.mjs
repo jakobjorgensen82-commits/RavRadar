@@ -529,6 +529,7 @@ const PATH_AREAS=freeze({
     LOCAL_RESTORE_FIXTURE,
     'scripts/seal-supabase-database-export.mjs',
     'scripts/archive-supabase-database-backup.mjs',
+    'scripts/lib/pg-restore-account-erasure-comparison.mjs',
     'scripts/test-archive-supabase-database-backup.mjs',
   ],
   mailOwnerProbe:[

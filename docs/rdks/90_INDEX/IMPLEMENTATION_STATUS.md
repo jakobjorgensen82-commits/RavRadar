@@ -1,3 +1,7 @@
+## 1. december — isoleret sammenligning af backup og slettejournal
+
+I den manuelle prøve af en backup kan et ekstra arkiv-id vælge en nyere, autentificeret slettejournal. Prøven gendanner først den ældre kopi isoleret og undersøger derefter, om journalens bekræftede sletninger stadig findes i den. Kun status og optællinger vises. Ingen konti åbnes, ingen backupkvittering udstedes, og prøven vedrører kun journalen i det valgte arkiv. Kildekontrol og afprøvning med to faktiske arkiver afventer.
+
 ## 1. december — bekræft statistiktilvalg i Konto
 
 Når kontoen viser et standardvalg, kan brugeren selv bekræfte det. Det eksisterende gemmekald kontrollerer kontoen og den viste revision. Dansk, tysk og engelsk følger Konto-panelet på dets nye cacheadresse. Den lokale opstarts- og kontoprøve dækker gamle cacheadresser, genåbning og fravalg fra en anden fane. Statistikbehandlingen er slået fra. GitHub-kontrol og offentlig levering afventer.
