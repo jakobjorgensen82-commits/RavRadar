@@ -2352,9 +2352,10 @@ async function captureAssistantNativePgInput(options,after601){
     assert(source.mode==='100644'&&source.sha256===ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.sha256,
       'Account erasure expert address SQL input changed');
   }
+  const backupAdminPrivacyModules=[BACKUP_ADMIN_PRIVACY_SOURCE,BACKUP_ADMIN_PRIVACY_FIXTURE].filter(file=>index.has(file));
   const backupAdminPrivacy=index.has(BACKUP_ADMIN_PRIVACY_SQL);
   if(backupAdminPrivacy){
-    assert(expertAddress&&index.has(BACKUP_ADMIN_PRIVACY_SOURCE)&&index.has(BACKUP_ADMIN_PRIVACY_FIXTURE),
+    assert(expertAddress&&backupAdminPrivacyModules.length===2,
       'Backup admin privacy requires exact predecessor and native fixture');
     load([BACKUP_ADMIN_PRIVACY_SQL]);
     const source=await read(BACKUP_ADMIN_PRIVACY_SQL);
@@ -2382,7 +2383,7 @@ async function captureAssistantNativePgInput(options,after601){
     ...(receiptPresent?[receiptSource]:[]),...(tripErasureFixture?[tripErasureFixturePath]:[]),
     ...(automaticAccountOff?[automaticAccountOffSourcePath]:[]),
     ...(index.has(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE)?[ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE]:[]),
-    ...(backupAdminPrivacy?[BACKUP_ADMIN_PRIVACY_SOURCE,BACKUP_ADMIN_PRIVACY_FIXTURE]:[])]);
+    ...backupAdminPrivacyModules]);
   const setup=profile.setupInputs.filter(file=>file!==WORKFLOW&&file!=='package.json');
   const selected=new Set([...modules,...profile.postgresData,...setup,...profile.continuation.files,profile.continuation.file,...sql]);
   if(tripErasureRecovery)selected.add('supabase/schema.sql');
