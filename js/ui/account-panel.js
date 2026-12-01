@@ -19,34 +19,74 @@ const unconfirmedTripReportCopy = {
   en: 'We could not confirm an earlier trip report. Check My trips and finds before trying again.',
 };
 const testTripLabel = { da: 'Testtur', de: 'Testtour', en: 'Test trip' };
+const statisticsConfirmationCopy = {
+  da: {
+    explanation: 'Feltet er markeret som standard. Hvis du vil give RavRadar tilladelse til at bruge dine ture til samlet statistik, kan du bekræfte dit tilvalg her.',
+    label: 'Bekræft mit tilvalg',
+  },
+  de: {
+    explanation: 'Das Kästchen ist standardmäßig markiert. Wenn RavRadar deine Touren für zusammengefasste Statistiken verwenden darf, kannst du hier zustimmen.',
+    label: 'Meine Zustimmung bestätigen',
+  },
+  en: {
+    explanation: 'The box is checked by default. If you want to allow RavRadar to use your trips in aggregate statistics, you can confirm your choice here.',
+    label: 'Confirm my opt-in',
+  },
+};
 
 const pendingStatisticsViews = new WeakMap();
 function stopStatisticsView(dialog) { pendingStatisticsViews.get(dialog)?.dispose(); }
 function bindStatisticsPreference(dialog, content) {
   const input=content.querySelector('#accountStatisticsPreference');
   const status=content.querySelector('#accountStatisticsStatus');
-  if(!input||!status)return;
+  const confirmation=content.querySelector('#accountStatisticsConfirmation');
+  const confirm=content.querySelector('#accountStatisticsConfirm');
+  if(!input||!status||!confirmation||!confirm)return;
   const identity=authIdentityEpoch(),ownerId=currentSession()?.user?.id;
   let stopped=false,unsubscribe=()=>{},observed=null;
   const current=()=>!stopped&&dialog.open&&input.isConnected
     &&authIdentityEpoch()===identity&&ownerId&&currentSession()?.user?.id===ownerId;
+  const showConfirmation=visible=>{
+    confirmation.hidden=!visible;
+    confirm.disabled=!visible;
+  };
   const dispose=()=>{
     if(stopped)return;stopped=true;unsubscribe();
     dialog.removeEventListener('close',dispose);dialog.removeEventListener('cancel',dispose);
-    observed=null;input.disabled=true;input.indeterminate=true;status.textContent='';
+    observed=null;input.disabled=true;input.indeterminate=true;showConfirmation(false);status.textContent='';
     if(pendingStatisticsViews.get(dialog)?.dispose===dispose)pendingStatisticsViews.delete(dialog);
   };
   pendingStatisticsViews.set(dialog,{dispose});
   unsubscribe=onAuthChange(()=>{if(authIdentityEpoch()!==identity||currentSession()?.user?.id!==ownerId)dispose();});
   dialog.addEventListener('close',dispose);dialog.addEventListener('cancel',dispose);
   input.disabled=true;input.indeterminate=true;status.textContent=t('account.statisticsLoading');
-  const show=value=>{observed=value;input.checked=value.enabled;input.indeterminate=false;input.disabled=false;status.textContent='';};
-  const unavailable=()=>{observed=null;input.disabled=true;input.indeterminate=true;status.textContent=t('account.statisticsUnavailable');};
-  input.addEventListener('change',async()=>{
-    if(!current()||input.disabled)return;
-    const requested=input.checked;input.disabled=true;status.textContent=t('account.statisticsSaving');
-    try{const value=await setOwnStatisticsPreference(requested,observed);if(current()){show(value);status.textContent=t('account.statisticsSaved');}}
+  const show=value=>{
+    observed=value;input.checked=value.enabled;input.indeterminate=false;input.disabled=false;
+    showConfirmation(value.source==='default');
+    status.textContent='';
+  };
+  const unavailable=()=>{
+    observed=null;input.disabled=true;input.indeterminate=true;showConfirmation(false);
+    status.textContent=t('account.statisticsUnavailable');
+  };
+  const save=async requested=>{
+    if(!current()||input.disabled||!observed)return;
+    const { ownerDocument }=confirm;
+    const focused=ownerDocument?.activeElement===confirm;
+    input.disabled=true;confirm.disabled=true;status.textContent=t('account.statisticsSaving');
+    try{
+      const value=await setOwnStatisticsPreference(requested,observed);
+      if(current()){
+        show(value);
+        if(focused&&(ownerDocument.activeElement===confirm||ownerDocument.activeElement===ownerDocument.body))input.focus();
+        status.textContent=t('account.statisticsSaved');
+      }
+    }
     catch{if(current())unavailable();} // Unknown write outcome is not a confirmed ON/OFF.
+  };
+  input.addEventListener('change',()=>save(input.checked));
+  confirm.addEventListener('click',()=>{
+    if(!confirm.disabled&&observed?.source==='default')return save(true);
   });
   void getOwnStatisticsPreference().then(value=>{if(current())show(value);},()=>{if(current())unavailable();});
 }
@@ -242,6 +282,7 @@ function renderAccount(dialog, context, message = '') {
   deferredReportFailures.delete(dialog);
   const previousReportUnconfirmed = signedIn && deferredFailure?.userId === session.user.id
     && deferredFailure.identity === authIdentityEpoch();
+  const statisticsCopy = signedIn ? statisticsConfirmationCopy[getLanguage()] : null;
   const content = dialog.querySelector('.dialog-content');
   content.innerHTML = signedIn ? `
     <h2>${t('account.title')}</h2>
@@ -257,6 +298,10 @@ function renderAccount(dialog, context, message = '') {
     <p id="tripExportStatus" class="form-status" role="status" aria-live="polite"></p>
     <label><input id="accountStatisticsPreference" type="checkbox" disabled aria-describedby="accountStatisticsExplanation accountStatisticsStatus">${t('account.statisticsPreference')}</label>
     <p id="accountStatisticsExplanation" class="muted">${t('account.statisticsExplanation')}</p>
+    <div id="accountStatisticsConfirmation" hidden>
+      <p id="accountStatisticsDefaultExplanation" class="muted">${escapeHtml(statisticsCopy.explanation)}</p>
+      <button id="accountStatisticsConfirm" class="account-feature-link" type="button" disabled aria-describedby="accountStatisticsDefaultExplanation">${escapeHtml(statisticsCopy.label)}</button>
+    </div>
     <p id="accountStatisticsStatus" class="form-status" role="status" aria-live="polite"></p>
     <p class="account-privacy-note">${t('account.privacy')}</p>
     <button id="signOutButton" class="primary-button" type="button">${t('account.logout')}</button>` : `

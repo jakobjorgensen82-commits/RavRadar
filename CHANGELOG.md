@@ -1,3 +1,7 @@
+## 4.0.603 — bekræft statistiktilvalg i Konto
+
+- Når feltet er markeret som standard, kan du bekræfte dit tilvalg direkte. Kontoen kvitterer, når valget er gemt, og du kan stadig fravælge det samme sted.
+
 ## Drift — klarstatus for kystpunkter
 
 - En delvis DMI-hentning kan opdatere klarstatus, når den samme kørsel har gemt nye og kontrollerede prøver for alle de foreslåede kystdele.
