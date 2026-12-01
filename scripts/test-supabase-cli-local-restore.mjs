@@ -2146,6 +2146,33 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(firstSignupSnapshot.sessions,1);
     assert.equal(firstSignupSnapshot.coverage,'INVALID');
     pass('B12_SESSION_WITNESS_SIGNUP_WITHOUT_PROFILE_INVALIDATES_COVERAGE');
+
+    // Load only the two installed definitions observed in the managed catalog.
+    // The local profile scaffold needs the three legacy columns/defaults for
+    // this case. No existing profile or prior restoration is rewritten.
+    const bootstrapSource=(await fs.readFile(path.join(source.root,'supabase/INSTALL-RAVRADAR-4.0.43.sql'),'utf8')).replaceAll('\r\n','\n');
+    const bootstrapDefinitions=bootstrapSource.match(/(create or replace function public\.handle_new_ravradar_user\(\)[\s\S]*?as \$\$\n([\s\S]*?)\n\$\$;)[\s\S]*?(create trigger on_auth_user_created_ravradar\nafter insert or update of email on auth\.users\nfor each row execute function public\.handle_new_ravradar_user\(\);)/);
+    need(bootstrapDefinitions&&sha(Buffer.from(bootstrapDefinitions[2].trim()))==='c505d852be7a5000f4068e6b3f69dc130a34403d1e491664f1be1b6cc019f247',
+      'NATIVE_SESSION_SIGNUP_BOOTSTRAP_IDENTITY');
+    await sql(`alter table public.profiles add column display_name text, add column updated_at timestamptz not null default now(),
+      alter column role set default 'expert';
+      ${bootstrapDefinitions[1]}
+      ${bootstrapDefinitions[3]}
+      update public.account_inactivity_policy set coverage_status='CAPTURING' where singleton;`);
+    const bootstrapEmail='owned-native-'+crypto.randomBytes(16).toString('hex')+'@example.invalid';
+    const bootstrappedSignup=await auth(c,p,'/signup',{body:{
+      email:bootstrapEmail,password:crypto.randomBytes(32).toString('base64url'),
+    }});
+    const bootstrappedId=bootstrappedSignup.user?.id;
+    need(uuid(bootstrappedId),'NATIVE_SESSION_BOOTSTRAPPED_USER_MISSING');
+    const bootstrappedSession=syntheticIssuedJwtClaims(bootstrappedSignup.access_token,bootstrappedId).sessionId;
+    assert.equal(await value(`select to_jsonb(exists(select 1 from public.profiles profiles join auth.sessions sessions
+      on sessions.user_id=profiles.id where profiles.id='${bootstrappedId}' and profiles.email=${sqlString(bootstrapEmail)}
+      and sessions.id='${bootstrappedSession}'));`),true);
+    const bootstrapped=await snapshot(bootstrappedId);
+    need(bootstrapped.activity==='1'&&bootstrapped.sessions===1&&bootstrapped.coverage==='CAPTURING',
+      'NATIVE_SESSION_BOOTSTRAPPED_SIGNUP_NOT_CAPTURED');
+    pass('B13_INSTALLED_PROFILE_BOOTSTRAP_PRECEDES_SIGNUP_ACTIVITY');
     return Object.freeze({kind:'SYNTHETIC_B_GENUINE_AUTH198_POSITIVE_NATIVE_CAPTURE',authImage:IMAGES.auth,
       sourceSha256:source.sha256,noticeSourceSha256:source.noticeSha256,manualSourceSha256:manual.sha256,
       exactFunctionBodiesVerified:true,appScaffoldingSynthetic:true,realTwoYearHistoryVerified:false,
