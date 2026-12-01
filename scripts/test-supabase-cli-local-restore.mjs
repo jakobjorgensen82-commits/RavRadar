@@ -2021,6 +2021,37 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       {code:'SQLSTATE_55000'});
     assert.equal((await status(secondNotice)).state,'READY');
     noticeCases.push('RECOVERY_HOLD_REFUSES_NEW_AUTOMATIC_NOTICE');
+    const observerSql=await fs.readFile(path.join(source.root,'scripts/fixtures/account-session-activity-observer-off.sql'));
+    const installObserver=()=>psql(c,p,'NATIVE_SESSION_OBSERVER_OFF_INSTALL',observerSql);
+    const sessionTableIdentity=()=>value(`select jsonb_build_array(relowner, relacl::text)
+      from pg_catalog.pg_class where oid='auth.sessions'::regclass;`);
+    const originalSessionTable=await sessionTableIdentity();
+    await assert.rejects(installObserver,{code:'SQLSTATE_P0001'});
+    assert.equal(await value(`select to_jsonb(pg_catalog.to_regprocedure('public.account_session_activity_observer()') is null);`),true);
+    await sql(`update public.account_automatic_notice_policy set enabled=false where singleton;
+      update public.account_automatic_erasure_policy set enabled=false where singleton;
+      update public.account_inactivity_policy set notices_enabled=false where singleton;`);
+    await installObserver();
+    assert.deepEqual(await sessionTableIdentity(),originalSessionTable);
+    const observer=await value(`select jsonb_build_object(
+      'inert',pg_catalog.pg_get_triggerdef(t.oid) like '%WHEN (false) EXECUTE FUNCTION %',
+      'private',not exists(select 1 from unnest(array['anon','authenticated','service_role','supabase_auth_admin']) as roles(name)
+        where pg_catalog.has_function_privilege(roles.name,p.oid,'EXECUTE')),
+      'restrictedDefiner',p.prosecdef and 'search_path=""'=any(p.proconfig) and 'lock_timeout=250ms'=any(p.proconfig),
+      'localInstallRole',current_user='postgres' and p.proowner=(select oid from pg_catalog.pg_roles where rolname=current_user),
+      'automaticOff',(select not enabled from public.account_automatic_notice_policy where singleton)
+        and (select not enabled from public.account_automatic_erasure_policy where singleton)
+        and (select not notices_enabled from public.account_inactivity_policy where singleton))
+      from pg_catalog.pg_trigger t join pg_catalog.pg_proc p on p.oid=t.tgfoid
+      where t.tgrelid='auth.sessions'::regclass and t.tgname='account_session_activity_observer';`);
+    assert.deepEqual(observer,{inert:true,private:true,restrictedDefiner:true,localInstallRole:true,automaticOff:true});
+    const afterInstallTarget=await fresh();
+    await flags(afterInstallTarget.id);
+    const afterInstallLogin=await login(afterInstallTarget);
+    assert.equal((await snapshot(afterInstallTarget.id)).calls,1);
+    await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:afterInstallLogin.refresh_token}});
+    assert.equal((await snapshot(afterInstallTarget.id)).calls,2);
+    pass('B10_INERT_OBSERVER_INSTALL_PRESERVES_NATIVE_LOGIN_AND_REFRESH');
     return Object.freeze({kind:'SYNTHETIC_B_GENUINE_AUTH198_POSITIVE_NATIVE_CAPTURE',authImage:IMAGES.auth,
       sourceSha256:source.sha256,noticeSourceSha256:source.noticeSha256,manualSourceSha256:manual.sha256,
       exactFunctionBodiesVerified:true,appScaffoldingSynthetic:true,realTwoYearHistoryVerified:false,
