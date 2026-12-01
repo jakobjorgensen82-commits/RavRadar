@@ -1,3 +1,7 @@
+## 1. december — bekræft statistiktilvalg i Konto
+
+Når kontoen viser et standardvalg, kan brugeren selv bekræfte det. Det eksisterende gemmekald kontrollerer kontoen og den viste revision. Dansk, tysk og engelsk følger Konto-panelet på dets nye cacheadresse. Den lokale opstarts- og kontoprøve dækker gamle cacheadresser, genåbning og fravalg fra en anden fane. Statistikbehandlingen er slået fra. GitHub-kontrol og offentlig levering afventer.
+
 ## 1. december — særskilt dækning før de fire yderste timer
 
 Den normale dækningsrapport viser dækningen for de første 114 timer og for de fire yderste timer. Begge sammentællinger bruger alle aktive zoner, begge jagtformer og de samme vejrtyper som den samlede 118-timers måling. Ukendte timer fremgår som ukendte. De lokale kalenderdage måles som hidtil. Ændringen afventer GitHub-kontrol og bevis fra en almindelig kørsel.

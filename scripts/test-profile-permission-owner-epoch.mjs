@@ -328,7 +328,13 @@ test('profile readback: exact owner permits same-login renewal during JSON body'
 test('statistics preference: normal default ON, explicit OFF, owner-switch logout and late-result isolation', async()=>{
  const preferenceSource=body('permissions-service'),accountSource=fs.readFileSync(new URL('../js/ui/account-panel.js',import.meta.url),'utf8').replace(/^import[^\n]+\r?\n/gm,'').replace(/^export\s+/gm,'');
  const tick=()=>new Promise(resolve=>setImmediate(resolve));
- for(const mode of ['default-off-readback','switch-read','logout-write','http-failure','malformed-readback']){
+ const expectedCopy={
+  da:['Feltet er markeret som standard','Bekræft mit tilvalg'],
+  de:['Das Kästchen ist standardmäßig markiert','Meine Zustimmung bestätigen'],
+  en:['The box is checked by default','Confirm my opt-in'],
+ };
+ for(const mode of ['default-off-readback','default-confirm-readback','switch-read','logout-write','http-failure','malformed-readback']){
+  const displayLanguage=mode==='default-off-readback'?'de':mode==='logout-write'?'en':'da';
   const originals=new Map([['pending','own-pending'],['outbox','own-outbox'],['backup','own-backup'],['tombstone','own-tombstone']]);
   const bank=new Map(originals);bank.set('ravradar-auth-session',JSON.stringify(sessionFor()));
   const values=new Map(),calls=[],held=[],timers=new Set();let loginOwner=ownerA;
@@ -342,7 +348,7 @@ test('statistics preference: normal default ON, explicit OFF, owner-switch logou
     assert.ok(['/rest/v1/rpc/get_own_statistics_preference','/rest/v1/rpc/set_own_statistics_preference'].includes(url.pathname));
     assert.equal(options.method,'POST');
     if(url.pathname.endsWith('/get_own_statistics_preference'))assert.equal(options.body,'{}','Browser cannot select another owner/time or submit trip data');
-    else assert.deepEqual(JSON.parse(options.body),{p_enabled:false,p_expected_revision:'0'},'Only preference and observed revision, never owner/time/trip data');
+    else assert.deepEqual(JSON.parse(options.body),{p_enabled:mode==='default-confirm-readback',p_expected_revision:'0'},'Only preference and observed revision, never owner/time/trip data');
     const owner=options.headers.Authorization==='Bearer synthetic-original'?ownerA:options.headers.Authorization==='Bearer token-'+ownerB?ownerB:null;
     assert.ok(owner);const verb=url.pathname.endsWith('/set_own_statistics_preference')?(JSON.parse(options.body).p_enabled?'enable':'disable'):'get';calls.push({owner,verb});
     if(verb==='enable')values.set(owner,true);if(verb==='disable')values.set(owner,false);
@@ -356,15 +362,21 @@ test('statistics preference: normal default ON, explicit OFF, owner-switch logou
   vm.runInNewContext(authBody+'\nthis.api={authIdentityEpoch,authorizedFetch,currentSession,requireFreshSession,getCurrentProfile,onAuthChange,signInWithPassword,signOut};',authScope);
   const auth=authScope.api,permissionScope={...auth,PUBLIC_CONFIG:config};
   vm.runInNewContext(preferenceSource+'\nthis.api={getOwnStatisticsPreference,setOwnStatisticsPreference};',permissionScope);
-  let nodes=new Map();const events=new Map();
-  const node=()=>({checked:false,disabled:true,indeterminate:false,isConnected:true,textContent:'',handlers:new Map(),addEventListener(n,f){this.handlers.set(n,f);}});
-  const content={_html:'',get innerHTML(){return this._html;},set innerHTML(v){this._html=v;for(const n of nodes.values())n.isConnected=false;nodes=new Map();if(v.includes('id="accountStatisticsPreference"')){for(const id of['#accountStatisticsPreference','#accountStatisticsStatus'])nodes.set(id,node());}},querySelector:s=>nodes.get(s)??null};
+  let nodes=new Map();const events=new Map(),ownerDocument={activeElement:null};
+  const node=()=>({checked:false,disabled:true,hidden:true,indeterminate:false,isConnected:true,textContent:'',ownerDocument,
+    handlers:new Map(),addEventListener(n,f){this.handlers.set(n,f);},focus(){ownerDocument.activeElement=this;}});
+  const content={_html:'',get innerHTML(){return this._html;},set innerHTML(v){this._html=v;for(const n of nodes.values())n.isConnected=false;nodes=new Map();if(v.includes('id="accountStatisticsPreference"')){for(const id of['#accountStatisticsPreference','#accountStatisticsStatus','#accountStatisticsConfirmation','#accountStatisticsConfirm'])nodes.set(id,node());}},querySelector:s=>nodes.get(s)??null};
   const dialog={open:false,querySelector:()=>content,showModal(){this.open=true;},addEventListener(n,f){if(!events.has(n))events.set(n,new Set());events.get(n).add(f);},removeEventListener(n,f){events.get(n)?.delete(f);},close(){this.open=false;for(const fn of [...events.get('close')??[]])fn();}};
-  const ui={...auth,...permissionScope.api,authEnabled:()=>true,t:key=>key};
+  const ui={...auth,...permissionScope.api,authEnabled:()=>true,getLanguage:()=>displayLanguage,t:key=>key};
   vm.runInNewContext(accountSource+'\nthis.openAccountDialog=openAccountDialog;',ui);
   const open=()=>{ui.openAccountDialog(dialog);return nodes.get('#accountStatisticsPreference');};
   try{
-   const input=open();assert.equal(input.disabled,true);assert.equal(input.indeterminate,true);await tick();
+   const input=open();
+   const confirmation=nodes.get('#accountStatisticsConfirmation'),confirm=nodes.get('#accountStatisticsConfirm');
+   assert.match(content.innerHTML,/id="accountStatisticsConfirmation" hidden/);
+   for(const copy of expectedCopy[displayLanguage])assert.ok(content.innerHTML.includes(copy));
+   assert.equal(input.disabled,true);assert.equal(input.indeterminate,true);
+   assert.equal(confirmation.hidden,true);assert.equal(confirm.disabled,true);await tick();
    if(mode==='switch-read'){
     assert.equal(held.length,1);loginOwner=ownerB;await auth.signInWithPassword('other@example.invalid','synthetic-only');
     assert.equal(input.disabled,true);assert.equal(input.indeterminate,true);
@@ -374,16 +386,33 @@ test('statistics preference: normal default ON, explicit OFF, owner-switch logou
     assert.equal(auth.currentSession().user.id,ownerB);
    }else if(mode==='http-failure'||mode==='malformed-readback'){
     assert.equal(input.disabled,true);assert.equal(input.indeterminate,true,'Unknown is not default ON or stored OFF');
+    assert.equal(confirmation.hidden,true);assert.equal(confirm.disabled,true);
     assert.equal(nodes.get('#accountStatisticsStatus').textContent,'account.statisticsUnavailable');assert.equal(values.size,0);
    }else{
     assert.equal(input.checked,true,'Only server-confirmed missing preference defaults ON');assert.equal(input.disabled,false);
     assert.equal(values.size,0,'Default read does not backfill/write a preference');
-    input.checked=false;const pending=input.handlers.get('change')();await tick();
-    if(mode==='logout-write'){
+    assert.equal(confirmation.hidden,false);assert.equal(confirm.disabled,false);
+    if(mode==='default-confirm-readback'){
+     confirm.focus();
+     const pending=confirm.handlers.get('click')();
+     assert.equal(confirm.disabled,true);assert.equal(input.disabled,true);
+     await confirm.handlers.get('click')();await pending;
+     assert.equal(input.checked,true);assert.equal(input.disabled,false);assert.equal(values.get(ownerA),true);
+     assert.equal(confirmation.hidden,true);assert.equal(confirm.disabled,true);
+     assert.equal(ownerDocument.activeElement,input);
+     assert.equal(nodes.get('#accountStatisticsStatus').textContent,'account.statisticsSaved');
+     dialog.close();const reopened=open();await tick();
+     assert.equal(reopened.checked,true);assert.equal(nodes.get('#accountStatisticsConfirmation').hidden,true);
+     assert.deepEqual(calls.map(x=>x.verb),['get','enable','get']);
+    }else if(mode==='logout-write'){
+     input.checked=false;const pending=input.handlers.get('change')();await tick();
      assert.equal(held.length,1);await auth.signOut();assert.equal(input.disabled,true);assert.equal(input.indeterminate,true);
+     assert.equal(confirmation.hidden,true);assert.equal(confirm.disabled,true);
      held[0].resolve(held[0].value);await pending;assert.equal(auth.currentSession(),null);assert.equal(input.indeterminate,true);assert.equal(nodes.get('#accountStatisticsStatus').textContent,'');
     }else{
-     await pending;assert.equal(input.checked,false);assert.equal(input.disabled,false);assert.equal(values.get(ownerA),false);
+     input.checked=false;await input.handlers.get('change')();
+     assert.equal(input.checked,false);assert.equal(input.disabled,false);assert.equal(values.get(ownerA),false);
+     assert.equal(confirmation.hidden,true);assert.equal(confirm.disabled,true);
      dialog.close();const reopened=open();await tick();assert.equal(reopened.checked,false,'Explicit OFF survives normal server readback/reopen');
      assert.equal(reopened.indeterminate,false);assert.deepEqual(calls.map(x=>x.verb),['get','disable','get']);
     }
@@ -480,7 +509,7 @@ test('account history: rendered and pending views follow their exact owner lifet
       removeEventListener(name, fn) { events.get(name)?.delete(fn); },
       close() { this.open = false; for (const fn of [...events.get('close') ?? []]) fn(); },
       cancel() { for (const fn of [...events.get('cancel') ?? []]) fn(); this.close(); } };
-    const ui = { ...auth, ...observationScope.api, t: key => key, accountDialog: dialog, activeLandingView: null,
+    const ui = { ...auth, ...observationScope.api, getLanguage: () => 'da', t: key => key, accountDialog: dialog, activeLandingView: null,
       document: { querySelector: key => { assert.equal(key, '#accountButton'); return accountButton; } },
       ensureConditionDetails: async () => { detailsCalls++; }, userDataContext: () => ({}),
       formatDateTime: () => 'synthetic-date', formatNumber: String,
@@ -631,18 +660,19 @@ test('statistics revision: observed ON, conservative OFF and owner-bound acknowl
       {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},
       {consumeJson:true,expectedUserId:auth.currentSession()?.user?.id});
     const nodes = new Map(), events = new Map();
-    const node = () => ({ checked: false, disabled: true, indeterminate: true, isConnected: true, textContent: '',
+    const node = () => ({ checked: false, disabled: true, hidden: true, indeterminate: true, isConnected: true, textContent: '',
       handlers: new Map(), addEventListener(name, fn) { this.handlers.set(name, fn); } });
     const content = { set innerHTML(value) {
       for (const item of nodes.values()) item.isConnected = false; nodes.clear();
       if (value.includes('id="accountStatisticsPreference"'))
-        for (const id of ['#accountStatisticsPreference', '#accountStatisticsStatus']) nodes.set(id, node());
+        for (const id of ['#accountStatisticsPreference', '#accountStatisticsStatus', '#accountStatisticsConfirmation', '#accountStatisticsConfirm'])
+          nodes.set(id, node());
     }, querySelector: selector => nodes.get(selector) ?? null };
     const dialog = { open: false, querySelector: () => content, showModal() { this.open = true; },
       addEventListener(name, fn) { if (!events.has(name)) events.set(name, new Set()); events.get(name).add(fn); },
       removeEventListener(name, fn) { events.get(name)?.delete(fn); },
       close() { this.open = false; for (const fn of [...events.get('close') ?? []]) fn(); } };
-    const ui = { ...auth, ...permissionScope.api, authEnabled: () => true, t: key => key };
+    const ui = { ...auth, ...permissionScope.api, authEnabled: () => true, getLanguage: () => 'da', t: key => key };
     vm.runInNewContext(accountSource+'\nthis.openAccountDialog=openAccountDialog;', ui);
     const result = { ...permissionScope.api, auth, legacyRequest, storage, originals, timers, dialog, nodes,
       async open() { ui.openAccountDialog(dialog); await tick(); return nodes.get('#accountStatisticsPreference'); },
@@ -701,6 +731,19 @@ test('statistics revision: observed ON, conservative OFF and owner-bound acknowl
     await a.login(ownerB); const switched = calls.length;
     await assert.rejects(a.setOwnStatisticsPreference(false, sameOwner), /Kontoen blev ændret/);
     assert.equal(calls.length, switched); assert.equal(view(ownerB).source, 'default');
+
+    const defaultInput = await a.open();
+    const defaultConfirm = a.nodes.get('#accountStatisticsConfirm');
+    assert.equal(defaultInput.checked, true);
+    assert.equal(defaultConfirm.disabled, false);
+    const offElsewhere = tab('other default'); await offElsewhere.login(ownerB);
+    await offElsewhere.setOwnStatisticsPreference(false, await offElsewhere.getOwnStatisticsPreference());
+    await defaultConfirm.handlers.get('click')();
+    assert.equal(view(ownerB).enabled, false, 'Delayed confirmation cannot overwrite a more recent opt-out');
+    assert.equal(view(ownerB).revision, '1');
+    assert.equal(defaultInput.indeterminate, true);
+    assert.equal(a.nodes.get('#accountStatisticsConfirmation').hidden, true);
+    assert.equal(a.nodes.get('#accountStatisticsStatus').textContent, 'account.statisticsUnavailable');
 
     const c = tab('UI'), d = tab('otherUI');
     const input = await c.open(), otherRead = await d.getOwnStatisticsPreference();

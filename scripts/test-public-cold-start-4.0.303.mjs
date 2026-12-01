@@ -114,13 +114,19 @@ const previousWaterLevelCardSuffix = previousRamanEntrySuffix + waterLevelCardTa
 const tripOwnerTag = '&trip-owner=20261129';
 const tripForecastTag = '&trip-forecast=20261129';
 const previousTripForecastSuffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag + tripForecastTag;
+const previousZoneLinkSuffix = previousTripForecastSuffix + '&zone-link=20261201';
+const statisticsConfirmationTag = '&trip-statistics-confirmation=20261201';
 const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
 assert.ok(suffix, 'The public page must load a versioned bootstrap.');
-assert.equal(new URLSearchParams(suffix).get('v'), releaseVersion);
+const startupCacheParams = new URLSearchParams(suffix);
+assert.equal(startupCacheParams.get('v'), releaseVersion);
+assert.equal(startupCacheParams.get('zone-link'), '20261201');
+assert.equal(startupCacheParams.get('trip-statistics-confirmation'), '20261201');
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
-const accountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
+const previousAccountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
+const accountPanelSuffix = previousAccountPanelSuffix + statisticsConfirmationTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
@@ -175,6 +181,7 @@ const origin = 'https://ravradar.test';
 // while a browser still uses the preceding same-version cache-first worker.
 const authPath = '/js/services/auth-service.js';
 const canonicalAuth = new URL(authPath + '?v=' + releaseVersion + authTabsTag, origin).href;
+const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 const observationPath = '/js/services/observation-service.js';
 const canonicalObservation = new URL(observationPath + '?v=' + releaseVersion + tripOwnerTag + tripForecastTag, origin).href;
 function assetsDependingOn(paths, seeds) {
@@ -206,6 +213,8 @@ for (const htmlName of ['index.html', 'admin.html', 'handbook.html']) {
   }
   const authAssets = [...paths.keys()].filter(url => new URL(url).pathname === authPath);
   assert.deepEqual(authAssets, [canonicalAuth], htmlName + ' must use one fresh auth singleton');
+  const accountAssets = [...paths.keys()].filter(url => new URL(url).pathname === accountPanelUrl.pathname);
+  assert.deepEqual(accountAssets, htmlName === 'index.html' ? [accountPanelUrl.href] : []);
   for (const caller of assetsDependingOn(paths, authAssets)) {
     assert.match(new URL(caller).search, /[?&](?:auth-tabs|trip-owner)=20261129(?:&|$)/,
       'The prior worker must not supply an old auth caller to ' + htmlName + ': ' + caller);
@@ -250,11 +259,13 @@ const previousDeliveredAssets = [
   [previousWaterLevelCardSuffix, 'previous-water-level-card'],
   [previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag, 'previous-trip-owner'],
   [previousTripForecastSuffix, 'previous-trip-forecast'],
+  [previousZoneLinkSuffix, 'previous-zone-link'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
 }
 const fetched = [], precached = [];
+let failedPrecacheUrl = null;
 vm.runInNewContext(worker, {
   URL, Response, Request: class extends Request {
     constructor(url, options) { super(new URL(url, origin), options); }
@@ -263,20 +274,34 @@ vm.runInNewContext(worker, {
   caches: { open: async () => ({
     match: async request => cached.get(request.url),
     put: (request, response) => cached.set(request.url, response),
-    add: async request => { precached.push(request); },
+    add: async request => {
+      precached.push(request);
+      if (new URL(request.url ?? request, origin).href === failedPrecacheUrl) {
+        throw new Error('PRECACHE_UNAVAILABLE');
+      }
+    },
   }) },
   fetch: async request => { fetched.push(request.url); return new Response(`new:${request.url}`); },
 });
-let installation;
-handlers.get('install')({waitUntil: promise => {installation=promise;}});
-await installation;
-for (const path of ['bootstrap.js', 'app.js']) {
-  assert.ok(precached.includes(`./${path}${suffix}`), 'The worker must precache the exact startup URL used by the page.');
-}
-const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
+const installWorker = () => {
+  let installation;
+  handlers.get('install')({waitUntil: promise => {installation=promise;}});
+  return installation;
+};
+await installWorker();
+const bootstrapUrl = new URL(`./bootstrap.js${suffix}`, origin);
+const appUrl = new URL(`./app.js${suffix}`, origin);
+const i18nUrl = new URL(`./js/i18n.js?v=${releaseVersion}`, origin);
 assert.deepEqual(precached.filter(request => request instanceof Request).map(request => [request.url, request.cache]),
-  [[canonicalAuth, 'reload'], [canonicalObservation, 'reload'], [accountPanelUrl.href, 'reload'],
-    [new URL(`./js/i18n.js?v=${releaseVersion}`, origin).href, 'reload']]);
+  [[canonicalAuth, 'reload'], [canonicalObservation, 'reload'], [bootstrapUrl.href, 'reload'],
+    [appUrl.href, 'reload'], [accountPanelUrl.href, 'reload'], [i18nUrl.href, 'reload']]);
+for (const requiredAsset of [bootstrapUrl, appUrl, accountPanelUrl]) {
+  failedPrecacheUrl = requiredAsset.href;
+  await assert.rejects(installWorker(), /PRECACHE_UNAVAILABLE/, 'A partial account update must not replace the current worker');
+}
+failedPrecacheUrl = i18nUrl.href;
+await installWorker();
+failedPrecacheUrl = null;
 
 const { MESSAGES } = await import(`../js/i18n.js?v=${releaseVersion}`);
 const staleStatisticsStatus = /endnu ikke aktiveret|noch nicht aktiviert|not yet enabled|not enabled yet/i;
@@ -393,7 +418,7 @@ assert.equal(await cached.get(previousOriginHelpUrl).clone().text(), 'previous-o
 assert.equal(await cached.get(previousLandingHelpUrl).clone().text(), 'previous-landing-help-module');
 assert.equal(await cached.get(previousWaterChangeHelpUrl).clone().text(), 'previous-water-change-help-module');
 const tripDialogUrl = new URL(`./js/ui/trip-evidence-dialog.js${tripModuleSuffix}`, origin);
-const tripAssets = [[accountPanelUrl, oldAccountPanelSuffix], [tripDialogUrl, oldTripModuleSuffix]];
+const tripAssets = [[accountPanelUrl, previousAccountPanelSuffix], [tripDialogUrl, oldTripModuleSuffix]];
 for (const [url, oldSuffix] of tripAssets) {
   const oldUrl = url.origin + url.pathname + oldSuffix;
   cached.set(oldUrl, new Response('previous-trip-module'));
