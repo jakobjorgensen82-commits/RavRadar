@@ -1199,6 +1199,37 @@ async function syntheticNativeActivitySource(){
   }
   return {root,sql,notice,bodies,sha256:sha(Buffer.from(sql)),noticeSha256:sha(Buffer.from(notice))};
 }
+async function syntheticStatisticsPreferenceSql(root){
+  const read=async(filename,expected)=>{
+    const sql=(await fs.readFile(path.join(root,'supabase/migrations',filename),'utf8')).replaceAll('\r\n','\n');
+    need(sha(Buffer.from(sql))===expected,'NATIVE_SESSION_STATS_SOURCE_IDENTITY');
+    return sql;
+  };
+  const [original,revision]=await Promise.all([
+    read('20261013210000_account_assistant_original_bound_successor.sql','80ad179bc896e9fcd62b8af103d70a2d086d3626395dd97f03e4184e52bcae5d'),
+    read('20261013230000_account_statistics_revision.sql','af4bd9d36f9a8d4badf3802d151acb2f16f2d5edd22ce095f8086167f2a00cae'),
+  ]);
+  const table=original.match(/create table public\.account_statistics_preferences \([\s\S]+?revoke all on table public\.account_statistics_preferences from public, anon, authenticated;/)?.[0];
+  const block=index=>{
+    const parts=revision.split('$statistics_ddl_'+index+'$');
+    need(parts.length===3&&parts[1].trim().endsWith(';'),'NATIVE_SESSION_STATS_SOURCE_BLOCK');
+    return parts[1];
+  };
+  const setter=block(2);
+  const exclusive='  perform 1 from public.profiles where id = own_user_id for update;';
+  const rowRead='  select revision into stored_revision from public.account_statistics_preferences';
+  const exclusiveComment='  -- One existing owner row serializes even the first absent-preference insert.';
+  need(table&&[exclusive,rowRead,exclusiveComment].every(text=>setter.split(text).length===2),'NATIVE_SESSION_STATS_SOURCE_EDGES');
+  const candidate=setter.replace('create function','create or replace function')
+    .replace(exclusiveComment,'  -- The profile lock is shared with Auth. First writes serialize on the preference row.')
+    .replace(exclusive,exclusive.replace('for update','for share'))
+    .replace(rowRead,[
+      '  insert into public.account_statistics_preferences (user_id, enabled, revision)',
+      '    values (own_user_id, false, 0) on conflict (user_id) do nothing;',
+      rowRead,
+    ].join('\n'));
+  return {installed:[table,block(0),setter,block(5),block(6)].join('\n'),candidate};
+}
 function syntheticNativeStorageConfig(p){
   need(p.side==='B'&&/^rr_restore_[1-9][0-9]*_1_b$/.test(p.id)&&p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_STORAGE_B_PROJECT');
   const original=config(p.id,true,false),marker='\n[storage]\nenabled = false\n';
@@ -2123,6 +2154,112 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     need(guardOffState.activity==='1'&&guardOffState.coverage==='CAPTURING','NATIVE_SESSION_GUARD_OFF_LOGIN');
     pass('B14_EXACT_MANAGED_APPEND_INSTALLS_OFF_AND_PRESERVES_NATIVE_RECEIPT_HOOK');
     await sql('update public.account_inactivity_policy set session_guard_enabled=true where singleton;');
+
+    // Exercise the existing authenticated setter and a fixture-only lock change
+    // against the same real GoTrue issuance path, with all automatic writers OFF.
+    const database=(await jsonCommand(c,'NATIVE_SESSION_STATS_OWNED_DB',['inspect',p.db]))[0];
+    need(ownedContainer(database,p,'db')===p.db&&database.NetworkSettings.Networks[p.network].NetworkID===p.networkId
+      &&p.id==='rr_restore_'+c.owner.replace('-','_')+'_b'&&p.dir===path.join(c.root,'B'),
+    'NATIVE_SESSION_STATS_OWNED_DB');
+    assert.equal(await value(`select to_jsonb(
+      (select session_guard_enabled and not notices_enabled and coverage_status='CAPTURING'
+        from public.account_inactivity_policy where singleton)
+      and (select not enabled from public.account_automatic_notice_policy where singleton)
+      and (select not enabled from public.account_automatic_erasure_policy where singleton));`),true);
+    const preference=await syntheticStatisticsPreferenceSql(source.root);
+    const preferenceSql=text=>psql(c,p,'NATIVE_SESSION_STATS_SQL',Buffer.from(text+'\n'),{ranges:new Map()});
+    await preferenceSql(preference.installed);
+    const statsTarget=await fresh();
+    await flags(statsTarget.id);
+    const statsIssued=await login(statsTarget);
+    const statsActor=syntheticIssuedJwtClaims(statsIssued.access_token,statsTarget.id).userId;
+    const statsBefore=await snapshot(statsTarget.id);
+    const refreshStats=(issued,status=200)=>auth(c,p,'/token?grant_type=refresh_token',{
+      body:{refresh_token:issued.refresh_token},status,
+    });
+    const choice=role(statsActor,'authenticated',`do $preference$ begin
+      if public.set_own_statistics_preference(true,0) is distinct from
+        '{"enabled":true,"source":"stored","revision":"1"}'::jsonb then
+        raise exception 'SYNTHETIC_PREFERENCE_NOT_WRITTEN';
+      end if; end $preference$;`);
+    const preferenceAbsent=()=>value(`select to_jsonb(not exists(select 1
+      from public.account_statistics_preferences where user_id='${statsTarget.id}'));`);
+    const withHeldRpc=async(statement,{rollback=false}={},check)=>{
+      const name='rr_native_stats_rpc_barrier';
+      const observed=()=>value(`select to_jsonb(exists(select 1 from pg_catalog.pg_stat_activity
+        where application_name='${name}' and state='idle in transaction'
+        and query like 'select 1 /* rr_native_stats_rpc_completed */%'));`);
+      let release;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const holder=track(psql(c,p,'NATIVE_SESSION_STATS_HELD_RPC',(async function*(){
+        yield Buffer.from(`set local application_name='${name}';\n`
+          +(rollback?'savepoint rr_native_stats_held;\n':'')
+          +`${statement}\nselect 1 /* rr_native_stats_rpc_completed */;\n`);
+        await gate;
+        if(rollback)yield Buffer.from('rollback to savepoint rr_native_stats_held;\n');
+      })(),{ranges:new Map()}));
+      try{
+        let held=false;
+        for(let attempt=0;attempt<40&&!held;attempt++){
+          held=await observed();
+          if(!held)await sleep(10);
+        }
+        need(held,'NATIVE_SESSION_STATS_RPC_LOCK_UNOBSERVED');
+        await check();
+        need(await observed(),'NATIVE_SESSION_STATS_RPC_CLOSED_EARLY');
+      }finally{release();await holder.catch(()=>{});}
+      await holder;
+    };
+    await withHeldRpc(choice,{rollback:true},async()=>{
+      await login(statsTarget,500);
+      await refreshStats(statsIssued,500);
+      assert.deepEqual(await snapshot(statsTarget.id),statsBefore);
+    });
+    assert.equal(await preferenceAbsent(),true);
+    pass('B15_ORIGINAL_STATS_FIRST_CHOICE_BLOCKS_GO_TRUE_LOGIN_AND_REFRESH');
+
+    await preferenceSql(preference.candidate);
+    const committedWitness=async(session,revision)=>{
+      const observed=await snapshot(statsTarget.id);
+      need(observed.activity===String(revision)&&observed.calls===revision&&observed.sessions===2
+        &&observed.coverage==='CAPTURING','NATIVE_SESSION_STATS_CAPTURE_COUNT');
+      assert.equal(await value(`select to_jsonb(exists(select 1 from auth.sessions s
+        join public.account_lifecycle_activity a on a.user_id=s.user_id
+        join public.account_inactivity_policy p on p.singleton and p.coverage_epoch=a.coverage_epoch
+        where s.id='${session}' and s.user_id='${statsTarget.id}'
+        and pg_catalog.pg_xact_status(a.last_native_issue_xact)='committed'
+        and mod(a.last_native_issue_xact::text::numeric,4294967296)=s.xmin::text::numeric));`),true);
+    };
+    let afterStats;
+    await withHeldRpc(choice,{},async()=>{
+      assert.equal(await preferenceAbsent(),true);
+      afterStats=await login(statsTarget);
+      const session=syntheticIssuedJwtClaims(afterStats.access_token,statsTarget.id).sessionId;
+      await committedWitness(session,2);
+      afterStats=await refreshStats(afterStats);
+      assert.equal(syntheticIssuedJwtClaims(afterStats.access_token,statsTarget.id).sessionId,session);
+      await committedWitness(session,3);
+      assert.equal(await preferenceAbsent(),true);
+    });
+    assert.equal(await value(`select to_jsonb(exists(select 1 from public.account_statistics_preferences
+      where user_id='${statsTarget.id}' and enabled and revision=1));`),true);
+    pass('B15_SHARED_STATS_FIRST_CHOICE_PRESERVES_GO_TRUE_LOGIN_REFRESH_AND_NATIVE_WITNESS');
+
+    const beforeErasureLock=await snapshot(statsTarget.id);
+    const operation=crypto.randomUUID();
+    await withHeldRpc(role(fixtureActorId,'authenticated',`do $erasure$ begin
+      if coalesce(public.prepare_account_erasure('${operation}','${statsTarget.id}')->>'state','')
+        not in ('PREPARED','HOLD_POLICY') then raise exception 'SYNTHETIC_ERASURE_NOT_PREPARED';
+      end if; end $erasure$;`),{rollback:true},async()=>{
+      await login(statsTarget,500);
+      await refreshStats(afterStats,500);
+      assert.deepEqual(await snapshot(statsTarget.id),beforeErasureLock);
+    });
+    assert.equal(await value(`select to_jsonb(not exists(select 1 from public.account_erasure_operations
+      where operation_id='${operation}'));`),true);
+    pass('B16_REAL_ERASURE_PREPARATION_STILL_EXCLUDES_GO_TRUE_ISSUANCE');
+    await preferenceSql('drop function public.set_own_statistics_preference(boolean,bigint); drop table public.account_statistics_preferences;');
+
     const witnessTarget=await fresh();
     await flags(witnessTarget.id);
     const issuedWithWitness=await login(witnessTarget);
