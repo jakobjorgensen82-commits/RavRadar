@@ -342,6 +342,8 @@ test('existing maintenance owns the subsequent backup job with original weather 
   assert.match(job,/RAVRADAR_SUPABASE_BACKUP_AUTOMATION == 'weekly'/);
   assert.match(job,/group: ravradar-trip-storage-production\n      cancel-in-progress: false/);
   assert.match(job,/node-version: 24/);assert.match(before,/node-version: 22/);
+  assert.match(job,/version: \$\{\{ steps\.backup-plan\.outputs\.action == 'capture' && '3\.4\.0' \|\| '2\.117\.0' \}\}/);
+  assert.doesNotMatch(job,/SUPABASE_ACCESS_TOKEN/);
   assert.match(before,/backup_source_weather_run_id:.*steps\.bot-handoff\.outputs\.proceed == 'true'.*steps\.source-proof\.outputs\.required == 'false'/);
   assert(job.indexOf('Reject missing backup source proof')<job.indexOf('run-autonomous-supabase-backup.mjs --plan'));
   assert.match(job,/SUPABASE_BACKUP_SOURCE_WEATHER_RUN_ID: \$\{\{ needs\.admin-document-history\.outputs\.backup_source_weather_run_id \}\}/);

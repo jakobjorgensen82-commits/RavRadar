@@ -171,6 +171,9 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   ],
   tripStorageAudit:[TRIP_HYBRID_SOURCE_TEST],
   backupConfirmation:['node --test scripts/test-monitor-database-backup-confirmation.mjs'],
+  backupExport:[
+    'node --test scripts/test-export-supabase-database.mjs scripts/test-seal-supabase-database-export.mjs',
+  ],
   backupRestore:[
     LOCAL_RESTORE_SELF_TEST,
     'node --test scripts/test-archive-supabase-database-backup.mjs',
@@ -503,6 +506,13 @@ const PATH_AREAS=freeze({
     '.github/workflows/monitor-trip-storage.yml',
     'scripts/monitor-database-backup-confirmation.mjs',
     'scripts/test-monitor-database-backup-confirmation.mjs',
+  ],
+  backupExport:[
+    'scripts/export-supabase-database.mjs',
+    'scripts/lib/supabase-prod-ca-2021.pem',
+    'scripts/seal-supabase-database-export.mjs',
+    'scripts/test-export-supabase-database.mjs',
+    'scripts/test-seal-supabase-database-export.mjs',
   ],
   backupRestore:[
     '.github/workflows/maintain-admin-document-history.yml',

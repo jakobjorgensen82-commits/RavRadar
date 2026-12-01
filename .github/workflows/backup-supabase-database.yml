@@ -94,7 +94,7 @@ jobs:
         timeout-minutes: 2
         uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
         with:
-          version: 2.117.0
+          version: 3.4.0
       - name: Run only the fixed backup operation
         if: inputs.operation != 'audit-fixed-844-role-grant'
         timeout-minutes: 21
@@ -106,7 +106,6 @@ jobs:
           SUPABASE_BACKUP_INDEX_SHA: ${{ inputs.index_sha }}
           SUPABASE_URL: ${{ (inputs.operation == 'capture' || inputs.operation == 'discover') && secrets.SUPABASE_URL || '' }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ (inputs.operation == 'capture' || inputs.operation == 'discover' || inputs.operation == 'bootstrap') && secrets.SUPABASE_SERVICE_ROLE_KEY || '' }}
-          SUPABASE_ACCESS_TOKEN: ${{ inputs.operation == 'capture' && secrets.SUPABASE_ACCESS_TOKEN || '' }}
           SUPABASE_DB_PASSWORD: ${{ inputs.operation == 'capture' && secrets.SUPABASE_DB_PASSWORD || '' }}
           CLOUDFLARE_API_TOKEN: ${{ inputs.operation != 'bootstrap' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}

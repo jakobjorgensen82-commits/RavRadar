@@ -6,7 +6,7 @@ import {createGzip,createGunzip} from 'node:zlib';
 import {Readable,Transform,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {pathToFileURL} from 'node:url';
-import {exportSupabaseDatabase} from './export-supabase-database.mjs';
+import {exportSupabaseDatabase,SUPABASE_DB_EXPORT_POLICY,SUPABASE_DB_EXPORT_STAGES} from './export-supabase-database.mjs';
 
 export const DB_BACKUP_CIPHER_LIMITS=Object.freeze({partBytes:36_000_000,totalBytes:288_000_000,wireBytes:300_000_000,parts:12});
 export const DB_LOCAL_CARRIER_POLICY=Object.freeze({repository:'jakobjorgensen82-commits/RavRadar',project:'afqhhdrkjfjtpadntdzo',
@@ -14,7 +14,7 @@ export const DB_LOCAL_CARRIER_POLICY=Object.freeze({repository:'jakobjorgensen82
   maximumTotalSqlBytes:2_000_000_000,maximumManifestBytes:32*1024,maximumHeaderBytes:4096,maximumMs:20*60_000});
 const P=DB_LOCAL_CARRIER_POLICY,MAGIC=Buffer.from('RR-SUPABASE-DB-EXPORT-1\n');
 const NAMES=['roles.sql','schema.sql','data.sql','history-schema.sql','history-data.sql'];
-const STAGES=['VERSION','LINK','ROLES','SCHEMA','DATA','HISTORY_SCHEMA','HISTORY_DATA'];
+const LEGACY_STAGES=['VERSION','LINK',...SUPABASE_DB_EXPORT_STAGES.slice(1)];
 const encode=x=>Buffer.from(JSON.stringify(x),'utf8'),sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const fail=code=>{const e=new Error(code);e.code=code;throw e;},need=(v,c)=>{if(!v)fail(c);};
 const parse=(b,code)=>{try{return JSON.parse(b.toString('utf8'));}catch{fail(code);}};
@@ -59,11 +59,13 @@ async function writeAll(handle,b){for(let offset=0;offset<b.length;){const r=awa
 function checkExport(r){
   fields(r,['kind','project','cliVersion','startedAt','completedAt','files','totalBytes','processes','exportPhaseCompleted','atomicDatabaseSnapshot',
     'authRestoreVerified','fullDatabaseBackupVerified','archiveUploaded','freeReady','sourceAdmission'],'EXPORT_RECEIPT_FIELDS');
-  need(r.kind==='SUPABASE_FIVE_FILE_EXPORT_V1'&&r.project===P.project&&r.cliVersion==='2.117.0'&&r.exportPhaseCompleted===true
+  const stages=r.cliVersion==='2.117.0'?LEGACY_STAGES:SUPABASE_DB_EXPORT_STAGES;
+  need(r.kind==='SUPABASE_FIVE_FILE_EXPORT_V1'&&r.project===P.project
+    &&['2.117.0',SUPABASE_DB_EXPORT_POLICY.cliVersion].includes(r.cliVersion)&&r.exportPhaseCompleted===true
     &&r.atomicDatabaseSnapshot===false&&r.authRestoreVerified===false&&r.fullDatabaseBackupVerified===false&&r.archiveUploaded===false&&r.freeReady===false&&r.sourceAdmission===false,'EXPORT_RECEIPT');
   need(Number.isFinite(Date.parse(r.startedAt))&&Number.isFinite(Date.parse(r.completedAt))&&Date.parse(r.completedAt)>=Date.parse(r.startedAt),'EXPORT_HORIZON');
-  need(Array.isArray(r.files)&&r.files.length===5&&Array.isArray(r.processes)&&r.processes.length===7,'EXPORT_COMPLETE');
-  need(r.processes.every((x,i)=>x.stage===STAGES[i]&&x.exitCode===0&&x.processGroupTerminated===true),'EXPORT_PROCESS_OUTCOME');
+  need(Array.isArray(r.files)&&r.files.length===5&&Array.isArray(r.processes)&&r.processes.length===stages.length,'EXPORT_COMPLETE');
+  need(r.processes.every((x,i)=>x.stage===stages[i]&&x.exitCode===0&&x.processGroupTerminated===true),'EXPORT_PROCESS_OUTCOME');
   let bytes=0;for(let i=0;i<5;i++){const f=r.files[i];need(f.file===NAMES[i]&&positive(f.bytes)&&f.bytes<=P.maximumSqlBytes&&hash(f.sha256)
     &&typeof f.dev==='string'&&typeof f.ino==='string'&&typeof f.mtimeNs==='string'&&typeof f.ctimeNs==='string','EXPORT_FILE');bytes+=f.bytes;}
   need(bytes===r.totalBytes&&bytes<=P.maximumTotalSqlBytes,'EXPORT_TOTAL');return r;

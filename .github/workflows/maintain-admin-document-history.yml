@@ -584,7 +584,7 @@ jobs:
         timeout-minutes: 2
         uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
         with:
-          version: 2.117.0
+          version: ${{ steps.backup-plan.outputs.action == 'capture' && '3.4.0' || '2.117.0' }}
       - name: ${{ steps.backup-plan.outputs.action == 'capture' && 'Capture private Supabase database' || steps.backup-plan.outputs.action == 'restore' && 'Restore and seal current private Supabase archive' || 'Rotate one expired private Supabase archive' }}
         id: backup-execute
         if: steps.backup-plan.outputs.proceed == 'true'
@@ -597,7 +597,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_ACCESS_TOKEN: ${{ steps.backup-plan.outputs.action == 'capture' && secrets.SUPABASE_ACCESS_TOKEN || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
