@@ -451,6 +451,10 @@ export function openRetainedTripSnapshot(input) {
 }
 async function planRetainedRows(shards, snapshot, subjects) {
   const current = await captureRetainedTripRows(shards, subjects);
+  return planRetainedRowWrites(current, snapshot);
+}
+
+function planRetainedRowWrites(current, snapshot) {
   const work = [];
   // Restore earlier tombstones first, then reservations, then observations.
   for (const tableIndex of [2, 1, 0]) {
@@ -510,6 +514,97 @@ async function restoreRetainedRows(shards, work, requireHold) {
     }
   }
   return work.length;
+}
+
+function mergeMatchingTripRow(live, archived, tableIndex) {
+  if (canonicalJson(live) === canonicalJson(archived)) return live;
+  if (tableIndex === 0) {
+    const { forecast_witness: liveWitness, ...liveOriginal } = live;
+    const { forecast_witness: archivedWitness, ...archivedOriginal } = archived;
+    if ((liveWitness === undefined || archivedWitness === undefined)
+      && canonicalJson(liveOriginal) === canonicalJson(archivedOriginal)) {
+      return liveWitness === undefined ? archived : live;
+    }
+  }
+  throw new Error('TRIP_RESTORE_RETAINED_ROWS_MISMATCH');
+}
+
+function mergeAdditiveRetainedRows(current, archived, erasedSubjects) {
+  const erased = new Set(erasedSubjects);
+  for (const snapshot of [current, archived]) {
+    for (const tables of snapshot) for (const row of tables[2]) erased.add(row.owner_subject);
+  }
+  return current.map((tables, index) => tables.map((rows, tableIndex) => {
+    const { key } = retainedTables[tableIndex];
+    const isTombstone = tableIndex === 2;
+    if (!isTombstone && rows.some(row => erased.has(row.owner_subject))) {
+      // The existing erasure reconciler must settle those rows first.
+      throw new Error('TRIP_RESTORE_PENDING_ERASURE');
+    }
+    const byKey = new Map(rows.map(row => [row[key], row]));
+    for (const archivedRow of archived[index][tableIndex]) {
+      const live = byKey.get(archivedRow[key]);
+      const retained = live === undefined ? archivedRow : mergeMatchingTripRow(live, archivedRow, tableIndex);
+      if (isTombstone || !erased.has(archivedRow.owner_subject)) byKey.set(archivedRow[key], retained);
+    }
+    return [...byKey.keys()].sort().map(id => byKey.get(id));
+  }));
+}
+
+// The caller must authenticate the archive and supply the complete erasure
+// journal under an effective writer hold. Only isolated SQLite uses this today.
+export async function replayAdditiveRetainedTripSnapshot({ shards, archive, journalSubjects, verifyHold }) {
+  const sourceShards = Array.isArray(shards) ? [...shards] : null;
+  const erasedSubjects = Array.isArray(journalSubjects) ? [...journalSubjects] : null;
+  if (!sourceShards || sourceShards.length !== 10 || new Set(sourceShards).size !== 10
+    || sourceShards.some(shard => typeof shard?.prepare !== 'function')
+    || typeof verifyHold !== 'function' || erasedSubjects === null
+    || new Set(erasedSubjects).size !== erasedSubjects.length
+    || erasedSubjects.some(subject => typeof subject !== 'string' || !subjectPattern.test(subject))) {
+    throw new Error('TRIP_RESTORE_RECONCILIATION_INPUT_INVALID');
+  }
+  const targets = sourceShards.map(shard => ({ prepare: shard.prepare.bind(shard) }));
+  const archivedVariants = Array.isArray(archive?.variants) ? [...archive.variants] : null;
+  const archiveDigest = archive?.sha256;
+  if (!validRetainedVariants(archivedVariants) || !Array.isArray(archive.rows) || archive.rows.length !== 10) {
+    throw archiveError();
+  }
+  // Verified row columns contain only scalar values. Copy each record so
+  // the validated rows and SQL readback cannot change during awaited I/O.
+  const archivedRows = archive.rows.map(tables => {
+    if (!Array.isArray(tables) || tables.length !== retainedTables.length) throw retainedRowsError();
+    return tables.map(rows => {
+      if (!Array.isArray(rows)) throw retainedRowsError();
+      return rows.map(row => ({ ...row }));
+    });
+  });
+  if (retainedDigest(archivedRows, new Set()) !== archiveDigest
+    || !retainedVariantsMatchRows(archivedVariants, archivedRows)) throw archiveError();
+  verifyRetainedIdentities(archivedRows);
+
+  async function requireHold() {
+    if (await verifyHold() !== true) throw new Error('TRIP_RESTORE_HOLD_UNVERIFIED');
+  }
+  await requireHold();
+  const variants = await Promise.all(targets.map(readRetainedTripTableVariant));
+  if (variants.some((variant, index) => variant === 'original' && archivedVariants[index] !== 'original')) {
+    throw retainedRowsError();
+  }
+  const current = await captureRetainedTripRows(targets, []);
+  const rows = mergeAdditiveRetainedRows(current, archivedRows, erasedSubjects);
+  const expectedSha256 = retainedDigest(rows, new Set());
+  if (Buffer.byteLength(canonicalJson(rows)) > maximumSnapshotBytes) throw archiveError();
+  verifyRetainedIdentities(rows);
+  const work = planRetainedRowWrites(current, rows);
+
+  await requireHold();
+  const recoveredRows = await restoreRetainedRows(targets, work, requireHold);
+  const snapshot = await prepareRetainedTripSnapshot(targets, []);
+  if (snapshot.sha256 !== expectedSha256 || canonicalJson(snapshot.variants) !== canonicalJson(variants)) {
+    throw new Error('TRIP_RESTORE_RETAINED_ROWS_MISMATCH');
+  }
+  await requireHold();
+  return { recoveredRows, snapshot };
 }
 
 const currentTripSnapshotError = stage => Object.assign(new Error('TRIP_CURRENT_ROWS_UNVERIFIED'), { stage });
@@ -731,9 +826,9 @@ export async function verifyCloudflarePortableTripReplay({
         };
       } };
     } }));
-    const work = await planRetainedRows(shards, snapshot.rows, []);
-    await restoreRetainedRows(shards, work, () => {});
-    const restored = await prepareRetainedTripSnapshot(shards, []);
+    const { snapshot: restored } = await replayAdditiveRetainedTripSnapshot({
+      shards, archive: snapshot, journalSubjects: [], verifyHold: () => true,
+    });
     if (restored.sha256 !== snapshot.sha256
       || canonicalJson(restored.variants) !== canonicalJson(snapshot.variants)) throw currentTripSnapshotError();
     const counts = [0, 0, 0];

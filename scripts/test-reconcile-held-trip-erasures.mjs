@@ -12,7 +12,7 @@ import {
 } from '../supabase/functions/_shared/trip-storage.js';
 import {
   identifyCloudflareTripRestore, openRetainedTripSnapshot, prepareRetainedTripSnapshot,
-  reconcileCloudflareHeldTripErasures, reconcileHeldTripErasures,
+  reconcileCloudflareHeldTripErasures, reconcileHeldTripErasures, replayAdditiveRetainedTripSnapshot,
   resumeRetainedTripSnapshot, sealRetainedTripSnapshot, verifyCloudflarePortableTripReplay,
 } from './lib/reconcile-held-trip-erasures.mjs';
 
@@ -541,10 +541,156 @@ function keepProofTrip(databases, index, id, subject, witness = null) {
     (client_observation_id, trip_id, owner_subject, payload_sha256, target_database_index, created_at)
     values (?, ?, ?, ?, ?, ?)`).run(id, idTrip, subject, digest, index, time);
   const database = databases[index];
+  const ownerKind = subject.startsWith('anon_v1_') ? 'anonymous' : 'user';
   database.prepare(`insert into trip_observations (${oldTripColumns})
-    values (?, 'user', ?, ?, ?, ?, ?, ?, 'live', ?)`).run(subject, id, idTrip, time, time, payload, digest, time);
+    values (?, ?, ?, ?, ?, ?, ?, ?, 'live', ?)`).run(subject, ownerKind, id, idTrip, time, time, payload, digest, time);
   if (witness !== null) database.prepare('update trip_observations set forecast_witness = ? where client_observation_id = ?').run(witness,id);
 }
+
+function watchReplayWrites(shards, runWrite) {
+  return shards.map((shard, index) => ({
+    prepare(sql) {
+      return { bind(...parameters) {
+        const statement = shard.prepare(sql).bind(...parameters);
+        return { ...statement, run: () => runWrite({ index, sql, parameters, run: statement.run }) };
+      } };
+    },
+  }));
+}
+
+const replayId = n => String(n).padStart(8, '0') + '-0000-4000-8000-000000000001';
+const replayOwner = 'usr_v1_' + 'a'.repeat(43);
+
+test('additive replay preserves newer trips, applies erasure barriers and resumes a committed reservation', async t => {
+  const historical = fixture(t), live = fixture(t);
+  const erasedByJournal = 'usr_v1_' + 'b'.repeat(43);
+  const erasedInLive = 'anon_v1_' + 'c'.repeat(43);
+  const erasedInArchive = 'anon_v1_' + 'd'.repeat(43);
+  for (const index of [2, 7]) historical.active[index].exec(witnessMigration);
+  for (const index of [2, 5, 7]) live.active[index].exec(witnessMigration);
+  keepProofTrip(historical.active, 2, replayId(1), replayOwner, exactWitness);
+  keepProofTrip(historical.active, 7, replayId(2), replayOwner);
+  keepProofTrip(historical.active, 5, replayId(3), replayOwner);
+  keepProofTrip(historical.active, 6, replayId(4), erasedByJournal);
+  keepProofTrip(historical.active, 7, replayId(5), erasedInLive);
+  keepProofTrip(live.active, 2, replayId(1), replayOwner);
+  keepProofTrip(live.active, 7, replayId(2), replayOwner, exactWitness);
+  keepProofTrip(live.active, 1, replayId(6), replayOwner);
+  for (const database of live.active) database.prepare(
+    'insert into trip_owner_erasure_tombstones (owner_subject, erased_at) values (?, ?)',
+  ).run(erasedInLive, time);
+  for (const database of historical.active) database.prepare(
+    'insert into trip_owner_erasure_tombstones (owner_subject, erased_at) values (?, ?)',
+  ).run(erasedInArchive, time);
+
+  const getTrip = (copy, index, id) => copy.active[index].prepare(
+    'select * from trip_observations where client_observation_id = ?',
+  ).get(replayId(id));
+  const laterTrip = getTrip(live, 1, 6);
+  const laterWitness = getTrip(live, 7, 2);
+  const archive = await prepareRetainedTripSnapshot(historical.shards, []);
+  const input = {
+    shards: live.shards, archive, journalSubjects: [erasedByJournal], verifyHold: () => true,
+  };
+  const lostReceipt = watchReplayWrites(live.shards, async ({ index, sql, parameters, run }) => {
+    const result = await run();
+    if (index === 0 && sql.startsWith('insert into trip_observation_registry ') && parameters[0] === replayId(3)) {
+      throw new Error('simulated lost reservation receipt');
+    }
+    return result;
+  });
+  await assert.rejects(replayAdditiveRetainedTripSnapshot({ ...input, shards: lostReceipt }), /lost reservation receipt/);
+  assert(live.active[0].prepare('select 1 from trip_observation_registry where client_observation_id = ?').get(replayId(3)));
+  assert.equal(getTrip(live, 5, 3), undefined);
+
+  const reply = await replayAdditiveRetainedTripSnapshot(input);
+  assert.equal(reply.recoveredRows, 2); // The missing observation and an authenticated witness upgrade.
+  assert.deepEqual(getTrip(live, 1, 6), laterTrip);
+  assert.deepEqual(getTrip(live, 2, 1), getTrip(historical, 2, 1));
+  assert.deepEqual(getTrip(live, 7, 2), laterWitness);
+  const { forecast_witness, ...restored } = getTrip(live, 5, 3);
+  assert.equal(forecast_witness, null);
+  assert.deepEqual(restored, { ...getTrip(historical, 5, 3) });
+  for (const database of live.active) {
+    for (const id of [4, 5]) {
+      assert.equal(database.prepare('select 1 from trip_observations where client_observation_id = ?').get(replayId(id)), undefined);
+      assert.equal(database.prepare('select 1 from trip_observation_registry where client_observation_id = ?').get(replayId(id)), undefined);
+    }
+    const markers = database.prepare('select owner_subject, erased_at from trip_owner_erasure_tombstones order by owner_subject').all();
+    assert.deepEqual(markers.map(row => ({ ...row })), [erasedInLive, erasedInArchive]
+      .map(owner_subject => ({ owner_subject, erased_at: time })));
+  }
+  assert.deepEqual(await replayAdditiveRetainedTripSnapshot(input), { recoveredRows: 0, snapshot: reply.snapshot });
+});
+
+test('additive replay refuses a changed identity, bytes or erasure authority before its first write', async t => {
+  const historical = fixture(t), live = fixture(t);
+  keepProofTrip(historical.active, 2, replayId(1), replayOwner);
+  keepProofTrip(historical.active, 7, replayId(2), replayOwner);
+  keepProofTrip(live.active, 7, replayId(2), replayOwner);
+  keepProofTrip(live.active, 8, replayId(3), replayOwner);
+  const erasedInArchive = 'anon_v1_' + 'd'.repeat(43);
+  historical.active[0].prepare('insert into trip_owner_erasure_tombstones (owner_subject, erased_at) values (?, ?)').run(erasedInArchive, time);
+  const archive = await prepareRetainedTripSnapshot(historical.shards, []);
+  let writeAttempts = 0;
+  const observed = watchReplayWrites(live.shards, ({ run }) => { writeAttempts++; return run(); });
+  const input = { shards: observed, archive, journalSubjects: [], verifyHold: () => true };
+  await assert.rejects(replayAdditiveRetainedTripSnapshot({ ...input, archive: { ...archive, sha256: 'f'.repeat(64) } }),
+    /TRIP_RESTORE_RETAINED_ARCHIVE_UNVERIFIED/);
+  await assert.rejects(replayAdditiveRetainedTripSnapshot({ ...input, verifyHold: () => false }), /TRIP_RESTORE_HOLD_UNVERIFIED/);
+  let holdReads = 0;
+  await assert.rejects(replayAdditiveRetainedTripSnapshot({ ...input, verifyHold: () => ++holdReads === 1 }),
+    /TRIP_RESTORE_HOLD_UNVERIFIED/);
+  assert.equal(holdReads, 2);
+  await assert.rejects(replayAdditiveRetainedTripSnapshot({ ...input, journalSubjects: [replayOwner] }), /TRIP_RESTORE_PENDING_ERASURE/);
+
+  const setSubmitted = live.active[7].prepare('update trip_observations set submitted_at = ? where client_observation_id = ?');
+  setSubmitted.run('2026-08-26T11:00:00.000Z', replayId(2));
+  await assert.rejects(replayAdditiveRetainedTripSnapshot(input), /TRIP_RESTORE_RETAINED_ROWS_MISMATCH/);
+  setSubmitted.run(time, replayId(2));
+
+  const missingArchivedTripId = historical.active[0].prepare(
+    'select trip_id from trip_observation_registry where client_observation_id = ?',
+  ).get(replayId(1)).trip_id;
+  live.active[0].prepare('update trip_observation_registry set trip_id = ? where client_observation_id = ?')
+    .run(missingArchivedTripId, replayId(3));
+  live.active[8].prepare('update trip_observations set trip_id = ? where client_observation_id = ?')
+    .run(missingArchivedTripId, replayId(3));
+  await assert.rejects(replayAdditiveRetainedTripSnapshot(input), /TRIP_RESTORE_RETAINED_ROWS_UNVERIFIED/);
+  keepProofTrip(live.active, 9, replayId(4), erasedInArchive);
+  await assert.rejects(replayAdditiveRetainedTripSnapshot(input), /TRIP_RESTORE_PENDING_ERASURE/);
+  assert.equal(writeAttempts, 0);
+});
+
+test('additive replay uses the original targets, archive and journal across hold checks', async t => {
+  const historical = fixture(t), live = fixture(t);
+  const erased = 'usr_v1_' + 'b'.repeat(43);
+  const nextTimestamp = '2026-08-26T11:00:00.000Z';
+  for (const database of [historical.active[2], live.active[2]]) database.exec(witnessMigration);
+  keepProofTrip(historical.active, 2, replayId(1), replayOwner, exactWitness);
+  keepProofTrip(historical.active, 7, replayId(2), erased);
+  const archive = await prepareRetainedTripSnapshot(historical.shards, []);
+  const journalSubjects = [erased];
+  const unexpectedTarget = { prepare() { assert.fail('restore used a replacement target'); } };
+  const result = await replayAdditiveRetainedTripSnapshot({
+    shards: live.shards, archive, journalSubjects,
+    verifyHold() {
+      live.shards[0] = unexpectedTarget;
+      live.shards[2].prepare = unexpectedTarget.prepare;
+      archive.rows[2][0][0].submitted_at = nextTimestamp;
+      archive.variants[2] = 'original';
+      archive.sha256 = 'f'.repeat(64);
+      journalSubjects[0] = replayOwner;
+      return true;
+    },
+  });
+  assert.equal(result.recoveredRows, 2);
+  assert.deepEqual(live.active[2].prepare('select * from trip_observations').get(),
+    historical.active[2].prepare('select * from trip_observations').get());
+  assert.equal(live.active[7].prepare('select * from trip_observations').get(), undefined);
+  assert.equal(live.active[0].prepare('select 1 from trip_observation_registry where client_observation_id = ?')
+    .get(replayId(2)), undefined);
+});
 
 test('retained backup preserves witness bytes and restores the exact additive schema while held', async t => {
   const original = fixture(t), restored = fixture(t);
