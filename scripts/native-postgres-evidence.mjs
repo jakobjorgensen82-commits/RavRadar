@@ -9,8 +9,10 @@ import {nativePrograms,nativePostgresProgramIdentity} from './lib/checkpoint-cas
 import {TRIP_ERASURE_RECOVERY_MIGRATION} from './lib/trip-erasure-recovery-native-fixture.mjs';
 import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} from './lib/account-automatic-off-source.mjs';
 import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION} from './lib/account-erasure-expert-address-source.mjs';
+import {BACKUP_ADMIN_PRIVACY_MIGRATION} from './lib/backup-admin-privacy-source.mjs';
 import {ACCOUNT_NOTICE_WEBHOOK_SQL,ACCOUNT_NOTICE_WEBHOOK_SHA256,
-  ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL,ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE} from './source-impact-domain-inputs.mjs';
+  ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL,ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE,
+  BACKUP_ADMIN_PRIVACY_SQL,BACKUP_ADMIN_PRIVACY_SOURCE,BACKUP_ADMIN_PRIVACY_FIXTURE} from './source-impact-domain-inputs.mjs';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {requireAssistantLaterH0Release,requireAssistantPublic587SuccessorRelease,
@@ -2350,12 +2352,21 @@ async function captureAssistantNativePgInput(options,after601){
     assert(source.mode==='100644'&&source.sha256===ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.sha256,
       'Account erasure expert address SQL input changed');
   }
+  const backupAdminPrivacy=index.has(BACKUP_ADMIN_PRIVACY_SQL);
+  if(backupAdminPrivacy){
+    assert(expertAddress&&index.has(BACKUP_ADMIN_PRIVACY_SOURCE)&&index.has(BACKUP_ADMIN_PRIVACY_FIXTURE),
+      'Backup admin privacy requires exact predecessor and native fixture');
+    load([BACKUP_ADMIN_PRIVACY_SQL]);
+    const source=await read(BACKUP_ADMIN_PRIVACY_SQL);
+    assert(source.mode==='100644'&&source.sha256===BACKUP_ADMIN_PRIVACY_MIGRATION.sha256,
+      'Backup admin privacy SQL input changed');
+  }
   if(after601){
     const scalarWalk=sql.includes(checkpointScalarWalkPath);
     assert(!tripErasureRecovery||(scalarWalk&&tripErasureFixture),'Trip erasure recovery requires its fixture and current82 predecessor');
     const expectedSqlFiles=(scalarWalk?82:81)+Number(tripErasureRecovery)
       +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeWebhook)
-      +Number(expertAddress);
+      +Number(expertAddress)+Number(backupAdminPrivacy);
     assert(receiptPresent&&sql.length===expectedSqlFiles,'After601 requires the complete current'+expectedSqlFiles+' source');
     assert(sql.includes('supabase/migrations/'+INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration().filename),
       'After601 migration is missing');
@@ -2370,7 +2381,8 @@ async function captureAssistantNativePgInput(options,after601){
   const modules=new Set([...profile.postgresModules,'scripts/verify-account-erasure-schema.mjs','scripts/lib/account-erasure-outbox-native-fixture.mjs',
     ...(receiptPresent?[receiptSource]:[]),...(tripErasureFixture?[tripErasureFixturePath]:[]),
     ...(automaticAccountOff?[automaticAccountOffSourcePath]:[]),
-    ...(index.has(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE)?[ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE]:[])]);
+    ...(index.has(ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE)?[ACCOUNT_ERASURE_EXPERT_ADDRESS_SOURCE]:[]),
+    ...(backupAdminPrivacy?[BACKUP_ADMIN_PRIVACY_SOURCE,BACKUP_ADMIN_PRIVACY_FIXTURE]:[])]);
   const setup=profile.setupInputs.filter(file=>file!==WORKFLOW&&file!=='package.json');
   const selected=new Set([...modules,...profile.postgresData,...setup,...profile.continuation.files,profile.continuation.file,...sql]);
   if(tripErasureRecovery)selected.add('supabase/schema.sql');
@@ -2443,7 +2455,8 @@ async function captureAssistantNativePgInput(options,after601){
     ...(distinctPrivacy?{checkpointDistinctPrivacyMigrationSha256:rows.get(checkpointDistinctPrivacyPath).sha256}:{}),
     ...(boundedPrivacy?{checkpointBoundedPrivacyMigrationSha256:rows.get(checkpointBoundedPrivacyPath).sha256}:{}),
     ...(noticeWebhook?{accountNoticeWebhookMigrationSha256:rows.get(ACCOUNT_NOTICE_WEBHOOK_SQL).sha256}:{}),
-    ...(expertAddress?{accountErasureExpertAddressMigrationSha256:rows.get(ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL).sha256}:{})};
+    ...(expertAddress?{accountErasureExpertAddressMigrationSha256:rows.get(ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL).sha256}:{}),
+    ...(backupAdminPrivacy?{backupAdminPrivacyMigrationSha256:rows.get(BACKUP_ADMIN_PRIVACY_SQL).sha256}:{})};
 }
 export function verifyAssistantAfter599PgInput(value,prior=value){
   requireAssistantAfter599Output();
@@ -2979,6 +2992,15 @@ function after601ExecutedV2Receipt(current,runtime,report,nativeInput){
       'Missing exact account erasure expert address execution proof');
     receipt.report.accountErasureExpertAddress=expertAddress;
   }else assert.equal(report.accountErasureExpertAddress,undefined);
+  if(nativeInput.backupAdminPrivacyMigrationSha256){
+    const backupAdminPrivacy={
+      migrationSha256:nativeInput.backupAdminPrivacyMigrationSha256,
+      sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,readOnlyServiceRoleMetadata:true,
+      matchesExistingTableGrants:true,publicRolesDenied:true,
+    };
+    assert.deepEqual(report.backupAdminPrivacy,backupAdminPrivacy,'Missing exact backup admin privacy execution proof');
+    receipt.report.backupAdminPrivacy=backupAdminPrivacy;
+  }else assert.equal(report.backupAdminPrivacy,undefined);
   return {...receipt,schemaVersion:2,kind:ASSISTANT_AFTER601_EXECUTED_V2_KIND,nativeInput};
 }
 
@@ -3027,13 +3049,17 @@ export function verifyAssistantAfter601PgInput(value,prior=value){
     keys.push('accountNoticeWebhookMigrationSha256');
     assert.equal(value.accountNoticeWebhookMigrationSha256,ACCOUNT_NOTICE_WEBHOOK_SHA256);
   }
-  if(value.sqlFiles===89){
+  if(value.sqlFiles>=89){
     keys.push('accountErasureExpertAddressMigrationSha256');
     assert.equal(value.accountErasureExpertAddressMigrationSha256,ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.sha256);
   }
+  if(value.sqlFiles===90){
+    keys.push('backupAdminPrivacyMigrationSha256');
+    assert.equal(value.backupAdminPrivacyMigrationSha256,BACKUP_ADMIN_PRIVACY_MIGRATION.sha256);
+  }
   assert.deepEqual(Object.keys(value).sort(),keys.sort());
   assert.equal(value.schemaVersion,1);assert.equal(value.kind,'AFTER601_ACTUAL_PG_INPUT_V1');
-  assert.equal(value.complete,true);assert([81,82,83,85,86,87,88,89].includes(value.sqlFiles));
+  assert.equal(value.complete,true);assert([81,82,83,85,86,87,88,89,90].includes(value.sqlFiles));
   assert(Number.isSafeInteger(value.files)&&value.files>0&&value.files<=512);assert.match(value.inputSha256,hashPattern);
   assert(Array.isArray(value.packageScopes)&&value.packageScopes.length>0&&value.packageScopes.length<=128);
   assert(Array.isArray(value.frozenGitTrees)&&value.frozenGitTrees.length>0&&value.frozenGitTrees.length<=64);
@@ -3098,15 +3124,16 @@ async function executeAssistantAfter601Native(){
   const boundedPrivacy=hasNativeMigration(git,head,checkpointBoundedPrivacyPath);
   const noticeWebhook=hasNativeMigration(git,head,ACCOUNT_NOTICE_WEBHOOK_SQL);
   const expertAddress=hasNativeMigration(git,head,ACCOUNT_ERASURE_EXPERT_ADDRESS_SQL);
+  const backupAdminPrivacy=hasNativeMigration(git,head,BACKUP_ADMIN_PRIVACY_SQL);
   let nativeInput;
   try{
     nativeInput=await captureAssistantAfter601PgInput({ref:head});
     assert.equal(nativeInput.complete,true);
     assert.equal(nativeInput.sqlFiles,(scalarWalk?82:81)+Number(tripErasureRecovery)
       +(automaticAccountOff?automaticAccountOffSql.length:0)+Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeWebhook)
-      +Number(expertAddress));
+      +Number(expertAddress)+Number(backupAdminPrivacy));
   }catch(error){
-    if(scalarWalk||tripErasureRecovery||automaticAccountOff||distinctPrivacy||boundedPrivacy||noticeWebhook||expertAddress)throw error;
+    if(scalarWalk||tripErasureRecovery||automaticAccountOff||distinctPrivacy||boundedPrivacy||noticeWebhook||expertAddress||backupAdminPrivacy)throw error;
     // Unknown historical source projection still requires the original SQL test.
     nativeInput=null;
     console.log('AFTER601_PG_INPUT_ATTESTATION_UNAVAILABLE');

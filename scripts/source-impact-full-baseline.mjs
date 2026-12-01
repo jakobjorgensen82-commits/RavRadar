@@ -29,6 +29,11 @@ const qualifiedAccountNativeReceiptByResult=new WeakMap();
 const qualifiedTripRecoveryByResult=new WeakMap();
 const qualifiedAccountNoticeDeliveryByResult=new WeakMap();
 const qualifiedAccountErasureExpertAddressByResult=new WeakMap();
+const qualifiedBackupAdminPrivacyByResult=new WeakMap();
+export function qualifiedBackupAdminPrivacy(result) {
+  const value = result && typeof result === 'object' ? qualifiedBackupAdminPrivacyByResult.get(result) : null;
+  return value ? structuredClone(value) : null;
+}
 export function qualifiedAccountErasureExpertAddress(result) {
   const value = result && typeof result === 'object' ? qualifiedAccountErasureExpertAddressByResult.get(result) : null;
   return value ? structuredClone(value) : null;
@@ -404,6 +409,17 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
         status:native.status,
         executedInThisRun:native.executedInThisRun,
         receipt:structuredClone(native.report.accountErasureExpertAddress),
+      });
+    }
+    if (input.candidateCommit === reference.mergeCommit
+      && [ASSISTANT_AFTER601_EXECUTED_V2_KIND, ASSISTANT_AFTER601_REUSE_V2_KIND].includes(native.kind)
+      && native.nativeInput?.sqlFiles === 90 && native.report.backupAdminPrivacy) {
+      qualifiedBackupAdminPrivacyByResult.set(result, {
+        candidateCommit:input.candidateCommit,
+        migrationSha256:native.nativeInput.backupAdminPrivacyMigrationSha256,
+        status:native.status,
+        executedInThisRun:native.executedInThisRun,
+        receipt:structuredClone(native.report.backupAdminPrivacy),
       });
     }
     return result;
