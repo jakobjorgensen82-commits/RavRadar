@@ -437,6 +437,58 @@ function verifyAccountInactivityCatalog(input,source,expectedCheckReference,expe
   automaticDeletionEnabled:false,authHookConfigurationInspected:false,productionActivityContinuityProved:false};
 }
 
+// PostgreSQL 16 CHECK expressions from the exact qualified native79 result
+// for PR #1030, merge 6ee5fec6b7d20731d8ec6213296be5ed7a7a265d.
+// GitHub run 45092633730, job 137425410798, native artifact 14784299794.
+// Native ZIP SHA-256 b402cebcaf7be7eb7af8514aa7b4182e921dc20c955445afd9cb90b05cf9b88c.
+const FIXED_INACTIVITY_CHECKS = {
+  format: 'PG_CONSTRAINTDEF_V1',
+  postgresMajor: 16,
+  definitionsSha256: 'cb310c1dd4f9c42a6ad9d0418acce6116e1b365b9306b0d6a0b5867150f5ebf2',
+  definitions: [
+    ["account_inactivity_notices.account_inactivity_notices_attempt_ids_check","CHECK ((cardinality(attempt_ids) <= 64))"],
+    ["account_inactivity_notices.account_inactivity_notices_check","CHECK ((target_user_id <> requested_by))"],
+    ["account_inactivity_notices.account_inactivity_notices_check1","CHECK ((isfinite(created_at) AND ((activity_at IS NULL) OR isfinite(activity_at)) AND ((claimed_at IS NULL) OR isfinite(claimed_at))))"],
+    ["account_inactivity_notices.account_inactivity_notices_check2","CHECK (((state <> 'READY'::text) OR ((hold_reason IS NULL) AND (activity_revision IS NOT NULL) AND (coverage_epoch IS NOT NULL))))"],
+    ["account_inactivity_notices.account_inactivity_notices_check3","CHECK (((delete_not_before IS NULL) OR (delivered_at IS NOT NULL)))"],
+    ["account_inactivity_notices.account_inactivity_notices_check4","CHECK (((state <> 'DELIVERED'::text) OR (delete_not_before IS NOT NULL)))"],
+    ["account_inactivity_notices.account_inactivity_notices_check5","CHECK (((delete_not_before IS NULL) OR (delete_not_before = (delivered_at + '720:00:00'::interval))))"],
+    ["account_inactivity_notices.account_inactivity_notices_check6","CHECK (((state <> 'CANCELLED'::text) OR (delete_not_before IS NULL)))"],
+    ["account_inactivity_notices.account_inactivity_notices_recipient_digest_check","CHECK (((recipient_digest IS NULL) OR (recipient_digest ~ '^[a-f0-9]{64}$'::text)))"],
+    ["account_inactivity_notices.account_inactivity_notices_revision_check","CHECK ((revision > 0))"],
+    ["account_inactivity_notices.account_inactivity_notices_state_check","CHECK ((state = ANY (ARRAY['HELD'::text, 'READY'::text, 'CLAIMED'::text, 'ACCEPTED'::text, 'DELIVERED'::text, 'UNKNOWN'::text, 'CANCELLED'::text])))"],
+    ["account_inactivity_policy.account_inactivity_policy_check","CHECK (((coverage_status <> 'CAPTURING'::text) OR (coverage_started_at IS NOT NULL)))"],
+    ["account_inactivity_policy.account_inactivity_policy_coverage_started_at_check","CHECK (((coverage_started_at IS NULL) OR isfinite(coverage_started_at)))"],
+    ["account_inactivity_policy.account_inactivity_policy_coverage_status_check","CHECK ((coverage_status = ANY (ARRAY['UNKNOWN'::text, 'CAPTURING'::text, 'INVALID'::text])))"],
+    ["account_inactivity_policy.account_inactivity_policy_singleton_check","CHECK (singleton)"],
+    ["account_lifecycle_activity.account_lifecycle_activity_check","CHECK (((last_activity_at >= first_observed_at) AND isfinite(first_observed_at) AND isfinite(last_activity_at)))"],
+    ["account_lifecycle_activity.account_lifecycle_activity_revision_check","CHECK ((revision > 0))"],
+  ],
+};
+const FIXED_INACTIVITY_SQL_PREFIX_SHA256 = '6ef340a9ced274da8b0dc5ffc5f90196f36963a55e67a3eb75e572ccd38dfdee';
+
+// Recreate the qualified Git inventory using the actual checkout bytes.
+// Only the exact original prefix contributes. Later SQL has its own live checks.
+export function readFixedAccountInactivityCheckReference(root = ROOT) {
+  const directory = path.join(root, 'supabase/migrations');
+  const migrations = fs.readdirSync(directory).filter(name => name.endsWith('.sql')).sort().slice(0, 79);
+  inactivityNeed(migrations.length === 79);
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const files = migrations.map(name => {
+    inactivityNeed(/^[0-9]{8}(?:[0-9]{6})?_[a-zA-Z0-9_]+[.]sql$/.test(name));
+    const filename = path.join(directory, name);
+    const stat = fs.lstatSync(filename);
+    inactivityNeed(stat.isFile() && stat.size > 0 && stat.size <= 512 * 1024);
+    const raw = fs.readFileSync(filename);
+    inactivityNeed(raw.length === stat.size);
+    const bytes = Buffer.from(decoder.decode(raw).replaceAll('\r\n', '\n'));
+    const oid = crypto.createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+    return '100644 blob ' + oid + '\tsupabase/migrations/' + name + '\n';
+  });
+  assert.equal(hash(files.join('')), FIXED_INACTIVITY_SQL_PREFIX_SHA256, 'FIXED_INACTIVITY_SQL_PREFIX_CHANGED');
+  return verifyAccountInactivityCheckReference(FIXED_INACTIVITY_CHECKS);
+}
+
 const sessionGuardNeed = condition => assert(condition,'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_MISMATCH');
 const sessionGuardTriggers = ['account_session_activity_admission','account_session_activity_verification'];
 
@@ -519,13 +571,14 @@ export function accountSessionActivityGuardCatalogQuery(receiptQuery) {
 export function verifyAccountSessionActivityGuardCatalogMetadata(input,{
  phase, receiptSource, expectedCheckReference,
 }) {
- sessionGuardNeed(phase==='before'||phase==='installed-off');
+ sessionGuardNeed(['before','installed-off','installed-on'].includes(phase));
  sessionGuardNeed(Array.isArray(input)&&input.length===1&&keys(input[0],['metadata','sessionGuard']));
  const {metadata,sessionGuard}=input[0];
- const installed=phase==='installed-off';
+ const installed=phase!=='before';
+ const observerEnabled=phase==='installed-on';
  sessionGuardNeed(keys(sessionGuard,['managedSessionQualified','functions','triggers','observerEnabled','observerDefaultsOff','automaticNoticesOff','automaticErasureOff'])
    &&sessionGuard.managedSessionQualified===true&&sessionGuard.automaticNoticesOff===true&&sessionGuard.automaticErasureOff===true
-   &&sessionGuard.observerEnabled===(installed?false:null)
+   &&sessionGuard.observerEnabled===(installed?observerEnabled:null)
    &&sessionGuard.observerDefaultsOff===(installed?true:null)
    &&Array.isArray(sessionGuard.functions)&&sessionGuard.functions.length===Number(installed)
    &&Array.isArray(sessionGuard.triggers)&&sessionGuard.triggers.length===(installed?sessionGuardTriggers.length:0));
@@ -546,7 +599,7 @@ export function verifyAccountSessionActivityGuardCatalogMetadata(input,{
  sessionGuardNeed(metadata.functions.account_native_activity_token_hook.owner==='postgres');
  return {kind:'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG',phase,catalogVerified:true,
    checkExpressionSemanticsVerified:catalog.checkExpressionSemanticsVerified,
-   observerEnabled:false,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false};
+   observerEnabled,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false};
 }
 export async function verifyInstalledAccountInactivitySchema(options){
  inactivityNeed(keys(options,['accessToken','expectedCheckReference'])||keys(options,['accessToken','expectedCheckReference','fetchImpl']));

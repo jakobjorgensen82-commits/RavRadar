@@ -1,3 +1,9 @@
+## 1. december — Auth-triggere ved isoleret databasegendannelse
+
+Prøve #80 gendannede det ældre autentificerede arkiv og læste slettejournalen fra det nyere. Der var ingen kvalificerende sletninger i journalen. Kontrollen kunne heller ikke bekræfte den gendannede Auth-trigger, der spærrer genindsættelse af et slettet konto-id.
+
+Den almindelige isolerede gendannelse kontrollerer nu arkivets migrationshistorik og de gendannede funktioner, før den tilknytter de tre Auth-triggere fra den relevante migration. Kontrollen registrerer, om hver gruppe allerede fandtes, blev tilknyttet eller stammer fra en senere migration end arkivet. Den oprindelige sammenligning af slettejournalen bevarer sit eget resultat. De fem arkivfiler og deres kvitteringer bevares. Den ældre profiltrigger afventer arkivbevis. PostgreSQL-prøven er bestået lokalt, og en gendannelse med et faktisk arkiv afventer.
+
 ## 1. december — isoleret sammenligning af backup og slettejournal
 
 I den manuelle prøve af en backup kan et ekstra arkiv-id vælge en nyere, autentificeret slettejournal. Prøven gendanner først den ældre kopi isoleret og undersøger derefter, om journalens bekræftede sletninger stadig findes i den. Kun status og optællinger vises. Ingen konti åbnes, ingen backupkvittering udstedes, og prøven vedrører kun journalen i det valgte arkiv. Kildekontrol og afprøvning med to faktiske arkiver afventer.
@@ -10,7 +16,9 @@ Den offentlige prognose fra #434 viste lørdagens anbefaling i Top 20, men åbne
 
 Den nye databaseændring klargør en kontrol af, at Supabase registrerer et gennemført login i den samme databasetransaktion. Den almindelige registrering fører fortsat aktivitetsloggen. Hvis kontrollen senere er slået til og et login mangler registrering, bliver grundlaget for at kalde kontoen inaktiv underkendt, og et ventende varsel annulleres. Kontrollens egen kontakt og begge automatiske kontofunktioner starter slået fra.
 
-Den almindelige installation kontrollerer først, om den præcise migration mangler, og genlæser derefter det installerede skema. En isoleret Supabase-prøve har kørt den præcise migration gennem tilmelding, login, fornyelse og afbrudt login. GitHub-kvalifikation, installation, gendannelsesprøve og verifikation i produktion afventer.
+Den almindelige installation kontrollerer først, om den præcise migration mangler, og genlæser derefter det installerede skema. En isoleret Supabase-prøve har kørt den præcise migration gennem tilmelding, login, fornyelse og afbrudt login. Installationskørsel #36 bekræftede den installerede migration den 1. december kl. 16.28 dansk tid. Sessionsværnet, den automatiske varsling og kontosletningen var slået fra. Frisk verifikation af et almindeligt login og gendannelse af loginreglerne afventer.
+
+Det skrivefri ejerloginforløb er klargjort lokalt. Det kan i samme proces vente højst ét minut på en frisk, bekræftet Auth-transaktion og holder sine kontroller internt. De 17 forventede PostgreSQL-kontroller kommer fra den autentisk kvalificerede GitHub-kørsel for #1030 og er lokalt bundet til de oprindelige 79 migrationsfiler. Den nye skrivefri handling er koblet til det eksisterende GitHub-job i den lokale kandidat. Jobbet skal genlæse det installerede sessionsværn som slået fra, den forventede aktive Auth-hook og begge automatiske kontoindstillinger som slået fra. Når kørslen viser MANAGED_OWNER_LOGIN_READY, skal ejeren logge ind på RavRadar i en ny browsersession inden for ét minut. En senere aktivering kræver særskilt genlæsning af SQL92 og et frisk login i det låste forløb. En senere ændring af selve sessionsværnet skal sammenholde det samme private anker under begge låse og genlæse udfaldet. Ved ukendt skriveudfald gentages ændringen ikke.
 
 ## 1. december — bekræft statistiktilvalg i Konto
 

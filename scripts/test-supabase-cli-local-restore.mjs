@@ -72,7 +72,7 @@ function localUrl(raw,kind){
     &&u.pathname==='/postgres','LOCAL_DATABASE_URL');
   need(u.port===(kind==='api'?'54321':'54322'),'LOCAL_PORT_REQUIRED');return u;
 }
-function ownedContainer(info,project,service,archive=false){
+function ownedContainer(info,project,service,archive=false,{stopped=false}={}){
   need(/^[a-f0-9]{64}$/.test(info?.Id??''),'CONTAINER_ID');
   need(info.Name==='/supabase_'+service+'_'+project.id,'CONTAINER_NAME');
   need(info.Config?.Labels?.['com.supabase.cli.project']===project.id,'CONTAINER_PROJECT_LABEL');
@@ -85,7 +85,12 @@ function ownedContainer(info,project,service,archive=false){
   }
   need(published===(archive||service==='auth'?0:1),'CONTAINER_PORT_COUNT');
   if(archive)need(info.NetworkSettings.Networks[project.network]?.NetworkID===project.networkId,'ARCHIVE_CONTAINER_NETWORK_ID');
-  need(info.State?.Running===true&&info.State?.Health?.Status==='healthy','CONTAINER_NOT_HEALTHY');return info.Id;
+  if(stopped){
+    const state=info.State;
+    need(archive&&service==='auth'&&state?.Status==='exited'&&state.Running===false&&state.Pid===0
+      &&state.Restarting===false&&state.Paused===false&&state.Dead===false,'ARCHIVE_MANAGED_AUTH_NOT_STOPPED');
+  }else need(info.State?.Running===true&&info.State?.Health?.Status==='healthy','CONTAINER_NOT_HEALTHY');
+  return info.Id;
 }
 function ownedArchiveNetwork(info,c,p){
   return info?.Name===p.network&&info.Id===p.networkId&&info.Internal===true
@@ -2767,6 +2772,24 @@ SELECT value FROM pg_temp.rr_restore_check_diagnostic_capture;
     retainedDirectAndReplicaAlwaysTriggerViolationsRefused:true,sameBuilderAndPsqlReader:true};
 }
 
+async function restoreArchiveManagedAuthTriggers(c,b,parity){
+  need(c.archive===true&&b.side==='B'&&b.closed!==true
+    &&parity?.scope==='AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES'&&parity.status==='PASS'
+    &&/^[a-f0-9]{64}$/.test(parity.digest??'')
+    &&c.archiveRelationInventory?.complete===true
+    &&c.archiveRelationInventory.relations.filter(row=>row.phase==='HISTORY_DATA'&&row.kind==='COPY'
+      &&row.relationClass==='MIGRATION_HISTORY').length===1,'ARCHIVE_MANAGED_AUTH_ORIGINAL_PARITY');
+  const [auth,...others]=await jsonCommand(c,'ARCHIVE_MANAGED_AUTH_STOPPED',['inspect',b.auth]);
+  need(others.length===0&&ownedContainer(auth,b,'auth',true,{stopped:true})===b.auth
+    &&auth.Image===c.images?.auth?.id,'ARCHIVE_MANAGED_AUTH_NOT_STOPPED');
+  const {archiveManagedAuthTriggerSql,readArchiveManagedAuthTriggerReport}=await import('./lib/pg-restore-managed-auth-triggers.mjs');
+  const input=await archiveManagedAuthTriggerSql();
+  const output=await command(c,'ARCHIVE_MANAGED_AUTH_TRIGGERS','docker',archiveBootstrapPsqlArguments(c,b),
+    {input,maxMs:60_000});
+  return readArchiveManagedAuthTriggerReport(output);
+}
+
+
 async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null}={}){
   const compareJournal=laterJournalCommitment!==null;
   need(!compareJournal||/^[a-f0-9]{64}$/.test(laterJournalCommitment)
@@ -2799,6 +2822,7 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     'authUsers',(select count(*) from auth.users),
     'migrationHistoryPresent',to_regclass('supabase_migrations.schema_migrations') is not null);`);
   need(restored.database==='postgres'&&restored.role==='postgres'&&/^17[0-9]{4}$/.test(restored.serverVersion),'ARCHIVE_RESTORED_DATABASE');
+  const managedAuthTriggers=await restoreArchiveManagedAuthTriggers(c,b,parity);
   await command(c,'RESTART_B_AUTH','docker',['start',b.auth],{maxMs:30_000});
   let healthy=false;const end=Math.min(c.deadline,Date.now()+60_000);
   while(Date.now()<end){const info=(await jsonCommand(c,'RESTORED_AUTH_HEALTH',['inspect',b.auth]))[0];
@@ -2810,7 +2834,7 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     authenticatedFiveFileSqlExecuted:true,exactSqlBytesStreamed:true,isolatedAuthServiceHealthy:true,containerNetworkExternalEgressDisabled:true,
     localRestoredCatalogVerified:true,productionDatabaseRestoreExecuted:false,productionBackupVerified:false,
     productionAuthRestoreVerified:false,authRestoreVerified:true,fullDatabaseBackupVerified:false,
-    sourceDataParityVerified:true,archiveDataParity:parity,atomicDatabaseSnapshot:false,
+    sourceDataParityVerified:true,archiveDataParity:parity,managedAuthTriggers,atomicDatabaseSnapshot:false,
     storageObjectBytesRestored:false,erasureBarriersVerified:false,freeReady:false};
 }
 async function auditArchiveSystemRoles(c,b,indexCommitmentSha256,{env=process.env,audit=null,readTarget=query}={}){
@@ -3072,6 +3096,24 @@ async function selfTest(){
     +'COPY "auth"."users" ("id") FROM stdin;\n\\.\nCOPY "auth"."identities" ("id") FROM stdin;\n\\.\nCOPY "public"."Private_Public_Sentinel" ("value") FROM stdin;\nsecret-row\n\\.\n'
     +`SELECT pg_catalog.setval('"storage"."Private_Sequence_Sentinel"', 7, true);\n`;
   const inventoryHistory='COPY "supabase_migrations"."schema_migrations" ("version") FROM stdin;\n20200101\n\\.\n';
+
+  test('ordinary archive restore verifies migration-owned Auth triggers before restart and preserves comparison',async()=>{
+    const source=await fs.readFile(fileURLToPath(import.meta.url),'utf8');
+    const flow=source.slice(source.indexOf('async function restoreArchive(c,b,'),source.indexOf('async function auditArchiveSystemRoles'));
+    assert(flow.indexOf('verifyArchiveDataParity')<flow.indexOf('return readArchiveErasureComparison'));
+    assert(flow.indexOf('return readArchiveErasureComparison')<flow.indexOf('restoreArchiveManagedAuthTriggers'));
+    assert(flow.indexOf('restoreArchiveManagedAuthTriggers')<flow.indexOf("'RESTART_B_AUTH'"));
+    const {archiveManagedAuthTriggerSql,readArchiveManagedAuthTriggerReport}=await import('./lib/pg-restore-managed-auth-triggers.mjs');
+    const sql=(await archiveManagedAuthTriggerSql()).toString('utf8');
+    assert.match(sql,/from supabase_migrations\.schema_migrations/);
+    assert.deepEqual([...sql.matchAll(/execute \$rr_auth_trigger\$create (?:constraint )?trigger (\w+)/g)].map(match=>match[1]),
+      ['account_erasure_auth_uuid_insert_guard','account_session_activity_admission','account_session_activity_verification']);
+    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V1',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',legacySignup:'UNQUALIFIED'};
+    assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(report))),report);
+    assert.throws(()=>readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify({...report,legacySignup:'REATTACHED'}))),
+      /ARCHIVE_MANAGED_AUTH_TRIGGER_REPORT/);
+  });
+
 
   test('synthetic native app diagnostic maps physical fixed parts without changing one SQL input',async()=>{
     const source=await syntheticNativeActivitySource(),manual=readAccountErasureSource(),actor='10000000-0000-4000-8000-000000000001';

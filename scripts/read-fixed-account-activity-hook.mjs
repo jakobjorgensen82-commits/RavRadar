@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import { readFixedNativeActivityReceiptSource, fixedNativeActivityReceiptMigration, fixedNativeActivityReceiptArmQuery, buildFixedNativeActivityReceiptQuery } from './lib/account-native-activity-receipt-source.mjs';
 export { readFixedNativeActivityReceiptSource, fixedNativeActivityReceiptMigration, fixedNativeActivityReceiptArmQuery };
 
@@ -256,12 +257,16 @@ const WRITE_CONFIRMATIONS = Object.freeze({
   'coverage-start': 'START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN',
 });
 
-export function isFixedActivityHookWriteOwner(env, operation) {
+function isFixedActivityHookConfigurationOwner(env) {
   return env !== null && typeof env === 'object' && !Array.isArray(env)
-    && Object.hasOwn(WRITE_CONFIRMATIONS, operation)
     && isFixedActivityHookReadOwner(env)
     && env.GITHUB_JOB === 'configure-fixed-account-activity-hook'
-    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
+    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '');
+}
+
+export function isFixedActivityHookWriteOwner(env, operation) {
+  return isFixedActivityHookConfigurationOwner(env)
+    && Object.hasOwn(WRITE_CONFIRMATIONS, operation)
     && env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION === operation
     && env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION === WRITE_CONFIRMATIONS[operation]
     && (operation !== 'coverage-start' || env.RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED === 'false');
@@ -591,8 +596,170 @@ async function nativeReceiptQueryAndSource() {
   return { base, append, query, source: { ...source, bodies: { ...source.bodies, account_native_activity_token_hook: append.hookBodySha256 } } };
 }
 
+const MANAGED_OWNER_LOGIN_PENDING = 'MANAGED_OWNER_LOGIN_PENDING';
+const managedOwnerLoginStatuses = new Set([
+  MANAGED_OWNER_LOGIN_PENDING, 'MANAGED_OWNER_LOGIN_OBSERVED', 'MANAGED_OWNER_LOGIN_OWNER_UNVERIFIED',
+  'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED', 'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED',
+  'MANAGED_OWNER_LOGIN_COVERAGE_UNVERIFIED', 'MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED',
+]);
+
+function validManagedOwnerLoginAnchor(anchor) {
+  return onlyKeys(anchor, ['ownerHash', 'coverageHash', 'observedAt', 'snapshotUpperXid'])
+    && [anchor.ownerHash, anchor.coverageHash].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))
+    && coverageTime(anchor.observedAt) && typeof anchor.snapshotUpperXid === 'string'
+    && /^[1-9][0-9]{0,19}$/.test(anchor.snapshotUpperXid)
+    && BigInt(anchor.snapshotUpperXid) >= 3n && BigInt(anchor.snapshotUpperXid) < 2n ** 64n;
+}
+
+function managedOwnerLoginQuery(catalogQuery, anchor, waitForOwner = false) {
+  const projection = anchor === null
+    ? `pg_catalog.jsonb_build_object(
+        'ownerHash', (select owner_hash from existing_owner),
+        'coverageHash', (select coverage_hash from coverage_binding),
+        'observedAt', pg_catalog.to_char(c.observed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'snapshotUpperXid', c.upper_xid::text
+      )`
+    : `case
+        when not exists (select from existing_owner where owner_hash = '${anchor.ownerHash}')
+          then 'MANAGED_OWNER_LOGIN_OWNER_UNVERIFIED'
+        when not exists (select from coverage_binding where coverage_hash = '${anchor.coverageHash}')
+          then 'MANAGED_OWNER_LOGIN_COVERAGE_UNVERIFIED'
+        when c.observed_at <= '${anchor.observedAt}'::timestamptz
+          or c.observed_at > '${anchor.observedAt}'::timestamptz + interval '5 minutes'
+          or c.upper_xid::text::numeric ${waitForOwner ? '<' : '<='} ${anchor.snapshotUpperXid}
+          or c.upper_xid::text::numeric - ${anchor.snapshotUpperXid} > 1000000
+          or pg_catalog.trunc(c.upper_xid::text::numeric / 4294967296)
+            <> pg_catalog.trunc(${anchor.snapshotUpperXid}::numeric / 4294967296)
+          then 'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED'${waitForOwner ? "\n        when not exists (select from fresh_sessions) then '" + MANAGED_OWNER_LOGIN_PENDING + "'" : ''}
+        when (select count(*) from fresh_sessions) <> 1
+          then 'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED'
+        when not exists (
+          select from fresh_sessions s join public.account_lifecycle_activity a on a.user_id = s.user_id
+          where a.revision > 0 and a.last_activity_at >= s.created_at and a.last_activity_at <= c.observed_at
+            and case when a.last_native_issue_xact::text::numeric >= ${anchor.snapshotUpperXid}
+              and a.last_native_issue_xact < c.upper_xid
+              and s.row_xid >= 3
+              and pg_catalog.mod(a.last_native_issue_xact::text::numeric, 4294967296) = s.row_xid
+              then pg_catalog.pg_xact_status(a.last_native_issue_xact) = 'committed'
+              else false end
+        ) then 'MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED'
+        else 'MANAGED_OWNER_LOGIN_OBSERVED'
+      end`;
+  const freshSessions = anchor === null ? '' : `, fresh_sessions as materialized (
+    select s.user_id, s.created_at, s.xmin::text::numeric as row_xid
+    from auth.sessions s join existing_owner o on o.id = s.user_id cross join observation_clock c
+    where pg_catalog.pg_typeof(s.created_at) = 'pg_catalog.timestamptz'::regtype
+      and s.created_at > '${anchor.observedAt}'::timestamptz and s.created_at <= c.observed_at
+  )`;
+  return `with observation_clock as materialized (
+    select pg_catalog.clock_timestamp() as observed_at, pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot()) as upper_xid
+  ), coverage_binding as materialized (
+    select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_array(
+      p.coverage_epoch, p.coverage_status, pg_catalog.to_char(p.coverage_started_at at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), p.xmin::text
+    )::text, 'UTF8')), 'hex') as coverage_hash
+    from public.account_inactivity_policy p where p.singleton
+  ), existing_owner as materialized (
+    select p.id, pg_catalog.encode(pg_catalog.sha256(pg_catalog.uuid_send(p.id)), 'hex') as owner_hash
+    from public.profiles p join auth.users u on u.id = p.id
+    where p.role = 'owner' and p.is_active
+      and (select count(*) from public.profiles where role = 'owner') = 1
+  )${freshSessions}
+  select receipt.*, ${projection} as "managedOwnerLogin"
+  from (${catalogQuery.trim().replace(/;$/, '')}) receipt cross join observation_clock c;`;
+}
+
+// Fixed read-only procedure. Keep the observation markers in the closure;
+// returning a proof never publishes session/owner identifiers or transaction IDs.
+export async function beginFixedManagedOwnerLoginObservation({ accessToken, expectedCheckReference, fetchImpl = globalThis.fetch }) {
+  return beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, false);
+}
+
+async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, requireCapturing) {
+  const read = anchor => readFixedNativeActivityReceiptState({
+    accessToken, fetchImpl, expectedCheckReference, sessionGuardPhase: 'installed-off', managedOwnerLoginAnchor: anchor,
+    requireCapturingForManagedLogin: requireCapturing,
+  });
+  if (expectedCheckReference === undefined) throw new Error('MANAGED_OWNER_LOGIN_CATALOG_REQUIRED');
+  const before = await read(null);
+  if (!validManagedOwnerLoginAnchor(before.managedOwnerLogin)) throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+  const anchor = Object.freeze(before.managedOwnerLogin);
+  return async () => {
+    const after = await read(anchor);
+    if (!managedOwnerLoginStatuses.has(after.managedOwnerLogin)) {
+      return { status: 'MANAGED_OWNER_LOGIN_READ_REFUSED', activationAuthority: false };
+    }
+    return {
+      status: after.managedOwnerLogin, observerEnabled: false, noticesEnabled: false,
+      automaticDeletionEnabled: false, activationAuthority: false,
+    };
+  };
+}
+
+// A future fixed writer can start this readback under its own locks before the
+// owner signs in. Both probes stay in one process. This helper never writes or
+// treats a login as permission to change an operational policy.
+export async function beginFixedSessionGuardEnableReadback({ accessToken, fetchImpl = globalThis.fetch }) {
+  const { readFixedAccountInactivityCheckReference } = await import('./verify-account-erasure-schema.mjs');
+  const expectedCheckReference = readFixedAccountInactivityCheckReference();
+  const hookOptions = { accessToken, fetchImpl };
+  if ((await readFixedAccountActivityHookProjection(hookOptions)).status !== 'HOOK_ENABLED_EXPECTED')
+    throw new Error('MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED');
+  const finish = await beginManagedOwnerLoginReadback({ ...hookOptions, expectedCheckReference }, true);
+  let mayRead = true;
+  return async () => {
+    if (!mayRead) return { status: 'MANAGED_OWNER_LOGIN_READ_REFUSED', activationAuthority: false };
+    mayRead = false;
+    const result = await finish();
+    // Only a positive read of zero fresh sessions permits another read of this anchor.
+    mayRead = result.status === MANAGED_OWNER_LOGIN_PENDING;
+    if (result.status === 'MANAGED_OWNER_LOGIN_OBSERVED'
+      && (await readFixedAccountActivityHookProjection(hookOptions)).status !== 'HOOK_ENABLED_EXPECTED')
+      return { status: 'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED', activationAuthority: false };
+    return result;
+  };
+}
+
+// This is the read-only part of the future hook job. Call it only after that
+// job has the fixed locks and has separately verified the installed SQL92.
+// The ready signal contains only a fixed status and carries no authority.
+export async function observeFixedSessionGuardEnableReadback({ onReady, ...options }) {
+  if (typeof onReady !== 'function') throw new Error('MANAGED_OWNER_LOGIN_READY_CALLBACK_REQUIRED');
+  const finish = await beginFixedSessionGuardEnableReadback(options);
+  const deadline = performance.now() + 60_000;
+  onReady('MANAGED_OWNER_LOGIN_READY');
+  while (performance.now() < deadline) {
+    const result = await finish();
+    if (performance.now() >= deadline) break;
+    if (result.status !== MANAGED_OWNER_LOGIN_PENDING) return result;
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await wait(Math.min(5_000, remaining));
+  }
+  return { status: 'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED', activationAuthority: false };
+}
+
+// The owner login observation uses the same fixed job as hook configuration,
+// but never reaches the hook writer or changes the inactivity policy.
+export async function runFixedSessionGuardLoginReadback({ env, accessToken, onReady, fetchImpl = globalThis.fetch }) {
+  if (!isFixedActivityHookConfigurationOwner(env) || env.RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED !== 'false'
+    || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'session-guard-login-readback'
+    || env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION !== 'OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF') {
+    return { status: 'OWNER_REQUIRED', activationAuthority: false };
+  }
+  try {
+    const result = await observeFixedSessionGuardEnableReadback({ accessToken, onReady, fetchImpl });
+    return result.status === 'MANAGED_OWNER_LOGIN_OBSERVED'
+      ? { ...result, authHookStatus: 'HOOK_ENABLED_EXPECTED' } : result;
+  } catch (error) {
+    const knownStatus = ['MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED', 'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',
+      'FIXED_INACTIVITY_SQL_PREFIX_CHANGED'].includes(error?.message) ? error.message : 'MANAGED_OWNER_LOGIN_READ_REFUSED';
+    return { status: knownStatus, activationAuthority: false };
+  }
+}
+
 async function readFixedNativeActivityReceiptState({
   accessToken, fetchImpl = globalThis.fetch, expectedCheckReference, includeSignupBootstrap = false, sessionGuardPhase,
+  managedOwnerLoginAnchor, requireCapturingForManagedLogin = false,
 }) {
   if (typeof accessToken !== 'string' || !accessToken.trim()) return { status: 'CREDENTIAL_UNAVAILABLE' };
   const controller = new AbortController();
@@ -602,10 +769,15 @@ async function readFixedNativeActivityReceiptState({
     if(expectedCheckReference!==undefined)base.verifyAccountInactivityCheckReference(expectedCheckReference);
     const receiptQuery = includeSignupBootstrap ? includeSignupBootstrapMetadata(query) : query;
     const catalogQuery = sessionGuardPhase === undefined ? receiptQuery : base.accountSessionActivityGuardCatalogQuery(receiptQuery);
+    if (managedOwnerLoginAnchor !== undefined && (sessionGuardPhase !== 'installed-off' || expectedCheckReference === undefined
+      || managedOwnerLoginAnchor !== null && !validManagedOwnerLoginAnchor(managedOwnerLoginAnchor))) {
+      return { status: 'NATIVE_RECEIPT_REFUSED' };
+    }
+    const queryToRun = managedOwnerLoginAnchor === undefined ? catalogQuery : managedOwnerLoginQuery(catalogQuery, managedOwnerLoginAnchor, requireCapturingForManagedLogin);
     const response = await fetchImpl(DATABASE_QUERY_URL, {
       method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
       headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: catalogQuery, read_only: true }),
+      body: JSON.stringify({ query: queryToRun, read_only: true }),
     });
     if (response.redirected) return { status: 'NATIVE_RECEIPT_UNAVAILABLE' };
     if (response.status === 401 || response.status === 403) return { status: 'NATIVE_RECEIPT_PERMISSION_REFUSED' };
@@ -616,6 +788,7 @@ async function readFixedNativeActivityReceiptState({
     const rowKeys = ['metadata', 'authAdminPublicUsage', 'policyEpoch', 'observedAt', 'receipt'];
     if (includeSignupBootstrap) rowKeys.push('signupBootstrap');
     if (sessionGuardPhase !== undefined) rowKeys.push('sessionGuard');
+    if (managedOwnerLoginAnchor !== undefined) rowKeys.push('managedOwnerLogin');
     if (!Array.isArray(rows) || rows.length !== 1 || !onlyKeys(rows[0], rowKeys)
       || rows[0].authAdminPublicUsage !== true || !coverageTime(rows[0].observedAt)) return { status: 'NATIVE_RECEIPT_REFUSED' };
     const metadata = structuredClone(rows[0].metadata);
@@ -646,6 +819,9 @@ async function readFixedNativeActivityReceiptState({
     }
     catch { return { status: 'NATIVE_RECEIPT_REFUSED' }; }
     if (metadata.functions.account_native_activity_token_hook.owner !== 'postgres') return { status: 'NATIVE_RECEIPT_REFUSED' };
+    // The catalog and the managed-session observation come from one snapshot.
+    if (requireCapturingForManagedLogin && (metadata.policy.coverageStatus !== 'CAPTURING' || metadata.policy.coverageStartedNull !== false))
+      return { status: 'NATIVE_RECEIPT_REFUSED' };
     const values = rows[0].receipt;
     if (!Array.isArray(values) || values.length !== 1 || !onlyKeys(values[0], ['armEpoch','coverageEpoch','armedAt','nativeStartedAt','nativeCapturedAt']))
       return { status: 'NATIVE_RECEIPT_REFUSED' };
@@ -671,6 +847,7 @@ async function readFixedNativeActivityReceiptState({
       noticesEnabled: false, automaticDeletionEnabled: false,
       ...(includeSignupBootstrap ? { signupBootstrap: projectSignupBootstrap(rows[0].signupBootstrap) } : {}),
       ...(sessionGuardCatalog ? { sessionGuardCatalog } : {}),
+      ...(managedOwnerLoginAnchor === undefined ? {} : { managedOwnerLogin: rows[0].managedOwnerLogin }),
       ...(expectedCheckReference===undefined?{}:{originalOffCheckExpressionSemanticsVerified:true}) };
   } catch {
     return { status: 'NATIVE_RECEIPT_UNAVAILABLE' };
@@ -683,14 +860,30 @@ async function readFixedNativeActivityReceiptState({
 // phase. An operational observer requires separate Auth and recovery proof.
 export async function verifyInstalledAccountSessionActivityGuardSchema({phase,accessToken,expectedCheckReference,fetchImpl=globalThis.fetch}) {
   if (phase !== 'before' && phase !== 'installed-off') throw new Error('ACCOUNT_SESSION_ACTIVITY_GUARD_PHASE_REQUIRED');
+  return verifySessionGuardCatalog({phase,accessToken,expectedCheckReference,fetchImpl});
+}
+
+async function verifySessionGuardCatalog({phase,accessToken,expectedCheckReference,fetchImpl}) {
   const result = await readFixedNativeActivityReceiptState({accessToken,fetchImpl,expectedCheckReference,sessionGuardPhase:phase});
   if (!VERIFIED_NATIVE_RECEIPT_STATES.has(result.status) || result.sessionGuardCatalog?.phase !== phase)
     throw new Error('ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_REFUSED');
   return result.sessionGuardCatalog;
 }
 
+// Read the actual operational flag with the same exact installed schema.
+// Keep the migration installer constrained to its before and OFF phases.
+export async function verifyFixedRuntimeAccountSessionActivityGuard({
+  accessToken, observerEnabled, fetchImpl = globalThis.fetch,
+}) {
+  if (typeof observerEnabled !== 'boolean') throw new Error('ACCOUNT_SESSION_ACTIVITY_GUARD_RUNTIME_STATE_REQUIRED');
+  const { readFixedAccountInactivityCheckReference } = await import('./verify-account-erasure-schema.mjs');
+  const expectedCheckReference = readFixedAccountInactivityCheckReference();
+  const phase = observerEnabled ? 'installed-on' : 'installed-off';
+  return verifySessionGuardCatalog({phase,accessToken,expectedCheckReference,fetchImpl});
+}
+
 export async function readFixedNativeActivityReceipt(options) {
-  const { policyEpochSha256, ...result } = await readFixedNativeActivityReceiptState(options);
+  const { policyEpochSha256, managedOwnerLogin, ...result } = await readFixedNativeActivityReceiptState(options);
   return result;
 }
 
@@ -756,6 +949,13 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const result = await diagnoseFixedManualAccountErasureCatalog({ env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));
     if (result.status !== 'MANUAL_CATALOG_DIAGNOSTIC_PASS') process.exitCode = 1;
+  } else if (process.argv.length === 3 && process.argv[2] === '--session-guard-login-readback') {
+    const result = await runFixedSessionGuardLoginReadback({
+      env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN,
+      onReady: status => console.log(JSON.stringify({ status })),
+    });
+    console.log(JSON.stringify(result));
+    if (result.status !== 'MANAGED_OWNER_LOGIN_OBSERVED') process.exitCode = 1;
   } else if (operation !== null) {
     const result = await runFixedAccountActivityHookOperation({ operation, env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));

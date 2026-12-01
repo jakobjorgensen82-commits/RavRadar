@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import syncFs from 'node:fs';
 import { checkFixedSupabaseAccountReadIdle } from './check-fixed-supabase-account-read-idle.mjs';
-import { readAccountInactivitySource, accountInactivityCatalogQuery, readAccountSessionActivityGuardSource } from './verify-account-erasure-schema.mjs';
+import { readAccountInactivitySource, accountInactivityCatalogQuery, readAccountSessionActivityGuardSource,
+  readFixedAccountInactivityCheckReference } from './verify-account-erasure-schema.mjs';
 import { test } from 'node:test';
 import { exerciseAccountNativeReceipt } from './lib/account-erasure-outbox-native-fixture.mjs';
 import {
@@ -22,6 +24,11 @@ import {
   readFixedAccountActivityHook,
   readFixedAccountActivityHookProjection,
   verifyInstalledAccountSessionActivityGuardSchema,
+  beginFixedManagedOwnerLoginObservation,
+  beginFixedSessionGuardEnableReadback,
+  observeFixedSessionGuardEnableReadback,
+  runFixedSessionGuardLoginReadback,
+  verifyFixedRuntimeAccountSessionActivityGuard,
 } from './read-fixed-account-activity-hook.mjs';
 
 const expectedUri = 'pg-functions://postgres/public/account_native_activity_token_hook';
@@ -533,7 +540,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const header = workflow.slice(0, workflow.indexOf('\njobs:\n'));
   assert.match(header, /default: full-install/);
   for (const option of ['full-install', 'existing-worker-repair', 'existing-owner-export-upgrade', 'existing-owner-erasure-guard',
-    'typed-trip-catalog-read', 'fixed-account-activity-hook-read', 'fixed-account-activity-hook-catalog-read', 'fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable', 'fixed-account-activity-receipt-arm', 'fixed-account-activity-coverage-start']) {
+    'typed-trip-catalog-read', 'fixed-account-activity-hook-read', 'fixed-account-activity-hook-catalog-read', 'fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable', 'fixed-account-activity-receipt-arm', 'fixed-account-activity-coverage-start', 'fixed-account-session-guard-login-readback']) {
     assert.ok(header.includes('          - ' + option + '\n'));
   }
   const expression = /^  group: [$][{][{]\s*(.*?)\s*[}][}]$/m.exec(header)?.[1];
@@ -543,6 +550,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   for (const suffix of ['hook-enable', 'hook-disable', 'receipt-arm', 'coverage-start']) {
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-weather-production-v2');
   }
+  assert.equal(group('fixed-account-session-guard-login-readback'), 'ravradar-weather-production-v2');
   for (const suffix of ['hook-read', 'hook-catalog-read']) {
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-trip-storage-production');
   }
@@ -552,14 +560,14 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(start > 0 && workflow.indexOf('\n  configure-fixed-account-activity-hook:\n', start + 1) < 0);
   const next = workflow.slice(start + 1).search(/\n  [a-zA-Z0-9_-]+:\n/);
   const job = next < 0 ? workflow.slice(start) : workflow.slice(start, start + next + 1);
-  assert.ok(job.includes("    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' }}\n"));
+  assert.ok(job.includes("    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' }}\n"));
   assert.match(job, /concurrency:\n      group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
   const positions = [
     'Require the exact hook purpose before any credential', 'actions/checkout@v7',
     'node scripts/weather-source-gate.mjs check', 'Reject unavailable source authority before Auth configuration',
     'node --test scripts/test-fixed-account-activity-hook.mjs', 'node scripts/check-fixed-supabase-account-read-idle.mjs',
     'test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"',
-    'SUPABASE_ACCESS_TOKEN:', 'run: node scripts/read-fixed-account-activity-hook.mjs --',
+    'SUPABASE_ACCESS_TOKEN:', 'node scripts/read-fixed-account-activity-hook.mjs --',
   ].map(text => {
     const at = job.indexOf(text); assert.ok(at >= 0, text);
     assert.equal(job.indexOf(text, at + text.length), -1, text + ' must be unique'); return at;
@@ -572,6 +580,14 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   for (const confirmation of ['ENABLE-FIXED-ACCOUNT-ACTIVITY-HOOK', 'DISABLE-FIXED-ACCOUNT-ACTIVITY-HOOK', 'START-COVERAGE-AFTER-OBSERVED-ORDINARY-LOGIN']) {
     assert.ok(job.includes(confirmation));
   }
+  assert.ok(workflow.includes("inputs.operation != 'fixed-account-session-guard-login-readback'"));
+  assert.ok(job.includes('test "$HOOK_CONFIRMATION" = OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF'));
+  assert.ok(job.includes('echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"'));
+  assert.ok(job.includes("timeout-minutes: ${{ steps.fixed_hook_purpose.outputs.operation == 'session-guard-login-readback' && 2 || 1 }}"));
+  const calls = job.slice(job.indexOf('node scripts/read-fixed-account-activity-hook.mjs --'));
+  assert.match(calls,/if \[\[ "\$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION" == session-guard-login-readback \]\]; then/);
+  assert.match(calls,/unset SUPABASE_ACCESS_TOKEN\n\s+git fetch --no-tags/);
+  assert.ok(calls.includes('test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"'));
   assert.equal((job.match(/secrets\./g) ?? []).length, 1);
   assert.equal(/db push|functions deploy|wrangler|curl|notices_enabled|coverage_status\s*=|auth\.users/.test(job), false);
 });
@@ -759,8 +775,12 @@ function nativeReceiptRows(state = 'UNARMED') {
   return rows;
 }
 
-test('session guard installer checks the exact before and installed OFF phases using only catalog reads', async () => {
+function sessionGuardCatalogRows({fixedChecks = false} = {}) {
   const before = nativeReceiptRows('CAPTURED');
+  if (fixedChecks) {
+    const {definitionsSha256, ...checks} = readFixedAccountInactivityCheckReference();
+    before[0].metadata.checks = checks;
+  }
   before[0].sessionGuard = {
     managedSessionQualified:true, functions:[], triggers:[], observerEnabled:null, observerDefaultsOff:null,
     automaticNoticesOff:true, automaticErasureOff:true,
@@ -779,8 +799,30 @@ test('session guard installer checks the exact before and installed OFF phases u
   const {definitions} = before[0].metadata.checks;
   const expectedCheckReference = {...before[0].metadata.checks,
     definitionsSha256:createHash('sha256').update(JSON.stringify(definitions)).digest('hex')};
-  const inspect = (phase, rows) => verifyInstalledAccountSessionActivityGuardSchema({
-    phase, expectedCheckReference, accessToken:'SYNTHETIC',
+  return { before, installed, expectedCheckReference };
+}
+
+test('fixed session guard checks bind the authentic 17 definitions to the native79 migration prefix', t => {
+  const expected = readFixedAccountInactivityCheckReference();
+  assert.equal(expected.postgresMajor,16);
+  assert.equal(expected.definitions.length,17);
+  assert.equal(expected.definitionsSha256,'cb310c1dd4f9c42a6ad9d0418acce6116e1b365b9306b0d6a0b5867150f5ebf2');
+  const readFileSync = syncFs.readFileSync;
+  t.mock.method(syncFs,'readFileSync',(filename,...args)=>{
+    const raw = readFileSync(filename,...args);
+    if (!String(filename).endsWith('20261117180000_account_inactivity_notice_off.sql')) return raw;
+    const changed = Buffer.from(raw);
+    changed[0] = changed[0] === 32 ? 45 : 32;
+    return changed;
+  });
+  assert.throws(()=>readFixedAccountInactivityCheckReference(),/FIXED_INACTIVITY_SQL_PREFIX_CHANGED/);
+});
+
+test('session guard installer checks the exact before and installed OFF phases using only catalog reads', async () => {
+  const { before, installed, expectedCheckReference } = sessionGuardCatalogRows({fixedChecks:true});
+  const inspect = (phase, rows, {runtime = false, suppliedChecks = expectedCheckReference} = {}) =>
+    (runtime ? verifyFixedRuntimeAccountSessionActivityGuard : verifyInstalledAccountSessionActivityGuardSchema)({
+    phase, observerEnabled:phase === 'installed-on', expectedCheckReference:suppliedChecks, accessToken:'SYNTHETIC',
     fetchImpl:async (url,{method,body}) => {
       assert.match(url, /\/database\/query$/);
       assert.equal(method,'POST');
@@ -808,6 +850,25 @@ test('session guard installer checks the exact before and installed OFF phases u
   const refused = /ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_REFUSED/;
   await assert.rejects(inspect('before',installed),refused);
   await assert.rejects(inspect('installed-off',before),refused);
+  const enabled = structuredClone(installed);
+  enabled[0].sessionGuard.observerEnabled = true;
+  enabled[0].metadata.policy.coverageStatus = 'INVALID';
+  enabled[0].metadata.policy.coverageStartedNull = false;
+  await assert.rejects(inspect('installed-on',enabled),/ACCOUNT_SESSION_ACTIVITY_GUARD_PHASE_REQUIRED/);
+  await assert.rejects(inspect('installed-on',installed,{runtime:true}),refused);
+  await assert.rejects(inspect('installed-off',enabled,{runtime:true}),refused);
+  assert.deepEqual(await inspect('installed-on',enabled,{runtime:true}),{
+    kind:'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG',phase:'installed-on',catalogVerified:true,
+    checkExpressionSemanticsVerified:true,
+    observerEnabled:true,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,
+  });
+  const drift = structuredClone(enabled);
+  drift[0].metadata.checks.definitions[0][1] = 'CHECK (true)';
+  const suppliedChecks = {...drift[0].metadata.checks,definitionsSha256:createHash('sha256')
+    .update(JSON.stringify(drift[0].metadata.checks.definitions)).digest('hex')};
+  await assert.rejects(inspect('installed-on',drift,{runtime:true,suppliedChecks}),refused);
+  enabled[0].sessionGuard.automaticErasureOff = false;
+  await assert.rejects(inspect('installed-on',enabled,{runtime:true}),refused);
   for (const change of [
     row => { row.metadata.policy.noticesEnabled = true; },
     row => { row.metadata.policy.deliveryQualified = true; },
@@ -830,6 +891,166 @@ test('session guard installer checks the exact before and installed OFF phases u
     const rows = structuredClone(installed);
     change(rows[0]);
     await assert.rejects(inspect('installed-off',rows),refused);
+  }
+});
+
+test('managed owner login read binds two OFF catalog reads to exactly one fresh committed session without exposing markers', async () => {
+  const {installed, expectedCheckReference} = sessionGuardCatalogRows();
+  const anchor = {
+    ownerHash:'a'.repeat(64), coverageHash:'b'.repeat(64),
+    observedAt:'2026-12-01T11:00:00.123456Z', snapshotUpperXid:'4295067296',
+  };
+  const expectedResult = status => ({
+    status, observerEnabled: false, noticesEnabled: false, automaticDeletionEnabled: false, activationAuthority: false,
+  });
+  const begin = (observation, {before = anchor, editAfter = () => {}} = {}) => {
+    let calls = 0;
+    return beginFixedManagedOwnerLoginObservation({
+      expectedCheckReference, accessToken:'SYNTHETIC',
+      fetchImpl:async (url,{method,body}) => {
+        assert.match(url, /\/database\/query$/);
+        assert.equal(method,'POST');
+        const {query,read_only} = JSON.parse(body);
+        assert.equal(read_only,true);
+        assert.match(query,/pg_catalog\.pg_trigger/);
+        assert.match(query,/from public\.profiles p join auth\.users u on u\.id = p\.id/);
+        assert.match(query,/count\(\*\) from public\.profiles where role = 'owner'\) = 1/);
+        assert.match(query,/p\.coverage_epoch, p\.coverage_status, pg_catalog\.to_char\(p\.coverage_started_at at time zone 'UTC'/);
+        assert.match(query,/'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'\), p\.xmin::text/);
+        const rows = structuredClone(installed);
+        if (++calls === 1) {
+          assert.doesNotMatch(query,/from auth\.sessions\b/);
+          rows[0].managedOwnerLogin = before;
+        } else {
+          assert.ok(query.includes("coverage_hash = '"+anchor.coverageHash+"'"));
+          assert.match(query,/s\.created_at > '2026-12-01T11:00:00\.123456Z'/);
+          assert.match(query,/interval '5 minutes'/);
+          assert.match(query,/trunc\([^;\n]+ \/ 4294967296\)/);
+          assert.match(query,/upper_xid::text::numeric - 4295067296 > 1000000/);
+          assert.match(query,/count\(\*\) from fresh_sessions\) <> 1/);
+          assert.match(query,/last_native_issue_xact::text::numeric >= 4295067296/);
+          assert.match(query,/mod\(a\.last_native_issue_xact::text::numeric, 4294967296\) = s\.row_xid/);
+          assert.match(query,/pg_catalog\.pg_xact_status\(a\.last_native_issue_xact\) = 'committed'/);
+          rows[0].managedOwnerLogin = observation;
+          editAfter(rows[0]);
+        }
+        return Response.json(rows,{status:201});
+      },
+    });
+  };
+  for (const status of ['OBSERVED', 'OWNER_UNVERIFIED', 'COVERAGE_UNVERIFIED', 'WINDOW_UNVERIFIED', 'SESSION_UNVERIFIED', 'TRANSACTION_UNVERIFIED']) {
+    const expected = 'MANAGED_OWNER_LOGIN_' + status;
+    const finish = await begin(expected);
+    assert.deepEqual(await finish(),expectedResult(expected));
+  }
+  for (const invalid of [null,{...anchor,ownerHash:null},{...anchor,coverageHash:null},{...anchor,observedAt:'2026-02-31T11:00:00.123456Z'},
+    {...anchor,snapshotUpperXid:'0'},{...anchor,snapshotUpperXid:'18446744073709551616'},{...anchor,snapshotUpperXid:'3; SELECT'}]) {
+    await assert.rejects(begin('MANAGED_OWNER_LOGIN_OBSERVED',{before:invalid}),/MANAGED_OWNER_LOGIN_BASELINE_REFUSED/);
+  }
+  const inconsistent = await begin('MANAGED_OWNER_LOGIN_OBSERVED',{
+    editAfter:row => { row.sessionGuard.automaticNoticesOff = false; },
+  });
+  const malformed = await begin({...anchor,status:'MANAGED_OWNER_LOGIN_OBSERVED'});
+  for (const finish of [inconsistent, malformed]) {
+    assert.deepEqual(await finish(),{status:'MANAGED_OWNER_LOGIN_READ_REFUSED',activationAuthority:false});
+  }
+});
+
+test('session guard enable readback keeps the initial hook and exact managed login anchor private in one process', async () => {
+  const {installed} = sessionGuardCatalogRows({fixedChecks:true});
+  const initial = {
+    ownerHash:'a'.repeat(64), coverageHash:'b'.repeat(64),
+    observedAt:'2026-12-01T11:00:00.123456Z', snapshotUpperXid:'4295067296',
+  };
+  const begin = ({before = 'CAPTURING', after = 'CAPTURING', hooks = [true, true],
+    observations = ['MANAGED_OWNER_LOGIN_OBSERVED'], observeWindow = false, changedCheck = false,
+    env, observerEnabled = false} = {}) => {
+    const requests = [];
+    const read = env ? runFixedSessionGuardLoginReadback
+      : observeWindow ? observeFixedSessionGuardEnableReadback : beginFixedSessionGuardEnableReadback;
+    const prepared = read({
+      env, onReady:status => requests.push(status),
+      accessToken:'SYNTHETIC',
+      fetchImpl:async (url,{method,body}) => {
+        const stage = requests.push(method);
+        if (method === 'GET') {
+          assert.match(url,/\/config\/auth$/);
+          return Response.json({hook_custom_access_token_enabled:hooks[stage === 1 ? 0 : 1],
+            hook_custom_access_token_uri:expectedUri});
+        }
+        assert.equal(method,'POST');
+        const {query,read_only} = JSON.parse(body);
+        assert.equal(read_only,true);
+        if (stage > 2) {
+          assert.ok(query.includes("coverage_hash = '" + initial.coverageHash + "'"));
+          assert.match(query,/when not exists \(select from fresh_sessions\) then 'MANAGED_OWNER_LOGIN_PENDING'/);
+          assert.match(query,/when \(select count\(\*\) from fresh_sessions\) <> 1/);
+          assert.match(query,/c\.upper_xid::text::numeric < 4295067296/);
+          assert.match(query,/pg_catalog\.pg_xact_status\(a\.last_native_issue_xact\) = 'committed'/);
+        }
+        const rows = structuredClone(installed);
+        rows[0].sessionGuard.observerEnabled = observerEnabled;
+        if (changedCheck) rows[0].metadata.checks.definitions[0][1] = 'CHECK (true)';
+        rows[0].metadata.policy.coverageStatus = stage === 2 ? before : after;
+        rows[0].metadata.policy.coverageStartedNull = false;
+        rows[0].managedOwnerLogin = stage === 2 ? initial : observations.shift();
+        return Response.json(rows,{status:201});
+      },
+    });
+    return {prepared, requests};
+  };
+  const good = begin();
+  const finish = await good.prepared;
+  assert.deepEqual(await finish(),{status:'MANAGED_OWNER_LOGIN_OBSERVED',observerEnabled:false,
+    noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false});
+  assert.deepEqual(await finish(),{status:'MANAGED_OWNER_LOGIN_READ_REFUSED',activationAuthority:false});
+  assert.deepEqual(good.requests,['GET','POST','POST','GET']);
+  await assert.rejects(begin({hooks:[false]}).prepared,/MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED/);
+  await assert.rejects(begin({before:'INVALID'}).prepared,/MANAGED_OWNER_LOGIN_BASELINE_REFUSED/);
+  await assert.rejects(begin({changedCheck:true}).prepared,/MANAGED_OWNER_LOGIN_BASELINE_REFUSED/);
+  for (const [options,status] of [
+    [{after:'INVALID'},'MANAGED_OWNER_LOGIN_READ_REFUSED'],
+    [{hooks:[true,false]},'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED'],
+    [{observations:['MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED']},'MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED'],
+    [{observations:['MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED']},'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED'],
+  ]) {
+    const refusal = await begin(options).prepared;
+    const result = await refusal();
+    assert.equal(result.status,status);
+    assert.equal(result.activationAuthority,false);
+    assert.equal((await refusal()).status,'MANAGED_OWNER_LOGIN_READ_REFUSED');
+  }
+  const delayed = begin({observations:['MANAGED_OWNER_LOGIN_PENDING','MANAGED_OWNER_LOGIN_OBSERVED']});
+  const check = await delayed.prepared;
+  assert.equal((await check()).status,'MANAGED_OWNER_LOGIN_PENDING');
+  assert.equal((await check()).status,'MANAGED_OWNER_LOGIN_OBSERVED');
+  assert.deepEqual(delayed.requests,['GET','POST','POST','POST','GET']);
+  const sameProcess = begin({observeWindow:true});
+  assert.equal((await sameProcess.prepared).status,'MANAGED_OWNER_LOGIN_OBSERVED');
+  assert.deepEqual(sameProcess.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST','GET']);
+
+  const env = { ...hostedHookOwner('enable'),
+    RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION:'session-guard-login-readback',
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION:'OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF',
+    RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED:'false',
+  };
+  for (const field of Object.keys(env)) {
+    const wrongOwner = begin({env:{...env,[field]:'unexpected'}});
+    assert.deepEqual(await wrongOwner.prepared,{status:'OWNER_REQUIRED',activationAuthority:false});
+    assert.deepEqual(wrongOwner.requests,[]);
+  }
+  assert.equal(isFixedActivityHookWriteOwner(env,'session-guard-login-readback'),false);
+  const routed = begin({env});
+  assert.deepEqual(await routed.prepared,{status:'MANAGED_OWNER_LOGIN_OBSERVED',observerEnabled:false,
+    noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,authHookStatus:'HOOK_ENABLED_EXPECTED'});
+  assert.deepEqual(routed.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST','GET']);
+  for (const [options,status,requests] of [
+    [{observerEnabled:true},'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',['GET','POST']],
+    [{hooks:[false]},'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED',['GET']],
+  ]) {
+    const refused = begin({env,...options});
+    assert.deepEqual(await refused.prepared,{status,activationAuthority:false});
+    assert.deepEqual(refused.requests,requests);
   }
 });
 

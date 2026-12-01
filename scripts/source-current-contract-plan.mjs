@@ -530,6 +530,7 @@ const PATH_AREAS=freeze({
     'scripts/seal-supabase-database-export.mjs',
     'scripts/archive-supabase-database-backup.mjs',
     'scripts/lib/pg-restore-account-erasure-comparison.mjs',
+    'scripts/lib/pg-restore-managed-auth-triggers.mjs',
     'scripts/test-archive-supabase-database-backup.mjs',
   ],
   mailOwnerProbe:[
