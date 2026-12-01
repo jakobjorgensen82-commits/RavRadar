@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { readTripForecastWitness } from '../supabase/functions/_shared/trip-forecast-witness.js';
 import { externalOwnerSubject, verifyTripGatewaySignature } from '../supabase/functions/_shared/trip-storage.js';
@@ -330,6 +330,8 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
     client_observation_id: '33333333-3333-4333-8333-333333333333',
   };
   const owner = await externalOwnerSubject({ userId, secret: env.TRIP_PSEUDONYM_SECRET_V1 });
+  const clientBucket = createHmac('sha256', env.SUPABASE_SERVICE_ROLE_KEY)
+    .update('trip-forecast-witness|192.0.2.1|RavRadar fixture').digest('hex');
   const identity = { ...browserIds, owner_subject: owner.subject };
   const digest = 'b'.repeat(64);
   let endpoint;
@@ -337,11 +339,13 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
   let authenticated;
   let canBind;
   let permitQuota;
+  let permitClientQuota;
   let storeWitness;
   const allowedPreference = { source: 'stored', enabled: true, revision: '7' };
   const optedOutPreference = { source: 'stored', enabled: false, revision: '8' };
   const defaultPreference = { source: 'default', enabled: true, revision: '0' };
   const seen = [];
+  const clientWindows = [];
   const hooks = registerHooks({ resolve(specifier, context, next) {
     if (specifier === 'jsr:@supabase/functions-js/edge-runtime.d.ts') {
       return { url: 'data:text/javascript,export{}', shortCircuit: true };
@@ -380,6 +384,8 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
       return authenticated ? Response.json({ id: userId }) : new Response(null, { status: 401 });
     }
     if (url.pathname.endsWith('/consume_public_request_limit')) {
+      assert.equal(request.headers.get('apikey'), env.SUPABASE_SERVICE_ROLE_KEY);
+      assert.equal(request.headers.get('authorization'), null);
       const limit = await request.json();
       assert.match(limit.p_scope, /^trip-forecast-witness:(?:minute|hour|global-day)$/, 'Witness calls must not charge normal trip-log.');
       if (limit.p_scope === 'trip-forecast-witness:global-day') {
@@ -388,7 +394,12 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
           p_limit: 24, p_window_seconds: 86400 });
         return Response.json(permitQuota);
       }
-      return Response.json(true);
+      const minute = limit.p_scope.endsWith(':minute');
+      assert.equal(limit.p_subject_hash, clientBucket);
+      assert.equal(limit.p_limit, minute ? 4 : 24);
+      assert.equal(limit.p_window_seconds, minute ? 60 : 3600);
+      clientWindows.push(minute ? 'minute' : 'hour');
+      return Response.json(permitClientQuota);
     }
     assert.equal(url.pathname, '/rest/v1/rpc/get_own_statistics_preference');
     assert.equal(request.headers.get('authorization'), 'Bearer synthetic-session');
@@ -403,32 +414,36 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
       ['disabled', false, true, [], true, 204, []],
       ['disabled and unauthenticated', false, false, [], true, 204, []],
       ['unauthenticated', true, false, [], true, 401, ['auth']],
-      ['quota reached', true, true, [], true, 429, ['auth', 'cap']],
-      ['opt-out', true, true, [optedOutPreference], true, 204, ['auth', 'cap', 'preference']],
+      ['client quota reached', true, true, [], true, 429, ['auth']],
+      ['quota reached', true, true, [allowedPreference], true, 429, ['auth', 'preference', 'cap']],
+      ['opt-out', true, true, [optedOutPreference], true, 204, ['auth', 'preference']],
       ['unverifiable preference revision', true, true, [{ ...allowedPreference, revision: 7 }], true, 204,
-        ['auth', 'cap', 'preference']],
-      ['no exact owner row', true, true, [allowedPreference], false, 204, ['auth', 'cap', 'preference', 'lookup']],
+        ['auth', 'preference']],
+      ['no exact owner row', true, true, [allowedPreference], false, 204, ['auth', 'preference', 'cap', 'lookup']],
       ['opt-out before bind', true, true, [allowedPreference, optedOutPreference], true, 204,
-        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference']],
+        ['auth', 'preference', 'cap', 'lookup', 'published', 'published', 'preference']],
       ['opt-out and back in before bind', true, true, [allowedPreference, { ...allowedPreference, revision: '9' }], true, 204,
-        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference']],
+        ['auth', 'preference', 'cap', 'lookup', 'published', 'published', 'preference']],
       ['verified', true, true, [allowedPreference, allowedPreference], true, 204,
-        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
+        ['auth', 'preference', 'cap', 'lookup', 'published', 'published', 'preference', 'bind']],
       ['implicit default cannot bind', true, true, [defaultPreference], true, 204,
-        ['auth', 'cap', 'preference']],
+        ['auth', 'preference']],
       ['verified but no write', true, true, [allowedPreference, allowedPreference], true, 204,
-        ['auth', 'cap', 'preference', 'lookup', 'published', 'published', 'preference', 'bind']],
+        ['auth', 'preference', 'cap', 'lookup', 'published', 'published', 'preference', 'bind']],
     ]) {
       authenticated = signedIn;
       canBind = exists;
       permitQuota = label !== 'quota reached';
+      permitClientQuota = label !== 'client quota reached';
       storeWitness = label === 'verified';
       preference = pref.slice();
       env.TRIP_FORECAST_WITNESS_ENABLED = String(enabled);
       seen.length = 0;
+      clientWindows.length = 0;
       const result = await endpoint(new Request(env.SUPABASE_URL + '/functions/v1/trip-log', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: 'Bearer synthetic-session', origin: 'https://ravradar.dk' },
+        headers: { 'Content-Type': 'application/json', authorization: 'Bearer synthetic-session', origin: 'https://ravradar.dk',
+          'x-real-ip': '192.0.2.1', 'user-agent': 'RavRadar fixture' },
         body: JSON.stringify({ operation: 'verify-trip-forecast', ...browserIds }),
       }));
       assert.equal(result.status, outcome, label);
@@ -437,6 +452,7 @@ async function checkNormalTripLogForecastWitness({ payload, forecast }) {
       const exposed = result.headers.get('access-control-expose-headers')?.split(/,\s*/) ?? [];
       assert.equal(exposed.includes('x-ravradar-trip-forecast-receipt'), storeWitness, label);
       assert.deepEqual(seen, calls, label);
+      assert.deepEqual(clientWindows.sort(), enabled && signedIn ? ['hour', 'minute'] : [], label);
       assert.deepEqual(preference, [], label);
     }
   } finally {
