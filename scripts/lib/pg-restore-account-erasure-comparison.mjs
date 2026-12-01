@@ -177,11 +177,32 @@ select report from ${result};`;
 // The rollback is part of the probe. No prepared operation or temporary receipt
 // can authorize a separate GoTrue request after it completes.
 export async function restoredAccountErasureReplayPgProbeSql(olderCaptureCompletedAt,laterCaptureCompletedAt) {
+  return archivedAccountErasureReplayPgEffects(olderCaptureCompletedAt,laterCaptureCompletedAt,null);
+}
+
+export async function syntheticBArchivedAccountReplayPgStageSql(olderCaptureCompletedAt,laterCaptureCompletedAt,binding) {
+  const {operationId,targetUserId,actorId}=binding;
+  const ids=[operationId,targetUserId,actorId];
+  if (!ids.every(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))
+    || new Set(ids).size!==3 || ids.some(id=>id==='00000000-0000-0000-0000-000000000000')) {
+    throw new TypeError('SYNTHETIC_REPLAY_PG_STAGE_BINDING');
+  }
+  return archivedAccountErasureReplayPgEffects(olderCaptureCompletedAt,laterCaptureCompletedAt,binding);
+}
+
+async function archivedAccountErasureReplayPgEffects(olderCaptureCompletedAt,laterCaptureCompletedAt,syntheticBinding) {
   const {protectedCatalog,candidates} = await archivedAccountErasureReplayAdmission(olderCaptureCompletedAt,laterCaptureCompletedAt);
   const comparison = restoredAccountErasureComparisonSql(olderCaptureCompletedAt).slice(0, -1);
   const journal = restoredAccountErasureJournalTable, result = 'pg_temp.rr_restore_erasure_pg_probe';
   const controlSnapshot = `jsonb_build_array(to_jsonb(u),to_jsonb(p),
     (select jsonb_agg(to_jsonb(o) order by o.id) from public.observations o where o.user_id = u.id))`;
+  // Only the synthetic fixture selects a committed effect. An archive has no
+  // admitted owned-console marker and never invokes the synthetic caller.
+  const syntheticScope = syntheticBinding===null ? '' : `
+    and pg_catalog.to_regclass('public.rr_native_activity_probe') is not null
+    and j.operation_id = '${syntheticBinding.operationId}'::uuid
+    and j.target_user_id = '${syntheticBinding.targetUserId}'::uuid
+    and j.requested_by = '${syntheticBinding.actorId}'::uuid`;
   return `create temp table ${result}(report jsonb) on commit drop;
 do $restore_replay_pg_probe$
 declare
@@ -200,7 +221,7 @@ begin
   if original->>'status' = 'CONFIRMED_ERASURE_PRESENT' and (original->>'survivingAuthUsers')::integer = 1
     and (original->>'stagedUnconfirmed')::integer = 0 and original->>'authUuidFencePresent' = 'true'
     and original->>'unrelatedControlPresent' = 'true' and ${protectedCatalog} then
-    select j.* into strict candidate ${candidates} and j.state = 'COMPLETE';
+    select j.* into strict candidate ${candidates} and j.state = 'COMPLETE'${syntheticScope};
     donor_before := to_jsonb(candidate);
     select u.id,${controlSnapshot} into strict control_id,control_before
     from auth.users u join public.profiles p on p.id = u.id where p.is_active and p.role <> 'owner'
@@ -237,8 +258,7 @@ exception
       'authDeleteAttempted',false,'d1AcknowledgementCopied',false,'replayAuthority',false,'reopenAuthority',false));
 end;
 $restore_replay_pg_probe$;
-select report from ${result};
-rollback;`;
+select report from ${result};${syntheticBinding===null?'\nrollback;':''}`;
 }
 
 // Private restore preparation only. A caller must bind this to the authenticated

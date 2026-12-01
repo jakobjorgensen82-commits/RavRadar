@@ -18,7 +18,8 @@ import {accountErasureNativeFixtureSql} from './lib/account-erasure-outbox-nativ
 import {restoredAccountErasureComparisonSql,restoredAccountErasureFenceRecoverySql,restoredAccountErasureJournalStageSql,
   restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope,
   restoredAccountErasureFenceRecoveryScope,restoredAccountErasureReplayPgProbeSql,
-  restoredAccountErasureReplayPreflightSql} from './lib/pg-restore-account-erasure-comparison.mjs';
+  restoredAccountErasureReplayPreflightSql,syntheticBArchivedAccountReplayPgStageSql} from './lib/pg-restore-account-erasure-comparison.mjs';
+import {readAccountErasureExpertAddressSql} from './lib/account-erasure-expert-address-source.mjs';
 import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 import {externalOwnerSubject} from '../supabase/functions/_shared/trip-storage.js';
 import {exerciseIsolatedTripErasureSqlite} from './lib/isolated-trip-erasure-sqlite.mjs';
@@ -1455,6 +1456,65 @@ function nativeActivityQualifiedReady(prepared){
   }
   return prepared;
 }
+async function verifySyntheticArchivedAccountReplay(c,p,fixtureActorId,target,control){
+  need(c.archive===false&&p.side==='B'&&p.nativeStorageBootstrap===true&&p.startAttempted===true
+    &&/^[1-9][0-9]{0,18}-1$/.test(c.owner??'')&&p.id==='rr_restore_'+c.owner.replace('-','_')+'_b'
+    &&p.dir===path.join(c.root,'B')&&[fixtureActorId,target.id,control.id].every(uuid)
+    &&new Set([fixtureActorId,target.id,control.id]).size===3,'SYNTHETIC_ARCHIVED_REPLAY_SCOPE');
+  localUrl(p.api,'api');
+  const exactSql=(stage,text)=>psql(c,p,stage,Buffer.from(text+'\n'),{});
+  const read=async(stage,text)=>JSON.parse((await exactSql(stage,text)).toString().trim());
+  const readAuth=user=>auth(c,p,'/admin/users/'+user.id,{token:p.service,status:[200,404]});
+  await exactSql('SYNTHETIC_REPLAY_EXPERT_POLICY',await readAccountErasureExpertAddressSql());
+  await exactSql('SYNTHETIC_REPLAY_OBSERVATIONS',`insert into public.observations(id,user_id)
+    values(7291,'${target.id}'),(7292,'${control.id}');`);
+  const {older,later}=await read('SYNTHETIC_REPLAY_CAPTURE_WINDOW',`select jsonb_build_object(
+    'older',to_char((statement_timestamp()+interval '2 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'later',to_char((statement_timestamp()+interval '10 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));`);
+  const operationId=crypto.randomUUID(),attemptId=crypto.randomUUID();
+  const donorAt=`(${sqlString(older)}::timestamptz+interval '1 second')`;
+  const subject=(await externalOwnerSubject({userId:target.id,secret:'synthetic-native-replay-subject-fixture'})).subject;
+  const donor=`${restoredAccountErasureJournalStageSql}
+    insert into ${restoredAccountErasureJournalTable}(
+      operation_id,target_user_id,requested_by,mode,state,profile_was_active,prepared_at,updated_at,pg_staged_at,
+      auth_attempt_id,auth_attempt_ids,auth_user_created_at,auth_claimed_at,auth_absent_at,d1_owner_subject,d1_ack_at,d1_deleted_count
+    ) values('${operationId}','${target.id}','${fixtureActorId}','AUTOMATIC_INACTIVITY','COMPLETE',true,
+      ${donorAt},${donorAt},${donorAt},'${attemptId}',array['${attemptId}'::uuid],${sqlString(target.createdAt)},
+      ${donorAt},${donorAt},'${subject}',${donorAt},1);`;
+  const controlSnapshot=()=>read('SYNTHETIC_REPLAY_CONTROL',`select jsonb_build_array(to_jsonb(p),to_jsonb(o))
+    from public.profiles p join public.observations o on o.user_id=p.id and o.id=7292 where p.id='${control.id}';`);
+  const initialControl=await controlSnapshot(),initialControlAuth=await readAuth(control);
+  syntheticRestoreReplayGeneration(initialControlAuth,control.id,control.createdAt);
+  syntheticRestoreReplayGeneration(await readAuth(target),target.id,target.createdAt);
+  const stage=await syntheticBArchivedAccountReplayPgStageSql(older,later,{operationId,targetUserId:target.id,actorId:fixtureActorId});
+  const proof=await read('SYNTHETIC_ARCHIVED_REPLAY_PG_STAGE',donor+'\n'+stage);
+  assert.deepEqual(proof,{status:'ISOLATED_ERASURE_PG_EFFECT_OBSERVED',stagedProfiles:1,removedObservations:1,
+    authDeleteAttempted:false,d1AcknowledgementCopied:false,replayAuthority:false,reopenAuthority:false});
+  const committed=await read('SYNTHETIC_ARCHIVED_REPLAY_PG_READBACK',`select to_jsonb(
+    exists(select 1 from public.profiles where id='${target.id}' and not is_active)
+    and not exists(select 1 from public.observations where user_id='${target.id}')
+    and not exists(select 1 from public.account_erasure_operations where operation_id='${operationId}' or target_user_id='${target.id}'));`);
+  need(committed===true,'SYNTHETIC_ARCHIVED_REPLAY_PG_NOT_VERIFIED');
+  // Rediscover the same Auth generation immediately before the single request.
+  syntheticRestoreReplayGeneration(await readAuth(target),target.id,target.createdAt);
+  try { await auth(c,p,'/admin/users/'+target.id,{token:p.service,body:{should_soft_delete:false},method:'DELETE'}); }
+  catch { /* The same exact admin GET below decides absence; never retry the DELETE. */ }
+  assert.deepEqual(await readAuth(target),{status:404,user:null});
+  const fenced=await exactSql('SYNTHETIC_ARCHIVED_REPLAY_HISTORICAL_FENCE',donor+'\n'+restoredAccountErasureFenceRecoverySql(older,later));
+  const receipt=readArchiveErasureFenceRecovery(fenced);
+  assert.equal(receipt.status,'ERASURE_FENCE_RESTORED_ISOLATED');
+  assert.equal(receipt.insertedFences,1);
+  const fence=await read('SYNTHETIC_ARCHIVED_REPLAY_FENCE_READBACK',`select to_jsonb(
+    target_user_id='${target.id}' and requested_by='${fixtureActorId}' and pg_staged_at=${donorAt}
+      and auth_user_created_at=${sqlString(target.createdAt)} and state='AUTH_ABSENT_D1_PENDING'
+      and d1_ack_at is null and d1_deleted_count is null)
+    from public.account_erasure_operations where operation_id='${operationId}';`);
+  assert.equal(fence,true);
+  assert.deepEqual(await readAuth(control),initialControlAuth);
+  assert.deepEqual(await controlSnapshot(),initialControl);
+  return {stagedProfiles:proof.stagedProfiles,removedObservations:proof.removedObservations,
+    qualifiedAuthAbsence:true,exactHistoricalFence:true,controlPreserved:true,d1AcknowledgementCopied:false,reopenAuthority:false};
+}
 async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
   need(c.archive===false&&p.side==='B'&&uuid(fixtureActorId),'NATIVE_ACTIVITY_SYNTHETIC_B_ONLY');
   need(p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_STORAGE_BOOTSTRAP_REQUIRED');
@@ -1871,6 +1931,7 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       'survivorNoticePreserved',exists(select 1 from public.account_inactivity_notices where target_user_id='${toKeep.id}'));`);
     assert.deepEqual(minimized,{retainedFence:true,noticeAbsent:true,admissionAbsent:true,survivorNoticePreserved:true});
     automaticCases.push('SIGNED_WORKER_SQLITE_PURGE_AND_DURABLE_COMPLETE');
+    const archivedAccountReplay=await verifySyntheticArchivedAccountReplay(c,p,fixtureActorId,await fresh(),toKeep);
     const noticeCases=[];
     const chooseNotices=()=>rpc('service_role','public.prepare_account_automatic_notice_work()');
     await sql(`update public.account_inactivity_policy set coverage_epoch='${crypto.randomUUID()}' where singleton;`);
@@ -1940,7 +2001,7 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       isolatedAutomaticOffInstallation:installed,
       isolatedRestoreReplay:{frozenSyntheticJournalCompared:true,exactStagedFencePreserved:true,
         generationConflictRefused:true,qualifiedAuthAbsence:true,controlPreserved:true,
-        postgresComparison:cleanedCopy.status,d1Verified:false,reopenAuthority:false},
+        postgresComparison:cleanedCopy.status,d1Verified:false,reopenAuthority:false,archivedAccountReplay},
       isolatedAutomaticErasure:{cases:automaticCases,realAuthDelete:true,tripStorage,
         syntheticDelivery:true,productionActivation:false},
       isolatedAutomaticNotice:{cases:noticeCases,syntheticDelivery:true,realMailSent:false,productionActivation:false}});
@@ -4838,6 +4899,14 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       assert(localProbe.endsWith('\nrollback;'));
       assert(!/insert into public\.account_erasure_operations/i.test(localProbe));
       assert(!input.includes('rr_restore_erasure_pg_probe')&&!prepared.includes('rr_restore_erasure_pg_probe'));
+      const fixtureIds={operationId:'30000000-0000-4000-8000-000000000001',targetUserId:'20000000-0000-4000-8000-000000000001',
+        actorId:'20000000-0000-4000-8000-000000000002'};
+      const syntheticStage=await syntheticBArchivedAccountReplayPgStageSql(cutoff,journal.captureWindow.completedAt,fixtureIds);
+      assert(!syntheticStage.endsWith('\nrollback;'));
+      assert(syntheticStage.includes("to_regclass('public.rr_native_activity_probe') is not null"));
+      assert(!input.includes('rr_native_activity_probe')&&!prepared.includes('rr_native_activity_probe'));
+      await assert.rejects(()=>syntheticBArchivedAccountReplayPgStageSql(cutoff,journal.captureWindow.completedAt,
+        {...fixtureIds,actorId:fixtureIds.targetUserId}),{message:'SYNTHETIC_REPLAY_PG_STAGE_BINDING'});
       await assert.rejects(()=>archiveErasureComparisonInput(c,{
         ...restored,captureWindow:{completedAt:journal.captureWindow.startedAt},
       },journal,parity),{code:'ARCHIVE_ERASURE_JOURNAL_NOT_LATER'});
