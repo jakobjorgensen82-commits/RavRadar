@@ -595,7 +595,11 @@ const verifyRetirement = async (testCase) => {
       locks += 1;
       if (locks === testCase.loseOwnershipAt) throw new Error('synthetic owner lost');
     },
-    readSnapshot: async () => testCase.snapshots[reads++],
+    readSnapshot: async () => {
+      const current = testCase.snapshots[reads++];
+      if (current instanceof Error) throw current;
+      return current;
+    },
     request: async (url, init) => {
       assert.equal(url, retirementUrl);
       assert.equal(init.method, 'DELETE');
@@ -636,6 +640,33 @@ assert.deepEqual(await verifyRetirement({
 }), {result: {status: 'HOLD', reason: 'raw-cache-protection-changed', retire: []},
   reads: 2, locks: 1, deletes: []});
 console.log('OK: one exact DELETE at most; confirmed only when expected retained inventory agrees.');
+
+const publishedBefore = snapshot([rawCaches[0], ...rawCaches.slice(2), otherRefCache]);
+const publishedAfter = snapshot([...rawCaches.slice(2), otherRefCache]);
+const lostAcknowledgement = () => { throw new Error('synthetic unknown response'); };
+for (const {response, first, status} of [
+  {response: acknowledged, first: publishedBefore, status: 'RETIRED'},
+  {response: acknowledged, first: new Error('GITHUB_CACHE_INVENTORY_CHANGED'), status: 'RETIRED'},
+  {response: lostAcknowledgement, first: publishedAfter, status: 'ABSENCE_VERIFIED'},
+]) {
+  assert.deepEqual(await verifyRetirement({
+    snapshots: [publishedBefore, publishedBefore, first, publishedAfter],
+    response, inputs: {afterPublication: true},
+  }), {result: {status, cacheId: rawCaches[0].id, remainingRawCopies: 2},
+    reads: 4, locks: 5, deletes: [retirementUrl]});
+}
+for (const {first, second, loseOwnershipAt, reads, locks} of [
+  {first: publishedBefore, second: publishedBefore, reads: 4, locks: 4},
+  {first: publishedAfter, second: publishedBefore, reads: 4, locks: 4},
+  {first: {...publishedAfter, protection: {complete: false}}, reads: 3, locks: 3},
+  {first: publishedAfter, second: publishedAfter, loseOwnershipAt: 4, reads: 3, locks: 4},
+]) {
+  assert.deepEqual(await verifyRetirement({
+    snapshots: [publishedBefore, publishedBefore, first, second],
+    response: lostAcknowledgement, inputs: {afterPublication: true}, loseOwnershipAt,
+  }), {result: {status: 'HOLD', reason: 'cache-retirement-not-confirmed', retire: []},
+    reads, locks, deletes: [retirementUrl]});
+}
 
 const firstTwoRaw = rawCaches.slice(0, 2).map(row => row.id);
 for (const uncertainWrite of [null, ...firstTwoRaw]) {
@@ -855,9 +886,10 @@ console.log('OK: same-run retirement requires the exact newly saved archive and 
 
 const savingOwner = {...productionOwner, id: sourceRunId};
 const queuedReader = {...savingOwner, id: savingOwner.id + 81, status: 'queued'};
-for (const {count, otherRuns, status, retire} of [
+for (const {count, otherRuns, status, retire, lostAck = false} of [
   {count: 2, otherRuns: [queuedReader], status: 'READY', retire: false},
   {count: 3, otherRuns: [], status: 'READY', retire: true},
+  {count: 3, otherRuns: [], status: 'READY', retire: true, lostAck: true},
   {count: 3, otherRuns: [queuedReader], status: 'HOLD', retire: false},
   {count: 4, otherRuns: [], status: 'HOLD', retire: false},
 ]) {
@@ -871,11 +903,12 @@ for (const {count, otherRuns, status, retire} of [
       const cacheId = Number(url.split('/').at(-1));
       removed.push(cacheId);
       rows = rows.filter(row => row.id !== cacheId);
+      if (lostAck) return lostAcknowledgement();
       return acknowledged();
     },
   });
   assert.equal(outcome.status, status);
-  assert.equal(outcome.retiredCount, retire ? 1 : 0);
+  assert.equal(outcome.retiredCount, retire && !lostAck ? 1 : 0);
   assert.deepEqual(removed, retire ? [savedRows[0].id] : []);
   assert.equal(rows.length, retire ? 2 : count);
 }

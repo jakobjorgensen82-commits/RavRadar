@@ -1,3 +1,7 @@
+## 1. december — læs profiltriggeren og den aktuelle Auth-hook
+
+Den eksisterende skrivefri kataloglæsning bruger nu det installerede SQL91-skema med sessionsværnet slået fra. Den viser den kendte profiltrigger og en afgrænset status for den aktuelle Auth-hook uden at læse brugerdata. Oplysningerne gælder aflæsningstidspunktet. Profiltriggeren og hookens konfiguration i arkiv #122 og #12 er fortsat uafklarede. Lokal kontrol er gennemført. Genlæsning i drift afventer.
+
 ## 1. december — Auth-triggere ved isoleret databasegendannelse
 
 Prøve #80 gendannede det ældre autentificerede arkiv og læste slettejournalen fra det nyere. Der var ingen kvalificerende sletninger i journalen. Kontrollen kunne heller ikke bekræfte den gendannede Auth-trigger, der spærrer genindsættelse af et slettet konto-id.
@@ -43,6 +47,12 @@ Når en administrator vælger Vis på hovedkortet fra retningskontrollen, åbner
 ## 1. december — fasthold gendannelsesplanen under kontrol af turlageret
 
 Efter verifikation af det krypterede arkiv bruger gendannelsen arkivets identitet, tidspunkt, berørte databaser og rækkekontrolsum, også efter ventetid på Cloudflare og Supabase. Den skrivefri kontrol er afprøvet lokalt med et ændret kalderobjekt under et opslag. Den følger fortsat det allerede verificerede arkiv. Det historiske Cloudflare-udfald og gendannelse fra en bevaret produktionskopi kræver fortsat særskilt driftsbevis.
+
+## 1. december — bekræft målt råcachesletning efter offentlig prognose
+
+Efter udgivelsen i #429 blev den ældre kompakte kopis indhold genfundet i beskyttede data. Råcachesletningens første kontrol kunne imidlertid ikke bekræfte lageret, så den kompakte oprydning blev udskudt. Senere vejrkørsler kunne ikke længere genfinde alle de samme byte i det nuværende og det foregående beskyttede vejrpar.
+
+Den lokale rettelse genlæser lageret højst én ekstra gang efter offentlig udgivelse ved det gamle, uændrede lagerbillede, et skift midt i aflæsningen eller en manglende slettekvittering med bekræftet fravær. Før afslutning skal hele lageret vise præcis den forventede fjernelse, de beskyttede kopier skal stemme, og ejerskab og det beskyttede vejrpar kontrolleres igen. En observeret fjernelse tæller kun som bekræftet lagerstatus. Den kompakte oprydning kræver fortsat samme kørsels gyldige bevis og ny kontrol af læsere. GitHub-kvalifikation og virkning i en ordinær kørsel afventer.
 
 ## 30. november — samme rækkefølge for Git-ankre i PostgreSQL-beviser
 

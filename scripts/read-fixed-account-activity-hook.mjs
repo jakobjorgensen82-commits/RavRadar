@@ -916,19 +916,28 @@ export async function verifyFixedNativeActivityReceiptInstallState({phase,access
     activityEligibility:'HOLD',coverageStarted:false,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false};
 }
 
-// The hosted catalogue command reads the installed append. The pre-install
-// catalogue oracle remains used exclusively by its existing callers.
+// The operational catalogue uses the installed SQL91 OFF contract.
 export async function runFixedAccountActivityCatalogRead({ env, accessToken, fetchImpl = globalThis.fetch }) {
   if (!isFixedActivityHookCatalogReadOwner(env)) return { status: 'OWNER_REQUIRED' };
-  const result = await readFixedNativeActivityReceipt({ accessToken, fetchImpl, includeSignupBootstrap: true });
+  const { readFixedAccountInactivityCheckReference } = await import('./verify-account-erasure-schema.mjs');
+  let expectedCheckReference;
+  try {
+    expectedCheckReference = readFixedAccountInactivityCheckReference();
+  } catch {
+    return { status: 'NATIVE_RECEIPT_REFUSED' };
+  }
+  const result = await readFixedNativeActivityReceipt({
+    accessToken, fetchImpl, expectedCheckReference, includeSignupBootstrap: true, sessionGuardPhase: 'installed-off',
+  });
   if (!VERIFIED_NATIVE_RECEIPT_STATES.has(result.status)) return { status: result.status };
+  const { status: authHookStatus } = await readFixedAccountActivityHookProjection({ accessToken, fetchImpl });
   const {
     status, sourceBodyAndAclVerified, nativeCaptureObserved, authResponseObserved,
     activityEligibility, coverageStartAuthority, noticesEnabled, automaticDeletionEnabled, signupBootstrap,
   } = result;
   return {
     status, sourceBodyAndAclVerified, nativeCaptureObserved, authResponseObserved,
-    activityEligibility, coverageStartAuthority, noticesEnabled, automaticDeletionEnabled, signupBootstrap,
+    activityEligibility, coverageStartAuthority, noticesEnabled, automaticDeletionEnabled, signupBootstrap, authHookStatus,
   };
 }
 
