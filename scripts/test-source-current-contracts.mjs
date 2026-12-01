@@ -2252,6 +2252,7 @@ try{
   assert.equal(rows.length,baselinePlan.commands.length);
   cases++;scenarios.push('a stale matching PR projection cannot hide a moved Git ref after the targets');
 
+  const repo='/repos/'+native.ORIGIN.repository,actions=repo+'/actions';
   configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
   state.staleMergeProjection=true;rebuildMaps();
   const beforeMergeRefReads=observedRoutes.length;
@@ -2298,7 +2299,6 @@ try{
 
   // A delivered public/admin change is not retested as a current Pages change.
   // The prior V4 ZIP only locates the FULL origin; normal FULL qualification runs.
-  const repo='/repos/'+native.ORIGIN.repository,actions=repo+'/actions';
   firstDelivery.receipt=legacyFirstReceipt;
   firstDelivery.zip=zip(Buffer.from(JSON.stringify(legacyFirstReceipt)+'\n'),'source-targeted-impact-proof.json');
   firstDelivery.metadata=meta(firstDelivery.artifactId,legacyFirstReceipt.artifactName,firstDelivery.zip,
