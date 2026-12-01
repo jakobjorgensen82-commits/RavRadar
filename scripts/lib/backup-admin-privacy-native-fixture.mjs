@@ -18,7 +18,17 @@ function can(table, actions) {
 
 export async function exerciseBackupAdminPrivacy({ psql, runSql }) {
   const sql = await readBackupAdminPrivacySql();
-  await psql('create role ' + testRole + ' nologin noinherit; grant anon, authenticated, service_role to ' + testRole + ';');
+  // The checkpoint fixture creates the tables but does not install the admin app.
+  // These synthetic helpers exercise catalogue readback without granting access.
+  await psql(`
+    begin;
+    create role ${testRole} nologin noinherit;
+    grant anon, authenticated, service_role to ${testRole};
+    create function public.has_ravradar_permission(p_key text) returns boolean language sql as $$ select false $$;
+    create function public.is_ravradar_owner() returns boolean language sql as $$ select false $$;
+    create function public.ravradar_document_permission(p_document_key text) returns text language sql as $$ select 'fixture'::text $$;
+    commit;
+  `);
   try {
     await psql(sql);
     const signature = JSON.parse(await psql(
@@ -38,8 +48,11 @@ export async function exerciseBackupAdminPrivacy({ psql, runSql }) {
       assert.deepEqual(Object.keys(metadata).sort(), [
         'anonSelect','authenticatedSelect','functions','ownerRestricted','policies','publicSelect','rls','unsafeRoles',
       ]);
-      assert.deepEqual(metadata.functions.map(item=>item.name), [
-        'has_ravradar_permission','is_ravradar_owner','ravradar_document_permission',
+      assert(Array.isArray(metadata.functions), 'BACKUP_ADMIN_PRIVACY_FIXTURE_FUNCTIONS_REQUIRED');
+      assert.deepEqual(metadata.functions.map(({ name, arguments: args, result }) => [name, args, result]), [
+        ['has_ravradar_permission', 'p_key text', 'boolean'],
+        ['is_ravradar_owner', '', 'boolean'],
+        ['ravradar_document_permission', 'p_document_key text', 'text'],
       ]);
     }
     for (const role of ['anon', 'authenticated']) {
@@ -57,6 +70,10 @@ export async function exerciseBackupAdminPrivacy({ psql, runSql }) {
       publicRolesDenied: true,
     };
   } finally {
-    await psql('drop role ' + testRole + ';');
+    await psql(`
+      drop function public.has_ravradar_permission(text),
+        public.is_ravradar_owner(), public.ravradar_document_permission(text);
+      drop role ${testRole};
+    `);
   }
 }
