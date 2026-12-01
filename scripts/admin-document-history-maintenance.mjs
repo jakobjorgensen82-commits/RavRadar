@@ -4,9 +4,9 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {pathToFileURL} from 'node:url';
-import {createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
+import {buildSupabaseAdminHeaders,createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
 import {createR2PrivateReadDenialStorage} from './lib/r2-private-read-denial-storage.mjs';
-import {PRIVATE_STUDY_ADMIN_ACCESS_SQL,assertPrivateStudyAdminAccess} from './lib/private-trip-study-admin-transport.mjs';
+import {BACKUP_ADMIN_PRIVACY_RPC_PATH,assertPrivateStudyAdminAccess} from './lib/private-trip-study-admin-transport.mjs';
 
 export const ADMIN_HISTORY_POLICY=Object.freeze({
   keys:Object.freeze(['rdks-documentation-center','handbook','handbook-source-baseline']),
@@ -26,21 +26,6 @@ const RETENTION=Object.freeze({keepNew:10,reserveBytes:100_000_000,maximumGenera
   maximumPreparationBytes:4_000_000,maximumPreparationRawBytes:8_000_000,maximumCompletedMetadata:200});
 const PRIVACY_STAGES=Object.freeze(["NOT_STARTED","CATALOGUE_REQUEST","HTTP_STATUS","RESPONSE_JSON","RESPONSE_FIELDS","SERVICE_ROLE_ACCESS","CURRENT_METADATA","HISTORY_POLICY_NAMES","HISTORY_METADATA","VERIFIED"]);
 const P=ADMIN_HISTORY_POLICY,sha=b=>crypto.createHash('sha256').update(b).digest('hex');
-// The already-used privacy catalogue query is preserved as the inner query.
-// Only fixed service-role ACL metadata is added; never arbitrary SQL or row content.
-const HISTORY_ACCESS_SQL=`with existing_privacy as (${PRIVATE_STUDY_ADMIN_ACCESS_SQL.trim().replace(/;$/, '')}),
-existing_history_privacy as (${PRIVATE_STUDY_ADMIN_ACCESS_SQL.trim().replace(/;$/, '').replaceAll('admin_documents','admin_document_versions')})
-select existing_privacy.metadata,existing_history_privacy.metadata as version_metadata,
- (has_table_privilege('service_role','public.admin_documents','SELECT') and
-  has_table_privilege('service_role','public.admin_documents','INSERT') and
-  has_table_privilege('service_role','public.admin_documents','UPDATE')) as current_access,
- (has_table_privilege('service_role','public.admin_document_versions','SELECT') and
-  has_table_privilege('service_role','public.admin_document_versions','INSERT') and
-  has_table_privilege('service_role','public.admin_document_versions','DELETE')) as history_access,
- (has_table_privilege('service_role','public.admin_documents','SELECT') and
-  has_table_privilege('service_role','public.admin_documents','INSERT') and
-  has_table_privilege('service_role','public.admin_documents','DELETE')) as prepared_access
-from existing_privacy,existing_history_privacy`;
 const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'
   ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
 const encode=v=>Buffer.from(JSON.stringify(stable(v)),'utf8');
@@ -105,16 +90,16 @@ function clients({env,fetchImpl,resolveUnknownWrites=false}){
     &&env.SUPABASE_SERVICE_ROLE_KEY.length>0,'EXACT_PROJECT_AND_EXISTING_SERVICE_ROLE_REQUIRED');
   const state={puts:new Set(),deletes:new Set(),unknownWrite:false,started:Date.now(),wireWrites:0,pendingMutation:null,guardFailure:null,adminDecodedBytes:0,declaredAdminContentLengthBytes:0,adminResponses:0,r2ReadBytes:0,privacyHttpStatus:null,privacyStage:'NOT_STARTED'};
   let exactResponse=null,exactCurrentResponse=null; // At most one exact response of each kind.
-  const metadataUrl='https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query';
+  const metadataUrl=P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH;
   const endpoint=P.project+'/rest/v1/',r2Host=String(env.RAVRADAR_R2_ACCOUNT_ID)+'.eu.r2.cloudflarestorage.com';
   const guardedFetch=async(url,options={})=>{
     if(state.guardFailure)fail(state.guardFailure);
     need(Date.now()-state.started<P.maximumOperationMs,'OPERATION_DEADLINE');
     const u=new URL(url),method=String(options.method||'GET').toUpperCase();
     const db=u.origin===P.project&&['/rest/v1/admin_documents','/rest/v1/admin_document_versions'].includes(u.pathname);
-    const management=u.href===metadataUrl&&method==='POST'&&options.body===JSON.stringify({query:HISTORY_ACCESS_SQL});
+    const catalogueRead=u.href===metadataUrl&&method==='GET'&&options.body==null;
     const r2=u.protocol==='https:'&&u.hostname===r2Host&&(u.pathname==='/'+P.bucket||u.pathname.startsWith('/'+P.bucket+'/'));
-    need(db||r2||management,'NETWORK_SURFACE');
+    need(db||r2||catalogueRead,'NETWORK_SURFACE');
     need(['GET','HEAD','PUT','POST','PATCH','DELETE'].includes(method),'NETWORK_METHOD');
     need(!(db&&['PUT','HEAD'].includes(method)),'WRITE_SURFACE');
     if(r2&&method==='DELETE')need(u.search===''&&new Headers(options.headers).has('authorization')
@@ -142,7 +127,7 @@ function clients({env,fetchImpl,resolveUnknownWrites=false}){
       else{fields(b,['payload','updated_by'],'LOCATOR_PATCH_FIELDS');need(q.get('document_key')==='eq.'+P.locatorKey&&/^eq\.[1-9][0-9]*$/.test(q.get('version')||''),'LOCATOR_CAS_FILTER');}
       need(b.updated_by===null,'LOCATOR_AUTHOR');if(method==='PATCH')checkLocator(b.payload);
     }
-    const mutation=!management&&['PUT','DELETE','POST','PATCH'].includes(method);
+    const mutation=['PUT','DELETE','POST','PATCH'].includes(method);
     if(mutation){
       const set=method==='PUT'?state.puts:state.deletes;
       if(state.unknownWrite||set.has(u.href)){state.unknownWrite=true;fail('WRITE_OUTCOME_UNKNOWN');}
@@ -151,7 +136,7 @@ function clients({env,fetchImpl,resolveUnknownWrites=false}){
     try{
       const response=await fetchImpl(u.href,{...options,signal:AbortSignal.timeout(30_000),redirect:'manual'});
       if(mutation&&[429,500,502,503,504].includes(response.status))state.unknownWrite=true;
-      if(db||management){
+      if(db||catalogueRead){
         state.adminResponses++;const declared=response.headers.get('content-length');
         if(declared!==null){need(/^[0-9]+$/.test(declared)&&Number.isSafeInteger(Number(declared)),'ADMIN_CONTENT_LENGTH');
           state.declaredAdminContentLengthBytes+=Number(declared);need(Number(declared)<=P.maximumRowBytes,'ADMIN_RESPONSE_BOUND');}
@@ -257,10 +242,11 @@ function clients({env,fetchImpl,resolveUnknownWrites=false}){
     fetchImpl:guardedFetch});
   const privacy=async()=>{
     state.privacyHttpStatus=null;state.privacyStage='CATALOGUE_REQUEST';
-    need(typeof env.SUPABASE_ACCESS_TOKEN==='string'&&env.SUPABASE_ACCESS_TOKEN.length>=20,'EXISTING_CATALOGUE_READ_TOKEN_REQUIRED');
-    const response=await guardedFetch(metadataUrl,{method:'POST',headers:{Authorization:'Bearer '+env.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({query:HISTORY_ACCESS_SQL})});
+    const response=await guardedFetch(metadataUrl,{
+      method:'GET',headers:buildSupabaseAdminHeaders(env.SUPABASE_SERVICE_ROLE_KEY),
+    });
     state.privacyHttpStatus=response.status;state.privacyStage='HTTP_STATUS';
-    need(response.status===200||response.status===201,'LOCATOR_PRIVACY_UNVERIFIED');
+    need(response.status===200,'LOCATOR_PRIVACY_UNVERIFIED');
     try{state.privacyStage='RESPONSE_JSON';const rows=await response.json();need(Array.isArray(rows)&&rows.length===1,'LOCATOR_PRIVACY_UNVERIFIED');
       state.privacyStage='RESPONSE_FIELDS';fields(rows[0],['metadata','version_metadata','current_access','history_access','prepared_access'],'LOCATOR_PRIVACY_FIELDS');
       state.privacyStage='SERVICE_ROLE_ACCESS';need(rows[0].current_access===true&&rows[0].history_access===true,'SERVICE_ROLE_HISTORY_ACCESS_UNVERIFIED');

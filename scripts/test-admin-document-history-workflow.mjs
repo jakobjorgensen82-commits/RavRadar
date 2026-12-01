@@ -72,8 +72,9 @@ test('document history workflow: exact existing weather then trip locks, readonl
   assert.match(workflow,/run: node scripts\/weather-source-gate.mjs check\n        env:\n          GITHUB_TOKEN: \$\{\{ github.token \}\}/);
   assert.match(workflow,/run: test "\$\{\{ steps.source-proof.outputs.required \}\}" = false/);
   assert(workflow.indexOf('Reject missing source proof') < workflow.indexOf('Run only the fixed document-history operation'));
-  for(const secret of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','SUPABASE_ACCESS_TOKEN','RAVRADAR_R2_ACCOUNT_ID','RAVRADAR_R2_ACCESS_KEY_ID','RAVRADAR_R2_SECRET_ACCESS_KEY'])
+  for(const secret of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','RAVRADAR_R2_ACCOUNT_ID','RAVRADAR_R2_ACCESS_KEY_ID','RAVRADAR_R2_SECRET_ACCESS_KEY'])
     assert(workflow.includes(secret+': ${{ secrets.'+secret+' }}'));
+  assert.doesNotMatch(workflow,/SUPABASE_ACCESS_TOKEN/);
   assert(!/wrangler|deploy-private-trip-study|publish-private-trip-weather-study|allow_00[4-7]|upload-artifact|continue-on-error|monitor-trip-storage/.test(workflow));
   const result=execute(); assert.equal(result.exitCode,0); assert.deepEqual(result.calls.map(row=>row.mode),['plan']);
   assert.deepEqual(result.log[0].completed,['plan']); assert.equal(result.log[0].fullDatabaseBackupVerified,false); assert.equal(result.log[0].freeReady,false);

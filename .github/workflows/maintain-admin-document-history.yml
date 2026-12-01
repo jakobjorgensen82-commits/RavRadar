@@ -289,7 +289,6 @@ jobs:
           TRIGGER_CREATED_AT: ${{ github.event.workflow_run.created_at }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
@@ -400,7 +399,7 @@ jobs:
             const workdir = fs.mkdtempSync(path.join(env.RUNNER_TEMP, 'rr-admin-document-history-'));
             fs.chmodSync(workdir, 0o700);
             const controllerEnv = Object.fromEntries([...Object.keys(gitEnv), 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY',
-              'SUPABASE_ACCESS_TOKEN', 'RAVRADAR_R2_ACCOUNT_ID', 'RAVRADAR_R2_ACCESS_KEY_ID', 'RAVRADAR_R2_SECRET_ACCESS_KEY']
+              'RAVRADAR_R2_ACCOUNT_ID', 'RAVRADAR_R2_ACCESS_KEY_ID', 'RAVRADAR_R2_SECRET_ACCESS_KEY']
               .filter(key => typeof env[key] === 'string').map(key => [key, env[key]]));
             const completed = [], measurements = [];
             const counterKeys = Object.freeze(['candidateRows','eligibleRowsBefore','confirmedAbsentAfterWrite',
@@ -576,7 +575,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
@@ -586,7 +584,7 @@ jobs:
         timeout-minutes: 2
         uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
         with:
-          version: 2.117.0
+          version: ${{ steps.backup-plan.outputs.action == 'capture' && '3.4.0' || '2.117.0' }}
       - name: ${{ steps.backup-plan.outputs.action == 'capture' && 'Capture private Supabase database' || steps.backup-plan.outputs.action == 'restore' && 'Restore and seal current private Supabase archive' || 'Rotate one expired private Supabase archive' }}
         id: backup-execute
         if: steps.backup-plan.outputs.proceed == 'true'
@@ -599,7 +597,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}

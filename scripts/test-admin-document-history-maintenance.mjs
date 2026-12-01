@@ -7,13 +7,13 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {gunzipSync} from 'node:zlib';
-import {PRIVATE_STUDY_ADMIN_ACCESS_SQL,PRIVATE_STUDY_ADMIN_FUNCTIONS} from './lib/private-trip-study-admin-transport.mjs';
+import {BACKUP_ADMIN_PRIVACY_RPC_PATH,PRIVATE_STUDY_ADMIN_FUNCTIONS,verifyInstalledBackupAdminPrivacy} from './lib/private-trip-study-admin-transport.mjs';
 import {ADMIN_HISTORY_POLICY as P,runAdminDocumentHistoryMaintenance as run} from './admin-document-history-maintenance.mjs';
 const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
 const bytes=v=>Buffer.from(JSON.stringify(stable(v)));const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const clone=v=>structuredClone(v);
 function fixture(){
-  const env={SUPABASE_URL:P.project,SUPABASE_SERVICE_ROLE_KEY:'synthetic-service-role-never-real',SUPABASE_ACCESS_TOKEN:'synthetic-existing-metadata-access-never-real',
+  const env={SUPABASE_URL:P.project,SUPABASE_SERVICE_ROLE_KEY:'synthetic-service-role-never-real',
     RAVRADAR_R2_ACCOUNT_ID:'a'.repeat(32),RAVRADAR_R2_ACCESS_KEY_ID:'synthetic-access-never-real',RAVRADAR_R2_SECRET_ACCESS_KEY:'synthetic-secret-never-real'};
   let id=1;const rows=[];
   for(const key of [...P.keys,'rules','direction-reviews'])for(let version=1;version<=7;version++)rows.push({
@@ -26,9 +26,9 @@ function fixture(){
   const json=(body,status=200)=>{const b=Buffer.from(JSON.stringify(body));return new Response(b,{status,headers:{'content-type':'application/json','content-length':String(b.length)}});};
   const fetchImpl=async(url,options={})=>{
     const u=new URL(url),method=String(options.method||'GET').toUpperCase();calls.push({url:u.href,method});
-    if(u.origin==='https://api.supabase.com'){
-      assert.equal(u.href,'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query');
-      assert.equal(method,'POST');const query=JSON.parse(options.body).query;assert.ok(query.startsWith('with existing_privacy as ('));assert.ok(query.includes(PRIVATE_STUDY_ADMIN_ACCESS_SQL.trim().replace(/;$/,'')));assert.ok(query.endsWith('from existing_privacy,existing_history_privacy'));assert.ok(!query.includes("'SELECT,INSERT"));assert.ok(!query.toLowerCase().includes('delete from'));
+    if(u.href===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH){
+      assert.equal(method,'GET');assert.equal(options.body,undefined);
+      assert.equal(new Headers(options.headers).get('apikey'),env.SUPABASE_SERVICE_ROLE_KEY);
       const metadata={rls:true,ownerRestricted:true,anonSelect:fault.privacy,authenticatedSelect:true,
         unsafeRoles:false,publicSelect:false,policies:[
           {name:'ravradar_admin_documents_read',permissive:'PERMISSIVE',roles:['authenticated'],command:'SELECT',qual:"public.is_ravradar_owner() or public.has_ravradar_permission('full_admin') or public.has_ravradar_permission(public.ravradar_document_permission(document_key))"},
@@ -387,7 +387,7 @@ test('retention: explicit transition preserves all legacy and current originals,
   for(const chunk of [...index.chunks,...reserve.chunks])assert.equal(sha(f.objects.get(chunk.path)),chunk.sha256,'all current/reserve originals remain readable');
   assert.ok(f.rows.filter(r=>!P.keys.includes(r.document_key)).length===14,'other document keys are unchanged');
   const calls=f.calls.length;await call(f,await host(t),'maintain',maintainConfirm);
-  assert.equal(f.calls.slice(calls).filter(r=>['PUT','PATCH','POST','DELETE'].includes(r.method)&&!r.url.startsWith('https://api.supabase.com/')).length,0,'settled empty pass makes no mutation');
+  assert.equal(f.calls.slice(calls).filter(r=>['PUT','PATCH','POST','DELETE'].includes(r.method)).length,0,'settled empty pass makes no mutation');
 });
 test('retention: no implicit transition, no downgrade, complete byte reservation before PUT and unknown new objects held',async t=>{
   const {f}=await prepared(t);const original=f.locators[0].payload.indexSha256,puts=f.count('PUT');
@@ -637,7 +637,7 @@ test('automatic pass runs the existing exact V2 archive locator restore fresh-pr
   assert.equal(deleted.length,6);
   for(const x of deleted){const u=new URL(x.url);assert.equal(u.pathname,'/rest/v1/admin_document_versions');assert(P.keys.includes(u.searchParams.get('document_key').slice(3)));}
   const first=f.calls.findIndex(x=>x.method==='DELETE');
-  assert(f.calls.slice(0,first).some(x=>x.method==='POST'&&new URL(x.url).origin==='https://api.supabase.com'));
+  assert(f.calls.slice(0,first).some(x=>x.method==='GET'&&x.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH));
   assert.equal(r.fullDatabaseBackupVerified,false);assert.equal(r.freeReady,false);
   // The next ordinary day is a genuine no-op: no new empty archive, locator or history DELETE.
   const next=await host(t),writes=f.count('PUT')+f.count('DELETE')+f.count('PATCH');
@@ -744,15 +744,50 @@ test('automatic oldest25 batch is re-admitted against a fresh normal inventory b
     &&new URL(x.url).searchParams.get('select')==='*').length,0);
 });
 
-test('database-query HTTP201 success keeps the complete normal history privacy and archive chain',async t=>{
-  const f=fixture(),dir=await host(t);f.fault.privacyStatus=201;
+test('catalogue RPC installed readback proves the expected private contract and actual anonymous refusal',async()=>{
+  const f=fixture();
+  const publishableKey='sb_publishable_synthetic-backup-test';
+  const dependencies={supabaseUrl:P.project,serviceRoleKey:f.env.SUPABASE_SERVICE_ROLE_KEY,publishableKey};
+  let anonymousResult={status:401,code:'42501'};
+  const calls=[];
+  const fetchImpl=async(url,options)=>{
+    const headers=new Headers(options.headers);
+    assert.equal(url,P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH);
+    assert.equal(options.method,'GET');
+    assert.equal(options.body,undefined);
+    assert.equal(options.redirect,'error');
+    const anonymous=headers.get('apikey')===publishableKey;
+    calls.push(anonymous?'anonymous':'service_role');
+    if(!anonymous)return f.fetchImpl(url,options);
+    assert.equal(headers.has('authorization'),false);
+    return Response.json({code:anonymousResult.code},{status:anonymousResult.status});
+  };
+  assert.deepEqual(await verifyInstalledBackupAdminPrivacy({...dependencies,fetchImpl}),{
+    kind:'BACKUP_ADMIN_PRIVACY_READBACK',serviceRoleMetadataVerified:true,anonymousPermissionDenied:true,preparedAccess:true,
+  });
+  assert.deepEqual(calls,['service_role','anonymous']);
+  for(const candidate of [{status:403,code:'PGRST301'},{status:404,code:'PGRST202'},{status:200,code:'42501'}]){
+    anonymousResult=candidate;
+    await assert.rejects(verifyInstalledBackupAdminPrivacy({...dependencies,fetchImpl}));
+  }
+  calls.length=0;
+  f.fault.historyPrivacy=true;
+  await assert.rejects(verifyInstalledBackupAdminPrivacy({...dependencies,fetchImpl}),/PRIVATE_STUDY_ACCESS_UNVERIFIED/);
+  assert.deepEqual(calls,['service_role']);
+  await assert.rejects(verifyInstalledBackupAdminPrivacy({...dependencies,fetchImpl,supabaseUrl:'https://another.supabase.co'}),
+    /BACKUP_ADMIN_PRIVACY_CONFIGURATION/);
+  assert.deepEqual(calls,['service_role']);
+});
+
+test('catalogue RPC success keeps the complete normal history privacy and archive chain',async t=>{
+  const f=fixture(),dir=await host(t);
   const result=await call(f,dir,'maintain',maintainConfirm);
   assert.equal(result.status,'AUTOMATIC_FIXED_DOCUMENT_HISTORY_MAINTAINED');
-  assert.equal(result.privacyHttpStatus,201);assert.equal(result.privacyStage,'VERIFIED');
+  assert.equal(result.privacyHttpStatus,200);assert.equal(result.privacyStage,'VERIFIED');
   assert.equal(result.confirmedAbsentAfterWrite,6);
 });
-test('database-query HTTP status and malformed201 metadata refuse before any archive locator or DELETE',async t=>{
-  for(const status of [401,403,429,500,204]){
+test('catalogue RPC HTTP status and invalid metadata refuse before any archive locator or DELETE',async t=>{
+  for(const status of [401,403,429,500,201,204]){
     const f=fixture(),dir=await host(t);f.fault.privacyStatus=status;
     await assert.rejects(()=>call(f,dir,'maintain',maintainConfirm),e=>{
       assert.equal(e.code,'LOCATOR_PRIVACY_UNVERIFIED');assert.equal(e.privacyHttpStatus,status);assert.equal(e.privacyStage,'HTTP_STATUS');return true;
@@ -770,35 +805,35 @@ test('database-query HTTP status and malformed201 metadata refuse before any arc
     [f=>f.fault.catalogueChange=r=>r[0].version_metadata.policies[0].name='unreviewed','HISTORY_POLICY_NAMES','LOCATOR_PRIVACY_UNVERIFIED'],
     [f=>f.fault.catalogueChange=r=>r[0].metadata=JSON.stringify(r[0].metadata),'CURRENT_METADATA','LOCATOR_PRIVACY_UNVERIFIED'],
   ]){
-    const f=fixture(),dir=await host(t);f.fault.privacyStatus=201;change(f);
+    const f=fixture(),dir=await host(t);change(f);
     await assert.rejects(()=>call(f,dir,'maintain',maintainConfirm),e=>{
-      assert.equal(e.code,code);assert.equal(e.privacyHttpStatus,201);assert.equal(e.privacyStage,stage);
+      assert.equal(e.code,code);assert.equal(e.privacyHttpStatus,200);assert.equal(e.privacyStage,stage);
       assert(!JSON.stringify(e).includes('synthetic-private'));return true;
     });
     assert.equal(f.calls.length,1);assert.equal(f.objects.size,0);assert.equal(f.locators.length,0);assert.equal(f.count('DELETE'),0);
   }
 });
 
-test('database-query HTTP real CLI emits only fixed status and privacy stages after complete strict validation',async t=>{
+test('catalogue RPC real CLI emits only fixed status and privacy stages after complete strict validation',async t=>{
   const testSource=await fs.readFile(new URL(import.meta.url),'utf8');
   const from=testSource.indexOf('function fixture(){'),to=testSource.indexOf('\nasync function host(t)',from);
   assert(from>=0&&to>from);
   const actualFixture=testSource.slice(from,to);
   for(const [status,kind,expectedStatus,expectedStage] of [
-    [200,'private-root',1,null],[200,'ok',0,'VERIFIED'],[201,'ok',0,'VERIFIED'],[201,'privacy',1,'CURRENT_METADATA'],
-    [201,'envelope',1,'RESPONSE_JSON'],[401,'ok',1,'HTTP_STATUS'],[201,'archive-failure',1,'VERIFIED'],[201,'archive-denial',1,'VERIFIED'],
+    [200,'private-root',1,null],[200,'ok',0,'VERIFIED'],[201,'ok',1,'HTTP_STATUS'],[200,'privacy',1,'CURRENT_METADATA'],
+    [200,'envelope',1,'RESPONSE_JSON'],[401,'ok',1,'HTTP_STATUS'],[200,'archive-failure',1,'VERIFIED'],[200,'archive-denial',1,'VERIFIED'],
   ]){
     const dir=await host(t),observation=path.join(dir,'cli-safe-observation.json');
     const support=[
       "import crypto from 'node:crypto';","import fs from 'node:fs';","import assert from 'node:assert/strict';",
-      'import {PRIVATE_STUDY_ADMIN_FUNCTIONS,PRIVATE_STUDY_ADMIN_ACCESS_SQL} from '+JSON.stringify(pathToFileURL(path.resolve('scripts/lib/private-trip-study-admin-transport.mjs')).href)+';',
+      'import {BACKUP_ADMIN_PRIVACY_RPC_PATH,PRIVATE_STUDY_ADMIN_FUNCTIONS} from '+JSON.stringify(pathToFileURL(path.resolve('scripts/lib/private-trip-study-admin-transport.mjs')).href)+';',
       'const P='+JSON.stringify(P)+';',
       "const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;",
       "const bytes=v=>Buffer.from(JSON.stringify(stable(v))),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),clone=v=>structuredClone(v);",
       actualFixture,'const f=fixture();f.fault.privacyStatus='+status+';',
       kind==='privacy'?'f.fault.privacy=true;':kind==='envelope'?"f.fault.privacyShape='envelope';":kind==='archive-failure'?'f.fault.r2Unknown=true;':kind==='archive-denial'?"f.fault.anonymousStatus=400;f.fault.anonymousBody='<Error><Code>Other</Code></Error>';f.fault.anonymousHeaders={'content-type':'application/xml'};":'',
       'globalThis.fetch=f.fetchImpl;',
-      "process.on('exit',()=>fs.writeFileSync("+JSON.stringify(observation)+",JSON.stringify({calls:f.calls.length,mutations:f.calls.filter(c=>new URL(c.url).hostname!=='api.supabase.com'&&['PUT','POST','PATCH','DELETE'].includes(c.method)).length}),{flag:'wx'}));",
+      "process.on('exit',()=>fs.writeFileSync("+JSON.stringify(observation)+",JSON.stringify({calls:f.calls.length,mutations:f.calls.filter(c=>['PUT','POST','PATCH','DELETE'].includes(c.method)).length}),{flag:'wx'}));",
     ].join('\n');
     const f=fixture(),allowed=new Set(['PATH','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','HOME','USERPROFILE','LANG','LC_ALL']);
     const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>allowed.has(key.toUpperCase()))),
@@ -830,11 +865,11 @@ test('database-query HTTP real CLI emits only fixed status and privacy stages af
   }
 });
 
-test('database-query HTTP201 wrong RLS remains refused before history mutations',async t=>{
-  const f=fixture(),dir=await host(t);f.fault.privacyStatus=201;
+test('catalogue RPC wrong RLS remains refused before history mutations',async t=>{
+  const f=fixture(),dir=await host(t);
   f.fault.catalogueChange=rows=>{rows[0].metadata.rls=false;};
   await assert.rejects(()=>call(f,dir,'maintain',maintainConfirm),e=>{
-    assert.equal(e.code,'LOCATOR_PRIVACY_UNVERIFIED');assert.equal(e.privacyHttpStatus,201);assert.equal(e.privacyStage,'CURRENT_METADATA');return true;
+    assert.equal(e.code,'LOCATOR_PRIVACY_UNVERIFIED');assert.equal(e.privacyHttpStatus,200);assert.equal(e.privacyStage,'CURRENT_METADATA');return true;
   });
   assert.equal(f.calls.length,1);assert.equal(f.objects.size,0);assert.equal(f.locators.length,0);assert.equal(f.count('DELETE'),0);
 });
