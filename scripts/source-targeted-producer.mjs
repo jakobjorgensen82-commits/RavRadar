@@ -169,12 +169,25 @@ function freshPostTargetReader(){
   };
 }
 
+export async function assertTargetedEventMergeBinding({pullMergeSha,expectedRef,eventMergeSha,readMergeRef,finalRead=false}){
+  assert(oid(eventMergeSha),'SOURCE_TARGETED_EVENT_MERGE_SHA_INVALID');
+  if(pullMergeSha===eventMergeSha&&!finalRead)return;
+  // The PR projection can lag the event. At the final check, require the
+  // current ref even when the projection still echoes the event SHA.
+  const actual=await readMergeRef();
+  assert(actual?.ref===expectedRef&&actual.object?.type==='commit'&&actual.object.sha===eventMergeSha,
+    'SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');
+  if(finalRead)assert(pullMergeSha===null||pullMergeSha===eventMergeSha,
+    'SOURCE_TARGETED_EVENT_MERGE_PROJECTION_CONFLICT');
+}
+
 // No caller-selected baseline, root, paths, commands, modes or dependency skips.
 // FULL is a handoff to the existing digest/deep workflow, not a green receipt.
 export async function coordinateTargetedSourceProducer(){
   assert.equal(arguments.length,0,'SOURCE_TARGETED_PRODUCER_NO_OVERRIDES');
   const env=process.env,head=env.SOURCE_GATE_HEAD_SHA;
-  let current,content,impactPlan,cumulativeImpactPlan,changeBase,baseline,get,jobRoute,pullRoute,pull,eventMergeSha,frontierDiscovery,frontierAccess;
+  let current,content,impactPlan,cumulativeImpactPlan,changeBase,baseline,get,jobRoute,pullRoute,pull,
+    eventMergeSha,eventMergeRef,eventMergeRefRoute,frontierDiscovery,frontierAccess;
   let preflightStage='LOCAL_CONTEXT';
   try{
     assert.equal(env.GITHUB_EVENT_NAME,'pull_request');assert.equal(env.GITHUB_REPOSITORY,ORIGIN.repository);
@@ -191,11 +204,16 @@ export async function coordinateTargetedSourceProducer(){
     assert.equal(pull.base?.ref,'main');assert.equal(pull.base?.repo?.full_name,env.GITHUB_REPOSITORY);
     // This is the immutable merge commit supplied to the pull_request job.
     // The PR API can still project the base from when the PR was opened.
-    preflightStage='EVENT_MERGE_BINDING';
+    preflightStage='EVENT_MERGE_REF';
     eventMergeSha=env.GITHUB_SHA;
-    assert.equal(env.GITHUB_REF,`refs/pull/${pullRequest}/merge`);
+    eventMergeRef=`refs/pull/${pullRequest}/merge`;
+    eventMergeRefRoute=repo+`/git/ref/pull/${pullRequest}/merge`;
+    assert.equal(env.GITHUB_REF,eventMergeRef);
+    preflightStage='EVENT_MERGE_SHA';
     assert(oid(eventMergeSha));
-    assert.equal(pull.merge_commit_sha,eventMergeSha);
+    preflightStage='EVENT_MERGE_BINDING';
+    await assertTargetedEventMergeBinding({pullMergeSha:pull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
+      readMergeRef:()=>get(eventMergeRefRoute)});
     preflightStage='EVENT_MERGE_READ';
     const eventMerge=await get(repo+'/git/commits/'+eventMergeSha);
     preflightStage='EVENT_MERGE_PARENTS';
@@ -392,14 +410,22 @@ export async function coordinateTargetedSourceProducer(){
     proofTime:frontier.mode==='MAIN'?frontier.sourceProofTime:0,
     record:frontier.sourceRecord??{runId:String(current.runId)},getJson:frontierFresh.getJson,remaining:remainingFresh});
   if(negative)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',negative.reason);
-  // Fresh post-test transport, exactly two reads, irrespective of test duration.
+  // Check the Git ref after the targets, independently of the PR projection.
   const finalGet=freshPostTargetReader(),freshPull=await finalGet('PULL',pullRoute);
   assert.equal(freshPull.number,current.pullRequest);assert.equal(freshPull.state,'open');
   assert.equal(freshPull.head?.sha,head);
   assert.equal(freshPull.head?.repo?.full_name,current.repository);
   assert.equal(freshPull.base?.repo?.full_name,current.repository);assert.equal(freshPull.base?.ref,'main');
   assert.equal(currentJob(await finalGet('JOB',jobRoute),current),current.jobId);
-  assert.equal(freshPull.merge_commit_sha,eventMergeSha,'SOURCE_TARGETED_EVENT_MERGE_MOVED');
+  await assertTargetedEventMergeBinding({pullMergeSha:freshPull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
+    readMergeRef:()=>finalGet('MERGE_REF',eventMergeRefRoute),finalRead:true});
+  if(freshPull.merge_commit_sha===null){
+    // While GitHub recalculates the PR projection, the merge ref may still
+    // point to the event commit even if main has moved on.
+    const mainRef=await finalGet('MAIN_REF',`/repos/${current.repository}/git/ref/heads/main`);
+    assert(mainRef?.ref==='refs/heads/main'&&mainRef.object?.type==='commit'
+      &&mainRef.object.sha===changeBase.pullBaseCommit,'SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED');
+  }
   assert(isDeepStrictEqual(controlReview,
     readCurrentChangeReview(freshPull,reviewInput(),changeBase.pullBaseCommit)),
     'SOURCE_TARGETED_CONTROL_REVIEW_MOVED');
