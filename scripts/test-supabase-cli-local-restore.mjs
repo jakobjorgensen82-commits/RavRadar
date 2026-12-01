@@ -2235,18 +2235,20 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       from public.account_statistics_preferences where user_id='${statsTarget.id}'));`);
     const withHeldRpc=async(statement,{rollback=false}={},check)=>{
       const name='rr_native_stats_rpc_barrier';
+      const holderStage='NATIVE_SESSION_STATS_HELD_RPC';
       const observed=()=>value(`select to_jsonb(exists(select 1 from pg_catalog.pg_stat_activity
         where application_name='${name}' and state='idle in transaction'
         and query like 'select 1 /* rr_native_stats_rpc_completed */%'));`);
       let release;
       const gate=new Promise(resolve=>{release=resolve;});
-      const holder=track(psql(c,p,'NATIVE_SESSION_STATS_HELD_RPC',(async function*(){
+      const holder=track(psql(c,p,holderStage,(async function*(){
         yield Buffer.from(`set local application_name='${name}';\n`
           +(rollback?'savepoint rr_native_stats_held;\n':'')
           +`${statement}\nselect 1 /* rr_native_stats_rpc_completed */;\n`);
         await gate;
         if(rollback)yield Buffer.from('rollback to savepoint rr_native_stats_held;\n');
       })(),{ranges:new Map()}));
+      let checkFailure;
       try{
         let held=false;
         for(let attempt=0;attempt<40&&!held;attempt++){
@@ -2256,8 +2258,12 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
         need(held,'NATIVE_SESSION_STATS_RPC_LOCK_UNOBSERVED');
         await check();
         need(await observed(),'NATIVE_SESSION_STATS_RPC_CLOSED_EARLY');
-      }finally{release();await holder.catch(()=>{});}
-      await holder;
+      }catch(error){checkFailure={error,stage:c.stage};}
+      finally{release();}
+      // Closing stdin lets psql report a SQLSTATE even when it exited before
+      // the marker. Prefer that bounded error over a downstream poll timeout.
+      try{await holder;}catch(error){c.stage=holderStage;throw error;}
+      if(checkFailure){c.stage=checkFailure.stage;throw checkFailure.error;}
     };
     await withHeldRpc(choice,{rollback:true},async()=>{
       await login(statsTarget,500);
@@ -2309,14 +2315,36 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
 
     const beforeErasureLock=await snapshot(statsTarget.id);
     const operation=crypto.randomUUID();
-    await withHeldRpc(role(fixtureActorId,'authenticated',`do $erasure$ begin
-      if coalesce(public.prepare_account_erasure('${operation}','${statsTarget.id}')->>'state','')
-        not in ('PREPARED','HOLD_POLICY') then raise exception 'SYNTHETIC_ERASURE_NOT_PREPARED';
-      end if; end $erasure$;`),{rollback:true},async()=>{
+    const heldRecovery=()=>value('select jsonb_build_array(hold_id,held_at) from public.trip_erasure_recovery_gate where singleton;');
+    const originalRecovery=await heldRecovery();
+    need(originalRecovery?.[0]===recoveryHold&&typeof originalRecovery[1]==='string','NATIVE_SESSION_STATS_OWNED_RECOVERY_HOLD');
+    // The earlier synthetic recovery test owns this hold. Suspend it only
+    // inside B's rolled-back prepare transaction so its outbox guard stays in
+    // force for every other connection and for the rest of the fixture.
+    const suspendFixtureHold=`do $synthetic_hold$ begin
+      update public.trip_erasure_recovery_gate set hold_id=null,held_at=null
+        where singleton and hold_id='${recoveryHold}';
+      if not found then raise exception 'SYNTHETIC_RECOVERY_HOLD_CHANGED'; end if;
+    end $synthetic_hold$;`;
+    const prepareErasure=role(fixtureActorId,'authenticated',`do $erasure$
+      declare prepared jsonb := public.prepare_account_erasure('${operation}','${statsTarget.id}');
+      begin
+        if prepared->>'operationId' is distinct from '${operation}'
+          or prepared->>'targetUserId' is distinct from '${statsTarget.id}'
+          or prepared->>'mode' is distinct from 'MANUAL_OWNER'
+          or coalesce(prepared->>'state','') not in ('PREPARED','HOLD_POLICY') then
+          raise exception 'SYNTHETIC_ERASURE_NOT_PREPARED';
+        end if;
+      end $erasure$;`);
+    await withHeldRpc(suspendFixtureHold+'\n'+prepareErasure,{rollback:true},async()=>{
+      assert.deepEqual(await heldRecovery(),originalRecovery);
+      await assert.rejects(()=>sql(`select 1 from public.profiles where id='${statsTarget.id}' for share nowait;`),
+        {code:'SQLSTATE_55P03'});
       await login(statsTarget,500);
       await refreshStats(afterStats,500);
       assert.deepEqual(await snapshot(statsTarget.id),beforeErasureLock);
     });
+    assert.deepEqual(await heldRecovery(),originalRecovery);
     assert.equal(await value(`select to_jsonb(not exists(select 1 from public.account_erasure_operations
       where operation_id='${operation}'));`),true);
     pass('B16_REAL_ERASURE_PREPARATION_STILL_EXCLUDES_GO_TRUE_ISSUANCE');
