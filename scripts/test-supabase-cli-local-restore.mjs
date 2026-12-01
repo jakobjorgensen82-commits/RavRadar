@@ -1033,9 +1033,13 @@ function authRequestShape(c,p,route,body,method,status){
   const original=['/admin/users','/token?grant_type=password','/user'].includes(route);
   const logout=c.archive===false&&p.side==='B'&&route==='/logout?scope=global';
   const magicLink=c.archive===false&&p.side==='B'&&route==='/admin/generate_link';
-  need(original||c.archive===false&&p.side==='B'&&(refresh||logout||magicLink||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
+  const signup=c.archive===false&&p.side==='B'&&route==='/signup';
+  need(original||c.archive===false&&p.side==='B'&&(refresh||logout||magicLink||signup||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
   need(!magicLink||status===200&&body?.type==='magiclink'&&Object.keys(body).sort().join(',')==='email,type'
     &&/^owned-native-[a-f0-9]{32}@example[.]invalid$/.test(body.email),'AUTH_MAGIC_LINK_SHAPE');
+  need(!signup||status===200&&body&&Object.keys(body).sort().join(',')==='email,password'
+    &&/^owned-native-[a-f0-9]{32}@example[.]invalid$/.test(body.email)
+    &&/^[A-Za-z0-9_-]{43}$/.test(body.password),'AUTH_SIGNUP_SHAPE');
   const actualMethod=method??(body?'POST':'GET'),readback=Array.isArray(status);
   need(!logout||actualMethod==='POST'&&body===null&&status===204,'AUTH_LOGOUT_SHAPE');
   need(adminUser?actualMethod==='GET'&&body===null||actualMethod==='DELETE'
@@ -1043,6 +1047,7 @@ function authRequestShape(c,p,route,body,method,status){
     :actualMethod===(route==='/user'?'GET':'POST'),'AUTH_METHOD');
   need(!readback||adminUser&&actualMethod==='GET'&&JSON.stringify(status)==='[200,404]','AUTH_READBACK_STATUS');
   if(magicLink)return {method:actualMethod,admin:true,readback,kind:'MAGIC_LINK_CREATE'};
+  if(signup)return {method:actualMethod,admin:false,readback,kind:'SIGNUP'};
   return {method:actualMethod,admin:route==='/admin/users'||Boolean(adminUser),readback,
     kind:adminUser?(actualMethod==='DELETE'?'DELETE':'ADMIN_USER'):logout?'LOGOUT':refresh?'REFRESH':route==='/admin/users'?'CREATE':route==='/user'?'USER':'PASSWORD'};
 }
@@ -1305,9 +1310,13 @@ grant select,update on public.rr_native_activity_probe to supabase_auth_admin;
 -- Fixture observer only: actual production hook/body/ACL remain unchanged. This
 -- invoker wrapper calls it as the genuine Auth role, in the SAME native TX.
 create function public.rr_native_activity_test_hook(event jsonb) returns jsonb language plpgsql set search_path='' as $fixture_hook$
-declare result jsonb; mode text;
+declare result jsonb; mode text; skip_target uuid;
 begin
-  update public.rr_native_activity_probe set calls=calls+1 where singleton returning rr_native_activity_probe.mode into mode;
+  update public.rr_native_activity_probe set calls=calls+1 where singleton
+    returning rr_native_activity_probe.mode,rr_native_activity_probe.target into mode,skip_target;
+  if mode='skip-capture' and (event->>'user_id')::uuid=skip_target then
+    return jsonb_build_object('claims',event->'claims');
+  end if;
   result:=public.account_native_activity_token_hook(event);
   if mode='abort-after-capture' then raise exception 'SYNTHETIC_NATIVE_AFTER_CAPTURE'; end if;
   if mode='hold-after-capture' then
@@ -1526,7 +1535,7 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
   const role=(who,kind,text)=>`select set_config('request.jwt.claim.sub','${who}',true),set_config('request.jwt.claim.role','${kind}',true);set local role ${kind};${text}`;
   const rpc=(kind,text)=>sql(role(fixtureActorId,kind,'select '+text+';')).then(text=>JSON.parse(text.split('\n').at(-1)));
   const flags=async(target,{mode='normal',capture=false,invalid=false,cancel=false}={})=>{
-    need(uuid(target)&&['normal','abort-after-capture','hold-after-capture'].includes(mode),'NATIVE_ACTIVITY_FIXTURE_FLAGS');
+    need(uuid(target)&&['normal','abort-after-capture','hold-after-capture','skip-capture'].includes(mode),'NATIVE_ACTIVITY_FIXTURE_FLAGS');
     await sql(`update public.rr_native_activity_probe set calls=0,mode='${mode}',target='${target}',
       fail_capture=${capture},fail_invalid=${invalid},fail_cancel=${cancel};`);
   };
@@ -1577,6 +1586,24 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       and wait_event_type='Lock'${event?" and wait_event='"+event+"'":''}))`))return;
       await new Promise(resolve=>setTimeout(resolve,10));}while(Date.now()<until);
     need(false,'NATIVE_ACTIVITY_RACE_NOT_OBSERVED');
+  };
+  const withLockedProfile=async(userId,check)=>{
+    let unlock;
+    const gate=new Promise(resolve=>{unlock=resolve;});
+    const holder=track(psql(c,p,'NATIVE_ACTIVITY_PROFILE_BARRIER',(async function*(){
+      yield Buffer.from(`set local application_name='rr_native_profile_barrier';
+        select id from public.profiles where id='${userId}' for update;\n`);
+      await gate;yield Buffer.from('select 1;\n');
+    })()));
+    try{
+      let held=false;
+      for(let attempt=0;attempt<40&&!held;attempt++){
+        held=await value("select to_jsonb(exists(select 1 from pg_catalog.pg_stat_activity where application_name='rr_native_profile_barrier' and state='idle in transaction'));");
+        if(!held)await sleep(10);
+      }
+      need(held,'NATIVE_ACTIVITY_PROFILE_BARRIER_NOT_OBSERVED');
+      await check();
+    }finally{unlock();await holder.catch(()=>{});}
   };
   const checkV2Issuance=async hookEnabled=>{
     const target=await fresh();await flags(target.id);
@@ -1792,17 +1819,10 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     }
     // Native Auth must not wait for an opposite profile writer. Its NOWAIT
     // fallback can succeed only with BOTH INVALID and target cancellation.
-    notice=await qualify(target);let unlock;const profileGate=new Promise(resolve=>{unlock=resolve;});
-    const profileHolder=track(psql(c,p,'NATIVE_ACTIVITY_PROFILE_BARRIER',(async function*(){
-      yield Buffer.from(`set local application_name='rr_native_profile_barrier';select id from public.profiles where id='${target.id}' for update;\n`);
-      await profileGate;yield Buffer.from('select 1;\n');})()));
-    try{
-      let seen=false;for(let i=0;i<40&&!seen;i++){
-        seen=await value("select to_jsonb(exists(select 1 from pg_catalog.pg_stat_activity where application_name='rr_native_profile_barrier' and state='idle in transaction'))");
-        if(!seen)await new Promise(resolve=>setTimeout(resolve,10));
-      }need(seen,'NATIVE_ACTIVITY_PROFILE_BARRIER_NOT_OBSERVED');
+    notice=await qualify(target);
+    await withLockedProfile(target.id,async()=>{
       await login(target);after=await snapshot(target.id);need(after.coverage==='INVALID','NATIVE_ACTIVITY_PROFILE_NOWAIT');await cancelled(notice);
-    }finally{unlock();await profileHolder.catch(()=>{});}
+    });
     pass('B7_FALLBACK_FAILURE_ROLLBACK_AND_PROFILE_NOWAIT');
 
     // Prepare genuine sessions BEFORE making every attempted capture fail. A
@@ -2073,6 +2093,59 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     need(refreshSnapshot.calls===2&&refreshSnapshot.activity==='4'&&refreshSnapshot.sessions===1,
       'NATIVE_SESSION_OBSERVER_REFRESH_COEXISTENCE');
     pass('B11_REAL_AUTH_SESSION_OBSERVER_AND_HOOK_BOTH_CAPTURE');
+    await psql(c,p,'NATIVE_SESSION_WITNESS_FIXTURE',await fs.readFile(
+      path.join(source.root,'scripts/fixtures/account-session-activity-witness.sql')));
+    const witnessTarget=await fresh();
+    await flags(witnessTarget.id);
+    const issuedWithWitness=await login(witnessTarget);
+    const witnessSession=syntheticIssuedJwtClaims(issuedWithWitness.access_token,witnessTarget.id).sessionId;
+    const checkWitnessSnapshot=async revision=>{
+      const observed=await snapshot(witnessTarget.id);
+      need(observed.activity===String(revision)&&observed.calls===revision
+        &&observed.coverage==='CAPTURING'&&observed.sessions===1,'NATIVE_SESSION_SINGLE_CAPTURE');
+    };
+    await checkWitnessSnapshot(1);
+    for(let revision=2;revision<=3;revision++){
+      const renewed=await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:issuedWithWitness.refresh_token}});
+      assert.equal(syntheticIssuedJwtClaims(renewed.access_token,witnessTarget.id).sessionId,witnessSession);
+      await checkWitnessSnapshot(revision);
+    }
+    pass('B12_SESSION_WITNESS_LOGIN_REFRESH_REUSE_ONE_CAPTURE_EACH');
+    await flags(witnessTarget.id,{mode:'abort-after-capture'});
+    const beforeWitnessAbort=await snapshot(witnessTarget.id);
+    await login(witnessTarget,500);
+    assert.deepEqual(await snapshot(witnessTarget.id),beforeWitnessAbort);
+    pass('B12_SESSION_WITNESS_TRANSACTION_ABORT_LEAVES_NO_ACTIVITY');
+
+    const staleWitnessNotice=await qualify(witnessTarget);
+    await flags(witnessTarget.id,{mode:'skip-capture'});
+    const beforeLockedRefresh=await snapshot(witnessTarget.id);
+    await withLockedProfile(witnessTarget.id,async()=>{
+      await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:issuedWithWitness.refresh_token},status:500});
+    });
+    assert.deepEqual(await snapshot(witnessTarget.id),beforeLockedRefresh);
+    pass('B12_SESSION_WITNESS_MISSED_HOOK_RESPECTS_PROFILE_LOCK');
+
+    const beforeMissingCapture=await snapshot(witnessTarget.id);
+    await login(witnessTarget);
+    const afterMissingCapture=await snapshot(witnessTarget.id);
+    need(afterMissingCapture.coverage==='INVALID'&&afterMissingCapture.activity===beforeMissingCapture.activity
+      &&afterMissingCapture.sessions===beforeMissingCapture.sessions+1,'NATIVE_SESSION_MISSED_CAPTURE_NOT_FENCED');
+    await cancelled(staleWitnessNotice);
+    pass('B12_SESSION_WITNESS_REJECTS_STALE_CAPTURE_AND_CANCELS_NOTICE');
+    await sql("update public.account_inactivity_policy set coverage_status='CAPTURING' where singleton;");
+    await flags(crypto.randomUUID());
+    const signupWithoutProfile=await auth(c,p,'/signup',{body:{
+      email:'owned-native-'+crypto.randomBytes(16).toString('hex')+'@example.invalid',
+      password:crypto.randomBytes(32).toString('base64url'),
+    }});
+    const newAuthId=signupWithoutProfile.user?.id;
+    need(uuid(newAuthId)&&typeof signupWithoutProfile.access_token==='string','NATIVE_SESSION_SIGNUP_NO_TOKEN');
+    const firstSignupSnapshot=await snapshot(newAuthId);
+    assert.equal(firstSignupSnapshot.activity,null);
+    assert.equal(firstSignupSnapshot.sessions,1);
+    assert.equal(firstSignupSnapshot.coverage,'INVALID');
+    pass('B12_SESSION_WITNESS_SIGNUP_WITHOUT_PROFILE_INVALIDATES_COVERAGE');
     return Object.freeze({kind:'SYNTHETIC_B_GENUINE_AUTH198_POSITIVE_NATIVE_CAPTURE',authImage:IMAGES.auth,
       sourceSha256:source.sha256,noticeSourceSha256:source.noticeSha256,manualSourceSha256:manual.sha256,
       exactFunctionBodiesVerified:true,appScaffoldingSynthetic:true,realTwoYearHistoryVerified:false,
