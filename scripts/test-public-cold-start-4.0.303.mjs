@@ -113,8 +113,10 @@ const tripHourTag = '&trip-hour=20261129';
 const previousWaterLevelCardSuffix = previousRamanEntrySuffix + waterLevelCardTag;
 const tripOwnerTag = '&trip-owner=20261129';
 const tripForecastTag = '&trip-forecast=20261129';
-const suffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag + tripForecastTag;
-assert.ok(index.includes(`src="bootstrap.js${suffix}"`));
+const previousTripForecastSuffix = previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag + tripForecastTag;
+const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
+assert.ok(suffix, 'The public page must load a versioned bootstrap.');
+assert.equal(new URLSearchParams(suffix).get('v'), releaseVersion);
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
@@ -153,8 +155,6 @@ const workerTransportTag = worker.match(/const PUBLIC_JSON_TRANSPORT = "([^"]+)"
 assert.ok(workerTransportTag);
 const workerAssets = worker.replaceAll('${APP_VERSION}', releaseVersion)
   .replaceAll('${COMPACT_MAP}', workerMapTag).replaceAll('${PUBLIC_JSON_TRANSPORT}', workerTransportTag);
-assert.ok(workerAssets.includes(`./bootstrap.js${suffix}`));
-assert.ok(workerAssets.includes(`./app.js${suffix}`));
 const previousZonePanel = `./js/ui/info-panel.js?v=${releaseVersion}&ui=zone-panels-20261027&map=${workerMapTag}`;
 const zonePanel = previousZonePanel + waterLevelCardTag;
 assert.ok(app.includes(`"${zonePanel}"`));
@@ -249,6 +249,7 @@ const previousDeliveredAssets = [
   [previousCareTripTestSuffix, 'previous-care-trip-test'], [previousRamanEntrySuffix, 'previous-raman-entry'],
   [previousWaterLevelCardSuffix, 'previous-water-level-card'],
   [previousWaterLevelCardSuffix + tripHourTag + tripOwnerTag, 'previous-trip-owner'],
+  [previousTripForecastSuffix, 'previous-trip-forecast'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
@@ -269,6 +270,9 @@ vm.runInNewContext(worker, {
 let installation;
 handlers.get('install')({waitUntil: promise => {installation=promise;}});
 await installation;
+for (const path of ['bootstrap.js', 'app.js']) {
+  assert.ok(precached.includes(`./${path}${suffix}`), 'The worker must precache the exact startup URL used by the page.');
+}
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 assert.deepEqual(precached.filter(request => request instanceof Request).map(request => [request.url, request.cache]),
   [[canonicalAuth, 'reload'], [canonicalObservation, 'reload'], [accountPanelUrl.href, 'reload'],

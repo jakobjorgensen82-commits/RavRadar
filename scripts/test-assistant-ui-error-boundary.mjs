@@ -64,6 +64,7 @@ function fixture(locale, { manifest, load = data.loadConditionDetails, now, star
   const context = vm.createContext({
     state, assistantDialog, activeManifest: manifest, runtimeGeneration: 0, conditionDetailsReady: false,
     coreViewReady: startup === 'ready',
+    URLSearchParams, location: { search: '' },
     mapScores: new Map(), localStorage: { setItem() {} },
     conditionDetailsPromise: null, pendingZoneDetails: new Map(),
     activeLandingView: null, fullEvidencePending: null, mapForecast: { committed: null },
