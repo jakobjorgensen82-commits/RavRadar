@@ -101,7 +101,7 @@ export function restoredAccountErasureComparisonSql(olderCaptureCompletedAt = nu
   ) from counts;`;
 }
 
-export async function restoredAccountErasureReplayPreflightSql(olderCaptureCompletedAt, laterCaptureCompletedAt) {
+async function archivedAccountErasureReplayAdmission(olderCaptureCompletedAt, laterCaptureCompletedAt) {
   const cutoff = archiveCaptureTime(olderCaptureCompletedAt), latest = archiveCaptureTime(laterCaptureCompletedAt);
   if (olderCaptureCompletedAt >= laterCaptureCompletedAt) throw new TypeError('ARCHIVE_ERASURE_CAPTURE_ORDER');
   const expertSql = await readAccountErasureExpertAddressSql();
@@ -109,21 +109,7 @@ export async function restoredAccountErasureReplayPreflightSql(olderCaptureCompl
   if (!policyBody) throw new Error('ARCHIVE_ERASURE_REPLAY_POLICY_SOURCE');
   const policyHash = createHash('sha256').update(policyBody.trim()).digest('hex');
   const storageHash = readAccountErasureSource().bodies.account_erasure_storage_hold;
-  const comparison = restoredAccountErasureComparisonSql(olderCaptureCompletedAt).slice(0, -1);
-  const result = 'pg_temp.rr_restore_erasure_replay_preflight';
-  return `create temp table ${result}(report jsonb) on commit drop;
-do $restore_replay_preflight$
-declare
-  original jsonb; surviving integer; candidates integer := 0;
-begin
-  select (${comparison}) into strict original;
-  surviving := (original->>'survivingAuthUsers')::integer;
-  if surviving > 0 and original->>'authUuidFencePresent' = 'true'
-    and original->>'unrelatedControlPresent' = 'true' and (original->>'stagedUnconfirmed')::integer = 0 then
-    begin
-      -- The donor records the original actor. Match that actor to the sole active
-      -- authenticated account in this copy. This does not read the live owner.
-      if (select count(*) from (values
+  const protectedCatalog = `(select count(*) from (values
           ('public.account_erasure_policy_hold(uuid)','${policyHash}'),
           ('public.account_erasure_storage_hold(uuid)','${storageHash}')
         ) expected(signature,body_hash)
@@ -133,8 +119,10 @@ begin
           and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
             pg_catalog.btrim(replace(p.prosrc, E'\\r\\n', E'\\n'), E' \\n\\r\\t'), 'UTF8')), 'hex') = expected.body_hash) = 2
         and (select count(*) = 1 and bool_and(singleton and hold_id is null and held_at is null)
-          from public.trip_erasure_recovery_gate) then
-        select count(*) into candidates from ${restoredAccountErasureJournalTable} j
+          from public.trip_erasure_recovery_gate)`;
+  // The journal actor must be the sole active owner in this isolated copy.
+  // No current live owner or past owner's Auth generation is inferred from this.
+  const candidates = `from ${restoredAccountErasureJournalTable} j
           join auth.users u on u.id = j.target_user_id
           join public.profiles p on p.id = j.target_user_id
         where j.state in ('AUTH_ABSENT_D1_PENDING','COMPLETE') and j.hold_reason is null
@@ -152,7 +140,26 @@ begin
           and not exists(select from public.account_inactivity_notices n
             where n.notice_id = j.operation_id or n.target_user_id = j.target_user_id)
           and not exists(select from public.account_automatic_erasure_admissions a where a.operation_id = j.operation_id)
-          and public.account_erasure_policy_hold(j.target_user_id) is null;
+          and public.account_erasure_policy_hold(j.target_user_id) is null`;
+  return {protectedCatalog,candidates};
+}
+
+export async function restoredAccountErasureReplayPreflightSql(olderCaptureCompletedAt, laterCaptureCompletedAt) {
+  const {protectedCatalog,candidates} = await archivedAccountErasureReplayAdmission(olderCaptureCompletedAt,laterCaptureCompletedAt);
+  const comparison = restoredAccountErasureComparisonSql(olderCaptureCompletedAt).slice(0, -1);
+  const result = 'pg_temp.rr_restore_erasure_replay_preflight';
+  return `create temp table ${result}(report jsonb) on commit drop;
+do $restore_replay_preflight$
+declare
+  original jsonb; surviving integer; candidates integer := 0;
+begin
+  select (${comparison}) into strict original;
+  surviving := (original->>'survivingAuthUsers')::integer;
+  if surviving > 0 and original->>'authUuidFencePresent' = 'true'
+    and original->>'unrelatedControlPresent' = 'true' and (original->>'stagedUnconfirmed')::integer = 0 then
+    begin
+      if ${protectedCatalog} then
+        select count(*) into candidates ${candidates};
       end if;
     exception when undefined_table or undefined_column or undefined_function or insufficient_privilege or lock_not_available then
       -- An older or incompatible protected schema cannot qualify a candidate.
@@ -164,6 +171,74 @@ begin
 end;
 $restore_replay_preflight$;
 select report from ${result};`;
+}
+
+// Test-only probe after the owned test transaction has staged the journal COPY.
+// The rollback is part of the probe. No prepared operation or temporary receipt
+// can authorize a separate GoTrue request after it completes.
+export async function restoredAccountErasureReplayPgProbeSql(olderCaptureCompletedAt,laterCaptureCompletedAt) {
+  const {protectedCatalog,candidates} = await archivedAccountErasureReplayAdmission(olderCaptureCompletedAt,laterCaptureCompletedAt);
+  const comparison = restoredAccountErasureComparisonSql(olderCaptureCompletedAt).slice(0, -1);
+  const journal = restoredAccountErasureJournalTable, result = 'pg_temp.rr_restore_erasure_pg_probe';
+  const controlSnapshot = `jsonb_build_array(to_jsonb(u),to_jsonb(p),
+    (select jsonb_agg(to_jsonb(o) order by o.id) from public.observations o where o.user_id = u.id))`;
+  return `create temp table ${result}(report jsonb) on commit drop;
+do $restore_replay_pg_probe$
+declare
+  original jsonb; candidate public.account_erasure_operations%rowtype; donor_before jsonb;
+  control_id uuid; control_before jsonb; expected_observations integer;
+  staged integer := 0; removed integer := 0; outcome text := 'ERASURE_REPLAY_PRECONDITION_HELD';
+begin
+  lock table public.account_erasure_operations, auth.users, auth.sessions, auth.refresh_tokens, auth.identities,
+    public.profiles, public.observations, public.account_activity_journal, public.account_statistics_preferences,
+    public.user_permissions, public.app_user_roles, public.handbook_reviews, public.handbook_review_versions,
+    public.admin_documents, public.admin_document_versions, public.admin_audit_log, auth.scim_users,
+    storage.objects, storage.buckets, storage.s3_multipart_uploads, storage.s3_multipart_uploads_parts,
+    public.account_inactivity_notices, public.account_automatic_erasure_admissions, public.trip_erasure_recovery_gate
+    in share row exclusive mode nowait;
+  select (${comparison}) into strict original;
+  if original->>'status' = 'CONFIRMED_ERASURE_PRESENT' and (original->>'survivingAuthUsers')::integer = 1
+    and (original->>'stagedUnconfirmed')::integer = 0 and original->>'authUuidFencePresent' = 'true'
+    and original->>'unrelatedControlPresent' = 'true' and ${protectedCatalog} then
+    select j.* into strict candidate ${candidates} and j.state = 'COMPLETE';
+    donor_before := to_jsonb(candidate);
+    select u.id,${controlSnapshot} into strict control_id,control_before
+    from auth.users u join public.profiles p on p.id = u.id where p.is_active and p.role <> 'owner'
+      and not exists(select from ${journal} j where j.target_user_id = u.id) order by u.id limit 1;
+    select count(*) into expected_observations from public.observations where user_id = candidate.target_user_id;
+    if expected_observations > 0 then
+      -- Same scoped profile and observation effects as the normal PG stage.
+      -- The probe never claims, stages or replaces an active outbox row.
+      update public.profiles set is_active = false where id = candidate.target_user_id and is_active;
+      get diagnostics staged = row_count;
+      delete from public.observations where user_id = candidate.target_user_id;
+      get diagnostics removed = row_count;
+      if staged <> 1 or removed <> expected_observations
+        or not exists(select from public.profiles where id = candidate.target_user_id and not is_active)
+        or exists(select from public.observations where user_id = candidate.target_user_id)
+        or not exists(select from auth.users where id = candidate.target_user_id
+          and created_at = candidate.auth_user_created_at::timestamptz)
+        or exists(select from public.account_erasure_operations where operation_id = candidate.operation_id
+          or target_user_id = candidate.target_user_id)
+        or (select to_jsonb(j) from ${journal} j where j.operation_id = candidate.operation_id) is distinct from donor_before
+        or (select ${controlSnapshot} from auth.users u join public.profiles p on p.id = u.id where u.id = control_id)
+          is distinct from control_before then
+        raise exception 'ISOLATED_ERASURE_PG_PROBE_READBACK' using errcode = '23514';
+      end if;
+      outcome := 'ISOLATED_ERASURE_PG_EFFECT_OBSERVED';
+    end if;
+  end if;
+  insert into ${result} values (jsonb_build_object('status',outcome,'stagedProfiles',staged,'removedObservations',removed,
+    'authDeleteAttempted',false,'d1AcknowledgementCopied',false,'replayAuthority',false,'reopenAuthority',false));
+exception
+  when no_data_found or too_many_rows or check_violation or unique_violation or insufficient_privilege or lock_not_available
+    or undefined_table or undefined_column or undefined_function or sqlstate '55000' then
+    insert into ${result} values (jsonb_build_object('status','ERASURE_REPLAY_PRECONDITION_HELD','stagedProfiles',0,'removedObservations',0,
+      'authDeleteAttempted',false,'d1AcknowledgementCopied',false,'replayAuthority',false,'reopenAuthority',false));
+end;
+$restore_replay_pg_probe$;
+select report from ${result};
+rollback;`;
 }
 
 // Private restore preparation only. A caller must bind this to the authenticated

@@ -17,7 +17,8 @@ import {accountErasureCatalogQuery,accountErasureCheckReference,readAccountErasu
 import {accountErasureNativeFixtureSql} from './lib/account-erasure-outbox-native-fixture.mjs';
 import {restoredAccountErasureComparisonSql,restoredAccountErasureFenceRecoverySql,restoredAccountErasureJournalStageSql,
   restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope,
-  restoredAccountErasureFenceRecoveryScope,restoredAccountErasureReplayPreflightSql} from './lib/pg-restore-account-erasure-comparison.mjs';
+  restoredAccountErasureFenceRecoveryScope,restoredAccountErasureReplayPgProbeSql,
+  restoredAccountErasureReplayPreflightSql} from './lib/pg-restore-account-erasure-comparison.mjs';
 import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 import {externalOwnerSubject} from '../supabase/functions/_shared/trip-storage.js';
 import {exerciseIsolatedTripErasureSqlite} from './lib/isolated-trip-erasure-sqlite.mjs';
@@ -4833,6 +4834,10 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       assert(prepared.includes(`pg_staged_at <= timestamptz '${cutoff}'`));
       assert(prepared.includes(`auth_absent_at > timestamptz '${journal.captureWindow.completedAt}'`));
       assert(prepared.includes("'d1AcknowledgementCopied',false,'reopenAuthority',false"));
+      const localProbe=await restoredAccountErasureReplayPgProbeSql(cutoff,journal.captureWindow.completedAt);
+      assert(localProbe.endsWith('\nrollback;'));
+      assert(!/insert into public\.account_erasure_operations/i.test(localProbe));
+      assert(!input.includes('rr_restore_erasure_pg_probe')&&!prepared.includes('rr_restore_erasure_pg_probe'));
       await assert.rejects(()=>archiveErasureComparisonInput(c,{
         ...restored,captureWindow:{completedAt:journal.captureWindow.startedAt},
       },journal,parity),{code:'ARCHIVE_ERASURE_JOURNAL_NOT_LATER'});
