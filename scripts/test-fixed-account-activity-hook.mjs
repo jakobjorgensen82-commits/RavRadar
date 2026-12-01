@@ -1160,14 +1160,23 @@ test('normal catalogue read qualifies the installed signup bootstrap without rea
     RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: 'catalog-read' };
   delete env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION;
   let calls = 0;
-  let rows = nativeReceiptRows();
+  const { installed } = sessionGuardCatalogRows({ fixedChecks: true });
+  let rows;
+  let hookResponse = () => configResponse(true, expectedUri);
   const fetchImpl = async (url, request) => {
     calls++;
+    if (url.endsWith('/config/auth')) {
+      assert.equal(url, 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/config/auth');
+      assert.equal(request.method, 'GET');
+      assert.equal(request.body, undefined);
+      return hookResponse();
+    }
     assert.equal(url, 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query');
     assert.equal(request.method, 'POST');
     const body = JSON.parse(request.body);
     assert.equal(body.read_only, true);
     assert.match(body.query, /from public\.account_native_activity_receipt/);
+    assert.match(body.query, /account_session_activity_verification/);
     assert.match(body.query, /from pg_catalog\.pg_trigger t/);
     assert.match(body.query, /t\.tgtype = 21/);
     assert.match(body.query, /t\.tgattr::text = email\.attnum::text/);
@@ -1217,17 +1226,25 @@ test('normal catalogue read qualifies the installed signup bootstrap without rea
       { status: 'SIGNUP_BOOTSTRAP_CATALOG_VERIFIED', installerVersion: '4.0.43', executeAcl: valid.executeAcl }],
   ];
   for (const [fixture, status, metadata, signupBootstrap] of cases) {
-    rows = nativeReceiptRows(fixture);
+    rows = structuredClone(installed);
+    rows[0].receipt = nativeReceiptRows(fixture)[0].receipt;
     rows[0].signupBootstrap = metadata;
     assert.deepEqual(await read(), {
       status, sourceBodyAndAclVerified: true, nativeCaptureObserved: fixture === 'CAPTURED',
       authResponseObserved: false, activityEligibility: 'HOLD', coverageStartAuthority: false,
-      noticesEnabled: false, automaticDeletionEnabled: false, signupBootstrap,
+      noticesEnabled: false, automaticDeletionEnabled: false, signupBootstrap, authHookStatus: 'HOOK_ENABLED_EXPECTED',
     });
   }
-  rows = goodHookCatalog();
+  hookResponse = () => new Response(syntheticSecret, { status: 403 });
+  const configRefused = await read();
+  assert.equal(configRefused.signupBootstrap.status, 'SIGNUP_BOOTSTRAP_CATALOG_VERIFIED');
+  assert.equal(configRefused.authHookStatus, 'PERMISSION_REFUSED');
+  assert(!JSON.stringify(configRefused).includes(syntheticSecret));
+
+  rows = nativeReceiptRows('CAPTURED');
+  rows[0].signupBootstrap = [valid];
   assert.deepEqual(await read(), { status: 'NATIVE_RECEIPT_REFUSED' });
-  assert.equal(calls, cases.length + 1, 'one read per permitted attempt, with no further transport on refusal');
+  assert.equal(calls, 2 * (cases.length + 1) + 1, 'no Auth config transport after a catalogue refusal');
 });
 
 test('arm admits exactly unarmed, Auth disabled with an empty URI, and the same epochs on readback', async () => {

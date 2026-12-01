@@ -384,6 +384,7 @@ export async function verifyRawCacheRotationOwner({sourceHead, ownerRunId, publi
 // or movement of that versioned B/S. The read-only builder cannot call this.
 export async function retireVerifiedRawCache({
   repository, githubToken, readSnapshot, verifyOwner, current, restoredSuccessor, retained, request = fetch,
+  afterPublication = false,
 }) {
   const hold = reason => ({status: 'HOLD', reason, retire: []});
   if (repository !== PRODUCTION_REPOSITORY || typeof githubToken !== 'string' || !githubToken
@@ -398,7 +399,8 @@ export async function retireVerifiedRawCache({
   if (plan.status !== 'READY' || plan.retire.length !== 1) return plan;
 
   const [oldest] = plan.retire;
-  const expected = completeCacheInventory(after.inventory).filter(row => row.id !== oldest.id);
+  const priorInventory = completeCacheInventory(after.inventory);
+  const expected = priorInventory.filter(row => row.id !== oldest.id);
   const protectedRows = completeProtectedCaches(after.protection);
   await verifyOwner();
   let acknowledged = false;
@@ -410,20 +412,34 @@ export async function retireVerifiedRawCache({
     });
     acknowledged = response?.status === 204 && response.redirected === false;
   } catch {
-    // An ambiguous write must never be repeated. Check the inventory once.
+    // The mutation is never repeated. The exact stock can still be read.
   }
-  try {
+  const observeRetirement = async () => {
     await verifyOwner();
-    const observed = await readSnapshot();
-    const same = JSON.stringify(completeCacheInventory(observed?.inventory)) === JSON.stringify(expected)
-      && JSON.stringify(completeProtectedCaches(observed?.protection)) === JSON.stringify(protectedRows);
-    if (acknowledged && same) {
+    let observed;
+    try {
+      observed = await readSnapshot();
+    } catch (error) {
+      if (afterPublication && error?.message === 'GITHUB_CACHE_INVENTORY_CHANGED') return 'PENDING';
+      throw error;
+    }
+    if (!isDeepStrictEqual(completeProtectedCaches(observed?.protection), protectedRows)) return 'UNCONFIRMED';
+    const inventory = completeCacheInventory(observed?.inventory);
+    if (isDeepStrictEqual(inventory, expected)) return 'ABSENT';
+    return isDeepStrictEqual(inventory, priorInventory) ? 'PENDING' : 'UNCONFIRMED';
+  };
+  try {
+    let observation = await observeRetirement();
+    if (afterPublication && (observation === 'PENDING' || (observation === 'ABSENT' && !acknowledged))) {
+      observation = await observeRetirement();
+    }
+    if (observation === 'ABSENT' && (acknowledged || afterPublication)) {
       await verifyOwner();
       const remainingRawCopies = expected.filter(row => isMainRawCache(row)).length;
-      return {status: 'RETIRED', cacheId: oldest.id, remainingRawCopies};
+      return {status: acknowledged ? 'RETIRED' : 'ABSENCE_VERIFIED', cacheId: oldest.id, remainingRawCopies};
     }
   } catch {
-    // Preserve uncertainty and never move on to a second deletion.
+    // Unproved ownership, pins or stock blocks any further mutation.
   }
   return hold('cache-retirement-not-confirmed');
 }
@@ -496,12 +512,14 @@ export async function closeRawCacheOverlapFromHandoff({bytes, scope, githubToken
   };
   const options = {repository, githubToken, readSnapshot, verifyOwner, current, restoredSuccessor, retained, request};
   const {retired, lastDecision} = savedCoverage
-    ? await retireVerifiedRawCache(options).then(result => ({
+    ? await retireVerifiedRawCache({...options, afterPublication: true}).then(result => ({
       retired: result.status === 'RETIRED' ? [result.cacheId] : [],
       lastDecision: result,
     }))
     : await closeRawCacheOverlap(options);
-  if ((lastDecision.status === 'RETIRED' && lastDecision.remainingRawCopies === 2)
+  const observedTwo = savedCoverage && lastDecision.status === 'ABSENCE_VERIFIED'
+    && lastDecision.remainingRawCopies === 2;
+  if (observedTwo || (lastDecision.status === 'RETIRED' && lastDecision.remainingRawCopies === 2)
       || (lastDecision.status === 'READY' && lastDecision.reason === 'already-two-raw-caches')) {
     return {status: 'READY', reason: 'two-verified-raw-caches', retiredCount: retired.length};
   }
