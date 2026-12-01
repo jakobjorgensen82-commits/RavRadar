@@ -1067,7 +1067,7 @@ let actualCurrentAfter598SourceVerified=false;
 let actualCurrentAfter599SourceVerified=false;
 let actualCurrentAfter601SourceVerified=false;
 let maps,zips,selectedReceipt,selectedZip,selectedMetadata,rows=[],cases=0,actualProcesses=0,calls=0;
-const state={movedReview:false,movedEventMerge:false,missingReview:false,wrongPlan:false,merged:false,
+const state={movedReview:false,movedEventMerge:false,staleMergeProjection:false,missingReview:false,wrongPlan:false,merged:false,
   baseTip:null,projectedBase:null,refreshProjectedBase:false,hintOverride:null,duplicateReview:false,malformedReview:false,headMismatch:false,expiredFull:false,laterNegative:false,modernWorkflow:false,ownedCacheNativeWorkflow:false,fullModernWorkflow:false,sdkStepFault:null};
 const fallbackOnlyCommits=new Set();let observedRoutes=[],unexpectedRoutes=[],fixtureFailures=[],fallbackDiscoveries=[];
 const scenarios=[];
@@ -1146,7 +1146,7 @@ function currentPull(){
     body=('Synthetic fixture only\n<!-- RAVRADAR_CURRENT_CHANGE_REVIEW_V4 '+JSON.stringify(review)+' -->\n').repeat(state.duplicateReview?2:1);
   }
   const projectedBase=state.refreshProjectedBase&&rows.length?state.baseTip??base:state.projectedBase;
-  const openMerge=state.movedEventMerge&&rows.length?'e'.repeat(40):currentEventMerge().sha;
+  const openMerge=state.staleMergeProjection?null:state.movedEventMerge&&rows.length?'e'.repeat(40):currentEventMerge().sha;
   return {number:selectedPr,state:state.merged?'closed':'open',merge_commit_sha:state.merged?main:openMerge,
     ...(state.merged?{merged_at:stamp(24)}:{}),
     user:{login:native.ORIGIN.repository.split('/')[0]},head:{sha:head,ref:'codex/synthetic-domain-current',repo:{full_name:native.ORIGIN.repository}},
@@ -1235,6 +1235,10 @@ async function transport(url,options){
   assert.equal(options.headers.Authorization,'Bearer synthetic-never-live');const route=target.pathname+target.search;
   observedRoutes.push(route);
   if(route===repo+'/pulls/'+selectedPr)return Response.json(currentPull());
+  if(route===repo+'/git/ref/pull/'+selectedPr+'/merge')return Response.json({
+    ref:'refs/pull/'+selectedPr+'/merge',
+    object:{type:'commit',sha:state.movedEventMerge&&rows.length?'e'.repeat(40):currentEventMerge().sha},
+  });
   if(route===actions+'/runs/'+selectedRun)return Response.json(run(true));
   if(route===actions+'/runs/'+selectedRun+'/attempts/1/jobs?per_page=100')return Response.json({total_count:1,jobs:[jobs(true)]});
   const match=new RegExp('^'+actions+'/artifacts/([0-9]+)/zip$').exec(route);
@@ -1251,7 +1255,8 @@ async function transport(url,options){
 }
 function configure(candidate){
   head=candidate;checkout(head);rows=[];observedRoutes=[];unexpectedRoutes=[];fixtureFailures=[];fallbackDiscoveries=[];
-  state.missingReview=false;state.movedReview=false;state.movedEventMerge=false;state.wrongPlan=false;state.merged=false;state.closedBaseTip=null;
+  state.missingReview=false;state.movedReview=false;state.movedEventMerge=false;state.staleMergeProjection=false;
+  state.wrongPlan=false;state.merged=false;state.closedBaseTip=null;
   state.modernWorkflow=false;state.ownedCacheNativeWorkflow=false;state.fullModernWorkflow=false;state.sdkStepFault=null;
   state.baseTip=null;state.projectedBase=null;state.refreshProjectedBase=false;state.hintOverride=null;state.duplicateReview=false;state.malformedReview=false;state.headMismatch=false;state.expiredFull=false;state.laterNegative=false;state.laterNegativeAt=null;state.negativeDuringTargets=false;main=null;
   Object.assign(process.env,{GITHUB_EVENT_NAME:'pull_request',GITHUB_REPOSITORY:native.ORIGIN.repository,SOURCE_GATE_HEAD_SHA:head,
@@ -2232,9 +2237,19 @@ try{
   scenarios.push('missing wrong or changed independent review gives no receipt');
   configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
   state.movedEventMerge=true;rebuildMaps();
-  await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_MOVED/);
+  await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
   assert.equal(rows.length,baselinePlan.commands.length);
-  cases++;scenarios.push('a changed GitHub merge commit gives no receipt after otherwise successful targets');
+  cases++;scenarios.push('a changed GitHub merge ref gives no receipt after otherwise successful targets');
+
+  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  state.staleMergeProjection=true;rebuildMaps();
+  const beforeMergeRefReads=observedRoutes.length;
+  const stableRef=await coordinate();
+  assert.equal(stableRef.selection,'TARGETED');
+  assert.equal(rows.length,baselinePlan.commands.length);
+  assert.equal(observedRoutes.slice(beforeMergeRefReads)
+    .filter(route=>route===repo+'/git/ref/pull/'+selectedPr+'/merge').length,2);
+  cases++;scenarios.push('a delayed PR merge projection verifies the event against the exact Git ref before and after the targets');
 
   const target='scripts/test-source-current-contracts.mjs';
   assert(targetFiles.includes(target));
