@@ -244,6 +244,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST,
     PUBLIC_RUNTIME_AUDIT_SOURCE_TEST,
   ],
+  zoneWeatherCoverage:['node --test scripts/test-zone-mode-weather-coverage.mjs'],
   runtimeAudit:[
     PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST,
     "node scripts/test-ravscore-public-data-service-binding.mjs",
@@ -619,6 +620,11 @@ const PATH_AREAS=freeze({
     "scripts/test-ravscore-integrated-public-runtime-audit.mjs",
     "scripts/update-weather.mjs",
     "scripts/lib/water-source-forecast-routing.mjs"
+  ],
+  zoneWeatherCoverage:[
+    'scripts/lib/zone-mode-weather-coverage.mjs',
+    'scripts/audit-implementation-plan-4.0.25.mjs',
+    'scripts/test-zone-mode-weather-coverage.mjs',
   ],
   weatherProgressRecovery:[
     'scripts/lib/build-operational-weather-progress-pack.mjs',
