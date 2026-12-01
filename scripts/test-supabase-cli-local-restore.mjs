@@ -1042,14 +1042,19 @@ function authRequestShape(c,p,route,body,method,status){
   return {method:actualMethod,admin:route==='/admin/users'||Boolean(adminUser),readback,
     kind:adminUser?(actualMethod==='DELETE'?'DELETE':'ADMIN_USER'):logout?'LOGOUT':refresh?'REFRESH':route==='/admin/users'?'CREATE':route==='/user'?'USER':'PASSWORD'};
 }
-async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
+async function auth(c,p,route,{body=null,token=null,status=200,method=null,nativeV2=false}={}){
   const shape=authRequestShape(c,p,route,body,method,status);
-  c.stage=p.side+'_AUTH_'+shape.kind;
+  const authStage=p.side+'_AUTH_'+(nativeV2?'V2_':'')+shape.kind;
+  c.stage=authStage;
+  need(!nativeV2||['PASSWORD','REFRESH','LOGOUT'].includes(shape.kind),'NATIVE_ACTIVITY_V2_ROUTE');
   need(Date.now()<c.deadline,'OPERATION_DEADLINE');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(10_000,c.deadline-Date.now()));
   try{
     const endpoint=c.archive?await archiveAuthEndpoint(c,p):null;
-    const url=new URL('/auth/v1'+route,endpoint?'http://'+endpoint.address+':8000':p.api),headers={apikey:shape.admin?p.service:p.anon};
+    const v2=nativeV2?await syntheticV2AuthEndpoint(c,p):null;
+    const url=v2?new URL(route,v2.url):new URL('/auth/v1'+route,endpoint?'http://'+endpoint.address+':8000':p.api);
+    const headers={apikey:shape.admin?p.service:p.anon};
+    c.stage=authStage;
     if(token)headers.Authorization='Bearer '+token;if(body)headers['Content-Type']='application/json';
     const response=await fetch(url,{method:shape.method,headers,body:body?JSON.stringify(body):undefined,
       redirect:'error',signal:controller.signal});
@@ -1058,7 +1063,9 @@ async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
     try{while(reader){const part=await reader.read();if(part.done)break;n+=part.value.length;need(n<=64*1024,'AUTH_BODY_BOUND');chunks.push(Buffer.from(part.value));}}
     finally{await reader?.cancel().catch(()=>{});}
     if(endpoint)assert.deepEqual(await archiveAuthEndpoint(c,p),endpoint,'ARCHIVE_AUTH_ENDPOINT_MOVED');
-    c.authRequests.push({project:p.side,kind:c.stage,status:response.status,bodyBytes:n});
+    if(v2)assert.deepEqual(await syntheticV2AuthEndpoint(c,p),v2,'NATIVE_ACTIVITY_V2_ENDPOINT_MOVED');
+    c.stage=authStage;
+    c.authRequests.push({project:p.side,kind:authStage,status:response.status,bodyBytes:n});
     need(shape.readback?status.includes(response.status):response.status===status,'AUTH_STATUS_'+response.status);
     const user=response.status===200?JSON.parse(Buffer.concat(chunks).toString('utf8')):null;
     return shape.readback?{status:response.status,user}:user;
@@ -1198,6 +1205,67 @@ async function restartSyntheticBWithNativeHook(c,p){
   p.api=localUrl(status.API_URL,'api');p.dbUrl=localUrl(status.DB_URL,'db');
   need(typeof status.ANON_KEY==='string'&&status.ANON_KEY.length>32&&typeof status.SERVICE_ROLE_KEY==='string'
     &&status.SERVICE_ROLE_KEY.length>32,'LOCAL_RUNTIME_KEYS_REQUIRED');p.anon=status.ANON_KEY;p.service=status.SERVICE_ROLE_KEY;
+}
+const NATIVE_V2_AUTH_PORT=9998;
+const NATIVE_V2_AUTH_PID='/tmp/rr-fixture-gotrue-v2.pid';
+async function syntheticV2AuthEndpoint(c,p){
+  need(c.archive===false&&p.side==='B'&&p.id==='rr_restore_'+c.owner.replace('-','_')+'_b'
+    &&p.dir===path.join(c.root,'B')&&p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_V2_SYNTHETIC_B_ONLY');
+  const info=(await jsonCommand(c,'NATIVE_ACTIVITY_V2_AUTH_OWNER',['inspect',p.auth]))[0];
+  need(ownedContainer(info,p,'auth')===p.auth,'NATIVE_ACTIVITY_V2_AUTH_OWNER');
+  const network=(await jsonCommand(c,'NATIVE_ACTIVITY_V2_NETWORK',['network','inspect',p.network]))[0];
+  const endpoint=info.NetworkSettings.Networks[p.network],member=network.Containers?.[p.auth];
+  const address=endpoint?.IPAddress;
+  need(network.Id===p.networkId&&network.Name===p.network&&network.Driver==='bridge'&&network.Scope==='local'
+    &&network.Labels?.['ravradar.synthetic.restore.owner']===c.owner&&endpoint.NetworkID===p.networkId
+    &&isIPv4(address)&&/^(?:10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address)
+    &&member?.Name===info.Name.slice(1)&&member.IPv4Address===address+'/'+endpoint.IPPrefixLen
+    &&/^[a-f0-9]{64}$/.test(endpoint.EndpointID??'')&&member.EndpointID===endpoint.EndpointID,
+    'NATIVE_ACTIVITY_V2_ENDPOINT');
+  return {url:'http://'+address+':'+NATIVE_V2_AUTH_PORT,identity:p.auth+':'+endpoint.EndpointID};
+}
+async function startSyntheticV2Auth(c,p){
+  const endpoint=await syntheticV2AuthEndpoint(c,p);
+  // The pinned CLI has no algorithm-version setting. The same pinned GoTrue
+  // binary inherits B's owned DB and hook settings on a second, unpublished
+  // port. Stopping the owned Auth container also terminates this process.
+  await command(c,'NATIVE_ACTIVITY_V2_START','docker',['exec','--detach',
+    '--env','GOTRUE_API_PORT='+NATIVE_V2_AUTH_PORT,
+    '--env','GOTRUE_SECURITY_REFRESH_TOKEN_ALGORITHM_VERSION=2',
+    '--env','GOTRUE_SECURITY_REFRESH_TOKEN_ALLOW_REUSE=false',
+    '--env','GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED=true',
+    p.auth,'sh','-ceu','umask 077; set -C; printf "%s\n" "$$" > "$1"; exec /usr/local/bin/auth',
+    'rr-fixture-gotrue-v2',NATIVE_V2_AUTH_PID],{maxMs:10_000});
+  const until=Math.min(c.deadline,Date.now()+10_000);
+  while(Date.now()<until){
+    const response=await fetch(endpoint.url+'/health',{redirect:'error',signal:AbortSignal.timeout(1_000)}).catch(()=>null);
+    if(response){await response.body?.cancel().catch(()=>{});if(response.ok){
+      assert.deepEqual(await syntheticV2AuthEndpoint(c,p),endpoint,'NATIVE_ACTIVITY_V2_ENDPOINT_MOVED');
+      return;
+    }}
+    await sleep(100);
+  }
+  need(false,'NATIVE_ACTIVITY_V2_HEALTH');
+}
+async function stopSyntheticV2Auth(c,p){
+  await syntheticV2AuthEndpoint(c,p);
+  const script=String.raw`
+test -e "$1" || exit 0
+read -r pid < "$1"
+case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
+test "$pid" -gt 1
+if kill -0 "$pid" 2>/dev/null; then
+  test "$(readlink "/proc/$pid/exe")" = /usr/local/bin/auth
+  kill -TERM "$pid"
+  for i in 1 2 3 4 5; do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$pid" 2>/dev/null; then exit 1; fi
+fi
+rm "$1"
+`;
+  await command(c,'NATIVE_ACTIVITY_V2_STOP','docker',['exec',p.auth,'sh','-ceu',script,'rr-fixture-gotrue-v2',NATIVE_V2_AUTH_PID],{maxMs:8_000});
 }
 function syntheticNativeActivityInstrumentationSql(){return String.raw`
 create table public.rr_native_activity_probe(singleton boolean primary key default true check(singleton),
@@ -1482,6 +1550,100 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       await new Promise(resolve=>setTimeout(resolve,10));}while(Date.now()<until);
     need(false,'NATIVE_ACTIVITY_RACE_NOT_OBSERVED');
   };
+  const checkV2Issuance=async hookEnabled=>{
+    const target=await fresh();await flags(target.id);
+    const initial=await snapshot(target.id);
+    // This temporary observer runs in the same transaction as Auth in owned B.
+    // It admits only this synthetic UUID and never stores token or claim data.
+    await sql(`create table public.rr_fixture_v2_sessions (
+      user_id uuid primary key, session_id uuid, inserts int not null default 0, refreshes int not null default 0,
+      abort_refresh boolean not null default false);
+      insert into public.rr_fixture_v2_sessions(user_id) values ('${target.id}');
+      revoke all on public.rr_fixture_v2_sessions from public,anon,authenticated,service_role,supabase_auth_admin;
+      create function public.rr_fixture_v2_session_observer() returns trigger
+      language plpgsql security definer set search_path='' as $observer$
+      declare fail_after_write boolean;
+      begin
+        if TG_OP = 'INSERT' then
+          update public.rr_fixture_v2_sessions set inserts=inserts+1,session_id=new.id where user_id=new.user_id;
+        elsif new.refreshed_at is distinct from old.refreshed_at then
+          update public.rr_fixture_v2_sessions set refreshes=refreshes+1 where user_id=new.user_id and session_id=new.id
+          returning abort_refresh into fail_after_write;
+          if fail_after_write then raise exception 'FIXTURE_V2_ABORT_AFTER_SESSION_OBSERVATION'; end if;
+        end if;
+        return new;
+      end;
+      $observer$;
+      revoke all on function public.rr_fixture_v2_session_observer() from public,anon,authenticated,service_role,supabase_auth_admin;
+      create trigger rr_fixture_v2_session_observer after insert or update of refreshed_at on auth.sessions
+      for each row execute function public.rr_fixture_v2_session_observer();`);
+    try{
+      await startSyntheticV2Auth(c,p);
+      const issued=await auth(c,p,'/token?grant_type=password',{nativeV2:true,body:{email:target.email,password:target.password}});
+      const sid=syntheticIssuedJwtClaims(issued.access_token,target.id).sessionId;
+      const readSession=()=>value(`select jsonb_build_object('count',count(*),
+        'v2',coalesce(bool_and(refresh_token_hmac_key is not null),false),
+        'counter',max(refresh_token_counter)::text,
+        'refreshedMicros',max((extract(epoch from refreshed_at)*1000000)::bigint)::text)
+        from auth.sessions where user_id='${target.id}' and id='${sid}';`);
+      const witness=()=>value(`select jsonb_build_object('sameSession',session_id='${sid}','inserts',inserts,'refreshes',refreshes)
+        from public.rr_fixture_v2_sessions where user_id='${target.id}';`);
+      const afterLogin=await readSession();
+      assert.deepEqual(await witness(),{sameSession:true,inserts:1,refreshes:0});
+      need(afterLogin.count===1&&afterLogin.v2&&/^\d+$/.test(afterLogin.counter),'NATIVE_ACTIVITY_V2_SESSION_REQUIRED');
+      const refresh=async(refreshToken,status=200)=>{
+        const result=await auth(c,p,'/token?grant_type=refresh_token',{nativeV2:true,status,body:{refresh_token:refreshToken}});
+        if(status===200)need(syntheticIssuedJwtClaims(result.access_token,target.id).sessionId===sid,'NATIVE_ACTIVITY_V2_SESSION_CHANGED');
+        return result;
+      };
+      await refresh(issued.refresh_token);
+      const afterRefresh=await readSession();
+      assert.deepEqual(await witness(),{sameSession:true,inserts:1,refreshes:1});
+      const reused=await refresh(issued.refresh_token);
+      const afterReuse=await readSession();
+      const committedWitness=await witness();
+      assert.deepEqual(committedWitness,{sameSession:true,inserts:1,refreshes:2});
+      need(afterRefresh.count===1&&afterRefresh.v2&&afterReuse.count===1&&afterReuse.v2
+        &&BigInt(afterRefresh.counter)===BigInt(afterLogin.counter)+1n&&afterReuse.counter===afterRefresh.counter
+        &&typeof afterRefresh.refreshedMicros==='string'&&typeof afterReuse.refreshedMicros==='string'
+        &&BigInt(afterReuse.refreshedMicros)>BigInt(afterRefresh.refreshedMicros),'NATIVE_ACTIVITY_V2_COMMIT');
+      const activity=await snapshot(target.id);
+      const noSession={count:0,v2:false,counter:null,refreshedMicros:null};
+      if(!hookEnabled){
+        assert.deepEqual(activity,{...initial,sessions:1});
+        await auth(c,p,'/logout?scope=global',{nativeV2:true,method:'POST',token:reused.access_token,status:204});
+        assert.deepEqual(await readSession(),noSession);
+        assert.deepEqual(await witness(),committedWitness);
+        assert.deepEqual(await snapshot(target.id),initial);
+        pass('B0_V2_ISSUANCE_AND_REUSE_WITHOUT_HOOK_THEN_LOGOUT');
+        return;
+      }
+      need(activity.calls===3&&activity.activity==='3'&&activity.journal!==null,'NATIVE_ACTIVITY_V2_HOOK_CAPTURE');
+      // Fail after the observer's write, so this also tests its own rollback.
+      await sql("update public.rr_fixture_v2_sessions set abort_refresh=true;");
+      const beforeAbort=await snapshot(target.id);
+      await refresh(reused.refresh_token,500);
+      assert.deepEqual(await snapshot(target.id),beforeAbort);
+      assert.deepEqual(await readSession(),afterReuse);
+      assert.deepEqual(await witness(),committedWitness);
+      await sql("update public.rr_fixture_v2_sessions set abort_refresh=false;");
+      const next=await refresh(reused.refresh_token);await refresh(next.refresh_token);
+      await sql(`update auth.sessions set refreshed_at=clock_timestamp()-interval '1 day' where id='${sid}' and user_id='${target.id}';`);
+      const beforeReject=await readSession();
+      need(beforeReject.v2&&BigInt(beforeReject.counter)>BigInt(afterLogin.counter)+1n,'NATIVE_ACTIVITY_V2_REJECT_PRECONDITION');
+      await flags(target.id,{capture:true,invalid:true});const beforeRevoke=await snapshot(target.id),beforeRevokeWitness=await witness();
+      await refresh(issued.refresh_token,400);
+      assert.deepEqual(await readSession(),noSession);
+      assert.deepEqual(await witness(),beforeRevokeWitness);
+      assert.deepEqual(await snapshot(target.id),{...beforeRevoke,sessions:0});
+      await flags(target.id);
+      pass('B1_V2_CAPTURE_ABORT_ROLLBACK_AND_REJECTED_REUSE');
+    }finally{
+      await stopSyntheticV2Auth(c,p);
+      await sql(`drop trigger rr_fixture_v2_session_observer on auth.sessions;
+        drop function public.rr_fixture_v2_session_observer();drop table public.rr_fixture_v2_sessions;`);
+    }
+  };
   // All asynchronous native/psql calls are owned and settled before outer B cleanup.
   let firstError=null;
   try{
@@ -1515,8 +1677,10 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.deepEqual(await sessionState(),{count:0,refreshedMicros:null});
     assert.deepEqual(await snapshot(gapUser.id),beforeGap);
     pass('B0_AUTH_SESSIONS_OBSERVABLE_WITHOUT_HOOK_AND_REMOVED_ON_LOGOUT');
+    await checkV2Issuance(false);
 
     await restartSyntheticBWithNativeHook(c,p);
+    await checkV2Issuance(true);
     const target=await fresh();await flags(target.id);let notice=await qualify(target),before=await snapshot(target.id);
     const issued=await login(target);syntheticIssuedJwtClaims(issued.access_token,target.id);
     let after=await snapshot(target.id);need(BigInt(after.activity)===BigInt(before.activity)+1n&&after.calls===1,'NATIVE_ACTIVITY_PASSWORD_COMMIT');
