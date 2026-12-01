@@ -230,6 +230,9 @@ const automaticAccountOffModes = [
   '--qualify-account-erasure-expert-address-source',
   '--read-account-erasure-expert-address-predecessor',
   '--read-account-erasure-expert-address-installed',
+  '--qualify-account-session-activity-guard-source',
+  '--read-account-session-activity-guard-before',
+  '--read-account-session-activity-guard-installed',
 ];
 if (automaticAccountOffModes.includes(appProofMode)) {
   try {
@@ -243,14 +246,36 @@ if (automaticAccountOffModes.includes(appProofMode)) {
       'jakobjorgensen82-commits/RavRadar/.github/workflows/apply-weather-model-binding-only.yml@refs/heads/main');
     const delivery = appProofMode.includes('account-notice-delivery');
     const expert = appProofMode.includes('account-erasure-expert-address');
-    const confirmation = expert ? 'APPLY-ACCOUNT-EXPERT-ADDRESS'
+    const sessionGuard = appProofMode.includes('account-session-activity-guard');
+    const confirmation = sessionGuard ? 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD'
+      : expert ? 'APPLY-ACCOUNT-EXPERT-ADDRESS'
       : delivery ? 'APPLY-ACCOUNT-NOTICE-DELIVERY' : 'APPLY-AUTOMATIC-ACCOUNT-OFF';
     assert.equal(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION, confirmation);
     assert.match(process.env.GITHUB_SHA ?? '', /^[a-f0-9]{40}$/);
     const head = execFileSync('git', ['rev-parse', 'HEAD^{commit}'], {encoding:'utf8', timeout:10000}).trim();
     assert.equal(head, process.env.GITHUB_SHA);
 
-    if (appProofMode === '--qualify-account-notice-delivery-source') {
+    if (appProofMode === '--qualify-account-session-activity-guard-source') {
+      const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
+      const {qualifiedAccountSessionActivityGuard} = await import('./source-impact-full-baseline.mjs');
+      const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION} = await import('./lib/account-session-activity-guard-source.mjs');
+      const native = qualifiedAccountSessionActivityGuard(qualified);
+      assert.equal(qualified.mergeCommit, head);
+      assert.equal(native?.candidateCommit, head);
+      assert.equal(native.migrationSha256, ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.sha256);
+      assert.equal(native.receipt.migrationSha256, native.migrationSha256);
+      for (const observed of ['actualPostgres','sqlExecuted','defaultOff','legacyHookBodyAndAclPreserved',
+        'roleGuardsVerified','sessionBindingVerified','rollbackVerified']) assert.equal(native.receipt[observed], true);
+      console.log(JSON.stringify({kind:'QUALIFIED_ACCOUNT_SESSION_ACTIVITY_GUARD_SOURCE',
+        migrationSha256:native.migrationSha256,status:native.status,executedInThisRun:native.executedInThisRun,
+        activationAuthority:false}));
+    } else if (sessionGuard) {
+      const {verifyInstalledAccountSessionActivityGuardSchema} = await import('./read-fixed-account-activity-hook.mjs');
+      const phase = appProofMode === '--read-account-session-activity-guard-before' ? 'before' : 'installed-off';
+      console.log(JSON.stringify(await verifyInstalledAccountSessionActivityGuardSchema({
+        phase, accessToken:process.env.SUPABASE_ACCESS_TOKEN,
+      })));
+    } else if (appProofMode === '--qualify-account-notice-delivery-source') {
       const qualified = await qualifyExactMergedFullSource(process.env.RAVRADAR_AUTOMATIC_ACCOUNT_OFF_SOURCE_REFERENCE);
       const {qualifiedAccountNoticeDelivery} = await import('./source-impact-full-baseline.mjs');
       const native = qualifiedAccountNoticeDelivery(qualified);
@@ -309,7 +334,8 @@ if (automaticAccountOffModes.includes(appProofMode)) {
       }
     }
   } catch {
-    const failure = appProofMode.includes('account-erasure-expert-address') ? 'ACCOUNT_EXPERT_ADDRESS_INSTALL_REFUSED'
+    const failure = appProofMode.includes('account-session-activity-guard') ? 'ACCOUNT_SESSION_ACTIVITY_GUARD_INSTALL_REFUSED'
+      : appProofMode.includes('account-erasure-expert-address') ? 'ACCOUNT_EXPERT_ADDRESS_INSTALL_REFUSED'
       : appProofMode.includes('account-notice-delivery') ? 'ACCOUNT_NOTICE_DELIVERY_INSTALL_REFUSED' : 'AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED';
     console.error(failure, appProofMode);
     process.exitCode = 1;

@@ -812,6 +812,8 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/verify-account-erasure-schema.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/source-impact-domain-inputs.mjs':['node --test scripts/test-source-impact-domain-current.mjs'],
   'scripts/lib/account-automatic-off-source.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
+  'scripts/lib/account-session-activity-guard-source.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
+  'scripts/lib/account-session-activity-guard-native-fixture.mjs':['node --test scripts/test-native-postgres-evidence.mjs'],
   'scripts/lib/account-erasure-expert-address-source.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/lib/isolated-trip-erasure-sqlite.mjs':[TRIP_RECOVERY_SOURCE_TEST],
   'scripts/lib/account-automatic-off-install-proof.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],

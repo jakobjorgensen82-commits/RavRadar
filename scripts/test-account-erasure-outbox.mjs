@@ -495,6 +495,13 @@ test('automatic OFF installer validates its existing source proof before any bac
    assert.equal(result.stdout,'');
    assert.equal(result.stderr.trim(),'AUTOMATIC_ACCOUNT_OFF_INSTALL_REFUSED '+mode);
  }
+ for(const mode of ['--qualify-account-session-activity-guard-source','--read-account-session-activity-guard-before','--read-account-session-activity-guard-installed']){
+   const result=spawnSync(process.execPath,['scripts/verify-code-only-migration-plan.mjs',mode],
+     {env,encoding:'utf8',timeout:15000});
+   assert.equal(result.status,1);
+   assert.equal(result.stdout,'');
+   assert.equal(result.stderr.trim(),'ACCOUNT_SESSION_ACTIVITY_GUARD_INSTALL_REFUSED '+mode);
+ }
  const head='39ec5aedf193e9ba327e8c724d7d85570ad61447';
  const readGit=args=>{
    if(args[0]==='rev-parse')return head;
@@ -532,6 +539,14 @@ test('automatic OFF workflow has one bounded write followed by authoritative rea
  assert.equal(edge.match(/supabase functions deploy trip-log /g)?.length, 1);
  assert(!/functions deploy (?:submit-observation|ravradar-assistant)/.test(edge));
  assert(!job.includes('--include-all'));
+ const sessionGuard="APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD";
+ assert(workflow.includes("inputs.confirmation != '"+sessionGuard+"'"));
+ assert(job.includes("inputs.confirmation == '"+sessionGuard+"'"));
+ assert(!edge.includes(sessionGuard));
+ const guardOrder=['--qualify-account-session-activity-guard-source',
+   '--account-session-activity-guard-source','--read-account-session-activity-guard-before',
+   'supabase db push --linked --skip-vault','--read-account-session-activity-guard-installed'];
+ for(let index=1;index<guardOrder.length;index++)assert(migration.indexOf(guardOrder[index])>migration.indexOf(guardOrder[index-1]));
 });
 
 test('account notice SQL alone is installable and the normal ledger admits it only once applied', async () => {
@@ -539,11 +554,13 @@ test('account notice SQL alone is installable and the normal ledger admits it on
   const {join} = await import('node:path');
   const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} = await import('./lib/account-automatic-off-source.mjs');
   const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert} = await import('./lib/account-erasure-expert-address-source.mjs');
+  const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup} = await import('./lib/backup-admin-privacy-source.mjs');
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard,readAccountSessionActivityGuardSql} = await import('./lib/account-session-activity-guard-source.mjs');
   const {
     ACCOUNT_NOTICE_DELIVERY_MIGRATION: notice, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION: privacy,
     CHECKPOINT_BOUNDED_PRIVACY_MIGRATION: bounded,
     CHECKPOINT_SCALAR_WALK_MIGRATION: scalar, TRIP_ERASURE_RECOVERY_SQL: trip, REQUIRED_CUTOVER_MIGRATIONS,
-    assertAccountNoticeDeliveryMigrationPlan, assertSupabaseMigrationsApplied,
+    assertAccountNoticeDeliveryMigrationPlan, assertAccountSessionActivityGuardMigrationPlan, assertSupabaseMigrationsApplied,
     hydrateTemporaryRemoteMigrationHistory, prepareTemporarySupabaseCutoverWorkdir,
   } = await import('./integrated-cutover-readiness.mjs');
   const temp = await fs.promises.mkdtemp(join(tmpdir(), 'ravradar-notice-ledger-'));
@@ -603,6 +620,30 @@ test('account notice SQL alone is installable and the normal ledger admits it on
     await assert.rejects(expertPlan(unchecked() + installedRow + expertPending,pending));
     assert.deepEqual((await expertPlan(unchecked() + installedRow + expertInstalled,noop)).pendingVersions,[]);
     assertSupabaseMigrationsApplied(unchecked() + installedRow + expertInstalled);
+    const guardView = await prepareTemporarySupabaseCutoverWorkdir({
+      workdir:join(temp,'session-guard'), includeAccountSessionActivityGuardSource:true,
+    });
+    const ordinaryAfterGuard = await prepareTemporarySupabaseCutoverWorkdir({workdir:join(temp,'after-session-guard')});
+    await assert.rejects(fs.promises.access(join(ordinaryAfterGuard.migrationsDirectory,guard.filename)), {code:'ENOENT'});
+    const guardHistory = beforeHydration + installedRow + expertInstalled + '\n | ' + backup.version + ' | state';
+    const guardInstalledBefore = unchecked() + installedRow + expertInstalled + '\n' + backup.version + ' | ' + backup.version + ' | state';
+    const guardPending = '\n' + guard.version + ' | | pending';
+    const guardInstalled = '\n' + guard.version + ' | ' + guard.version + ' | state';
+    const guardDry = dry + 'Would push these migrations:\n • ' + guard.filename + '\nFinished supabase db push.';
+    await hydrateTemporaryRemoteMigrationHistory({workdir:guardView.workdir,migrationListText:guardHistory+guardPending});
+    const planGuard=(migrationListText,dryRunText)=>assertAccountSessionActivityGuardMigrationPlan({
+      migrationListText,dryRunText,migrationsDirectory:guardView.migrationsDirectory,
+    });
+    assert.deepEqual((await planGuard(guardInstalledBefore+guardPending,guardDry)).pendingVersions,[guard.version]);
+    await assert.rejects(planGuard(unchecked()+installedRow+expertInstalled+guardPending,guardDry));
+    await assert.rejects(planGuard(guardInstalledBefore+guardPending,expertDryRun));
+    assert.throws(()=>assertSupabaseMigrationsApplied(guardInstalledBefore+guardPending));
+    assert.deepEqual((await planGuard(guardInstalledBefore+guardInstalled,noop)).pendingVersions,[]);
+    await hydrateTemporaryRemoteMigrationHistory({
+      workdir:ordinaryAfterGuard.workdir,migrationListText:guardHistory+'\n | '+guard.version+' | state',
+    });
+    assert.equal(await readAccountSessionActivityGuardSql(ordinaryAfterGuard.migrationsDirectory),await readAccountSessionActivityGuardSql());
+    assertSupabaseMigrationsApplied(guardInstalledBefore+guardInstalled);
     await fs.promises.appendFile(join(targeted.migrationsDirectory, notice.filename), '-- corrupt SQL');
     await assert.rejects(plan(unchecked() + pendingRow, pending), /Exact account notice delivery SQL required/);
   } finally {
