@@ -1063,6 +1063,16 @@ function authRequestShape(c,p,route,body,method,status){
   return {method:actualMethod,admin:route==='/admin/users'||Boolean(adminUser),readback,
     kind:adminUser?(actualMethod==='DELETE'?'DELETE':'ADMIN_USER'):logout?'LOGOUT':refresh?'REFRESH':route==='/admin/users'?'CREATE':route==='/user'?'USER':'PASSWORD'};
 }
+function syntheticNativeAdminReadback(status,body){
+  if(status===404)need(body?.code===404&&body?.error_code==='user_not_found','SYNTHETIC_AUTH_ABSENCE_UNQUALIFIED');
+  return {status,user:status===200?body:null};
+}
+function syntheticRestoreReplayGeneration(readback,target,expectedGeneration){
+  need(uuid(target)&&typeof expectedGeneration==='string'
+    &&readback?.status===200&&readback.user?.id===target&&readback.user.created_at===expectedGeneration,
+    'SYNTHETIC_REPLAY_AUTH_GENERATION_CHANGED');
+  return readback.user.created_at;
+}
 async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
   const shape=authRequestShape(c,p,route,body,method,status);
   c.stage=p.side+'_AUTH_'+shape.kind;
@@ -1081,8 +1091,8 @@ async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
     if(endpoint)assert.deepEqual(await archiveAuthEndpoint(c,p),endpoint,'ARCHIVE_AUTH_ENDPOINT_MOVED');
     c.authRequests.push({project:p.side,kind:c.stage,status:response.status,bodyBytes:n});
     need(shape.readback?status.includes(response.status):response.status===status,'AUTH_STATUS_'+response.status);
-    const user=response.status===200?JSON.parse(Buffer.concat(chunks).toString('utf8')):null;
-    return shape.readback?{status:response.status,user}:user;
+    const data=response.status===200||shape.readback?JSON.parse(Buffer.concat(chunks).toString('utf8')):null;
+    return shape.readback?syntheticNativeAdminReadback(response.status,data):data;
   }finally{clearTimeout(timer);controller.abort();}
 }
 async function verifyArchiveAuthFunction(c,p){
@@ -1716,14 +1726,18 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     const compareRestoredJournal=async journalSql=>readArchiveErasureComparison(Buffer.from(JSON.stringify(
       await value(restoredAccountErasureJournalStageSql+'\n'+journalSql+'\n'+restoredAccountErasureComparisonSql()),
     )));
-    const futureAttempt=crypto.randomUUID();
-    const oldCopy=await compareRestoredJournal(`
+    const op=ready.receipt.noticeId,futureAttempt=crypto.randomUUID();
+    const syntheticSubjectKey='synthetic-private-owner-subject-key-only';
+    const subject=(await externalOwnerSubject({userId:toErase.id,secret:syntheticSubjectKey})).subject;
+    const otherSubject=(await externalOwnerSubject({userId:toKeep.id,secret:syntheticSubjectKey})).subject;
+    const archivedErasureDonor=(generation,stagedAt='now()')=>`
       insert into ${restoredAccountErasureJournalTable}(
-        operation_id,target_user_id,requested_by,profile_was_active,state,prepared_at,updated_at,pg_staged_at,
+        operation_id,target_user_id,requested_by,mode,profile_was_active,state,prepared_at,updated_at,pg_staged_at,
         auth_attempt_id,auth_attempt_ids,auth_user_created_at,auth_claimed_at,auth_absent_at,d1_owner_subject
-      ) values('${crypto.randomUUID()}','${toErase.id}','${fixtureActorId}',true,'AUTH_ABSENT_D1_PENDING',
-        now(),now(),now(),'${futureAttempt}',array['${futureAttempt}'::uuid],
-        ${sqlString(toErase.createdAt)},now(),now(),'usr_v1_${'a'.repeat(43)}');`);
+      ) values('${op}','${toErase.id}','${fixtureActorId}','AUTOMATIC_INACTIVITY',true,'AUTH_ABSENT_D1_PENDING',
+        ${stagedAt},${stagedAt},${stagedAt},'${futureAttempt}',array['${futureAttempt}'::uuid],
+        ${sqlString(generation)},${stagedAt},${stagedAt},'${subject}');`;
+    const oldCopy=await compareRestoredJournal(archivedErasureDonor(toErase.createdAt));
     assert.equal(oldCopy.status,'CONFIRMED_ERASURE_PRESENT');
     assert.equal(oldCopy.confirmedTargets,1);
     assert.equal(oldCopy.survivingAuthUsers,1);
@@ -1736,7 +1750,8 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(oldCopy.missingFences,1);
     assert.equal(oldCopy.unrelatedControlPresent,true);
     assert.equal(oldCopy.reopenAuthority,false);
-    const staged=await stageAutomatic(ready,toErase),op=staged.operationId;
+    const staged=await stageAutomatic(ready,toErase);
+    assert.equal(staged.operationId,op);
     assert.equal(staged.mode,'AUTOMATIC_INACTIVITY');
     assert.equal(staged.state,'PG_STAGED_AUTH_PENDING');
     assert.equal(staged.pgRowsRemoved,1);
@@ -1750,23 +1765,51 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.deepEqual((await automaticWork()).rows.map(row=>[row.noticeId,row.kind]),[[op,'RESUME']]);
     await assert.rejects(()=>rpc('authenticated',`public.get_account_erasure_status('${op}')`),{code:'SQLSTATE_22023'});
     automaticCases.push('DURABLE_STAGE_AND_SHUTDOWN_SAFE_RESUME');
-    const attempt=crypto.randomUUID(),syntheticSubjectKey='synthetic-private-owner-subject-key-only';
-    const subject=(await externalOwnerSubject({userId:toErase.id,secret:syntheticSubjectKey})).subject;
-    const otherSubject=(await externalOwnerSubject({userId:toKeep.id,secret:syntheticSubjectKey})).subject;
+    const stagedAt=await value(`select to_jsonb(pg_staged_at::text) from public.account_erasure_operations where operation_id='${op}';`);
+    need(typeof stagedAt==='string','SYNTHETIC_REPLAY_EXACT_STAGE_REQUIRED');
+    // Freeze the independently supplied donor once. Never derive it again from the post-delete outbox.
+    const stagedDonor=archivedErasureDonor(toErase.createdAt,`${sqlString(stagedAt)}::timestamptz`);
+    const replayBefore=await compareRestoredJournal(stagedDonor);
+    assert.equal(replayBefore.status,'CONFIRMED_ERASURE_PRESENT');
+    assert.equal(replayBefore.matchingAuthGenerations,1);
+    assert.equal(replayBefore.missingFences,0);
+    const mismatch='2020-01-01T00:00:00Z';
+    assert.equal((await compareRestoredJournal(archivedErasureDonor(mismatch,`${sqlString(stagedAt)}::timestamptz`))).status,
+      'RESTORED_AUTH_GENERATION_UNVERIFIED');
+    const adminRead=userId=>auth(c,p,'/admin/users/'+userId,{token:p.service,status:[200,404]});
+    const restoredTarget=await adminRead(toErase.id);
+    assert.throws(()=>syntheticRestoreReplayGeneration(restoredTarget,toErase.id,mismatch),{code:'SYNTHETIC_REPLAY_AUTH_GENERATION_CHANGED'});
+    const rediscovered=syntheticRestoreReplayGeneration(restoredTarget,toErase.id,toErase.createdAt);
+    const controlProfile=()=>value(`select to_jsonb(p) from public.profiles as p where id='${toKeep.id}';`);
+    const controlAuthBefore=await adminRead(toKeep.id),controlProfileBefore=await controlProfile();
+    syntheticRestoreReplayGeneration(controlAuthBefore,toKeep.id,toKeep.createdAt);
+    assert.equal(controlProfileBefore.is_active,true);
+    const attempt=crypto.randomUUID();
     const authClaim=createdAt=>rpc('service_role',`public.claim_account_erasure_auth('${op}','${fixtureActorId}',
       null,'${attempt}',${sqlString(createdAt)},'${subject}')`);
-    await assert.rejects(()=>authClaim('2020-01-01T00:00:00Z'),{code:'SQLSTATE_40001'});
-    assert.equal((await authClaim(toErase.createdAt)).shouldIssueDelete,true);
-    await auth(c,p,'/admin/users/'+toErase.id,{token:p.service,body:{should_soft_delete:false},method:'DELETE'});
-    const absent=await auth(c,p,'/admin/users/'+toErase.id,{token:p.service,status:[200,404]});
+    await assert.rejects(()=>authClaim(mismatch),{code:'SQLSTATE_40001'});
+    const claim=await authClaim(rediscovered);
+    assert.equal(claim.shouldIssueDelete,true);
+    assert.equal(claim.operationId,op);
+    assert.equal(claim.state,'AUTH_ATTEMPTED');
+    assert.equal(claim.targetUserId,toErase.id);
+    assert.equal(claim.authAttemptId,attempt);
+    assert.equal(claim.authUserCreatedAt,rediscovered);
+    assert.equal(claim.d1OwnerSubject,subject);
+    try { await auth(c,p,'/admin/users/'+toErase.id,{token:p.service,body:{should_soft_delete:false},method:'DELETE'}); }
+    catch { /* An unknown DELETE reply grants only exact absence readback. */ }
+    const absent=await adminRead(toErase.id);
     assert.deepEqual(absent,{status:404,user:null});
     await login(toErase,400);
-    assert.equal(await remains(toKeep),true);
+    assert.deepEqual(await adminRead(toKeep.id),controlAuthBefore);
+    assert.deepEqual(await controlProfile(),controlProfileBefore);
     const authAck=await rpc('service_role',`public.acknowledge_account_erasure_auth_absent('${op}',
       '${fixtureActorId}','${attempt}','${attempt}','${subject}')`);
     assert.equal(authAck.state,'AUTH_ABSENT_D1_PENDING');
+    assert.equal(authAck.authAbsent,true);
+    assert.equal(authAck.d1Acknowledged,false);
     assert.equal(authAck.complete,false);
-    const cleanedCopy=await compareRestoredJournal(journalFromSyntheticOperation);
+    const cleanedCopy=await compareRestoredJournal(stagedDonor);
     assert.deepEqual(cleanedCopy,{
       scope:'ISOLATED_POSTGRES_ARCHIVE_JOURNAL_COMPARISON',status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL',
       confirmedTargets:1,stagedUnconfirmed:0,survivingAuthUsers:0,matchingAuthGenerations:0,unresolvedAuthGenerations:0,
@@ -1855,6 +1898,9 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       automaticErasureEnabled:false,hostedHookConfigured:false,productionAuthVerified:false,
       rejectedReuseBranch:branch.v2?'V2_SESSION_LOGOUT':'LEGACY_TOKEN_FAMILY',otherReuseBranch:'UNRUN',cases,
       isolatedAutomaticOffInstallation:installed,
+      isolatedRestoreReplay:{frozenSyntheticJournalCompared:true,exactStagedFencePreserved:true,
+        generationConflictRefused:true,qualifiedAuthAbsence:true,controlPreserved:true,
+        postgresComparison:cleanedCopy.status,d1Verified:false,reopenAuthority:false},
       isolatedAutomaticErasure:{cases:automaticCases,realAuthDelete:true,tripStorage,
         syntheticDelivery:true,productionActivation:false},
       isolatedAutomaticNotice:{cases:noticeCases,syntheticDelivery:true,realMailSent:false,productionActivation:false}});
@@ -4603,6 +4649,24 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       assert(!Object.hasOwn(options.env,'RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
       return Buffer.from(JSON.stringify(archiveErasureJournalReport(refusal,null,true)));
     }}),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_NOT_VERIFIED'});
+  });
+  test('synthetic restore replay binds exact Auth generation and qualified absence without widening archive routes',()=>{
+    const target='20000000-0000-4000-8000-000000000001',other='20000000-0000-4000-8000-000000000002';
+    const createdAt='2020-01-01T00:00:00.123456Z';
+    const found=syntheticNativeAdminReadback(200,{id:target,created_at:createdAt});
+    assert.equal(syntheticRestoreReplayGeneration(found,target,createdAt),createdAt);
+    assert.throws(()=>syntheticRestoreReplayGeneration(found,other,createdAt),{code:'SYNTHETIC_REPLAY_AUTH_GENERATION_CHANGED'});
+    assert.throws(()=>syntheticRestoreReplayGeneration(found,target,'2020-01-01T00:00:00.123457Z'),
+      {code:'SYNTHETIC_REPLAY_AUTH_GENERATION_CHANGED'});
+    const absent=syntheticNativeAdminReadback(404,{code:404,error_code:'user_not_found'});
+    assert.deepEqual(absent,{status:404,user:null});
+    assert.throws(()=>syntheticRestoreReplayGeneration(absent,target,createdAt),{code:'SYNTHETIC_REPLAY_AUTH_GENERATION_CHANGED'});
+    assert.throws(()=>syntheticNativeAdminReadback(404,{code:404,error_code:'not_found'}),{code:'SYNTHETIC_AUTH_ABSENCE_UNQUALIFIED'});
+    const route='/admin/users/'+target;
+    const readback=authRequestShape({archive:false},{side:'B'},route,null,'GET',[200,404]);
+    assert.deepEqual(readback,{method:'GET',admin:true,readback:true,kind:'ADMIN_USER'});
+    assert.throws(()=>authRequestShape({archive:true},{side:'B'},route,null,'GET',[200,404]),{code:'AUTH_ROUTE'});
+    assert.throws(()=>authRequestShape({archive:true},{side:'B'},route,{should_soft_delete:false},'DELETE',200),{code:'AUTH_ROUTE'});
   });
   test('archive parity emits COPY-preserving PostgreSQL content duplicate and sequence checks',async()=>{
     const payload='--row-is-data\t9007199254740993.123456789\tt\tfirst\nsame\t1\tf\tduplicate\nsame\t1\tf\tduplicate\n'
