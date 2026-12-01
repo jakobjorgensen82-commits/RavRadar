@@ -559,6 +559,7 @@ const PATH_AREAS=freeze({
   privateStudy:[
       ".github/workflows/private-trip-weather-study.yml",
       "scripts/publish-private-trip-weather-study.mjs",
+      "scripts/lib/private-trip-study-admin-transport.mjs",
       "scripts/deploy-private-trip-study.mjs",
       "cloudflare/trip-gateway/trip-aggregate-row.js",
       "cloudflare/trip-gateway/trip-aggregate-job.js",
@@ -796,6 +797,8 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'cloudflare/trip-gateway/worker.js':[TRIP_HYBRID_SOURCE_TEST,TRIP_RECOVERY_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST],
   'scripts/lib/reconcile-held-trip-erasures.mjs':[TRIP_RECOVERY_SOURCE_TEST,ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/lib/trip-erasure-recovery-native-fixture.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST,'node --test scripts/test-native-postgres-evidence.mjs'],
+  'scripts/lib/backup-admin-privacy-source.mjs':['node --test scripts/test-native-postgres-evidence.mjs'],
+  'scripts/lib/backup-admin-privacy-native-fixture.mjs':['node --test scripts/test-native-postgres-evidence.mjs'],
   'scripts/prepare-cloudflare-trip-storage.mjs':[TRIP_HYBRID_SOURCE_TEST,TRIP_EDGE_SOURCE_TEST],
   'supabase/functions/trip-log/index.ts':[TRIP_LOG_SOURCE_TEST,TRIP_EVIDENCE_UI_SOURCE_TEST],
   'scripts/verify-cloudflare-trip-gateway.mjs':[TRIP_EDGE_SOURCE_TEST,TRIP_RECOVERY_SOURCE_TEST],

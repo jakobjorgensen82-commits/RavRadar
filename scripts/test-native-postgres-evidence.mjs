@@ -3376,8 +3376,10 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const noticeDelivery=readGit(['ls-tree',realHead,'--','supabase/migrations/'+delivery.filename]).length!==0;
   const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert}=await import('./lib/account-erasure-expert-address-source.mjs');
   const expertAddress=readGit(['ls-tree',realHead,'--','supabase/migrations/'+expert.filename]).length!==0;
+  const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
+  const backupPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+backup.filename]).length!==0;
   assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount
-    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress));
+    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy));
   const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
     migrationSha256:hasTripErasure?cryptoHash('sha256').update(readGit(['cat-file','blob',realHead+':'+tripSql])).digest('hex'):null,
     actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,accountClaimCommitRefusesHold:true,
@@ -3402,14 +3404,26 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const accountErasureExpertAddress={migrationSha256:expert.sha256,sqlExecuted:true,actualPostgres:true,syntheticSqlHost:true,
     designationChanged:true,otherPolicyHoldsPreserved:true,functionIdentityAndAccessPreserved:true,
     automationFlagsUnchanged:true,activationAuthority:false};
+  const backupAdminPrivacy={migrationSha256:backup.sha256,sqlExecuted:true,actualPostgres:true,
+    syntheticSqlHost:true,readOnlyServiceRoleMetadata:true,matchesExistingTableGrants:true,publicRolesDenied:true};
   const issued={...receipt,current:exactCurrent};
   const v2={...issued,schemaVersion:2,kind:native.ASSISTANT_AFTER601_EXECUTED_V2_KIND,
     nativeInput:input,report:{...report,...(scalarWalk?{checkpointScalarWalk}:{}),
       ...(hasTripErasure?{tripErasureRecovery}:{}),
       ...(boundedPrivacy?{checkpointBoundedPrivacy}:distinctPrivacy?{checkpointDistinctPrivacy}:{}),
       ...(noticeDelivery?{accountNoticeWebhookDelivery}:{}),
-      ...(expertAddress?{accountErasureExpertAddress}:{})}};
+      ...(expertAddress?{accountErasureExpertAddress}:{}),
+      ...(backupPrivacy?{backupAdminPrivacy}:{})}};
   assert.equal(await native.verifyAssistantAfter601ExecutedV2Receipt(v2,exactCurrent,readGit),v2);
+  if(backupPrivacy){
+    const missingFixture=copy(v2);
+    delete missingFixture.report.backupAdminPrivacy;
+    await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(missingFixture,exactCurrent,readGit),
+      /backup admin privacy execution proof/);
+    const changedDigest=copy(v2);
+    changedDigest.nativeInput.backupAdminPrivacyMigrationSha256='a'.repeat(64);
+    assert.throws(()=>native.verifyAssistantAfter601PgInput(changedDigest.nativeInput));
+  }
   if(automaticOffCount){
     assert.deepEqual(v2.nativeInput.automaticAccountOffMigrationSha256,ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(({sha256})=>sha256));
     assert(!Object.hasOwn(v2.report,'automaticAccountOff'));
@@ -3845,8 +3859,11 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION:expert}=await import('./lib/account-erasure-expert-address-source.mjs');
   const expertFile='supabase/migrations/'+expert.filename;
   const expertAddress=treeFor(head).paths.has(expertFile);
+  const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
+  const backupFile='supabase/migrations/'+backup.filename;
+  const backupPrivacy=treeFor(head).paths.has(backupFile);
   assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount
-    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress));
+    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy));
   assert.equal(current.complete,true);
   assert.ok(current.frozenGitTrees.some(({head,tree})=>head===SOURCE601_ORIGINAL_DATA_PROFILE.head
     &&tree===SOURCE601_ORIGINAL_DATA_PROFILE.tree));
@@ -3930,10 +3947,25 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
     assert.equal(current.accountErasureExpertAddressMigrationSha256,expert.sha256);
     await assert.rejects(capture(variant(expertFile,appendTo(expertFile,'\n-- changed expert SQL\n'))),
       /Account erasure expert address SQL input changed/);
-    const previous=await capture(variant(expertFile,null));
-    assert.equal(previous.sqlFiles,88);
-    assert.equal(previous.accountNoticeWebhookMigrationSha256,delivery.sha256);
-    assert.equal(previous.accountErasureExpertAddressMigrationSha256,undefined);
+    const predecessor=capture(variant(expertFile,null));
+    if(backupPrivacy)await assert.rejects(predecessor,/Backup admin privacy requires exact predecessor and native fixture/);
+    else{
+      const previous=await predecessor;
+      assert.equal(previous.sqlFiles,88);
+      assert.equal(previous.accountNoticeWebhookMigrationSha256,delivery.sha256);
+      assert.equal(previous.accountErasureExpertAddressMigrationSha256,undefined);
+    }
+  }
+  if(backupPrivacy){
+    assert.equal(current.backupAdminPrivacyMigrationSha256,backup.sha256);
+    await assert.rejects(capture(variant(backupFile,appendTo(backupFile,'\n-- changed backup privacy SQL\n'))),
+      /Backup admin privacy SQL input changed/);
+    await assert.rejects(capture(variant('scripts/lib/backup-admin-privacy-native-fixture.mjs',null)),
+      /Backup admin privacy requires exact predecessor and native fixture/);
+    const previous=await capture(variant(backupFile,null));
+    assert.equal(previous.sqlFiles,89);
+    assert.equal(previous.backupAdminPrivacyMigrationSha256,undefined);
+    assert.equal(previous.accountErasureExpertAddressMigrationSha256,expert.sha256);
   }
 
   const scope='js/core/package.json';
