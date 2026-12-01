@@ -1067,7 +1067,7 @@ let actualCurrentAfter598SourceVerified=false;
 let actualCurrentAfter599SourceVerified=false;
 let actualCurrentAfter601SourceVerified=false;
 let maps,zips,selectedReceipt,selectedZip,selectedMetadata,rows=[],cases=0,actualProcesses=0,calls=0;
-const state={movedReview:false,movedEventMerge:false,staleMergeProjection:false,missingReview:false,wrongPlan:false,merged:false,
+const state={movedReview:false,movedEventMerge:false,movedOnlyGitMergeRef:false,staleMergeProjection:false,missingReview:false,wrongPlan:false,merged:false,
   baseTip:null,projectedBase:null,refreshProjectedBase:false,hintOverride:null,duplicateReview:false,malformedReview:false,headMismatch:false,expiredFull:false,laterNegative:false,modernWorkflow:false,ownedCacheNativeWorkflow:false,fullModernWorkflow:false,sdkStepFault:null};
 const fallbackOnlyCommits=new Set();let observedRoutes=[],unexpectedRoutes=[],fixtureFailures=[],fallbackDiscoveries=[];
 const scenarios=[];
@@ -1237,7 +1237,7 @@ async function transport(url,options){
   if(route===repo+'/pulls/'+selectedPr)return Response.json(currentPull());
   if(route===repo+'/git/ref/pull/'+selectedPr+'/merge')return Response.json({
     ref:'refs/pull/'+selectedPr+'/merge',
-    object:{type:'commit',sha:state.movedEventMerge&&rows.length?'e'.repeat(40):currentEventMerge().sha},
+    object:{type:'commit',sha:(state.movedEventMerge||state.movedOnlyGitMergeRef)&&rows.length?'e'.repeat(40):currentEventMerge().sha},
   });
   if(route===actions+'/runs/'+selectedRun)return Response.json(run(true));
   if(route===actions+'/runs/'+selectedRun+'/attempts/1/jobs?per_page=100')return Response.json({total_count:1,jobs:[jobs(true)]});
@@ -1255,7 +1255,8 @@ async function transport(url,options){
 }
 function configure(candidate){
   head=candidate;checkout(head);rows=[];observedRoutes=[];unexpectedRoutes=[];fixtureFailures=[];fallbackDiscoveries=[];
-  state.missingReview=false;state.movedReview=false;state.movedEventMerge=false;state.staleMergeProjection=false;
+  state.missingReview=false;state.movedReview=false;state.movedEventMerge=false;
+  state.movedOnlyGitMergeRef=false;state.staleMergeProjection=false;
   state.wrongPlan=false;state.merged=false;state.closedBaseTip=null;
   state.modernWorkflow=false;state.ownedCacheNativeWorkflow=false;state.fullModernWorkflow=false;state.sdkStepFault=null;
   state.baseTip=null;state.projectedBase=null;state.refreshProjectedBase=false;state.hintOverride=null;state.duplicateReview=false;state.malformedReview=false;state.headMismatch=false;state.expiredFull=false;state.laterNegative=false;state.laterNegativeAt=null;state.negativeDuringTargets=false;main=null;
@@ -2240,6 +2241,12 @@ try{
   await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
   assert.equal(rows.length,baselinePlan.commands.length);
   cases++;scenarios.push('a changed GitHub merge ref gives no receipt after otherwise successful targets');
+
+  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  state.movedOnlyGitMergeRef=true;rebuildMaps();
+  await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
+  assert.equal(rows.length,baselinePlan.commands.length);
+  cases++;scenarios.push('a stale matching PR projection cannot hide a moved Git ref after the targets');
 
   configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
   state.staleMergeProjection=true;rebuildMaps();

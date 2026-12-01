@@ -66,6 +66,7 @@ function copyModule(name,seen=new Set()){
 
 // Only these complete unchanged security frames can borrow the historical
 // inputs. A changed/missing frame requires a real current guard test instead.
+const POST_TARGET_PULL_READ="  const finalGet=freshPostTargetReader(),freshPull=await finalGet('PULL',pullRoute);\n";
 const CURRENT_GUARD_FRAMES=[
   [
     "clean",
@@ -99,7 +100,7 @@ const CURRENT_GUARD_FRAMES=[
   ],
   [
     "post-target-pull-identity",
-    "  // Fresh post-test transport, exactly two reads, irrespective of test duration.\n",
+    POST_TARGET_PULL_READ,
     "  assert.equal(freshPull.head?.sha,head);"
   ],
   [
@@ -127,7 +128,7 @@ function assertCurrentProducerSafetyFrames(current,historical){
     assert(loop>=0 && source.indexOf('  const commandResults=[];',loop+1)<0,
       'CURRENT_TARGETED_GUARD_REQUIRES_CURRENT_TEST');
     const completion=source.indexOf("      child.once('error',value=>{error=value;});");
-    const post=source.indexOf('  // Fresh post-test transport, exactly two reads, irrespective of test duration.\n');
+    const post=source.indexOf(POST_TARGET_PULL_READ);
     assert(completion>loop && post>completion,'CURRENT_TARGETED_GUARD_REQUIRES_CURRENT_TEST');
   }
 }

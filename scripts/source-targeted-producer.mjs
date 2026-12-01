@@ -169,14 +169,16 @@ function freshPostTargetReader(){
   };
 }
 
-export async function assertTargetedEventMergeBinding({pullMergeSha,expectedRef,eventMergeSha,readMergeRef}){
+export async function assertTargetedEventMergeBinding({pullMergeSha,expectedRef,eventMergeSha,readMergeRef,finalRead=false}){
   assert(oid(eventMergeSha),'SOURCE_TARGETED_EVENT_MERGE_SHA_INVALID');
-  if(pullMergeSha===eventMergeSha)return;
-  // GitHub computes the PR projection asynchronously. Check the exact
-  // authoritative Git ref when that projection disagrees with the event.
+  if(pullMergeSha===eventMergeSha&&!finalRead)return;
+  // The PR projection can lag the event. At the final check, require the
+  // current ref even when the projection still echoes the event SHA.
   const actual=await readMergeRef();
   assert(actual?.ref===expectedRef&&actual.object?.type==='commit'&&actual.object.sha===eventMergeSha,
     'SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');
+  if(finalRead)assert(pullMergeSha===null||pullMergeSha===eventMergeSha,
+    'SOURCE_TARGETED_EVENT_MERGE_PROJECTION_CONFLICT');
 }
 
 // No caller-selected baseline, root, paths, commands, modes or dependency skips.
@@ -408,7 +410,7 @@ export async function coordinateTargetedSourceProducer(){
     proofTime:frontier.mode==='MAIN'?frontier.sourceProofTime:0,
     record:frontier.sourceRecord??{runId:String(current.runId)},getJson:frontierFresh.getJson,remaining:remainingFresh});
   if(negative)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',negative.reason);
-  // Fresh post-test transport. A stale PR projection may need one Git ref read.
+  // Check the Git ref after the targets, independently of the PR projection.
   const finalGet=freshPostTargetReader(),freshPull=await finalGet('PULL',pullRoute);
   assert.equal(freshPull.number,current.pullRequest);assert.equal(freshPull.state,'open');
   assert.equal(freshPull.head?.sha,head);
@@ -416,7 +418,7 @@ export async function coordinateTargetedSourceProducer(){
   assert.equal(freshPull.base?.repo?.full_name,current.repository);assert.equal(freshPull.base?.ref,'main');
   assert.equal(currentJob(await finalGet('JOB',jobRoute),current),current.jobId);
   await assertTargetedEventMergeBinding({pullMergeSha:freshPull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
-    readMergeRef:()=>finalGet('MERGE_REF',eventMergeRefRoute)});
+    readMergeRef:()=>finalGet('MERGE_REF',eventMergeRefRoute),finalRead:true});
   assert(isDeepStrictEqual(controlReview,
     readCurrentChangeReview(freshPull,reviewInput(),changeBase.pullBaseCommit)),
     'SOURCE_TARGETED_CONTROL_REVIEW_MOVED');
