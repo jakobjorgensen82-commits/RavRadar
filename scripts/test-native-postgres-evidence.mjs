@@ -3378,8 +3378,10 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const expertAddress=readGit(['ls-tree',realHead,'--','supabase/migrations/'+expert.filename]).length!==0;
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
   const backupPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+backup.filename]).length!==0;
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard}=await import('./lib/account-session-activity-guard-source.mjs');
+  const sessionGuard=readGit(['ls-tree',realHead,'--','supabase/migrations/'+guard.filename]).length!==0;
   assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount
-    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy));
+    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy)+Number(sessionGuard));
   const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
     migrationSha256:hasTripErasure?cryptoHash('sha256').update(readGit(['cat-file','blob',realHead+':'+tripSql])).digest('hex'):null,
     actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,accountClaimCommitRefusesHold:true,
@@ -3406,6 +3408,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     automationFlagsUnchanged:true,activationAuthority:false};
   const backupAdminPrivacy={migrationSha256:backup.sha256,sqlExecuted:true,actualPostgres:true,
     syntheticSqlHost:true,readOnlyServiceRoleMetadata:true,matchesExistingTableGrants:true,publicRolesDenied:true};
+  const accountSessionActivityGuard={migrationSha256:guard.sha256,sqlExecuted:true,actualPostgres:true,defaultOff:true,
+    legacyHookBodyAndAclPreserved:true,roleGuardsVerified:true,sessionBindingVerified:true,rollbackVerified:true};
   const issued={...receipt,current:exactCurrent};
   const v2={...issued,schemaVersion:2,kind:native.ASSISTANT_AFTER601_EXECUTED_V2_KIND,
     nativeInput:input,report:{...report,...(scalarWalk?{checkpointScalarWalk}:{}),
@@ -3413,7 +3417,7 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       ...(boundedPrivacy?{checkpointBoundedPrivacy}:distinctPrivacy?{checkpointDistinctPrivacy}:{}),
       ...(noticeDelivery?{accountNoticeWebhookDelivery}:{}),
       ...(expertAddress?{accountErasureExpertAddress}:{}),
-      ...(backupPrivacy?{backupAdminPrivacy}:{})}};
+      ...(backupPrivacy?{backupAdminPrivacy}:{}),...(sessionGuard?{accountSessionActivityGuard}:{})}};
   assert.equal(await native.verifyAssistantAfter601ExecutedV2Receipt(v2,exactCurrent,readGit),v2);
   if(backupPrivacy){
     const missingFixture=copy(v2);
@@ -3423,6 +3427,14 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     const changedDigest=copy(v2);
     changedDigest.nativeInput.backupAdminPrivacyMigrationSha256='a'.repeat(64);
     assert.throws(()=>native.verifyAssistantAfter601PgInput(changedDigest.nativeInput));
+  }
+  if(sessionGuard){
+    for(const mutate of [value=>delete value.report.accountSessionActivityGuard,
+      value=>value.report.accountSessionActivityGuard.rollbackVerified=false,
+      value=>delete value.nativeInput.accountSessionActivityGuardMigrationSha256]){
+      const changed=copy(v2);mutate(changed);
+      await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(changed,exactCurrent,readGit));
+    }
   }
   if(automaticOffCount){
     assert.deepEqual(v2.nativeInput.automaticAccountOffMigrationSha256,ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(({sha256})=>sha256));
@@ -3782,7 +3794,7 @@ test('current80 actual PG input includes the pure leaf, refuses partial pairs an
 }));
 
 test('after601 native input distinguishes a Pages edit from SQL and module-resolution changes', async t => {
-  const {captureAssistantAfter601PgInput,parseTree}=await import('./native-postgres-evidence.mjs');
+  const {captureAssistantAfter601PgInput,parseTree,verifyAssistantAfter601PgInput}=await import('./native-postgres-evidence.mjs');
   const {ACTIVE_ASSISTANT_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const {SOURCE601_ORIGINAL_DATA_PROFILE}=await import('./check-assistant-later-h0-predecessor-source.mjs');
   const {execFileSync}=await import('node:child_process');
@@ -3862,8 +3874,11 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
   const backupFile='supabase/migrations/'+backup.filename;
   const backupPrivacy=treeFor(head).paths.has(backupFile);
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard}=await import('./lib/account-session-activity-guard-source.mjs');
+  const guardFile='supabase/migrations/'+guard.filename;
+  const sessionGuard=treeFor(head).paths.has(guardFile);
   assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount
-    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy));
+    +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy)+Number(sessionGuard));
   assert.equal(current.complete,true);
   assert.ok(current.frozenGitTrees.some(({head,tree})=>head===SOURCE601_ORIGINAL_DATA_PROFILE.head
     &&tree===SOURCE601_ORIGINAL_DATA_PROFILE.tree));
@@ -3962,10 +3977,28 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
       /Backup admin privacy SQL input changed/);
     await assert.rejects(capture(variant('scripts/lib/backup-admin-privacy-native-fixture.mjs',null)),
       /Backup admin privacy requires exact predecessor and native fixture/);
-    const previous=await capture(variant(backupFile,null));
-    assert.equal(previous.sqlFiles,89);
-    assert.equal(previous.backupAdminPrivacyMigrationSha256,undefined);
-    assert.equal(previous.accountErasureExpertAddressMigrationSha256,expert.sha256);
+    const predecessor=capture(variant(backupFile,null));
+    if(sessionGuard)await assert.rejects(predecessor,/requires exact SQL90 predecessor/);
+    else{
+      const previous=await predecessor;
+      assert.equal(previous.sqlFiles,89);
+      assert.equal(previous.backupAdminPrivacyMigrationSha256,undefined);
+      assert.equal(previous.accountErasureExpertAddressMigrationSha256,expert.sha256);
+    }
+  }
+
+  if(sessionGuard){
+    assert.equal(current.accountSessionActivityGuardMigrationSha256,guard.sha256);
+    await assert.rejects(capture(variant(guardFile,appendTo(guardFile,'\n-- changed session activity SQL\n'))),
+      /Account session activity guard SQL input changed/);
+    const guardFixture='scripts/lib/account-session-activity-guard-native-fixture.mjs';
+    await assert.rejects(capture(variant(guardFixture,null)),/requires exact SQL90 predecessor and native fixture/);
+    const modifiedFixture=await capture(variant(guardFixture,appendTo(guardFixture,'\n// changed fixture\n')));
+    assert.notEqual(modifiedFixture.inputSha256,current.inputSha256);
+    const previous=await capture(variant(guardFile,null));
+    assert.equal(previous.sqlFiles,90);
+    assert.equal(previous.accountSessionActivityGuardMigrationSha256,undefined);
+    assert.throws(()=>verifyAssistantAfter601PgInput(current,previous),/Actual SQL/);
   }
 
   const scope='js/core/package.json';
