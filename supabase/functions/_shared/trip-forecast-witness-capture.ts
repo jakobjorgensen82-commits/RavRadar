@@ -21,8 +21,7 @@ async function readEnabledStatisticsPreference(request: Request) {
   if (!response.ok) return null;
   const { enabled, source, revision } = await response.json() ?? {};
   if (enabled !== true || typeof revision !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(revision)
-    || BigInt(revision) > 9223372036854775807n
-    || (source !== "stored" && !(source === "default" && revision === "0"))) return null;
+    || BigInt(revision) > 9223372036854775807n || source !== "stored") return null;
   return { source, revision };
 }
 
