@@ -13,6 +13,7 @@ import {databaseRestoreCommitment} from './supabase-backup-lifecycle.mjs';
 import {inspectDatabaseBackupPlan} from './inspect-supabase-database-backup.mjs';
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
 const names=['roles.sql','schema.sql','data.sql','history-schema.sql','history-data.sql'];
+const processesPerCapture=1+names.length;
 const sql=name=>Buffer.from('-- synthetic '+name+'\nINSERT INTO synthetic VALUES (9007199254740993,0.12345678901234567890123456789);\n');
 // PostgreSQL JSONB emits object keys by UTF-8 byte length, then binary order.
 function postgresJsonbOrder(value){
@@ -44,7 +45,7 @@ function fixture(temp,behavior={}){
     RAVRADAR_R2_ACCOUNT_ID:'b'.repeat(32),RAVRADAR_R2_ACCESS_KEY_ID:'synthetic-r2-access-never-real',RAVRADAR_R2_SECRET_ACCESS_KEY:'synthetic-r2-secret-never-real'};
   const calls=[],children=[],objects=new Map(),oldLocators=[],processImpl=Object.assign(new EventEmitter(),{platform:'linux',versions:{node:'24.19.0'}});let pid=5000,now=0,locator=null;
   const spawnImpl=(command,args,options)=>{children.push({command,args,options});const child=Object.assign(new EventEmitter(),{pid:++pid,stdout:new PassThrough(),stderr:new PassThrough(),unref(){}});
-    children.at(-1).child=child;child.alive=true;queueMicrotask(async()=>{let code=0;try{if(args[0]==='--version')child.stdout.write('2.117.0\n');else if(args[0]==='db'){
+    children.at(-1).child=child;child.alive=true;queueMicrotask(async()=>{let code=0;try{if(args[0]==='--version')child.stdout.write('3.4.0\n');else if(args[0]==='db'){
       const file=args[args.indexOf('--file')+1],name=path.basename(file);await fs.writeFile(file,behavior.sql?.(name)??sql(name),{mode:0o600,flag:'wx'});if(name===behavior.failDump)code=1;}
     }catch{code=1;}child.alive=false;child.stdout.end();child.stderr.end();child.emit('exit',code,null);child.emit('close',code,null);});return child;};
   const killImpl=(negativePid,signal)=>{assert.ok(negativePid<0);const c=children.find(x=>x.child?.pid===-negativePid);if(!c?.child?.alive){const e=new Error('gone');e.code='ESRCH';throw e;}assert.equal(signal,0);};
@@ -144,7 +145,7 @@ function encryptedIndex(f){const key=f.locator.payload.index.path,wire=f.objects
   return{index:JSON.parse(Buffer.concat([d.update(bytes.subarray(at+28,-16)),d.final()])),key};}
 
 test('fixed normal five dumps -> honest gzip frames -> R2 exact readback -> central CAS; fresh discovery needs no local receipt',async t=>{
-  const {f,result}=await captured(t);assert.equal(f.children.length,7);assert.equal(f.objects.size,6);assert.equal(writeCalls(f).length,7);assert.equal(f.locator.version,1);
+  const {f,result}=await captured(t);assert.equal(f.children.length,processesPerCapture);assert.equal(f.objects.size,6);assert.equal(writeCalls(f).length,7);assert.equal(f.locator.version,1);
   const {index}=encryptedIndex(f);assert.deepEqual(index.objects.map(x=>x.file),names);
   const receipt=Buffer.from(index.exportReceiptBase64,'base64'),m=Buffer.from(index.manifestBase64,'base64');assert.equal(sha(receipt),f.locator.payload.exportReceiptSha256);assert.equal(sha(m),f.locator.payload.manifestSha256);
   assert.deepEqual(result.files.map(x=>x.cipherBytes),JSON.parse(m).files.map(x=>x.cipherBytes));
@@ -153,7 +154,7 @@ test('fixed normal five dumps -> honest gzip frames -> R2 exact readback -> cent
   for(const r of [result,discovered]){assert.equal(r.remoteArchiveVerified,true);assert.equal(r.centralLocatorVerified,true);assert.equal(Object.hasOwn(r,'archiveUploaded'),false);assert.equal(Object.hasOwn(r,'centralLocatorPublished'),false);assert.equal(r.authRestoreVerified,false);
     assert.equal(r.fullDatabaseBackupVerified,false);assert.equal(r.freeReady,false);assert.equal(r.sourceAdmission,false);assert.equal(r.automaticRetry,false);
     assert.deepEqual(r.files.map(x=>x.sqlSha256),names.map(n=>sha(sql(n))));assert.ok(!JSON.stringify(r).includes('INSERT')&&!JSON.stringify(r).includes('synthetic-password'));}
-  assert.equal(f.children.length,7,'discovery does not invoke the DB CLI');assert.equal(writeCalls(f).length,7,'discovery never writes remote state');
+  assert.equal(f.children.length,processesPerCapture,'discovery does not invoke the DB CLI');assert.equal(writeCalls(f).length,7,'discovery never writes remote state');
   assert.ok(f.calls.every(c=>c.method!=='DELETE'));assert.ok(f.children.every(c=>!c.options.env.SUPABASE_SERVICE_ROLE_KEY&&!c.options.env.RAVRADAR_R2_SECRET_ACCESS_KEY));
 });
 test('second capture uses guarded new version; original six archive objects and previous locator remain',async t=>{
@@ -262,7 +263,7 @@ test('segmented capture checks fresh exact whole-group headroom before first upl
   const random=crypto.randomBytes(P.maximumCipherBytes+1024),f=fixture(await host(t),{sql:n=>n==='roles.sql'?random:sql(n)});
   let reads=0;f.behavior.beforeLocatorGet=()=>{if(++reads===3)f.behavior.existingUsageBytes=P.maximumBucketBytes-random.length;};
   await rejectCode(()=>run({mode:'capture',exportOptions:{fileByteLimit:40_000_000,totalByteLimit:50_000_000}},f.dependencies()),'R2_CAPTURE_HEADROOM');
-  assert.equal(reads,3);assert.equal(f.children.length,7);assert.equal(writeCalls(f).length,0);assert.equal(f.objects.size,0);assert.equal(f.locator,null);
+  assert.equal(reads,3);assert.equal(f.children.length,processesPerCapture);assert.equal(writeCalls(f).length,0);assert.equal(f.objects.size,0);assert.equal(f.locator,null);
 });
 test('capture-only flags cannot be used as caller authority; unsupported modes and discovery options stop',async t=>{
   const f=fixture(await host(t));for(const options of [{mode:'restore'},{mode:'discover',exportOptions:{fileByteLimit:1}}])await assert.rejects(()=>run(options,f.dependencies()));
@@ -293,15 +294,15 @@ test('capture preflight binds hosted Linux and exact run context before even the
 test('capture preflight never replaces fresh privacy/locator/bucket checks after all five normal dumps',async t=>{
   const {f}=await captured(t),firstPut=f.calls.findIndex(c=>c.method==='PUT');assert.ok(firstPut>0);
   const before=f.calls.slice(0,firstPut);assert.ok(before.some(c=>c.childrenAtRequest===0&&c.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH));
-  assert.ok(before.some(c=>c.childrenAtRequest===7&&c.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH));
-  for(const count of [0,7]){assert.ok(before.some(c=>c.childrenAtRequest===count&&c.method==='HEAD'&&new URL(c.url).pathname==='/'+P.bucket));
+  assert.ok(before.some(c=>c.childrenAtRequest===processesPerCapture&&c.url===P.project+BACKUP_ADMIN_PRIVACY_RPC_PATH));
+  for(const count of [0,processesPerCapture]){assert.ok(before.some(c=>c.childrenAtRequest===count&&c.method==='HEAD'&&new URL(c.url).pathname==='/'+P.bucket));
     assert.ok(before.some(c=>c.childrenAtRequest===count&&new URL(c.url).searchParams.get('list-type')==='2'));}
   let reads=0;const temp=await host(t),blocked=fixture(temp,{catalogue:()=>{const rows=catalogue();if(++reads===2)rows[0].metadata.anonSelect=true;return rows;}});
-  await rejectCode(()=>run({mode:'capture'},blocked.dependencies()),'LOCATOR_PRIVACY');assert.equal(blocked.children.length,7);assert.equal(writeCalls(blocked).length,0);
+  await rejectCode(()=>run({mode:'capture'},blocked.dependencies()),'LOCATOR_PRIVACY');assert.equal(blocked.children.length,processesPerCapture);assert.equal(writeCalls(blocked).length,0);
 });
 test('capture preflight detects a concurrent locator change across export before any new upload',async t=>{
   const {f}=await captured(t),priorWrites=writeCalls(f).length;let reads=0;f.behavior.beforeLocatorGet=api=>{if(++reads===2)api.locator.version++;};
-  await rejectCode(()=>run({mode:'capture'},f.dependencies()),'LOCATOR_CHANGED');assert.equal(writeCalls(f).length,priorWrites);assert.equal(f.objects.size,6);assert.equal(f.children.length,14);
+  await rejectCode(()=>run({mode:'capture'},f.dependencies()),'LOCATOR_CHANGED');assert.equal(writeCalls(f).length,priorWrites);assert.equal(f.objects.size,6);assert.equal(f.children.length,2*processesPerCapture);
 });
 
 function addObject(f,body){const digest=sha(body),key='bundles/sha256/'+digest+'.json.gz';f.objects.set(key,body);return digest;}
@@ -328,7 +329,7 @@ test('bootstrap enumerates authenticated indices with no DB/CLI/write; explicit 
   assert.equal(selected.selectionRequired,false);assert.equal(selected.indexSha256,wanted);assert.equal(selected.remoteArchiveVerified,true);assert.equal(selected.centralLocatorVerified,false);
   assert.equal(selected.archiveWrittenThisOperation,false);assert.equal(selected.centralLocatorWrittenThisOperation,false);assert.equal(selected.fullDatabaseBackupVerified,false);assert.equal(selected.authRestoreVerified,false);assert.equal(selected.freeReady,false);
   assert.deepEqual(selected.files.map(x=>x.sqlSha256),names.map(n=>sha(sql(n))));assert.ok(!JSON.stringify(selected).includes('INSERT'));
-  assert.equal(f.children.length,7);assert.equal(writeCalls(f).length,priorWrites);assert.ok(f.calls.slice(priorCalls).every(c=>['GET','HEAD'].includes(c.method)&&new URL(c.url).hostname.endsWith('.eu.r2.cloudflarestorage.com')));
+  assert.equal(f.children.length,processesPerCapture);assert.equal(writeCalls(f).length,priorWrites);assert.ok(f.calls.slice(priorCalls).every(c=>['GET','HEAD'].includes(c.method)&&new URL(c.url).hostname.endsWith('.eu.r2.cloudflarestorage.com')));
 });
 test('bootstrap never uses runId or equal authenticated completedAt as automatic selection authority',async t=>{
   const f=fixture(await host(t)),NativeDate=Date;let first,second;
@@ -420,7 +421,7 @@ test('archive materialization: explicit bootstrap SHA authenticates its own mani
   assert.equal(result.materializationCompleted,true);assert.equal(result.selectionRequired,false);assert.equal(result.indexSha256,wanted);
   assert.equal(result.centralLocatorVerified,false);assert.equal(result.remoteArchiveVerified,true);
   assert.ok(f.calls.every(c=>['GET','HEAD'].includes(c.method)&&new URL(c.url).hostname.endsWith('.eu.r2.cloudflarestorage.com')));
-  assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,7);assert.equal(result.databaseRestoreExecuted,false);assert.equal(result.authRestoreVerified,false);
+  assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,processesPerCapture);assert.equal(result.databaseRestoreExecuted,false);assert.equal(result.authRestoreVerified,false);
   for(const name of names)assert.ok((await fs.readFile(path.join(destination,name))).equals(materializationSql(name)));
 });
 test('archive materialization: one private commitment binds only the exact authenticated archive',async t=>{
@@ -460,7 +461,7 @@ test('archive materialization: one private commitment binds only the exact authe
   const listAt=f.calls.map((c,i)=>[c,i]).filter(([c])=>new URL(c.url).searchParams.has('list-type')).at(-1)[1];
   assert.ok(listAt<f.calls.indexOf(objectGets()[0]));
   for(const name of names)assert.deepEqual(await fs.readFile(path.join(destination,name)),materializationSql(name));
-  assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,14);
+  assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,2*processesPerCapture);
   delete f.behavior.listXml;
 
   for(const [tag,overrides,code] of [
@@ -507,7 +508,7 @@ test('archive materialization: corrupted final remote object and fresh locator d
     if(failure==='last-object'){const last=encryptedIndex(f).index.objects.at(-1).object.path;f.behavior.readObject=(key,b)=>{if(key===last)b[b.length-1]^=1;return b;};}
     else{let reads=0;f.behavior.beforeLocatorGet=()=>{if(++reads===2)f.locator={...f.locator,version:f.locator.version+1};};}
     await rejectCode(()=>run({mode:'materialize',destination},f.dependencies()),failure==='last-object'?'REMOTE_OBJECT_SHA':'LOCATOR_CHANGED');
-    assert.equal(await absent(destination),true);assert.equal(writeCalls(f).length,oldWrites);assert.equal(f.children.length,7);
+    assert.equal(await absent(destination),true);assert.equal(writeCalls(f).length,oldWrites);assert.equal(f.children.length,processesPerCapture);
   }
 });
 test('archive materialization: existing target and actual aborted signal keep owned plaintext boundary closed',async t=>{
@@ -517,7 +518,7 @@ test('archive materialization: existing target and actual aborted signal keep ow
   assert.ok((await fs.readFile(path.join(destination,'keep'))).equals(sentinel));assert.deepEqual(await fs.readdir(destination),['keep']);
   const abortDestination=await materializationTarget(f,'abort-parent'),controller=new AbortController();controller.abort();
   await rejectCode(()=>run({mode:'materialize',destination:abortDestination},{...f.dependencies(),signal:controller.signal}),'MATERIALIZATION_ABORTED');
-  assert.equal(await absent(abortDestination),true);assert.equal(f.children.length,7);assert.equal(writeCalls(f).length,7);
+  assert.equal(await absent(abortDestination),true);assert.equal(f.children.length,processesPerCapture);assert.equal(writeCalls(f).length,7);
 });
 test('archive materialization: actual CLI rejects incomplete or caller manifest flags without payload or transport',async()=>{
   const {execFile}=await import('node:child_process'),{fileURLToPath}=await import('node:url');
@@ -614,7 +615,7 @@ test('segmented capture over 50 MB rejects altered groups and restores exact fiv
   assert.equal(recovered.databaseRestoreExecuted,false);assert.equal(recovered.authRestoreVerified,false);assert.equal(recovered.freeReady,false);
   assert.deepEqual((await fs.readdir(destination)).sort(),[...names].sort());
   for(const name of names)assert.ok((await fs.readFile(path.join(destination,name))).equals(expected(name)));
-  assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,7);
+  assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,processesPerCapture);
   assert.ok(f.calls.every(c=>['GET','HEAD'].includes(c.method)&&new URL(c.url).hostname.endsWith('.eu.r2.cloudflarestorage.com')));
 });
 
@@ -669,7 +670,7 @@ test('fixed ROLES audit resolves one listed commitment and authenticates only th
     const newDirs=(await fs.readdir(f.env.RUNNER_TEMP)).filter(n=>!namesBefore.includes(n));
     assert.equal(newDirs.length,1);
     assert.deepEqual(await fs.readdir(path.join(f.env.RUNNER_TEMP,newDirs[0])),['roles.sql.gz.enc']);
-    assert.equal(f.children.length,7);
+    assert.equal(f.children.length,processesPerCapture);
     if(match==='PRESENT_ONCE'){
       f.calls.length=0;
       await rejectCode(()=>auditGrant({indexSha256:exactIndex},f.dependencies()),'ROLE_GRANT_AUDIT_OPTIONS');
@@ -752,7 +753,7 @@ COMMENT ON ROLE "supabase_future_role" IS 'supabase_comment_value';
   const gets=f.calls.filter(c=>c.method==='GET'&&c.headers.has('authorization')&&c.url.includes('/bundles/'));
   assert.equal(gets.length,2,'one authenticated index and one roles object only');
   assert(f.calls.every(c=>['GET','HEAD'].includes(c.method)&&new URL(c.url).hostname.endsWith('.eu.r2.cloudflarestorage.com')));
-  assert.equal(f.children.length,7,'audit starts no dump or database process');
+  assert.equal(f.children.length,processesPerCapture,'audit starts no dump or database process');
   assert(!JSON.stringify(report).includes('custom')&&!JSON.stringify(report).includes('GRANT')&&!JSON.stringify(report).includes('supabase_string_only')
     &&!JSON.stringify(report).includes('supabase_parameter_only'),'parameters and SQL values are not role operands');
   f.calls.length=0;
