@@ -986,6 +986,24 @@ let runOwnerUpgradeWorkflow;
 // Additive existing-D1 repair contract. Old receipt assertions above are unchanged.
 {
 const { test: repairTest } = await import('node:test');
+
+repairTest('Worker repair keeps the Git history needed for source qualification', async () => {
+  const { retainsTripWorkerSourceHistory } = await import('./source-current-contract-plan.mjs');
+  const workflow = fs.readFileSync('.github/workflows/deploy-trip-storage.yml', 'utf8').replaceAll('\r\n', '\n');
+  const heading = '\n  repair-existing-worker:\n';
+  const start = workflow.indexOf(heading);
+  assert.ok(start >= 0);
+  const worker = workflow.slice(start);
+  const legacy = worker.replace('git fetch --no-tags origin +refs/heads/main:', 'git fetch --no-tags --depth=1 origin +refs/heads/main:')
+    .replace('git fetch --no-tags origin "$legacy_source_head"', 'git fetch --no-tags --depth=1 origin "$legacy_source_head"')
+    .replace("(steps.source-record.outcome == 'success' && steps.source-gate.outcome == 'success')", "steps.source-record.outcome == 'success'");
+  const before = workflow.slice(0,start) + legacy;
+  assert.equal(retainsTripWorkerSourceHistory(before, workflow), true);
+  assert.equal(retainsTripWorkerSourceHistory(before, workflow.replace(
+    '      - name: Quiesce the existing D1 installation', '      - name: Replace an unverified installation',
+  )), false);
+});
+
 const { compileFunction } = await import('node:vm');
 const { DatabaseSync } = await import('node:sqlite');
 const path = await import('node:path');

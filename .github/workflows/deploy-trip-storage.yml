@@ -1205,7 +1205,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
@@ -1235,7 +1235,7 @@ jobs:
           read -r legacy_source_head legacy_source_tree < <(node --input-type=module -e "import { LEGACY_CANDIDATE_G_SOURCE_HEAD, LEGACY_CANDIDATE_G_SOURCE_TREE } from './scripts/lib/ravscore-legacy-candidate-g-source.mjs'; process.stdout.write(LEGACY_CANDIDATE_G_SOURCE_HEAD + ' ' + LEGACY_CANDIDATE_G_SOURCE_TREE + '\n');")
           [[ "$legacy_source_head" =~ ^[a-f0-9]{40}$ ]]
           [[ "$legacy_source_tree" =~ ^[a-f0-9]{40}$ ]]
-          git fetch --no-tags --depth=1 origin "$legacy_source_head"
+          git fetch --no-tags origin "$legacy_source_head"
           test "$(git rev-parse FETCH_HEAD^{commit})" = "$legacy_source_head"
           test "$(git rev-parse "${legacy_source_head}^{tree}")" = "$legacy_source_tree"
 
@@ -1265,7 +1265,7 @@ jobs:
           SOURCE_GATE_OUTCOME: ${{ steps.source-gate.outcome }}
 
       - name: Preserve latest verified source-content validation outcome
-        if: always() && (steps.source-record.outcome == 'success' || (steps.source-proof.outcome == 'success' && steps.source-proof.outputs.required == 'false'))
+        if: always() && ((steps.source-record.outcome == 'success' && steps.source-gate.outcome == 'success') || (steps.source-proof.outcome == 'success' && steps.source-proof.outputs.required == 'false'))
         uses: actions/cache/save@v6
         with:
           path: .cache/weather-source-validation.json
