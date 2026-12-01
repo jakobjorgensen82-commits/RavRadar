@@ -426,6 +426,7 @@ test('archive materialization: explicit bootstrap SHA authenticates its own mani
 });
 test('archive materialization: one private commitment binds only the exact authenticated archive',async t=>{
   const {f}=await captured(t,{sql:materializationSql}),index=f.locator.payload.index;
+  const {startedAt,completedAt}=JSON.parse(Buffer.from(encryptedIndex(f).index.exportReceiptBase64,'base64'));
   await run({mode:'capture'},f.dependencies());
   const current=f.locator.payload.index;
   assert.notEqual(current.sha256,index.sha256);
@@ -453,6 +454,7 @@ test('archive materialization: one private commitment binds only the exact authe
   assert.equal(result.status,'R2_BOOTSTRAP_FIVE_SQL_FILES_MATERIALIZED_ONLY');
   assert.equal(result.indexCommitmentSha256,indexCommitmentSha256);
   assert.equal(result.remoteArchiveVerified,true);assert.equal(result.materializationCompleted,true);
+  assert.equal(Object.hasOwn(result,'captureWindow'),false);
   assert.ok(!JSON.stringify(result).includes(index.sha256));
   assert.ok(!Object.hasOwn(result,'candidates')&&!Object.hasOwn(result,'diagnostics'));
   assert.equal(objectGets().length,6);
@@ -463,12 +465,17 @@ test('archive materialization: one private commitment binds only the exact authe
   for(const name of names)assert.deepEqual(await fs.readFile(path.join(destination,name)),materializationSql(name));
   assert.equal(writeCalls(f).length,0);assert.equal(f.children.length,2*processesPerCapture);
   delete f.behavior.listXml;
+  const comparison=await runCommit(await materializationTarget(f,'comparison-window'),{includeCaptureWindow:true});
+  assert.deepEqual(comparison.captureWindow,{startedAt,completedAt});
+  assert.equal(comparison.indexCommitmentSha256,indexCommitmentSha256);
+  assert.equal(writeCalls(f).length,0);
 
   for(const [tag,overrides,code] of [
     ['wrong',{indexCommitmentSha256:'0'.repeat(64)},'RESTORE_COMMITTED_INDEX_ABSENT'],
     ['raw',{indexCommitmentSha256:index.sha256},'RESTORE_COMMITTED_INDEX_ABSENT'],
     ['wrong-domain',{indexCommitmentSha256:commit(index.sha256,'RavRadar/SupabaseRoleGrantAudit/v1/selector')},'RESTORE_COMMITTED_INDEX_ABSENT'],
     ['both',{indexSha256:index.sha256},'MATERIALIZATION_COMMITMENT'],
+    ['unbound-window',{indexCommitmentSha256:null,includeCaptureWindow:true},'MATERIALIZATION_CAPTURE_WINDOW_OPTIONS'],
   ]){
     const target=await materializationTarget(f,tag);f.calls.length=0;
     await rejectCode(()=>runCommit(target,overrides),code);

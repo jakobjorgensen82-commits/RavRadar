@@ -15,6 +15,8 @@ import {Readable,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {accountErasureCatalogQuery,accountErasureCheckReference,readAccountErasureSource} from './verify-account-erasure-schema.mjs';
 import {accountErasureNativeFixtureSql} from './lib/account-erasure-outbox-native-fixture.mjs';
+import {restoredAccountErasureComparisonSql,restoredAccountErasureJournalStageSql,
+  restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope} from './lib/pg-restore-account-erasure-comparison.mjs';
 import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 import {externalOwnerSubject} from '../supabase/functions/_shared/trip-storage.js';
 import {exerciseIsolatedTripErasureSqlite} from './lib/isolated-trip-erasure-sqlite.mjs';
@@ -579,9 +581,20 @@ function archiveSelection(env){
   return match[1];
 }
 
-async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env,archive=null}={}){
+function laterErasureJournalSelection(env,{archive,inventoryOnly}){
+  const input=env.RESTORE_LATER_JOURNAL_INDEX_COMMITMENT;
+  if(input===undefined||input==='')return null;
+  need(archive===true&&inventoryOnly===false,'ARCHIVE_ERASURE_JOURNAL_MODE');
+  const match=/^rr-supabase-restore-v1:([a-f0-9]{64})$/.exec(input);
+  need(match&&match[1]!==archiveSelection(env),'ARCHIVE_ERASURE_JOURNAL_COMMITMENT');
+  return match[1];
+}
+
+async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env,archive=null,comparisonSide=null}={}){
   need(/^[a-f0-9]{64}$/.test(indexCommitmentSha256),'ARCHIVE_INDEX_COMMITMENT');
-  const area=path.join(c.root,'archive-materialization');await fs.mkdir(area,{mode:0o700});
+  need([null,'restored','journal'].includes(comparisonSide),'ARCHIVE_COMPARISON_SIDE');
+  const area=path.join(c.root,comparisonSide==='journal'?'archive-journal-materialization':'archive-materialization');
+  await fs.mkdir(area,{mode:0o700});
   const destination=path.join(area,'sql');
   need(!(await fs.lstat(destination).catch(e=>{if(e.code==='ENOENT')return null;throw e;})),'ARCHIVE_DESTINATION_EXISTS');
   const keys=['RUNNER_TEMP','SUPABASE_SERVICE_ROLE_KEY','RAVRADAR_R2_ACCOUNT_ID','RAVRADAR_R2_ACCESS_KEY_ID','RAVRADAR_R2_SECRET_ACCESS_KEY'];
@@ -592,7 +605,8 @@ async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env
   const remaining=c.deadline-Date.now();need(remaining>0,'OPERATION_DEADLINE');
   const signal=AbortSignal.timeout(remaining);
   const materialize=archive??(await import('./archive-supabase-database-backup.mjs')).runSupabaseDatabaseArchive;
-  const receipt=await materialize({mode:'materialize',destination,indexCommitmentSha256},{env:archiveEnv,signal,
+  const receipt=await materialize({mode:'materialize',destination,indexCommitmentSha256,
+    ...(comparisonSide===null?{}:{includeCaptureWindow:true})},{env:archiveEnv,signal,
     fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal})});
   need(receipt?.status==='R2_BOOTSTRAP_FIVE_SQL_FILES_MATERIALIZED_ONLY'&&receipt.indexCommitmentSha256===indexCommitmentSha256
     &&!Object.hasOwn(receipt,'indexSha256')&&!Object.hasOwn(receipt,'candidates')
@@ -606,7 +620,14 @@ async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env
     &&f.bytes>0&&f.bytes<=ARCHIVE_SQL.fileBytes&&/^[a-f0-9]{64}$/.test(f.sha256??''),'ARCHIVE_FILE_DESCRIPTOR');total+=f.bytes;}
   need(total===receipt.totalSqlBytes&&Number.isSafeInteger(total)&&total<=ARCHIVE_SQL.totalBytes,'ARCHIVE_TOTAL_BYTES');
   const actual=(await fs.readdir(destination)).sort();assert.deepEqual(actual,[...ARCHIVE_FILES].sort());
-  return {directory:destination,files:receipt.files,totalSqlBytes:total,manifestSha256:receipt.manifestSha256};
+  const materialized={directory:destination,files:receipt.files,totalSqlBytes:total,manifestSha256:receipt.manifestSha256};
+  if(comparisonSide===null)return materialized;
+  const capture=receipt.captureWindow;
+  const canonicalTime=time=>typeof time==='string'&&Number.isFinite(Date.parse(time))&&new Date(time).toISOString()===time;
+  need(capture&&Object.keys(capture).length===2&&canonicalTime(capture.startedAt)&&canonicalTime(capture.completedAt)
+    &&capture.startedAt<=capture.completedAt,'ARCHIVE_COMPARISON_CAPTURE_WINDOW');
+  return Object.freeze({...materialized,files:Object.freeze(receipt.files.map(file=>Object.freeze({...file}))),
+    captureWindow:Object.freeze({...capture}),indexCommitmentSha256,comparisonSide});
 }
 const fileIdentity=s=>({dev:s.dev,ino:s.ino,size:s.size,mtimeNs:s.mtimeNs,ctimeNs:s.ctimeNs});
 function privateSqlFile(s){
@@ -1962,8 +1983,15 @@ async function* archiveParityFileChunks(c,archive,name){
       &&current.dev===dir.dev&&current.ino===dir.ino,'ARCHIVE_SQL_DIRECTORY_CHANGED');
   }finally{await h.close();}
 }
-async function* archiveParitySql(c,archive,summary,inventoryOnly=false){
-  need(typeof inventoryOnly==='boolean','ARCHIVE_RELATION_PARSE_MODE');
+const RESTORE_JOURNAL_COPY_SOURCE='"public"."account_erasure_operations"';
+const RESTORE_JOURNAL_COPY_COLUMNS=[
+  'operation_id','target_user_id','requested_by','mode','state','hold_reason','activity_first','activity_last',
+  'profile_was_active','prepared_at','updated_at','pg_staged_at','pg_rows_removed','auth_attempt_id','auth_attempt_ids',
+  'auth_user_created_at','auth_claimed_at','auth_absent_at','d1_owner_subject','d1_ack_at','d1_deleted_count',
+].map(column=>'"'+column+'"').join(', ');
+async function* archiveParitySql(c,archive,summary,mode=false){
+  need([false,true,'erasure-journal'].includes(mode),'ARCHIVE_RELATION_PARSE_MODE');
+  const inventoryOnly=mode===true,journalOnly=mode==='erasure-journal',parity=mode===false;
   const tables=new Set(),sequences=new Set();let ordinal=0,rows=0;
   const relations=[];let relationBytes=0;
   let primaryCopyHeaders=inventoryOnly?new Map():null,primaryCopyHeaderBytes=0;
@@ -1972,7 +2000,7 @@ async function* archiveParitySql(c,archive,summary,inventoryOnly=false){
     need(relationBytes<=P.diagnosticBytes,'ARCHIVE_RELATION_INVENTORY_BOUND');relations.push(entry);
   };
   const text=value=>Buffer.from(value,'utf8');
-  if(!inventoryOnly)yield text('SET LOCAL standard_conforming_strings = on;\nSET LOCAL client_encoding = \'UTF8\';\nSET LOCAL statement_timeout = \'90s\';\n');
+  if(parity)yield text('SET LOCAL standard_conforming_strings = on;\nSET LOCAL client_encoding = \'UTF8\';\nSET LOCAL statement_timeout = \'90s\';\n');
   for(const file of ['data.sql','history-data.sql']){
     let header=[],headerBytes=0,copy=null,lineBytes=0,prefix=Buffer.alloc(0),fileLine=1;
     const controlState={restrict:null,seenRestrict:false},utf8=new TextDecoder('utf-8',{fatal:true});
@@ -1988,8 +2016,8 @@ async function* archiveParitySql(c,archive,summary,inventoryOnly=false){
     }
     function control(bytes){
       const line=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replace(/\r?\n$/,'');
-      if(inventoryOnly&&archiveInventoryControl(line,controlState))return '';
-      if(!inventoryOnly&&(!line.trim()||/^--[^\r\n]*$/.test(line)||/^\\(?:un)?restrict [A-Za-z0-9]+$/.test(line)
+      if(!parity&&archiveInventoryControl(line,controlState))return '';
+      if(parity&&(!line.trim()||/^--[^\r\n]*$/.test(line)||/^\\(?:un)?restrict [A-Za-z0-9]+$/.test(line)
         ||/^SET [A-Za-z_][A-Za-z0-9_. ]* = [^\r\n]+;$/.test(line)||line==='RESET ALL;'
         ||line==="SELECT pg_catalog.set_config('search_path', '', false);"))return '';
       const start=COPY_HEADER.exec(line);
@@ -2002,26 +2030,37 @@ async function* archiveParitySql(c,archive,summary,inventoryOnly=false){
           if(primaryCopyHeaderBytes>P.diagnosticBytes)primaryCopyHeaders=null;
           else primaryCopyHeaders.set(fileLine,{ordinal,table,columns});
         }
-        copy={table,columns,temp};return inventoryOnly?'':`CREATE TEMP TABLE ${temp} ON COMMIT DROP AS SELECT ${columns} FROM ONLY ${table} WITH NO DATA;\nCOPY pg_temp.${temp} (${columns}) FROM stdin;\n`;}
+        copy={table,columns,temp};
+        if(journalOnly){
+          if(table!==RESTORE_JOURNAL_COPY_SOURCE)return '';
+          need(file==='data.sql'&&columns===RESTORE_JOURNAL_COPY_COLUMNS,'ARCHIVE_ERASURE_JOURNAL_COPY_SHAPE');
+          return restoredAccountErasureJournalStageSql+`\nCOPY ${restoredAccountErasureJournalTable} (${columns}) FROM stdin;\n`;
+        }
+        return inventoryOnly?'':`CREATE TEMP TABLE ${temp} ON COMMIT DROP AS SELECT ${columns} FROM ONLY ${table} WITH NO DATA;\nCOPY pg_temp.${temp} (${columns}) FROM stdin;\n`;}
       const sequence=SETVAL_HEADER.exec(line);
       if(sequence){const name=sequence[1].replaceAll("''","'"),value=sequence[2],called=sequence[3];
         need(qualifiedCopyName.test(name)&&!sequences.has(name),'ARCHIVE_PARITY_SEQUENCE');sequences.add(name);
         need(sequences.size<=4096,'ARCHIVE_PARITY_SEQUENCE_BOUND');
-        if(inventoryOnly){need(BigInt(value)>=-(1n<<63n)&&BigInt(value)<(1n<<63n),'ARCHIVE_RELATION_SEQUENCE_VALUE');remember(file,'SEQUENCE',name);return '';}
+        if(!parity){
+          need(BigInt(value)>=-(1n<<63n)&&BigInt(value)<(1n<<63n),'ARCHIVE_RELATION_SEQUENCE_VALUE');
+          if(inventoryOnly)remember(file,'SEQUENCE',name);
+          return '';
+        }
         return `DO $rr_archive_parity$ DECLARE v text; c boolean; BEGIN SELECT last_value::text,is_called INTO STRICT v,c FROM ${name}; IF v IS DISTINCT FROM ${sqlString(value)} OR c IS DISTINCT FROM ${called} THEN RAISE SQLSTATE 'P0001' USING MESSAGE='ARCHIVE_SEQUENCE_MISMATCH'; END IF; END $rr_archive_parity$;\n`;}
       need(false,'ARCHIVE_PARITY_UNSUPPORTED_DATA_COMMAND');
     }
     for await(const chunk of archiveParityFileChunks(c,archive,file)){
-      if(inventoryOnly){need(!chunk.includes(0),'ARCHIVE_RELATION_NUL');utf8.decode(chunk,{stream:true});}
+      if(!parity){need(!chunk.includes(0),'ARCHIVE_RELATION_NUL');utf8.decode(chunk,{stream:true});}
       for(let from=0;from<chunk.length;){
         const nl=chunk.indexOf(10,from),end=nl<0?chunk.length:nl+1,part=chunk.subarray(from,end),complete=nl>=0;
         if(copy){
           const content=complete?part.subarray(0,part.length-1):part;
           if(prefix.length<3)prefix=Buffer.concat([prefix,content.subarray(0,3-prefix.length)]);
-          lineBytes+=content.length;if(!inventoryOnly)yield part;
+          lineBytes+=content.length;
+          if(parity||journalOnly&&copy.table===RESTORE_JOURNAL_COPY_SOURCE)yield part;
           if(complete){const terminator=lineBytes===2&&prefix.subarray(0,2).equals(Buffer.from('\\.'))
             ||lineBytes===3&&prefix.equals(Buffer.from('\\.\r'));
-            if(terminator){if(inventoryOnly)copy=null;else yield text(endCopy());}else rows++;
+            if(terminator){if(parity)yield text(endCopy());else copy=null;}else rows++;
             lineBytes=0;prefix=Buffer.alloc(0);}
         }else{
           headerBytes+=part.length;need(headerBytes<=8192,'ARCHIVE_PARITY_CONTROL_BOUND');header.push(part);
@@ -2033,9 +2072,13 @@ async function* archiveParitySql(c,archive,summary,inventoryOnly=false){
     }
     need(copy===null&&lineBytes===0,'ARCHIVE_PARITY_UNTERMINATED_COPY');
     if(headerBytes){const sql=control(Buffer.concat(header,headerBytes));need(copy===null,'ARCHIVE_PARITY_UNTERMINATED_COPY');if(sql)yield text(sql);}
-    if(inventoryOnly){utf8.decode();need(controlState.restrict===null,'ARCHIVE_RELATION_UNCLOSED_RESTRICT');}
+    if(!parity){utf8.decode();need(controlState.restrict===null,'ARCHIVE_RELATION_UNCLOSED_RESTRICT');}
   }
   need(tables.has('"auth"."users"')&&tables.has('"auth"."identities"'),'ARCHIVE_PARITY_AUTH_TABLES_REQUIRED');
+  if(journalOnly){
+    need(tables.has(RESTORE_JOURNAL_COPY_SOURCE),'ARCHIVE_ERASURE_JOURNAL_COPY_MISSING');
+    return;
+  }
   Object.assign(summary,{tableCount:tables.size,rowCount:rows,sequenceCount:sequences.size});
   if(inventoryOnly)Object.assign(summary,{relations,primaryCopyHeaders});
   else yield text(`SELECT jsonb_build_object('status','PASS','scope','AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES','tables',${tables.size},'rows',${rows},'sequences',${sequences.size});\n`);
@@ -2462,6 +2505,65 @@ async function verifyArchiveDataParity(c,p,archive){
   assert.deepEqual(actual,{status:'PASS',scope:'AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES',tables:expected.tableCount,rows:expected.rowCount,sequences:expected.sequenceCount});
   return {status:'PASS',scope:actual.scope,digest:sha(Buffer.from(JSON.stringify({files:archive.files.filter(f=>['data.sql','history-data.sql'].includes(f.file)),...expected})))};
 }
+
+async function archiveErasureComparisonInput(c,restored,journal,parity){
+  need(parity?.status==='PASS'&&parity.scope==='AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES'
+    &&/^[a-f0-9]{64}$/.test(parity.digest??''),'ARCHIVE_ERASURE_ORIGINAL_PARITY');
+  need(restored.comparisonSide==='restored'&&journal.comparisonSide==='journal'
+    &&restored.indexCommitmentSha256!==journal.indexCommitmentSha256
+    &&restored.manifestSha256!==journal.manifestSha256
+    &&restored.directory!==journal.directory
+    &&restored.captureWindow.completedAt<journal.captureWindow.startedAt,'ARCHIVE_ERASURE_JOURNAL_NOT_LATER');
+  const chunks=[Buffer.from("SET LOCAL standard_conforming_strings = on;\nSET LOCAL client_encoding = 'UTF8';\n")];
+  let bytes=chunks[0].length;
+  for await(const chunk of archiveParitySql(c,journal,{},'erasure-journal')){
+    bytes+=chunk.length;
+    need(bytes<=P.fileBytes,'ARCHIVE_ERASURE_JOURNAL_BOUND');
+    chunks.push(chunk);
+  }
+  // Only release the exact COPY after the whole journal input and ignored tail
+  // have verified their original byte hashes, format and file identity.
+  chunks.push(Buffer.from(restoredAccountErasureComparisonSql(restored.captureWindow.completedAt)+'\n'));
+  return Buffer.concat(chunks);
+}
+
+function readArchiveErasureComparison(bytes,{withOlderCapture=false}={}){
+  need(Buffer.isBuffer(bytes)&&bytes.length<=4096,'ARCHIVE_ERASURE_REPORT_BOUND');
+  let report;
+  try{report=JSON.parse(bytes.toString('utf8'));}catch{need(false,'ARCHIVE_ERASURE_REPORT_JSON');}
+  const counts=['confirmedTargets','stagedUnconfirmed','survivingAuthUsers','matchingAuthGenerations','unresolvedAuthGenerations',
+    'survivingProfiles','survivingSessions','survivingRefreshTokens','survivingIdentities','survivingObservations',
+    'survivingAccountActivityJournal','survivingStatisticsPreferences','survivingUserPermissions','missingFences'];
+  if(withOlderCapture)counts.push('authAbsencesAfterOlderCapture','pgStagesAfterOlderCapture');
+  need(report&&Object.keys(report).sort().join(',')===
+      [...counts,'scope','status','authUuidFencePresent','unrelatedControlPresent','reopenAuthority'].sort().join(',')
+    &&report.scope===restoredAccountErasureComparisonScope&&report.reopenAuthority===false
+    &&counts.every(key=>Number.isSafeInteger(report[key])&&report[key]>=0)
+    &&report.matchingAuthGenerations+report.unresolvedAuthGenerations===report.survivingAuthUsers
+    &&report.survivingAuthUsers<=report.confirmedTargets&&report.missingFences<=report.confirmedTargets
+    &&(!withOlderCapture||report.authAbsencesAfterOlderCapture<=report.confirmedTargets
+      &&report.pgStagesAfterOlderCapture-report.stagedUnconfirmed<=report.authAbsencesAfterOlderCapture)
+    &&typeof report.authUuidFencePresent==='boolean'&&typeof report.unrelatedControlPresent==='boolean',
+    'ARCHIVE_ERASURE_REPORT_SHAPE');
+  const liveRows=counts.filter(key=>key.startsWith('surviving')).some(key=>report[key]>0);
+  const expected=report.unresolvedAuthGenerations?'RESTORED_AUTH_GENERATION_UNVERIFIED'
+    :liveRows?'CONFIRMED_ERASURE_PRESENT'
+      :report.stagedUnconfirmed?'ERASURE_STAGE_UNRESOLVED'
+        :!report.confirmedTargets?'NO_QUALIFYING_ERASURES'
+          :report.missingFences||!report.authUuidFencePresent?'ERASURE_FENCE_UNVERIFIED'
+            :!report.unrelatedControlPresent?'UNRELATED_CONTROL_UNVERIFIED'
+              :withOlderCapture&&report.authAbsencesAfterOlderCapture===0?'NO_AUTH_ABSENCE_AFTER_OLDER_CAPTURE'
+                :'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL';
+  need(report.status===expected,'ARCHIVE_ERASURE_REPORT_STATUS');
+  return report;
+}
+
+function archiveErasureJournalReport(result,error,closed){
+  const outcome={...result,scope:restoredAccountErasureComparisonScope,reopenAuthority:false,ownedDockerClosed:closed};
+  if(!error)return outcome;
+  return {...outcome,...(result?{comparisonStatus:result.status}:{}),status:'FAILED_CLOSED',
+    firstFailure:{stage:error.stage,code:error.code}};
+}
 // The normal synthetic route owns B and its synthetic rows. Only self-tests
 // supply the private run seam; the fixed normal caller always uses real psql.
 async function verifySyntheticRelationPreflight(c,p,archive,run=psql){
@@ -2665,11 +2767,15 @@ SELECT value FROM pg_temp.rr_restore_check_diagnostic_capture;
     retainedDirectAndReplicaAlwaysTriggerViolationsRefused:true,sameBuilderAndPsqlReader:true};
 }
 
-async function restoreArchive(c,b,indexCommitmentSha256){
+async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null}={}){
+  const compareJournal=laterJournalCommitment!==null;
+  need(!compareJournal||/^[a-f0-9]{64}$/.test(laterJournalCommitment)
+    &&laterJournalCommitment!==indexCommitmentSha256,'ARCHIVE_ERASURE_JOURNAL_COMMITMENT');
   await startProject(c,b);
   need((await query(c,b,'ARCHIVE_TARGET_EMPTY','select to_jsonb((select count(*) from auth.users)=0);'))===true,'ARCHIVE_TARGET_NOT_EMPTY');
   await auditArchiveSystemRoles(c,b,indexCommitmentSha256);
-  const archive=await materializeArchiveInputs(c,indexCommitmentSha256);c.dumps=archive.files;
+  const archive=await materializeArchiveInputs(c,indexCommitmentSha256,
+    compareJournal?{comparisonSide:'restored'}:{});c.dumps=archive.files;
   c.archiveRelationInventory=await collectArchiveRelationInventory(c,archive);
   await command(c,'QUIESCE_B_AUTH','docker',['stop','--time','10',b.auth],{maxMs:30_000});
   await observeArchiveLocalAuthBootstrap(c,b);
@@ -2678,6 +2784,15 @@ async function restoreArchive(c,b,indexCommitmentSha256){
   need(c.archiveRelationReports?.size===2,'ARCHIVE_RELATION_REPORT_INCOMPLETE');
   need(c.archiveNotValidCheckReports?.size===2,'ARCHIVE_RELATION_CHECK_REPORT_INCOMPLETE');
   const parity=await verifyArchiveDataParity(c,b,archive);
+  if(compareJournal){
+    c.stage='ARCHIVE_ERASURE_JOURNAL_INPUT';
+    const journal=await materializeArchiveInputs(c,laterJournalCommitment,{comparisonSide:'journal'});
+    const input=await archiveErasureComparisonInput(c,archive,journal,parity);
+    // Both temporary journal COPY and aggregate SELECT run in one owned
+    // transaction. This inspection ends before the ordinary Auth restart.
+    const report=await command(c,'ARCHIVE_ERASURE_JOURNAL_COMPARISON','docker',archiveBootstrapPsqlArguments(c,b),{input,maxMs:90_000});
+    return readArchiveErasureComparison(report,{withOlderCapture:true});
+  }
   const restored=await query(c,b,'ARCHIVE_RESTORED_CATALOG',`select jsonb_build_object(
     'database',current_database(),'role',current_user,'serverVersion',current_setting('server_version_num'),
     'publicTables',(select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind in('r','p')),
@@ -2817,6 +2932,7 @@ async function archiveInventoryFixture(c,indexCommitmentSha256,temp,rootIdentity
 }
 async function fixture({archive=false,inventoryOnly=false}={}){
   need(typeof inventoryOnly==='boolean'&&(!inventoryOnly||archive===true),'ARCHIVE_INVENTORY_MODE');
+  const laterJournalCommitment=laterErasureJournalSelection(process.env,{archive,inventoryOnly});
   need(process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'
     &&process.env.RUNNER_OS==='Linux'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch','HOSTED_LINUX_ONLY');
   need(process.env.GITHUB_REPOSITORY==='jakobjorgensen82-commits/RavRadar'&&process.env.GITHUB_RUN_ATTEMPT==='1','FIXED_REPOSITORY_ATTEMPT');
@@ -2841,7 +2957,7 @@ async function fixture({archive=false,inventoryOnly=false}={}){
     const [a,b]=projects;
     if(archive){
       await requireArchiveCurrentMain(c);
-      result=await restoreArchive(c,b,indexCommitmentSha256);
+      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment});
     }else{
     await startProject(c,a);
     const migrations=path.join(a.dir,'supabase/migrations');await fs.mkdir(migrations,{recursive:true,mode:0o700});
@@ -2908,14 +3024,16 @@ async function fixture({archive=false,inventoryOnly=false}={}){
     if(closed)try{const st=await fs.lstat(root,{bigint:true});need(st.isDirectory()&&!st.isSymbolicLink()
       &&st.dev===rootIdentity.dev&&st.ino===rootIdentity.ino&&inside(temp,await fs.realpath(root)),'SCRATCH_IDENTITY');
       await fs.rm(root,{recursive:true,force:false});}catch(e){error??=safeError(e,'SCRATCH_CLEANUP');}
-    const report=restorePublicReport(c,result,error,closed);
-    console.log(JSON.stringify(report));if(error)process.exitCode=1;
+    const report=laterJournalCommitment===null?restorePublicReport(c,result,error,closed)
+      :archiveErasureJournalReport(result,error,closed);
+    console.log(JSON.stringify(report));
+    if(error||laterJournalCommitment!==null&&report.status!=='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL')process.exitCode=1;
   }
 }
 
 async function selfTest(){
   const {test}=await import('node:test');
-  async function ownArchive(run,{large=false,receiptEdit=null,roleSql=null,fileSql={}}={}){
+  async function ownArchive(run,{large=false,receiptEdit=null,roleSql=null,fileSql={},comparisonSide=null}={}){
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'rr-archive-stream-self-'));await fs.chmod(root,0o700);
     const c={root,deadline:Date.now()+30_000},source=[];let observed=null;
     const env={RUNNER_TEMP:os.tmpdir(),SUPABASE_SERVICE_ROLE_KEY:'synthetic-master-never-real-'.repeat(2),
@@ -2924,7 +3042,9 @@ async function selfTest(){
     const index='a'.repeat(64);
     const materialize=async(options,dependencies)=>{
       observed={options,dependencies};assert.equal(options.mode,'materialize');assert.equal(options.indexCommitmentSha256,index);assert(!Object.hasOwn(options,'indexSha256'));
-      assert.equal(options.destination,path.join(root,'archive-materialization','sql'));
+      assert.equal(options.destination,path.join(root,
+        comparisonSide==='journal'?'archive-journal-materialization':'archive-materialization','sql'));
+      assert.equal(options.includeCaptureWindow,comparisonSide===null?undefined:true);
       assert.deepEqual(Object.keys(dependencies.env).sort(),['RUNNER_TEMP','SUPABASE_SERVICE_ROLE_KEY','RAVRADAR_R2_ACCOUNT_ID','RAVRADAR_R2_ACCESS_KEY_ID','RAVRADAR_R2_SECRET_ACCESS_KEY'].sort());
       assert.equal(dependencies.env.RUNNER_TEMP,root);assert(dependencies.signal instanceof AbortSignal);
       await fs.mkdir(options.destination,{mode:0o700});const files=[];
@@ -2940,6 +3060,7 @@ async function selfTest(){
         remoteArchiveVerified:true,materializationCompleted:true,selectionRequired:false,archiveWrittenThisOperation:false,
         centralLocatorWrittenThisOperation:false,databaseRestoreExecuted:false,authRestoreVerified:false,fullDatabaseBackupVerified:false,
         freeReady:false,files,totalSqlBytes:files.reduce((n,f)=>n+f.bytes,0)};
+      if(comparisonSide!==null)receipt.captureWindow={startedAt:'2026-12-01T10:00:00.000Z',completedAt:'2026-12-01T10:01:00.000Z'};
       if(receiptEdit)receiptEdit(receipt);return receipt;
     };
     try{await run({c,source,env,index,materialize,getObserved:()=>observed});}
@@ -4410,6 +4531,45 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     assert(!/SUPABASE_DB_PASSWORD|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_API_TOKEN|GITHUB_TOKEN|upload-artifact|continue-on-error/.test(archiveStep));
     assert.match(archiveStep,/--run-archive-restore/);assert.match(workflow,/if: inputs.restore_mode == 'synthetic'[\s\S]*--run-local-fixture/);
   });
+  test('optional private erasure comparison is archive-only and cannot issue an automatic receipt',async()=>{
+    const restored='rr-supabase-restore-v1:'+'a'.repeat(64),later='rr-supabase-restore-v1:'+'b'.repeat(64);
+    const env={GITHUB_REF:'refs/heads/main',RESTORE_ARCHIVE_INDEX_COMMITMENT:restored,
+      RESTORE_ARCHIVE_CONFIRMATION:ARCHIVE_CONFIRMATION,RESTORE_LATER_JOURNAL_INDEX_COMMITMENT:later};
+    const archive={archive:true,inventoryOnly:false};
+    assert.equal(laterErasureJournalSelection(env,archive),'b'.repeat(64));
+    assert.equal(laterErasureJournalSelection({...env,RESTORE_LATER_JOURNAL_INDEX_COMMITMENT:''},archive),null);
+    for(const mode of [{archive:false,inventoryOnly:false},{archive:true,inventoryOnly:true}]){
+      assert.throws(()=>laterErasureJournalSelection(env,mode),{code:'ARCHIVE_ERASURE_JOURNAL_MODE'});
+    }
+    for(const input of [restored,'b'.repeat(64),later.toUpperCase()]){
+      assert.throws(()=>laterErasureJournalSelection({...env,RESTORE_LATER_JOURNAL_INDEX_COMMITMENT:input},archive),
+        {code:'ARCHIVE_ERASURE_JOURNAL_COMMITMENT'});
+    }
+    const workflow=(await fs.readFile(new URL('../.github/workflows/verify-supabase-cli-local-restore.yml',import.meta.url),'utf8')).replaceAll('\r\n','\n');
+    const [guard,...afterGuard]=workflow.split('      - uses: actions/checkout@v7');
+    const rest=afterGuard.join('');
+    assert.equal((workflow.match(/inputs\.later_journal_index_commitment/g)??[]).length,2);
+    assert.match(guard,/test "\$RESTORE_MODE" = archive\n[^\n]*\^rr-supabase-restore-v1:\[a-f0-9\]\{64\}\$[^\n]*\n[^\n]* != "\$RESTORE_ARCHIVE_INDEX_COMMITMENT"/);
+    const [beforeArchive,archiveStep]=rest.split('      - name: Materialize the exact authenticated archive and restore only to owned local PostgreSQL');
+    assert(!beforeArchive.includes('RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
+    const [manualStep,inventoryStep]=archiveStep.split('      - name: Read only the authenticated archive vendor-target inventory without Docker or SQL');
+    assert.match(manualStep,/RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: \$\{\{ inputs\.later_journal_index_commitment \}\}/);
+    assert(!inventoryStep.includes('RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
+    const refusal={status:'ERASURE_STAGE_UNRESOLVED',stagedUnconfirmed:1,reopenAuthority:false};
+    assert.deepEqual(archiveErasureJournalReport(refusal,null,true),{
+      ...refusal,scope:restoredAccountErasureComparisonScope,ownedDockerClosed:true,
+    });
+    const cleanup=archiveErasureJournalReport(refusal,{stage:'CLEANUP_B',code:'CLEANUP_FAILED',details:'private-sentinel'},false);
+    assert.equal(cleanup.status,'FAILED_CLOSED');
+    assert.equal(cleanup.comparisonStatus,refusal.status);
+    assert.equal(cleanup.reopenAuthority,false);
+    assert.equal(JSON.stringify(cleanup).includes('private-sentinel'),false);
+    const {runCurrentDatabaseArchiveRestore}=await import('./run-autonomous-supabase-backup.mjs');
+    assert.throws(()=>runCurrentDatabaseArchiveRestore(env,{execute(_node,_arguments,options){
+      assert(!Object.hasOwn(options.env,'RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
+      return Buffer.from(JSON.stringify(archiveErasureJournalReport(refusal,null,true)));
+    }}),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_NOT_VERIFIED'});
+  });
   test('archive parity emits COPY-preserving PostgreSQL content duplicate and sequence checks',async()=>{
     const payload='--row-is-data\t9007199254740993.123456789\tt\tfirst\nsame\t1\tf\tduplicate\nsame\t1\tf\tduplicate\n'
       +('æ'.repeat(ARCHIVE_SQL.chunkBytes))+'\t2\tt\tlast\n';
@@ -4443,6 +4603,50 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       const archive=await materializeArchiveInputs(c,index,{env,archive:materialize});
       await assert.rejects(async()=>{for await(const _chunk of archiveParitySql(c,archive,{})){};},e=>/^ARCHIVE_PARITY_/.test(e.code));
     },{fileSql:{'data.sql':data,'history-data.sql':'-- empty history\n'}});
+  });
+  test('archive erasure comparison sends exactly one fully verified journal COPY to the isolated transaction',async()=>{
+    const canary='synthetic-journal-row-is-copy-data\n';
+    const copy=`COPY ${RESTORE_JOURNAL_COPY_SOURCE} (${RESTORE_JOURNAL_COPY_COLUMNS}) FROM stdin;\n${canary}\\.\n`;
+    const cutoff='2026-12-01T09:59:59.999Z';
+    const restored={comparisonSide:'restored',directory:'different-owned-path',indexCommitmentSha256:'e'.repeat(64),
+      manifestSha256:'d'.repeat(64),captureWindow:{startedAt:'2026-12-01T09:58:00.000Z',completedAt:cutoff}};
+    const parity={status:'PASS',scope:'AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES',digest:'f'.repeat(64)};
+    await ownArchive(async({c,index,env,materialize})=>{
+      const journal=await materializeArchiveInputs(c,index,{env,archive:materialize,comparisonSide:'journal'});
+      const input=await archiveErasureComparisonInput(c,restored,journal,parity);
+      assert(input.equals(Buffer.from("SET LOCAL standard_conforming_strings = on;\nSET LOCAL client_encoding = 'UTF8';\n"
+        +restoredAccountErasureJournalStageSql+`\nCOPY ${restoredAccountErasureJournalTable} (${RESTORE_JOURNAL_COPY_COLUMNS}) FROM stdin;\n`
+        +canary+'\\.\n'+restoredAccountErasureComparisonSql(cutoff)+'\n')));
+      assert(input.includes(`auth_absent_at > timestamptz '${cutoff}'`));
+      assert(input.includes(`pg_staged_at > timestamptz '${cutoff}'`));
+      await assert.rejects(()=>archiveErasureComparisonInput(c,{
+        ...restored,captureWindow:{completedAt:journal.captureWindow.startedAt},
+      },journal,parity),{code:'ARCHIVE_ERASURE_JOURNAL_NOT_LATER'});
+      await assert.rejects(()=>archiveErasureComparisonInput(c,restored,journal,{}),{code:'ARCHIVE_ERASURE_ORIGINAL_PARITY'});
+      const file=path.join(journal.directory,'data.sql');
+      await fs.writeFile(file,(await fs.readFile(file,'utf8')).replace('secret-row','tamper-row'));
+      await assert.rejects(()=>archiveErasureComparisonInput(c,restored,journal,parity),{code:'ARCHIVE_SQL_SHA'});
+    },{comparisonSide:'journal',fileSql:{'data.sql':inventoryData+copy,'history-data.sql':inventoryHistory}});
+    for(const [suffix,code] of [
+      ['', 'ARCHIVE_ERASURE_JOURNAL_COPY_MISSING'],
+      [copy+copy,'ARCHIVE_PARITY_DUPLICATE_COPY'],
+      [copy.replace('"target_user_id", ',''),'ARCHIVE_ERASURE_JOURNAL_COPY_SHAPE'],
+      [copy+"INSERT INTO public.probe VALUES (1);\n",'ARCHIVE_PARITY_UNSUPPORTED_DATA_COMMAND'],
+    ])await ownArchive(async({c,index,env,materialize})=>{
+      const journal=await materializeArchiveInputs(c,index,{env,archive:materialize,comparisonSide:'journal'});
+      await assert.rejects(()=>archiveErasureComparisonInput(c,restored,journal,parity),{code});
+    },{comparisonSide:'journal',fileSql:{'data.sql':inventoryData+suffix,'history-data.sql':inventoryHistory}});
+    const historical={scope:restoredAccountErasureComparisonScope,status:'NO_AUTH_ABSENCE_AFTER_OLDER_CAPTURE',reopenAuthority:false,
+      confirmedTargets:1,stagedUnconfirmed:0,survivingAuthUsers:0,matchingAuthGenerations:0,unresolvedAuthGenerations:0,
+      survivingProfiles:0,survivingSessions:0,survivingRefreshTokens:0,survivingIdentities:0,survivingObservations:0,
+      survivingAccountActivityJournal:0,survivingStatisticsPreferences:0,survivingUserPermissions:0,missingFences:0,
+      authUuidFencePresent:true,unrelatedControlPresent:true,authAbsencesAfterOlderCapture:0,pgStagesAfterOlderCapture:0};
+    const readTimed=report=>readArchiveErasureComparison(Buffer.from(JSON.stringify(report)),{withOlderCapture:true});
+    assert.deepEqual(readTimed(historical),historical);
+    assert.throws(()=>readTimed({...historical,status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL'}),{code:'ARCHIVE_ERASURE_REPORT_STATUS'});
+    assert.equal(readTimed({...historical,status:'ERASURE_FENCE_UNVERIFIED',missingFences:1}).missingFences,1);
+    assert.equal(readTimed({...historical,status:'ERASURE_STAGE_UNRESOLVED',stagedUnconfirmed:1,pgStagesAfterOlderCapture:1}).stagedUnconfirmed,1);
+    assert.equal(readTimed({...historical,status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL',authAbsencesAfterOlderCapture:1}).reopenAuthority,false);
   });
   test('archive relation preflight: full COPY/setval inventory and valid same-transaction primary/history reports',async()=>{
     const data="\\restrict fixtureToken\nSET statement_timeout = 0;\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\n"
@@ -4705,8 +4909,12 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
       dockerInvoked:false,sqlExecuted:false,databaseRestoreExecuted:false,authRestoreVerified:false,fullDatabaseBackupVerified:false,freeReady:false}));process.exitCode=1;
   });
   else if(process.argv[2]==='--run-archive-restore')await fixture({archive:true}).catch(e=>{
-    console.log(JSON.stringify({status:'FAILED_CLOSED',scope:'authenticated-archive-isolated-sql-restore',
-      firstFailure:safeError(e,'PREFLIGHT'),productionBackupVerified:false,freeReady:false}));process.exitCode=1;
+    const failure=safeError(e,'PREFLIGHT');
+    const report=process.env.RESTORE_LATER_JOURNAL_INDEX_COMMITMENT
+      ?archiveErasureJournalReport(null,failure,false)
+      :{status:'FAILED_CLOSED',scope:'authenticated-archive-isolated-sql-restore',
+        firstFailure:failure,productionBackupVerified:false,freeReady:false};
+    console.log(JSON.stringify(report));process.exitCode=1;
   });
   else need(false,'UNKNOWN_MODE');
 }

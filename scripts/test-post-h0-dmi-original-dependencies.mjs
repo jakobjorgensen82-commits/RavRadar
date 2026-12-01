@@ -863,9 +863,10 @@ const POST_H0_FIXED_CLI_SOURCES=[
   'scripts/lib/weather-history-retention.mjs',
   'scripts/verify-account-assistant-schema.mjs',
   // Both ordinary CLI hosts load the real schema verifier and its static
-  // expert-address dependency even when no app-schema call is made.
+  // dependencies, even when no app-schema call is made.
   'scripts/verify-account-erasure-schema.mjs',
   'scripts/lib/account-erasure-expert-address-source.mjs',
+  'scripts/lib/account-session-activity-guard-source.mjs',
   // Exact normal default-OFF preamble/decode/reprojection leaves; copy actual
   // bytes, not a loader stub or an import-rewritten approximation.
   'scripts/prepare-cached-coherent-current-work.mjs',

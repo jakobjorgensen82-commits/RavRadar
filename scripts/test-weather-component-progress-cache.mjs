@@ -1067,17 +1067,27 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
     const retainedTop = new Map([[files.dmiCandidate, protectedBytes]]);
     const retainedPack = new Map(membersByPath);
     retainedPack.delete(files.dmiCandidate);
-    assert.deepEqual(compareProtectedProgressMembers(members, retainedTop, retainedPack),
+    const routes = [];
+    const observe = summary => routes.push(summary);
+    const previous = { topLevel: new Map([[files.dmiCandidate, protectedBytes]]), packed: new Map() };
+    assert.deepEqual(compareProtectedProgressMembers(members, retainedTop, retainedPack, previous, observe),
       { total: members.length, identical: members.length, different: 0, absent: 0 });
     retainedTop.set(files.dmiCandidate, { ...protectedBytes, bytes: candidate.length - 1 });
-    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack).different, 1);
-    const previous = { topLevel: new Map([[files.dmiCandidate, protectedBytes]]), packed: new Map() };
-    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack, previous).identical, members.length);
+    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack, null, observe).different, 1);
+    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack, previous, observe).identical, members.length);
     retainedPack.set(files.dmiCandidate, protectedBytes);
     assert.throws(() => compareProtectedProgressMembers(members, retainedTop, retainedPack), /RETAINED_MEMBER_AMBIGUOUS/);
     retainedTop.clear();
     retainedPack.delete(files.dmiCandidate);
-    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack).absent, 1);
+    assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack, null, observe).absent, 1);
+    assert.deepEqual(routes, [
+      { CURRENT: members.length, PREVIOUS: 0, changed: 0, absent: 0, unprovedRoles: {} },
+      { CURRENT: members.length - 1, PREVIOUS: 0, changed: 1, absent: 0,
+        unprovedRoles: { dmiCandidate: { changed: 1, absent: 0 } } },
+      { CURRENT: members.length - 1, PREVIOUS: 1, changed: 0, absent: 0, unprovedRoles: {} },
+      { CURRENT: members.length - 1, PREVIOUS: 0, changed: 0, absent: 1,
+        unprovedRoles: { dmiCandidate: { changed: 0, absent: 1 } } },
+    ]);
     return candidateEntry.sha256;
   });
   assert.equal(inspected, crypto.createHash('sha256').update(candidate).digest('hex'));

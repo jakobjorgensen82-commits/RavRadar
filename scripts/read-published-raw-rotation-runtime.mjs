@@ -253,25 +253,26 @@ export async function readComponentPackInventory(verified, conditions, payloadRo
   }
 }
 
-const PROGRESS_MEMBER_PATHS = new Set([
-  ...Object.values(PRIVATE_WEATHER_COMPONENT_FILES), ...Object.values(PRIVATE_WEATHER_PROGRESS_ONLY_FILES),
-]);
+const PROGRESS_ROLE_BY_PATH = new Map([
+  ...Object.entries(PRIVATE_WEATHER_COMPONENT_FILES), ...Object.entries(PRIVATE_WEATHER_PROGRESS_ONLY_FILES),
+].map(([role, file]) => [file, role]));
 const CP_PROGRESS_PATH = /^\.cache\/copernicus-components\/(?:objects\/[0-9a-f]{64}\.nc|receipts\/[0-9a-f]{64}-[0-9a-f]{64}\.json|static\/[0-9a-f]{64}\.json)$/;
 
 function sameMemberBytes(left, right) {
   return left.bytes === right.bytes && left.sha256 === right.sha256;
 }
 
-export function compareProtectedProgressMembers(members, topLevel, packed, previous = null) {
+export function compareProtectedProgressMembers(members, topLevel, packed, previous = null, observe) {
   requireProof(Array.isArray(members) && members.length > 0 && members.length <= 65_536, 'PROGRESS_INVENTORY');
-  const counts = { total: members.length, identical: 0, different: 0, absent: 0 };
+  const routes = { CURRENT: 0, PREVIOUS: 0, changed: 0, absent: 0 };
+  const unprovedRoles = {};
   const seen = new Set();
   for (const member of members) {
     requireProof(member && Object.getPrototypeOf(member) === Object.prototype
       && Object.keys(member).sort().join(',') === 'bytes,relativePath,sha256', 'PROGRESS_INVENTORY');
     const { relativePath, bytes, sha256 } = member;
     requireProof(typeof relativePath === 'string' && !seen.has(relativePath)
-      && (PROGRESS_MEMBER_PATHS.has(relativePath) || CP_PROGRESS_PATH.test(relativePath))
+      && (PROGRESS_ROLE_BY_PATH.has(relativePath) || CP_PROGRESS_PATH.test(relativePath))
       && Number.isSafeInteger(bytes) && bytes > 0 && bytes <= 768 * 1024 * 1024
       && typeof sha256 === 'string' && SHA256.test(sha256), 'PROGRESS_INVENTORY');
     seen.add(relativePath);
@@ -283,11 +284,19 @@ export function compareProtectedProgressMembers(members, topLevel, packed, previ
     };
     const current = retained(topLevel, packed);
     const predecessor = previous && retained(previous.topLevel, previous.packed);
-    if ((current && sameMemberBytes(member, current)) || (predecessor && sameMemberBytes(member, predecessor))) counts.identical += 1;
-    else if (current || predecessor) counts.different += 1;
-    else counts.absent += 1;
+    if (current && sameMemberBytes(member, current)) routes.CURRENT += 1;
+    else if (predecessor && sameMemberBytes(member, predecessor)) routes.PREVIOUS += 1;
+    else {
+      const outcome = current || predecessor ? 'changed' : 'absent';
+      routes[outcome] += 1;
+      const role = PROGRESS_ROLE_BY_PATH.get(relativePath) ?? 'copernicusObjectOrReceipt';
+      const counts = (unprovedRoles[role] ??= { changed: 0, absent: 0 });
+      counts[outcome] += 1;
+    }
   }
-  return Object.freeze(counts);
+  observe?.(Object.freeze({ ...routes, unprovedRoles }));
+  return Object.freeze({ total: members.length, identical: routes.CURRENT + routes.PREVIOUS,
+    different: routes.changed, absent: routes.absent });
 }
 
 async function readStableJson(file, maximum) {
@@ -428,13 +437,17 @@ export async function readPublishedProgressPreservationInputs() {
   const topLevel = new Map(verified.files.map(file => [file.relativePath, file]));
   return Object.freeze({
     boundary, published,
-    compareProgressMembers: async members => {
+    compareProgressMembers: async (members, observe) => {
       await verify();
       await conditions.verify();
-      const counts = compareProtectedProgressMembers(members, topLevel, packed);
-      const result = counts.identical === counts.total ? counts : compareProtectedProgressMembers(members, topLevel, packed,
+      let routes;
+      const compare = previous => compareProtectedProgressMembers(members, topLevel, packed, previous,
+        summary => { routes = summary; });
+      const counts = compare();
+      const result = counts.identical === counts.total ? counts : compare(
         await readRetainedPredecessor(boundary.productionReferenceAt, published.bVersion));
       await verify();
+      observe?.(routes);
       return result;
     },
   });

@@ -2456,9 +2456,15 @@ function scoreCoastalPartsRuntime(
       }
       if (RAVSCORE_CURRENT_TRACE_PATH && WATER_TEMPERATURE_TRACE_PARTS.has(part.partId)) {
         try {
+          const nativePartRows = cache => cache ? cache.zones?.[bulkId]?.hourly ?? {} : null;
           waterTemperatureEligibility.push(safeWaterTemperatureEligibility({
             part: { ...part, zoneId }, referenceAt: partForecastStartAt,
             sourceRows: record.hourly, finalRows: hourly, expectedDmiIdentity: partDmiIdentity, componentInputs,
+            nativeRowsByScope: {
+              active: nativePartRows(bulkCache),
+              protected: initialSelection.source === 'POINT_ACTIVATION' ? null : nativePartRows(deployedBulkCache),
+              historical: initialSelection.source === 'POINT_ACTIVATION' ? null : nativePartRows(historicalDmiBulkCache),
+            },
           }));
         } catch { waterTemperatureEligibility.push({ partId: part.partId, unavailable: true }); }
       }
