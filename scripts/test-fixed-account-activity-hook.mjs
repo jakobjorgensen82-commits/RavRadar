@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { checkFixedSupabaseAccountReadIdle } from './check-fixed-supabase-account-read-idle.mjs';
-import { readAccountInactivitySource, accountInactivityCatalogQuery } from './verify-account-erasure-schema.mjs';
+import { readAccountInactivitySource, accountInactivityCatalogQuery, readAccountSessionActivityGuardSource } from './verify-account-erasure-schema.mjs';
 import { test } from 'node:test';
 import { exerciseAccountNativeReceipt } from './lib/account-erasure-outbox-native-fixture.mjs';
 import {
@@ -21,6 +21,7 @@ import {
   isFixedActivityHookReadOwner,
   readFixedAccountActivityHook,
   readFixedAccountActivityHookProjection,
+  verifyInstalledAccountSessionActivityGuardSchema,
 } from './read-fixed-account-activity-hook.mjs';
 
 const expectedUri = 'pg-functions://postgres/public/account_native_activity_token_hook';
@@ -757,6 +758,71 @@ function nativeReceiptRows(state = 'UNARMED') {
     nativeCapturedAt:state === 'CAPTURED' ? '2026-11-22T12:00:02.000000Z' : null}];
   return rows;
 }
+
+test('session guard installer checks the exact before and installed OFF phases using only catalog reads', async () => {
+  const before = nativeReceiptRows('CAPTURED');
+  before[0].sessionGuard = {
+    managedSessionQualified:true, functions:[], triggers:[], observerEnabled:null, observerDefaultsOff:null,
+    automaticNoticesOff:true, automaticErasureOff:true,
+  };
+  const installed = structuredClone(before);
+  const source = readAccountSessionActivityGuardSource();
+  installed[0].metadata.functions.account_native_activity_capture.bodySha256 = source.captureBodySha256;
+  installed[0].metadata.tables.account_inactivity_policy.columns.push(['session_guard_enabled','bool',true,true,0]);
+  installed[0].metadata.tables.account_lifecycle_activity.columns.push(['last_native_issue_xact','xid8',false,false,0]);
+  installed[0].sessionGuard.observerEnabled = false;
+  installed[0].sessionGuard.observerDefaultsOff = true;
+  installed[0].sessionGuard.functions = [{identityMatches:true,private:true,bodySha256:source.guardBodySha256}];
+  installed[0].sessionGuard.triggers = ['account_session_activity_admission','account_session_activity_verification']
+    .map(name => ({name,bindingMatches:true,timingMatches:true}));
+
+  const {definitions} = before[0].metadata.checks;
+  const expectedCheckReference = {...before[0].metadata.checks,
+    definitionsSha256:createHash('sha256').update(JSON.stringify(definitions)).digest('hex')};
+  const inspect = (phase, rows) => verifyInstalledAccountSessionActivityGuardSchema({
+    phase, expectedCheckReference, accessToken:'SYNTHETIC',
+    fetchImpl:async (url,{method,body}) => {
+      assert.match(url, /\/database\/query$/);
+      assert.equal(method,'POST');
+      const {query,read_only} = JSON.parse(body);
+      assert.equal(read_only,true);
+      assert.match(query,/pg_catalog\.pg_trigger/);
+      assert.match(query,/pg_catalog\.pg_constraint/);
+      assert.doesNotMatch(query,/from auth\.(?:users|sessions)\b/i);
+      return Response.json(rows,{status:201});
+    },
+  });
+  for (const [phase,rows] of [['before',before],['installed-off',installed]]) {
+    assert.deepEqual(await inspect(phase,rows), {
+      kind:'ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG',phase,catalogVerified:true,
+      checkExpressionSemanticsVerified:true,
+      observerEnabled:false,noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,
+    });
+  }
+  const refused = /ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_REFUSED/;
+  await assert.rejects(inspect('before',installed),refused);
+  await assert.rejects(inspect('installed-off',before),refused);
+  for (const change of [
+    row => { row.sessionGuard.observerEnabled = true; },
+    row => { row.sessionGuard.observerDefaultsOff = false; },
+    row => { row.sessionGuard.automaticNoticesOff = false; },
+    row => { row.sessionGuard.automaticErasureOff = false; },
+    row => { row.sessionGuard.managedSessionQualified = false; },
+    row => { row.sessionGuard.functions[0].private = false; },
+    row => { row.sessionGuard.functions[0].bodySha256 = '0'.repeat(64); },
+    row => { row.sessionGuard.triggers[0].bindingMatches = false; },
+    row => { row.sessionGuard.triggers[1].timingMatches = false; },
+    row => { row.sessionGuard.triggers.pop(); },
+    row => { row.metadata.tables.account_lifecycle_activity.columns.pop(); },
+    row => { row.metadata.functions.account_native_activity_capture.bodySha256 = '0'.repeat(64); },
+    row => { row.metadata.functions.account_native_activity_token_hook.bodySha256 = '0'.repeat(64); },
+    row => { row.metadata.tables.account_native_activity_receipt.directAccess = true; },
+  ]) {
+    const rows = structuredClone(installed);
+    change(rows[0]);
+    await assert.rejects(inspect('installed-off',rows),refused);
+  }
+});
 
 function coverageStartFixture({
   receipt = nativeReceiptRows('CAPTURED'),

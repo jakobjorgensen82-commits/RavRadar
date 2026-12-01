@@ -592,7 +592,7 @@ async function nativeReceiptQueryAndSource() {
 }
 
 async function readFixedNativeActivityReceiptState({
-  accessToken, fetchImpl = globalThis.fetch, expectedCheckReference, includeSignupBootstrap = false,
+  accessToken, fetchImpl = globalThis.fetch, expectedCheckReference, includeSignupBootstrap = false, sessionGuardPhase,
 }) {
   if (typeof accessToken !== 'string' || !accessToken.trim()) return { status: 'CREDENTIAL_UNAVAILABLE' };
   const controller = new AbortController();
@@ -600,10 +600,12 @@ async function readFixedNativeActivityReceiptState({
   try {
     const { base, append, query, source } = await nativeReceiptQueryAndSource();
     if(expectedCheckReference!==undefined)base.verifyAccountInactivityCheckReference(expectedCheckReference);
+    const receiptQuery = includeSignupBootstrap ? includeSignupBootstrapMetadata(query) : query;
+    const catalogQuery = sessionGuardPhase === undefined ? receiptQuery : base.accountSessionActivityGuardCatalogQuery(receiptQuery);
     const response = await fetchImpl(DATABASE_QUERY_URL, {
       method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
       headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: includeSignupBootstrap ? includeSignupBootstrapMetadata(query) : query, read_only: true }),
+      body: JSON.stringify({ query: catalogQuery, read_only: true }),
     });
     if (response.redirected) return { status: 'NATIVE_RECEIPT_UNAVAILABLE' };
     if (response.status === 401 || response.status === 403) return { status: 'NATIVE_RECEIPT_PERMISSION_REFUSED' };
@@ -613,6 +615,7 @@ async function readFixedNativeActivityReceiptState({
     const rows = Array.isArray(value) ? value : onlyKeys(value, ['result']) ? value.result : onlyKeys(value, ['data']) ? value.data : null;
     const rowKeys = ['metadata', 'authAdminPublicUsage', 'policyEpoch', 'observedAt', 'receipt'];
     if (includeSignupBootstrap) rowKeys.push('signupBootstrap');
+    if (sessionGuardPhase !== undefined) rowKeys.push('sessionGuard');
     if (!Array.isArray(rows) || rows.length !== 1 || !onlyKeys(rows[0], rowKeys)
       || rows[0].authAdminPublicUsage !== true || !coverageTime(rows[0].observedAt)) return { status: 'NATIVE_RECEIPT_REFUSED' };
     const metadata = structuredClone(rows[0].metadata);
@@ -630,7 +633,17 @@ async function readFixedNativeActivityReceiptState({
     // Existing public API: supply the exact append-derived source, never replace
     // actual metadata/body hashes to make the old OFF oracle accept new code.
     delete metadata.tables.account_native_activity_receipt;
-    try { base.verifyAccountInactivityCatalogMetadata([{ metadata }], { source, expectedCheckReference }); }
+    let sessionGuardCatalog;
+    try {
+      if (sessionGuardPhase === undefined) {
+        base.verifyAccountInactivityCatalogMetadata([{ metadata }], { source, expectedCheckReference });
+      } else {
+        sessionGuardCatalog = base.verifyAccountSessionActivityGuardCatalogMetadata(
+          [{ metadata, sessionGuard: rows[0].sessionGuard }],
+          { phase: sessionGuardPhase, receiptSource: source, expectedCheckReference },
+        );
+      }
+    }
     catch { return { status: 'NATIVE_RECEIPT_REFUSED' }; }
     if (metadata.functions.account_native_activity_token_hook.owner !== 'postgres') return { status: 'NATIVE_RECEIPT_REFUSED' };
     const values = rows[0].receipt;
@@ -657,12 +670,23 @@ async function readFixedNativeActivityReceiptState({
       authResponseObserved: false, activityEligibility: 'HOLD', coverageStartAuthority: false,
       noticesEnabled: false, automaticDeletionEnabled: false,
       ...(includeSignupBootstrap ? { signupBootstrap: projectSignupBootstrap(rows[0].signupBootstrap) } : {}),
+      ...(sessionGuardCatalog ? { sessionGuardCatalog } : {}),
       ...(expectedCheckReference===undefined?{}:{originalOffCheckExpressionSemanticsVerified:true}) };
   } catch {
     return { status: 'NATIVE_RECEIPT_UNAVAILABLE' };
   } finally {
     clearTimeout(timeout); controller.abort();
   }
+}
+
+// Installer-only catalog readback for the explicit pending or installed OFF
+// phase. An operational observer requires separate Auth and recovery proof.
+export async function verifyInstalledAccountSessionActivityGuardSchema({phase,accessToken,expectedCheckReference,fetchImpl=globalThis.fetch}) {
+  if (phase !== 'before' && phase !== 'installed-off') throw new Error('ACCOUNT_SESSION_ACTIVITY_GUARD_PHASE_REQUIRED');
+  const result = await readFixedNativeActivityReceiptState({accessToken,fetchImpl,expectedCheckReference,sessionGuardPhase:phase});
+  if (!VERIFIED_NATIVE_RECEIPT_STATES.has(result.status) || result.sessionGuardCatalog?.phase !== phase)
+    throw new Error('ACCOUNT_SESSION_ACTIVITY_GUARD_CATALOG_REFUSED');
+  return result.sessionGuardCatalog;
 }
 
 export async function readFixedNativeActivityReceipt(options) {
