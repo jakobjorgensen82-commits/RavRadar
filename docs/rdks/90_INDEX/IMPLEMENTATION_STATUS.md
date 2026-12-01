@@ -1,3 +1,11 @@
+## 1. december — særskilt dækning før de fire yderste timer
+
+Den normale dækningsrapport viser dækningen for de første 114 timer og for de fire yderste timer. Begge sammentællinger bruger alle aktive zoner, begge jagtformer og de samme vejrtyper som den samlede 118-timers måling. Ukendte timer fremgår som ukendte. De lokale kalenderdage måles som hidtil. Ændringen afventer GitHub-kontrol og bevis fra en almindelig kørsel.
+
+## 1. december — kildesporing for vandtemperatur i de første 114 timer
+
+Den ordinære vejrkørsel kan optælle temperaturkilder for Hennedal, Sølyst, Kollund Strand og en nærliggende del ved Flensborg Fjord. Optællingen bruger de allerede indlæste DMI-serier og godkendte reserveindeks for Copernicus og Open-Meteo. For timer med manglende temperatur registreres, om der fandtes et brugbart input. Manglende indeks og manglende kandidater fremgår særskilt. Rapporten oplyser ingen temperaturer, koordinater, rådata eller årsag til en leverandørs manglende svar. Den påvirker hverken valg af kilde eller offentlig levering. Kildeforløbet afventer GitHub-kontrol og bevis fra en almindelig kørsel.
+
 ## 1. december — bevar Git-historikken ved installation af den eksisterende turlogserver
 
 Installationskørsel #78 stoppede før ændringer af turlageret. Jobbet hentede hele Git-historikken og begrænsede den derefter til ét commit. Kildekontrollen kunne derfor hverken bekræfte den godkendte rettelse eller aflæse dens forælder til en ny kontrol. Den afgrænsede turloginstallation genopfrisker nu hovedgrenen med historikken bevaret. Kun en bestået kontrol kan gemme en kvittering til genbrug i vejrjobbet. Fejlede kontroller fremgår stadig af installationsloggen. Rettelsen afventer GitHub-kontrol og en faktisk installation.

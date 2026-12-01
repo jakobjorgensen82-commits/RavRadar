@@ -113,7 +113,7 @@ import { preferQualifiedDmiComponentSource } from './lib/weather-component-selec
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
 import {
   safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
-  safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
+  safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
 import {
@@ -283,6 +283,10 @@ const RAVSCORE_CURRENT_TRACE_PART_IDS = new Set(
     .map(value => value.trim())
     .filter(Boolean),
 );
+const WATER_TEMPERATURE_TRACE_PARTS = new Set([
+  'dk-b05-24-national-part-03', 'dk-b05-24-national-part-06',
+  'dk-b12-05-national-part-02', 'dk-b12-05-national-part-03',
+]);
 const RAVSCORE_EFFECTIVE_FIRST_CUTOVER_BOOTSTRAP_MODE =
   RAVSCORE_STATELESS_INTEGRATED_COLD_START_ALLOWED
     ? RAVSCORE_FIRST_CUTOVER_BOOTSTRAP_MODES.integratedStateLessRecovery
@@ -2176,6 +2180,7 @@ function scoreCoastalPartsRuntime(
   const sourceAgeRows = [];
   const currentInputTraceRows = [];
   const currentHistoryComparison = [];
+  const waterTemperatureEligibility = [];
   const lf7HistoryZones = RAVSCORE_CURRENT_TRACE_PATH
     ? Object.entries(contract?.zones ?? {}).filter(([zoneId]) => lf7WaterOnlyZone(zoneId))
     : [];
@@ -2448,6 +2453,14 @@ function scoreCoastalPartsRuntime(
       if (routedWater.diagnostic) furWaterRoutingTrace = routedWater.diagnostic;
       if (componentInputs.componentSelectionHistory) {
         recordSelectedWeatherComponents(componentInputs.componentSelectionHistory, { ...part, zoneId }, hourly);
+      }
+      if (RAVSCORE_CURRENT_TRACE_PATH && WATER_TEMPERATURE_TRACE_PARTS.has(part.partId)) {
+        try {
+          waterTemperatureEligibility.push(safeWaterTemperatureEligibility({
+            part: { ...part, zoneId }, referenceAt: partForecastStartAt,
+            sourceRows: record.hourly, finalRows: hourly, expectedDmiIdentity: partDmiIdentity, componentInputs,
+          }));
+        } catch { waterTemperatureEligibility.push({ partId: part.partId, unavailable: true }); }
       }
       const sourceAgeHour = hourly.find(hour => hour?.time === partForecastStartAt) ?? null;
       const traced = RAVSCORE_CURRENT_TRACE_PART_IDS.has(part.partId);
@@ -3203,6 +3216,7 @@ function scoreCoastalPartsRuntime(
       componentStageSummary,
       rows: currentInputTraceRows,
       currentHistoryComparison,
+      waterTemperatureEligibility,
       sourceAgeComparison: safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRows: sourceAgeRows }),
       lf7CurrentHistory: summarizeLf7CurrentHistory(lf7ExpectedHistoryParts, lf7ObservedHistoryParts),
     } : null,

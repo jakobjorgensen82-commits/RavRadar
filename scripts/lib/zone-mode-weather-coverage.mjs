@@ -4,6 +4,7 @@ import { RAVSCORE_PUBLIC_FORECAST_HOURS, assertRavScoreModelBinding } from '../.
 import { hasValue } from './weather-component-needs.mjs';
 
 const HOUR = 3_600_000;
+const OUTER_HOURS = 4;
 const MODES = Object.freeze(['waders', 'beach']);
 const COMPONENTS = Object.freeze(['wind', 'wave', 'current', 'waterLevel', 'waterTemperature']);
 const dateFormat = new Intl.DateTimeFormat('en-CA', {
@@ -57,6 +58,14 @@ export function buildZoneModeWeatherCoverage({ conditions, zonesDocument } = {})
   }
   const expected = registryKnown ? ids.length * RAVSCORE_PUBLIC_FORECAST_HOURS : null;
   const modes = modeBuckets(expected);
+  const beforeTailHours = RAVSCORE_PUBLIC_FORECAST_HOURS - OUTER_HOURS;
+  const perForecastWindow = {
+    beforeTail: { firstHourOffset: 0, hourCount: beforeTailHours },
+    lastFour: { firstHourOffset: beforeTailHours, hourCount: OUTER_HOURS },
+  };
+  for (const window of Object.values(perForecastWindow)) {
+    window.modes = modeBuckets(registryKnown ? ids.length * window.hourCount : null);
+  }
   const report = {
     schemaVersion: 1, contractId: 'local-zone-mode-weather-coverage-v1',
     scope: 'SELECTED_LOCAL_PART_WEATHER_PER_ZONE_HOUR_AND_SEARCH_MODE',
@@ -69,7 +78,7 @@ export function buildZoneModeWeatherCoverage({ conditions, zonesDocument } = {})
       clippedToClockOrExistingRows: false },
     checks: { registryKnown, exactReferenceKnown: reference !== null, modelKnown, sourceZonesKnown,
       sourceZoneSetCompatible: registryKnown && sourceZonesKnown && diagnostics.unexpectedSourceZones === 0 },
-    modes, perLocalCalendarDay: [], timeZone: 'Europe/Copenhagen', diagnostics,
+    modes, perForecastWindow, perLocalCalendarDay: [], timeZone: 'Europe/Copenhagen', diagnostics,
   };
   if (!registryKnown) return report;
   const days = new Map();
@@ -85,8 +94,8 @@ export function buildZoneModeWeatherCoverage({ conditions, zonesDocument } = {})
   for (const day of days.values()) day.modes = modeBuckets(day.expectedZoneHoursPerMode);
   const globallyKnown = reference !== null && modelKnown && sourceZonesKnown
     && diagnostics.unexpectedSourceZones === 0;
-  const add = (mode, ms, states) => {
-    const groups = [modes[mode]];
+  const add = (mode, ms, window, states) => {
+    const groups = [modes[mode], window.modes[mode]];
     if (ms !== null) groups.push(dayByTime.get(ms).modes[mode]);
     for (const group of groups) for (const key of [...COMPONENTS, 'allFive']) group[key][states[key]] += 1;
   };
@@ -106,27 +115,29 @@ export function buildZoneModeWeatherCoverage({ conditions, zonesDocument } = {})
         byTime.set(ms, null);
       } else byTime.set(ms, row);
     }
-    for (const ms of times) {
+    for (const [hourIndex, ms] of times.entries()) {
+      const window = hourIndex < beforeTailHours ? perForecastWindow.beforeTail : perForecastWindow.lastFour;
       const row = globallyKnown && !malformedAxis ? byTime.get(ms) : null;
       if (globallyKnown && !malformedAxis && row === undefined) diagnostics.missingHourCells += 1;
       for (const mode of MODES) {
         const selected = row?.[mode];
         if (!object(selected) || selected.available !== true || !object(selected.weather)) {
           if (row) diagnostics.missingModeCells += 1;
-          add(mode, ms, unknown); continue;
+          add(mode, ms, window, unknown); continue;
         }
         if (!bindingValid(selected.modelBinding)
           || (selected.weather.time !== undefined && selected.weather.time !== row.time)) {
-          diagnostics.invalidModeBindings += 1; add(mode, ms, unknown); continue;
+          diagnostics.invalidModeBindings += 1; add(mode, ms, window, unknown); continue;
         }
         const states = Object.fromEntries(COMPONENTS.map(component =>
           [component, hasValue(selected.weather, component) ? 'available' : 'missing']));
         states.allFive = COMPONENTS.every(component => states[component] === 'available') ? 'available' : 'missing';
-        add(mode, ms, states);
+        add(mode, ms, window, states);
       }
     }
   }
   finish(modes);
+  for (const window of Object.values(perForecastWindow)) finish(window.modes);
   report.perLocalCalendarDay = [...days.values()].map(day => ({ ...day, modes: finish(day.modes) }));
   return report;
 }

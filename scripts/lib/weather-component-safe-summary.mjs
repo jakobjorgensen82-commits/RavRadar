@@ -1,7 +1,11 @@
 import { buildCurrentSupplyScoreBounds } from '../../js/core/ravscore-current-supply-memory.js';
+import { RAVSCORE_PUBLIC_FORECAST_HOURS } from '../../js/core/ravscore-model-contract.js';
 import {
   buildPublicWeatherSourceAge, RAVSCORE_PUBLIC_WEATHER_SOURCE_COMPONENTS,
 } from '../../js/core/ravscore-public-weather-source-age.js';
+import { normalizeForecastHourly } from './dmi-forecast-store.mjs';
+import { eligibleDmiForecastComponentSource } from './ravscore-production-adapters.mjs';
+import { qualifiedWeatherReserveCandidates } from './weather-reserve-admission.mjs';
 
 // Log-only projection. Never copy runtime objects, provider messages, keys,
 // coordinates, cursor identities, hashes or provenance into a public log.
@@ -326,4 +330,48 @@ export function summarizeLf7CurrentHistory(expectedParts, observedParts) {
   }
   return { partCount: expectedParts.size, requiredHistoryHours: expectedParts.size * 48,
     replayCountsOnlyForObservedHistory: true, ...counts };
+}
+
+export function safeWaterTemperatureEligibility({ part, referenceAt, sourceRows, finalRows, expectedDmiIdentity, componentInputs }) {
+  const component = 'waterTemperature';
+  const forecastHours = RAVSCORE_PUBLIC_FORECAST_HOURS - 4;
+  const referenceMs = Date.parse(referenceAt);
+  const dmiByTime = new Map(normalizeForecastHourly(sourceRows, { limit: Number.MAX_SAFE_INTEGER })
+    .map(row => [row.time, row]));
+  const finalByTime = new Map(finalRows.map(row => [row.time, row]));
+  const selected = { dmi: 0, copernicus: 0, 'open-meteo': 0, unknownSource: 0, missing: 0, unobserved: 0 };
+  const reserveCounts = () => ({ eligible: 0, noEligibleCandidate: 0, indexUnavailable: 0 });
+  const missingInputEvidence = {
+    dmi: { eligible: 0, notEligible: 0, noSavedValue: 0, unobserved: 0 },
+    copernicus: reserveCounts(), 'open-meteo': reserveCounts(),
+  };
+  for (let hour = 0; hour < forecastHours; hour++) {
+    const time = new Date(referenceMs + hour * 3_600_000).toISOString();
+    const final = finalByTime.get(time);
+    if (!final) { selected.unobserved++; continue; }
+    if (Number.isFinite(final.waterTemperatureC)) {
+      const { provider, status } = final.waterTemperatureProvenance ?? {};
+      const source = status === 'verified' && ['dmi', 'copernicus', 'open-meteo'].includes(provider)
+        ? provider : 'unknownSource';
+      selected[source]++;
+      continue;
+    }
+    selected.missing++;
+    const dmi = dmiByTime.get(time);
+    if (!dmi) missingInputEvidence.dmi.unobserved++;
+    else if (!Number.isFinite(dmi.waterTemperatureC)) missingInputEvidence.dmi.noSavedValue++;
+    else {
+      const eligible = eligibleDmiForecastComponentSource(dmi.sources?.waterTemperature, time, component, expectedDmiIdentity);
+      missingInputEvidence.dmi[eligible ? 'eligible' : 'notEligible']++;
+    }
+    const candidates = qualifiedWeatherReserveCandidates(componentInputs, { part, validTime: time, component });
+    for (const [provider, index] of [['copernicus', componentInputs.copernicusComponentIndex],
+      ['open-meteo', componentInputs.openMeteoComponentIndex]]) {
+      const counts = missingInputEvidence[provider];
+      if (!index) counts.indexUnavailable++;
+      else if (candidates.some(candidate => candidate.source.provider === provider)) counts.eligible++;
+      else counts.noEligibleCandidate++;
+    }
+  }
+  return { partId: part.partId, forecastHours, selected, missingInputEvidence };
 }

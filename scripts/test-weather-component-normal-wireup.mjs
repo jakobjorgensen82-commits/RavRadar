@@ -17,7 +17,7 @@ import { copernicusLiveRecordProjectionSha256 } from './lib/live-current-pilot.m
 import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
 import {
   safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
-  safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
+  safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { buildPublicWeatherSourceAge } from '../js/core/ravscore-public-weather-source-age.js';
 import { PRIVATE_RUNTIME_PRODUCER_SOURCE_FILES } from './private-production-runtime-workflow.mjs';
@@ -49,6 +49,33 @@ const verifiedInputs = Object.freeze({ fromPrivateAuthority: true });
 // The actual producer reads its default-OFF diagnostic flag. Keep these
 // ordinary VM callers credential-free and independent of the host environment.
 const ordinaryProcess = Object.freeze({ env: Object.freeze({}) });
+
+test('temperature trace counts missing inputs separately and omits the four outer hours and provider data', () => {
+  const referenceAt = '2026-12-01T00:00:00.000Z';
+  const hour = (offset, waterTemperatureC, waterTemperatureProvenance) => ({
+    time: new Date(Date.parse(referenceAt) + offset * 3_600_000).toISOString(),
+    waterTemperatureC, waterTemperatureProvenance,
+  });
+  const result = safeWaterTemperatureEligibility({
+    part: { partId: 'public-part', waterPoint: [12, 55] }, referenceAt, expectedDmiIdentity: null,
+    componentInputs: { copernicusComponentIndex: null, openMeteoComponentIndex: null },
+    sourceRows: [{ ...hour(0, 7.123), sources: { waterTemperature: { provider: 'unverified-provider' } } }, hour(1, null)],
+    finalRows: [hour(0, null), hour(1, null), hour(2, null), hour(3, 7.123, { provider: 'dmi', status: 'verified' }),
+      hour(4, 7.123, { provider: 'not-for-output', status: 'verified' }),
+      hour(5, 7.123, { provider: 'copernicus', status: 'verified' }),
+      hour(6, 7.123, { provider: 'open-meteo', status: 'verified' }),
+      hour(114, null)],
+  });
+  assert.deepEqual(result, {
+    partId: 'public-part', forecastHours: 114,
+    selected: { dmi: 1, copernicus: 1, 'open-meteo': 1, unknownSource: 1, missing: 3, unobserved: 107 },
+    missingInputEvidence: {
+      dmi: { eligible: 0, notEligible: 1, noSavedValue: 1, unobserved: 1 },
+      copernicus: { eligible: 0, noEligibleCandidate: 0, indexUnavailable: 3 },
+      'open-meteo': { eligible: 0, noEligibleCandidate: 0, indexUnavailable: 3 },
+    },
+  });
+});
 
 test('normal PART production plans on current central identity and passes the prepared indexes into scoring', async () => {
   let planned = false, scored = false, originRead = false, companionsRead = false;

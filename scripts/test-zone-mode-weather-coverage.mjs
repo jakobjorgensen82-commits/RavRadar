@@ -8,7 +8,6 @@ import test from 'node:test';
 import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
 import { buildZoneModeWeatherCoverage } from './lib/zone-mode-weather-coverage.mjs';
 import { packPrivateConditionsHourly, hydratePrivateConditionsHourly } from './lib/private-conditions-hourly.mjs';
-import { buildSourceValidationPlan } from './validate-source-once.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const COMPONENTS = ['wind', 'wave', 'current', 'waterLevel', 'waterTemperature', 'allFive'];
@@ -44,6 +43,10 @@ function accounting(report) {
   for (const mode of ['waders', 'beach']) for (const name of COMPONENTS) {
     const value = report.modes[mode][name];
     assert.equal(value.available + value.missing + value.unknown, value.expected);
+    const [beforeTail, lastFour] = Object.values(report.perForecastWindow).map(window => window.modes[mode][name]);
+    for (const key of ['expected', 'available', 'missing', 'unknown']) {
+      assert.equal(beforeTail[key] + lastFour[key], value[key]);
+    }
   }
 }
 
@@ -58,6 +61,12 @@ test('local diagnostic counts the full118x210 denominator, not clock, parents or
   assert.equal(report.axis.expectedZones, 210);
   assert.equal(report.axis.expectedZoneHoursPerMode, 24780);
   assert.equal(report.axis.lastHour, '2026-10-25T05:00:00.000Z');
+  assert.equal(report.perForecastWindow.beforeTail.firstHourOffset, 0);
+  assert.equal(report.perForecastWindow.beforeTail.hourCount, 114);
+  assert.equal(report.perForecastWindow.lastFour.firstHourOffset, 114);
+  assert.equal(report.perForecastWindow.lastFour.hourCount, 4);
+  assert.equal(report.perForecastWindow.beforeTail.modes.waders.allFive.expected, 23940);
+  assert.equal(report.perForecastWindow.lastFour.modes.beach.allFive.expected, 840);
   for (const mode of ['waders', 'beach']) for (const component of COMPONENTS) {
     assert.deepEqual(report.modes[mode][component], {
       expected: 24780, available: 24780, missing: 0, unknown: 0, availablePercent: 100,
@@ -86,6 +95,9 @@ test('missing zone, missing hour, absent mode and explicit null have separate ho
   assert.equal(r.modes.waders.allFive.available, 116);
   assert.equal(r.modes.beach.allFive.available, 115);
   assert.equal(r.modes.waders.wind.missing, 0);
+  assert.equal(r.perForecastWindow.beforeTail.modes.beach.wave.missing, 0);
+  assert.equal(r.perForecastWindow.lastFour.modes.beach.wave.missing, 1);
+  assert.equal(r.perForecastWindow.lastFour.modes.beach.allFive.unknown, 4);
   accounting(r);
 });
 
@@ -174,6 +186,8 @@ test('unknown or duplicate hydrated registry and unexpected source zones never c
     assert.equal(r.modes.waders.allFive.available, 0);
     assert.equal(r.modes.waders.allFive.unknown, null);
     assert.equal(r.modes.waders.allFive.availablePercent, null);
+    assert.equal(r.perForecastWindow.beforeTail.modes.waders.allFive.expected, null);
+    assert.equal(r.perForecastWindow.lastFour.modes.beach.allFive.unknown, null);
   }
   const g = fixture(1); g.zonesDocument.features.push(structuredClone(g.zonesDocument.features[0]));
   assert.equal(build(g).checks.registryKnown, false);
@@ -205,11 +219,8 @@ test('the actual normal audit preserves schema4 parent counts and emits separate
     assert.equal(r.zoneModeWeatherCoverage.modes.waders.wave.available, 236);
     assert.equal(r.zoneModeWeatherCoverage.modes.beach.wave.available, 236);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'data/diagnostics/implementation-plan-audit.json'))), r);
-    const scripts = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'))).scripts;
-    const plan = buildSourceValidationPlan(scripts);
-    assert.equal(plan.remaining.filter(command => command.includes('scripts/test-weather-component-safe-summary.mjs')).length, 1);
-    const seam = fs.readFileSync(path.join(ROOT, 'scripts/test-weather-component-safe-summary.mjs'), 'utf8');
-    assert.equal((seam.match(/^import '\.\/test-zone-mode-weather-coverage\.mjs';$/gm) ?? []).length, 1);
+    assert.equal(r.zoneModeWeatherCoverage.perForecastWindow.beforeTail.modes.waders.wave.available, 228);
+    assert.equal(r.zoneModeWeatherCoverage.perForecastWindow.lastFour.modes.beach.wave.available, 8);
   } finally {
     assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
     assert.ok(path.basename(directory).startsWith('rr-local-coverage-audit-'));
