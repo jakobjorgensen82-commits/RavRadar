@@ -963,6 +963,12 @@ const SOURCE_CONTROL_PLANNER_INPUTS=new Set(['scripts/source-current-contract-pl
 const SOURCE_CONTROL_CADENCE_INPUTS=new Set(['scripts/check-weather-cadence-watchdog.mjs',
   'scripts/read-weather-cadence-github.mjs',
   'scripts/test-weather-cadence-watchdog.mjs']);
+const SOURCE_CONTROL_CONSUMER='scripts/source-targeted-consumer.mjs';
+const SOURCE_CONTROL_CONSUMER_INPUTS=new Set([SOURCE_CONTROL_CONSUMER,
+  'scripts/test-source-targeted-consumer.mjs','scripts/test-source-current-contracts.mjs']);
+const SOURCE_CONTROL_CONSUMER_COMMANDS=freeze(COMMANDS.sourceControls.filter(command=>
+  command!=='node --test scripts/test-native-postgres-evidence.mjs'
+  &&command!=='node --test scripts/test-source-impact-full-baseline.mjs'));
 const SOURCE_CONTROL_CADENCE_COMMANDS=freeze([WEATHER_CADENCE_SOURCE_COMMAND]);
 const SOURCE_CONTROL_PLANNER_COMMANDS=freeze([
   'node --test scripts/test-source-current-contracts.mjs',
@@ -981,6 +987,12 @@ export function sourceControlCommandsForChangedInputs(changes){
     return SOURCE_CONTROL_CADENCE_COMMANDS;
   if(controls.every(row=>SOURCE_CONTROL_PLANNER_INPUTS.has(row.path)))
     return SOURCE_CONTROL_PLANNER_COMMANDS;
+  // The consumer and V4 integration tests verify the actual handoff. The
+  // standalone native/FULL producers retain their whole tests when changed.
+  if(controls.some(row=>row.path===SOURCE_CONTROL_CONSUMER)
+    &&changes.every(row=>SOURCE_CONTROL_CONSUMER_INPUTS.has(row.path)
+      ||/^docs\/(?:rdks|ai)\/[a-zA-Z0-9_./-]+\.md$/.test(row.path)))
+    return SOURCE_CONTROL_CONSUMER_COMMANDS;
   return COMMANDS.sourceControls;
 }
 

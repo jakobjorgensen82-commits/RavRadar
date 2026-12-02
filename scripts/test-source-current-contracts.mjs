@@ -113,11 +113,28 @@ function assertPlannerControlCommandSelection(){
     assert.deepEqual(selected,[whole[3]]);assert(Object.isFrozen(selected));passed++;
     assert.strictEqual(sourceControlCommandsForChangedInputs([...planner.map(modified),...changes]),broad);passed++;
   }
+  const consumer='scripts/source-targeted-consumer.mjs';
+  const consumerCommands=[whole[0],whole[1],
+    'node scripts/test-source-targeted-producer.mjs','node scripts/test-source-targeted-consumer.mjs',
+    whole[2],whole[3]];
+  const consumerChanges=[modified(consumer),modified(planner[1]),
+    modified('scripts/test-source-targeted-consumer.mjs'),
+    modified('docs/rdks/90_INDEX/IMPLEMENTATION_STATUS.md')];
+  for(const changes of [[modified(consumer)],consumerChanges]){
+    assert.deepEqual(sourceControlCommandsForChangedInputs(changes),consumerCommands);
+    passed++;
+  }
+  for(const file of [planner[0],'scripts/source-impact-full-baseline.mjs',
+    'scripts/native-postgres-evidence.mjs','scripts/source-current-contract-receipt.mjs',
+    'scripts/deploy-forecast-share-pages.mjs','.github/workflows/validate-pull-request.yml']){
+    assert.strictEqual(sourceControlCommandsForChangedInputs([...consumerChanges,modified(file)]),broad);
+    passed++;
+  }
   for(const file of ['.github/workflows/validate-pull-request.yml',
     'scripts/lib/source-impact-workflow-review.mjs','scripts/test-source-impact-workflow.mjs',
     'scripts/source-current-contract-receipt.mjs','scripts/source-targeted-producer.mjs',
     'scripts/test-source-targeted-producer.mjs','scripts/source-targeted-receipt.mjs',
-    'scripts/test-source-targeted-receipt.mjs','scripts/source-targeted-consumer.mjs',
+    'scripts/test-source-targeted-receipt.mjs',
     'scripts/test-source-targeted-consumer.mjs','scripts/native-postgres-evidence.mjs',
     'scripts/test-native-postgres-evidence.mjs','scripts/source-impact-full-baseline.mjs',
     'scripts/test-source-impact-full-baseline.mjs','scripts/test-source-targeted-domain-integration.mjs',
