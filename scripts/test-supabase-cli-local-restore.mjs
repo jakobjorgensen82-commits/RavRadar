@@ -2956,7 +2956,25 @@ async function replayOneArchivedErasure(c,b,{restored,journal,commitment,verifie
     authAbsenceVerified:true,exactHistoricalFence:true,controlPreserved:true,d1AcknowledgementCopied:false}};
 }
 
-async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null,replayCommitment=null}={}){
+async function verifyRestoredPublicationFiles(c, b) {
+  const {PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY: policy, verifyArchivedOperationalEvidenceFromR2} =
+    await import('./protected-operational-reentry-evidence.mjs');
+  const rows = await query(c, b, 'ARCHIVE_PUBLICATION_POINTER', `
+    select coalesce(jsonb_agg(row_data), '[]'::jsonb)
+    from (
+      select document_key, payload, version
+      from public.admin_documents
+      where document_key = '${policy.documentKey}' and octet_length(payload::text) <= 65536
+      limit 2
+    ) as row_data;`);
+  need(Array.isArray(rows) && rows.length === 1, 'ARCHIVE_PUBLICATION_POINTER_UNAVAILABLE');
+  c.stage = 'ARCHIVE_PUBLICATION_FILES_R2';
+  return verifyArchivedOperationalEvidenceFromR2({
+    pointerRow: rows[0], repository: process.env.GITHUB_REPOSITORY, runnerTemp: c.root,
+  });
+}
+
+async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null,replayCommitment=null,verifyPublicationFiles=false}={}){
   const compareJournal=laterJournalCommitment!==null;
   need(!compareJournal||/^[a-f0-9]{64}$/.test(laterJournalCommitment)
     &&laterJournalCommitment!==indexCommitmentSha256,'ARCHIVE_ERASURE_JOURNAL_COMMITMENT');
@@ -2993,6 +3011,7 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     return replayOneArchivedErasure(c,b,{restored:archive,journal,commitment:replayCommitment,verifiedCopy,
       comparison:readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true})});
   }
+  const archivedPublicationFiles=verifyPublicationFiles?await verifyRestoredPublicationFiles(c,b):null;
   await startOwnedArchiveAuth(c,b,'RESTART_B_AUTH');
   const legacySignupProfileVerified=await verifyArchiveAuthFunction(c,b,managedAuthTriggers);
   return {status:'PASS',scope:'authenticated-archive-isolated-sql-restore',sourceHead:process.env.EXPECTED_HEAD_SHA,cliVersion:P.cli,
@@ -3002,7 +3021,7 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     productionAuthRestoreVerified:false,authRestoreVerified:true,fullDatabaseBackupVerified:false,
     sourceDataParityVerified:true,archiveDataParity:parity,
     managedAuthTriggers:{...managedAuthTriggers,legacySignupProfileVerified},atomicDatabaseSnapshot:false,
-    storageObjectBytesRestored:false,erasureBarriersVerified:false,freeReady:false};
+    ...(archivedPublicationFiles?{archivedPublicationFiles}:{}),storageObjectBytesRestored:false,erasureBarriersVerified:false,freeReady:false};
 }
 async function auditArchiveSystemRoles(c,b,indexCommitmentSha256,{env=process.env,audit=null,readTarget=query}={}){
   delete c.systemRoleAudit;
@@ -3125,6 +3144,10 @@ async function fixture({archive=false,inventoryOnly=false}={}){
   need(typeof inventoryOnly==='boolean'&&(!inventoryOnly||archive===true),'ARCHIVE_INVENTORY_MODE');
   const laterJournalCommitment=laterErasureJournalSelection(process.env,{archive,inventoryOnly});
   const replayCommitment=archiveErasureReplaySelection(process.env,laterJournalCommitment);
+  const publicationFiles=process.env.RESTORE_ARCHIVED_PUBLICATION_FILES;
+  need(publicationFiles===undefined||publicationFiles==='false'||
+    publicationFiles==='true'&&archive&&!inventoryOnly&&laterJournalCommitment===null,'ARCHIVE_PUBLICATION_FILES_MODE');
+  const verifyPublicationFiles=publicationFiles==='true';
   need(process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'
     &&process.env.RUNNER_OS==='Linux'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch','HOSTED_LINUX_ONLY');
   need(process.env.GITHUB_REPOSITORY==='jakobjorgensen82-commits/RavRadar'&&process.env.GITHUB_RUN_ATTEMPT==='1','FIXED_REPOSITORY_ATTEMPT');
@@ -3149,7 +3172,7 @@ async function fixture({archive=false,inventoryOnly=false}={}){
     const [a,b]=projects;
     if(archive){
       await requireArchiveCurrentMain(c);
-      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment,replayCommitment});
+      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment,replayCommitment,verifyPublicationFiles});
     }else{
     await startProject(c,a);
     const migrations=path.join(a.dir,'supabase/migrations');await fs.mkdir(migrations,{recursive:true,mode:0o700});

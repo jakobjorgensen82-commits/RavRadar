@@ -1009,6 +1009,51 @@ async function verifyIsolatedOperationalRestore(files, runnerTemp, {check,signal
   check();
 }
 
+export async function verifyArchivedOperationalEvidenceFromR2({
+  pointerRow, repository, runnerTemp, env = process.env, fetchImpl = globalThis.fetch,
+} = {}) {
+  const policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
+  const row = await readPointer(async () => pointerRow === null ? [] : [pointerRow], {
+    allowMissing: false, policy,
+  });
+  const expected = row.payload.current;
+  if (expected.repository !== repository) throw new Error('Archived operational evidence belongs to another repository');
+
+  const accountId = env.RAVRADAR_R2_ACCOUNT_ID;
+  const r2Origin = `https://${accountId}.eu.r2.cloudflarestorage.com`;
+  const slotPrefix = `/${policy.bucketId}/operational-evidence/slots/v3/slot-`;
+  const signal = AbortSignal.timeout(10_000);
+  const check = () => signal.throwIfAborted();
+  const remote = createOperationalEvidenceR2Slots({
+    accountId,
+    accessKeyId: env.RAVRADAR_R2_ACCESS_KEY_ID,
+    secretAccessKey: env.RAVRADAR_R2_SECRET_ACCESS_KEY,
+    bucketId: policy.bucketId,
+    fetchImpl: (resource, options) => {
+      check();
+      const url = new URL(resource);
+      const slot = url.pathname.slice(slotPrefix.length);
+      if (options?.method !== 'GET' || url.origin !== r2Origin || url.search || url.hash
+        || !url.pathname.startsWith(slotPrefix) || !/^[1-6]\.bin$/.test(slot)) {
+        throw new Error('Archived operational evidence allows only reads of the fixed R2 slots');
+      }
+      const requestSignal = options.signal ? AbortSignal.any([signal, options.signal]) : signal;
+      return fetchImpl(resource, { ...options, signal: requestSignal });
+    },
+  });
+  for (let slot = 1; slot <= OPERATIONAL_EVIDENCE_SLOT_LIMIT; slot++) {
+    check();
+    let files;
+    const replica = await decodeOperationalSlot(await remote.read(slot), decoded => { files = decoded; });
+    if (replica === null || !same(replica.header.descriptor, expected)) continue;
+    await verifyIsolatedOperationalRestore(files, runnerTemp, { check, signal });
+    return { fileCount: files.length };
+  }
+  const unavailable = new Error('Archived publication files are no longer in the R2 slots');
+  unavailable.code = 'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE';
+  throw unavailable;
+}
+
 export async function restoreProtectedOperationalEvidence({
   directory,
   deploymentId = null,

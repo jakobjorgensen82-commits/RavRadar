@@ -24,6 +24,11 @@ on:
         description: Optional commitment to one completed erasure to replay in the owned local copy
         type: string
         default: ''
+      verify_archived_publication_files:
+        description: Verify the restored archive's publication files directly from R2
+        required: false
+        type: boolean
+        default: false
       archive_confirmation:
         description: RESTORE-PRIVATE-ARCHIVE-IN-ISOLATED-LOCAL-POSTGRES; archive modes only
         type: string
@@ -52,6 +57,7 @@ jobs:
         env:
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head }}
           RESTORE_MODE: ${{ inputs.restore_mode }}
+          RESTORE_ARCHIVED_PUBLICATION_FILES: ${{ inputs.verify_archived_publication_files }}
           RESTORE_ARCHIVE_INDEX_COMMITMENT: ${{ inputs.archive_index_commitment }}
           RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: ${{ inputs.later_journal_index_commitment }}
           RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT: ${{ inputs.archive_replay_target_commitment }}
@@ -77,6 +83,10 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+          if [[ "$RESTORE_ARCHIVED_PUBLICATION_FILES" == true ]]; then
+            test "$RESTORE_MODE" = archive
+            test -z "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT$RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT"
+          fi
           if [[ -n "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT" ]]; then
             test "$RESTORE_MODE" = archive
             [[ "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT" =~ ^rr-supabase-restore-v1:[a-f0-9]{64}$ ]]
@@ -136,6 +146,7 @@ jobs:
         timeout-minutes: 23
         env:
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head }}
+          RESTORE_ARCHIVED_PUBLICATION_FILES: ${{ inputs.verify_archived_publication_files }}
           RESTORE_ARCHIVE_INDEX_COMMITMENT: ${{ inputs.archive_index_commitment }}
           RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: ${{ inputs.later_journal_index_commitment }}
           RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT: ${{ inputs.archive_replay_target_commitment }}
