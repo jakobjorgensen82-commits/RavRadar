@@ -422,6 +422,16 @@ test('initial rotation stops when the exact builder has failed without uploading
   assert.equal(subject.calls.length, 13);
 });
 
+test('the cache writer stops looking when the live builder skipped proof publication', async () => {
+  const subject=fixture();
+  subject.listing.total_count=0;
+  subject.listing.artifacts.length=0;
+  const upload=subject.job.steps.find(step=>step.name==='Publish the bounded RAW rotation handoff before DMI');
+  upload.conclusion='skipped';
+  assert.deepEqual(await subject.find(),{status:'HOLD',reason:'producer-skipped-proof-upload'});
+  assert.equal(subject.calls.length,2);
+});
+
 test('RAW proof gets more time only for the exact active builder and keeps its hard deadline', async () => {
   const stillPlanning = () => {
     const subject = fixture();

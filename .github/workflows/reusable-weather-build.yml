@@ -2563,9 +2563,22 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ steps.private-runtime-install.outputs.raw_baseline_proved == 'true' && secrets.SUPABASE_SERVICE_ROLE_KEY || '' }}
         run: node scripts/prove-pre-dmi-restored-raw-successor.mjs
 
+      - name: Confirm the two existing RAW copies with read access
+        id: raw-local-pair
+        if: inputs.enforce_raw_cache_rotation == true && steps.raw-bootstrap-pre-dmi-proof.outcome == 'success' && steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          RAVRADAR_RAW_BOOTSTRAP_PROOF: enforce
+          RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256: ${{ steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/retire-verified-raw-caches.mjs --confirm-local-pair
+
       - name: Publish the bounded RAW rotation handoff before DMI
         id: raw-bootstrap-handoff-upload
-        if: steps.raw-bootstrap-pre-dmi-proof.outcome == 'success' && steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 != ''
+        if: steps.raw-bootstrap-pre-dmi-proof.outcome == 'success' && steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 != '' && !(steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true')
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -2575,7 +2588,7 @@ jobs:
           retention-days: 1
 
       - name: Require the proven RAW handoff before cache rotation
-        if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true'
+        if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && !(steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true')
         shell: bash
         env:
           PROOF_OUTCOME: ${{ steps.raw-bootstrap-pre-dmi-proof.outcome }}
@@ -2585,14 +2598,14 @@ jobs:
 
       - name: Wait for the RAW rotation decision before DMI
         id: raw-rotation-decision-artifact
-        if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true'
+        if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && !(steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true')
         timeout-minutes: 4
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/find-raw-rotation-artifact.mjs --result
 
       - name: Download the immutable RAW rotation decision
-        if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && steps.raw-rotation-decision-artifact.outputs.artifact_status == 'found'
+        if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && !(steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true') && steps.raw-rotation-decision-artifact.outputs.artifact_status == 'found'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RAW_ROTATION_ARTIFACT_ID: ${{ steps.raw-rotation-decision-artifact.outputs.artifact_id }}
@@ -2605,6 +2618,7 @@ jobs:
         env:
           RAVRADAR_RAW_BOOTSTRAP_PROOF: enforce
           RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256: ${{ steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 }}
+          RAW_ROTATION_LOCAL_PAIR: ${{ steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true' }}
         run: node scripts/retire-verified-raw-caches.mjs --require-decision
 
       - name: Bind causal OLD current reconstruction to the materialized saved inputs

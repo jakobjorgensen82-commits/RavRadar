@@ -248,8 +248,10 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
-test('first assistant continuation must prove its restored RAW and use the ordinary retirement result', () => {
+test('ordinary continuation verifies restored RAW and requires a local or cache-writer decision', () => {
   const proof = step(actualNormalWorkflow, 'Observe exact restored RAW coverage for the locked successor before DMI');
+  const localPair = step(actualNormalWorkflow, 'Confirm the two existing RAW copies with read access');
+  const upload = step(actualNormalWorkflow, 'Publish the bounded RAW rotation handoff before DMI');
   const wait = step(actualNormalWorkflow, 'Wait for the RAW rotation decision before DMI');
   const requireDecision = step(actualNormalWorkflow, 'Require successful RAW rotation for this exact target');
   const savedProof = step(actualNormalWorkflow, 'Prove that this run saved the required DMI originals');
@@ -277,6 +279,8 @@ test('first assistant continuation must prove its restored RAW and use the ordin
     'private-runtime-publish':successful,
     'checkpoint-publish':{outcome:'success',outputs:{raw_s_central_version:'12'}},
     'dmi-raw-save':{outputs:{saved_inventory:'fixture-inventory'}},
+    'raw-bootstrap-pre-dmi-proof':{outcome:'success',outputs:{raw_bootstrap_coverage_sha256:'a'.repeat(64)}},
+    'raw-local-pair':{outputs:{}},
     'raw-rotation-decision-confirmed':successful,
   };
   const enabled = (block, overrides={}) => {
@@ -304,6 +308,17 @@ test('first assistant continuation must prove its restored RAW and use the ordin
   }),true);
   assert.equal(enabled(wait),true);
   assert.equal(enabled(requireDecision),true);
+  assert.equal(enabled(localPair),true);
+  assert.equal(enabled(upload),true);
+  const confirmedLocally={'raw-local-pair':{outcome:'success',outputs:{local_pair:'true'}}};
+  assert.equal(enabled(upload,confirmedLocally),false);
+  assert.equal(enabled(wait,confirmedLocally),false);
+  assert.equal(enabled(requireDecision,confirmedLocally),true);
+  const failedLocalCheck={'raw-local-pair':{outcome:'failure',outputs:{local_pair:'true'}}};
+  assert.equal(enabled(upload,failedLocalCheck),true);
+  assert.equal(enabled(wait,failedLocalCheck),true);
+  assert.equal(enabled(localPair,{'raw-bootstrap-pre-dmi-proof':{outcome:'failure',outputs:{}}}),false);
+  assert.match(localPair, /retire-verified-raw-caches\.mjs --confirm-local-pair/);
   assert.match(requireDecision, /retire-verified-raw-caches\.mjs --require-decision/);
   assert.equal(enabled(savedProof),true);
   assert.equal(enabled(savedProof,{'raw-rotation-decision-confirmed':{outcome:'skipped'}}),false);

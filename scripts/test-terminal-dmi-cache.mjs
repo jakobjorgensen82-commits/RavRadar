@@ -16,7 +16,7 @@ import {
   TERMINAL_DMI_CACHE_CONTRACT,
 } from './lib/terminal-dmi-cache.mjs';
 import {
-  buildRawSuccessorPlanBytes, closeRawCacheOverlap, closeRawCacheOverlapFromHandoff,
+  buildRawSuccessorPlanBytes, closeRawCacheOverlap, closeRawCacheOverlapFromHandoff, confirmRestoredRawRotationPair,
   planRawDmiCacheRotation, readFinalizedRawCache,
   readRawCacheProtection, readRawCacheReaderActivity, retireVerifiedRawCache, verifyRawCacheRotationOwner,
 } from './lib/verified-raw-cache-rotation.mjs';
@@ -851,6 +851,26 @@ for (const uncertainSecond of [false, true]) {
   assert.equal(choice.retiredCount, uncertainSecond ? 1 : 2);
 }
 console.log('OK: the exact handoff and live paired versions govern both initial RAW retirements.');
+
+const existingPair = rawCaches.slice(-2);
+for (const observed of [existingPair,rawCaches.slice(-3),[existingPair[1]]]) {
+  let stock=existingPair;
+  let producerChecks=0;
+  const decision=await confirmRestoredRawRotationPair({
+    ...authenticateArgs,
+    getJson:rotationApi(liveOwner,()=>stock),
+    verifyArtifactProducer:async()=>{
+      if(++producerChecks===2)stock=observed;
+    },
+  });
+  assert.equal(decision.status,observed===existingPair?'READY':'HOLD');
+  assert.equal(decision.retiredCount,0);
+}
+const stillNeedsRetirement=await confirmRestoredRawRotationPair({
+  ...authenticateArgs, getJson:rotationApi(liveOwner,()=>rawCaches),
+});
+assert.equal(stillNeedsRetirement.reason,'raw-cache-retirement-required');
+assert.equal(stillNeedsRetirement.retiredCount,0);
 
 const savedScope = {...nextScope, runId: String(sourceRunId)};
 const savedB = {...guardedB, sourceHead: savedScope.sourceHead, productionReferenceAt: savedScope.targetReferenceAt};
