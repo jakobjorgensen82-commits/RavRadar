@@ -23,6 +23,7 @@ import {
   readReentryMainHead,
   restoreProtectedOperationalEvidence,
   validateProtectedOperationalEvidencePointer,
+  verifyArchivedOperationalEvidenceFromR2,
 } from './protected-operational-reentry-evidence.mjs';
 import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
 import { readAuthenticPagesAttemptClosure, hasAuthenticPagesAttemptClosure } from './github-pages-attempt-evidence.mjs';
@@ -1237,6 +1238,54 @@ test('ordinary R2 readback verifies isolated files without additional remote wor
     }
   }finally{await fs.rm(work,{recursive:true,force:true});}
 });
+test('an archived pointer verifies exact R2 publication files without original Supabase', async () => {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'rr-archived-publication-'));
+  const runnerTemp = path.join(work, 'restore');
+  await fs.mkdir(runnerTemp, { mode: 0o700 });
+  try {
+    const transport = slotTransportFixture();
+    const archived = await slotPublication(work, transport, 8106);
+    const pointerRow = transport.row();
+    const options = {
+      pointerRow, repository, runnerTemp, fetchImpl: transport.rawFetch,
+      env: {
+        RAVRADAR_R2_ACCOUNT_ID: 'a'.repeat(32),
+        RAVRADAR_R2_ACCESS_KEY_ID: 'synthetic-id',
+        RAVRADAR_R2_SECRET_ACCESS_KEY: 'synthetic-secret',
+      },
+    };
+    let start = transport.events.length;
+    const result = await verifyArchivedOperationalEvidenceFromR2(options);
+    assert.deepEqual(result, { fileCount: (await fs.readdir(archived.directory)).length });
+    assert(transport.events.length > start);
+    assert(transport.events.slice(start).every(event => event === 'r2-GET'));
+    assert.deepEqual(await fs.readdir(runnerTemp), []);
+
+    start = transport.events.length;
+    await assert.rejects(verifyArchivedOperationalEvidenceFromR2({ ...options, pointerRow: null }),
+      /pointer is missing/);
+    await assert.rejects(verifyArchivedOperationalEvidenceFromR2({ ...options, repository: 'another/repository' }),
+      /belongs to another repository/);
+    assert.deepEqual(transport.events.slice(start), []);
+
+    // A newer otherwise valid publication cannot stand in for the restored row.
+    await slotPublication(work, transport, 8107, { retain: 8106 });
+    for (const [slot, bytes] of transport.slots) {
+      if (transport.decode(bytes).header.descriptor.objectPath === archived.built.descriptor.objectPath) {
+        transport.slots.delete(slot);
+      }
+    }
+    start = transport.events.length;
+    await assert.rejects(verifyArchivedOperationalEvidenceFromR2(options),
+      { code: 'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE' });
+    assert.deepEqual(transport.events.slice(start), Array(6).fill('r2-GET'));
+    assert.deepEqual(await fs.readdir(runnerTemp), []);
+    transport.check();
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+});
+
 test('operational slots restore exact gzip on authenticated Storage 404 or the observed legacy missing bucket',async()=>{
   const work=await fs.mkdtemp(path.join(os.tmpdir(),'rr-slots-read-'));
   try{

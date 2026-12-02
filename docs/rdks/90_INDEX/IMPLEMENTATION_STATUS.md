@@ -1,3 +1,7 @@
+## 2. december — prøv gendannede udgivelsesfiler fra R2
+
+Den isolerede databaseprøve får et valgfrit opslag efter den sædvanlige sammenligning af arkivdata. Den slår udgivelseshenvisningen op i den lokale, gendannede database og kontrollerer kun den tilsvarende kopi blandt de seks eksisterende R2-pladser. Filerne genskabes og genlæses i jobrunnerens egen mappe. Rapporten oplyser antal verificerede udgivelsesfiler. En manglende arkivhenvisning eller en udløbet R2-kopi stopper den anmodede prøve. Denne prøve dækker de afgrænsede udgivelsesfiler. Oprindelig lagerstatus og den beskyttede beregningspakke kræver deres egne beviser. Faktisk arkivprøve afventer.
+
 ## 2. december — reserve for den daglige kapacitetsmåling af turlageret
 
 Den eksisterende kapacitetsmåling kan også starte efter den firetimers planlægningskontrol. Den læser GitHubs afsluttede måletrin siden dagens ordinære tid kl. 06.37 UTC. En allerede gennemført måling i perioden springer den nye læsning over. De to udløsere deler pladsen i køen, og Cloudflare-adgangen bruges først ved selve målingen. Den særskilte backupkontrol beholder sin tidsplan. Virkning i GitHub og drift afventer.
