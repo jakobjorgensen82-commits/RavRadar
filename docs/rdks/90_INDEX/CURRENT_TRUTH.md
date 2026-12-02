@@ -110,6 +110,8 @@ Ved uoverensstemmelse mellem GitHubs antal aktive kørsler og den viste liste ka
 
 Cachekontrollen får versionsnummer og fingeraftryk fra den eksisterende checkpointudgivers validerede svar. Bekræftet checkpointpublicering bevarer sit udfald, hvis cachekvitteringen mangler. Oprydningen kræver begge dele.
 
+**2. december – lokal rettelse efter vejrkørsel #443.** Kørslen stoppede før DMI, fordi beslutningen fra det særskilte cachejob ikke kom inden de tre minutter, selv om bevispakken var uploadet. Vejrjobbet kan selv bekræfte to eksisterende RAW-kopier med læseadgang, når dets lokale bevis, begge uploadkørsler, aktuelle ejer og beskyttede versioner stemmer, og en frisk aflæsning stadig viser præcis de samme to kopier. Hvis læsekontrollen afviser eller finder flere kopier, bruger kørslen fortsat det særskilte oprydningsjob. Begge veje kræver en bekræftet beslutning før ny vejrhentning. GitHub-kvalifikation og almindelig driftsprøve afventer.
+
 Den eksterne AI er målt gennem den normale offentlige brugerflade på tre sprog i en afgrænset prøve. Den særskilte appopdatering på 602 er en lokal kildekandidat, der bruger den samme validerede faktavej for det kendte skånsomme identifikationsspørgsmål og husker fundet ved en snæver opfølgning. Den næste leveringsprøve omfatter den tidligere fejlede tyske formulering.
 
 ## 18. november — original backup gendannet og skrivefri lagerkontrol klargjort

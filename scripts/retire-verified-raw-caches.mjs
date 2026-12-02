@@ -3,8 +3,10 @@ import {appendFile, lstat, readFile, realpath, writeFile} from 'node:fs/promises
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readRawRotationArtifactOnce} from './find-raw-rotation-artifact.mjs';
-import {authenticateSavedRawRotationHandoff, projectRawRotationDecision, requireRawRotationDecision} from './lib/raw-rotation-handoff.mjs';
-import {closeRawCacheOverlapFromHandoff, verifyRawCacheRotationOwner} from './lib/verified-raw-cache-rotation.mjs';
+import {authenticateSavedRawRotationHandoff, projectPublicRawRotationProof, projectRawRotationDecision,
+  requireRawRotationDecision} from './lib/raw-rotation-handoff.mjs';
+import {closeRawCacheOverlapFromHandoff, confirmRestoredRawRotationPair,
+  verifyRawCacheRotationOwner} from './lib/verified-raw-cache-rotation.mjs';
 import {retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
 import {createProtectedPrivateRuntimeClients, describeCurrentProtectedPrivateProductionRuntime}
   from './protected-private-production-runtime.mjs';
@@ -44,12 +46,12 @@ function createRawRotationProtectedMetadataReaders() {
   return {readProtectedB, readProtectedSVersion};
 }
 
-async function readReceivedFile(parent, name) {
-  const directory = path.join(parent, 'ravradar-raw-rotation-received');
+async function readRunnerFile(parent, name, {local = false, maximum = 1024} = {}) {
+  const directory = path.join(parent, local ? 'ravradar-raw-rotation' : 'ravradar-raw-rotation-received');
   requireScope(await realpath(directory) === directory);
   const file = path.join(directory, name);
   const before = await lstat(file, {bigint: true});
-  requireScope(before.isFile() && before.nlink === 1n && before.size > 0n && before.size <= 1024n);
+  requireScope(before.isFile() && before.nlink === 1n && before.size > 0n && before.size <= BigInt(maximum));
   const bytes = await readFile(file);
   const after = await lstat(file, {bigint: true});
   requireScope(BigInt(bytes.length) === before.size
@@ -73,12 +75,13 @@ async function main(mode, env) {
   const savedCoverage = mode === '--close-saved-overlap';
   const writeDecision = mode === '--write-decision';
   const requireDecision = mode === '--require-decision';
+  const confirmLocalPair = mode === '--confirm-local-pair';
   const job = savedCoverage ? 'close-dmi-raw-overlap' : writeDecision ? 'retire-dmi-raw-archives' : 'build-and-prepare';
   const scope = {runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR};
   const number = value => /^[1-9][0-9]*$/.test(value ?? '') && Number.isSafeInteger(Number(value));
   const target = Date.parse(scope.targetReferenceAt);
-  requireScope((savedCoverage || writeDecision || requireDecision) && process.platform === 'linux'
+  requireScope((savedCoverage || writeDecision || requireDecision || confirmLocalPair) && process.platform === 'linux'
     && env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_WORKFLOW_REF === WORKFLOW
     && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
@@ -93,17 +96,41 @@ async function main(mode, env) {
     && await realpath(env.RUNNER_TEMP) === env.RUNNER_TEMP
     && execFileSync('git', ['rev-parse', 'HEAD^{commit}'], {cwd: ROOT, encoding: 'utf8'}).trim() === scope.sourceHead);
   if (requireDecision) {
-    const result = await readReceivedFile(env.RUNNER_TEMP, 'decision.json');
-    requireRawRotationDecision(result, scope, env.RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256);
+    const local = env.RAW_ROTATION_LOCAL_PAIR === 'true';
+    const bytes = await readRunnerFile(env.RUNNER_TEMP, 'decision.json', {local});
+    const decision = requireRawRotationDecision(bytes, scope, env.RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256);
+    requireScope(!local || decision.retiredCount === 0);
     console.log('RAW_CACHE_ROTATION_TWO_COPIES_CONFIRMED');
     return;
   }
 
   const githubToken = env.GITHUB_TOKEN;
-  requireScope(githubToken && env.GITHUB_API_URL === 'https://api.github.com'
-    && number(env.RAW_ROTATION_ARTIFACT_ID) && /^sha256:[a-f0-9]{64}$/.test(env.RAW_ROTATION_ARTIFACT_DIGEST ?? ''));
-  const bytes = await readReceivedFile(env.RUNNER_TEMP, savedCoverage ? 'coverage.json' : 'handoff.json');
+  requireScope(githubToken && env.GITHUB_API_URL === 'https://api.github.com');
   const getJson = route => getScopedJson(route, githubToken);
+  if (confirmLocalPair) {
+    const proofDigest = env.RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256;
+    const readLocalProof = async () => {
+      const proof = await readRunnerFile(env.RUNNER_TEMP, 'proof.json', {local: true, maximum: 4096});
+      return Buffer.from(JSON.stringify(projectPublicRawRotationProof(proof, proofDigest)));
+    };
+    const bytes = await readLocalProof();
+    const decision = await confirmRestoredRawRotationPair({bytes, scope, getJson,
+      verifyArtifactProducer: async () => requireScope(bytes.equals(await readLocalProof())),
+      ...createRawRotationProtectedMetadataReaders()});
+    if (decision.status !== 'READY') {
+      console.log('RAW_CACHE_LOCAL_PAIR_HELD ' + decision.reason);
+      return;
+    }
+    requireScope(decision.retiredCount === 0);
+    const receipt = projectRawRotationDecision(scope, proofDigest, decision);
+    await writeFile(path.join(env.RUNNER_TEMP, 'ravradar-raw-rotation', 'decision.json'),
+      JSON.stringify(receipt), {mode: 0o600, flag: 'wx'});
+    await appendFile(env.GITHUB_OUTPUT, 'local_pair=true\n');
+    return;
+  }
+
+  requireScope(number(env.RAW_ROTATION_ARTIFACT_ID) && /^sha256:[a-f0-9]{64}$/.test(env.RAW_ROTATION_ARTIFACT_DIGEST ?? ''));
+  const bytes = await readRunnerFile(env.RUNNER_TEMP, savedCoverage ? 'coverage.json' : 'handoff.json');
   const verifyArtifactProducer = async () => {
     const result = await readRawRotationArtifactOnce({kind: savedCoverage ? 'saved-coverage' : 'proof',
       repositoryId: Number(env.GITHUB_REPOSITORY_ID),

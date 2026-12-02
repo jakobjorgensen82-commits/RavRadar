@@ -13,7 +13,8 @@ const OBSERVE = 'Observe exact restored RAW coverage for the locked successor be
 const PROOF_UPLOAD = 'Publish the bounded RAW rotation handoff before DMI';
 const PROOF_WAIT = 'Wait for the RAW rotation decision before DMI';
 const PROOF_ACTIVE_STEPS = new Set([
-  'Plan bounded current history from the actual selected continuation', OBSERVE, PROOF_UPLOAD, PROOF_WAIT,
+  'Plan bounded current history from the actual selected continuation', OBSERVE,
+  'Confirm the two existing RAW copies with read access', PROOF_UPLOAD, PROOF_WAIT,
 ]);
 const RESULT_JOB = 'Retire verified older DMI RAW archives';
 const RESULT_UPLOAD = 'Publish the RAW rotation decision';
@@ -85,9 +86,11 @@ async function observeMissingProofProducer({ repositoryId, runId, attempt, head,
         || producer.head_branch !== 'main') return pending();
     const steps = Array.isArray(producer.steps) ? producer.steps : [];
     const upload = steps.filter(step => step?.name === PROOF_UPLOAD);
+    if (upload.length === 1 && upload[0].status === 'completed' && upload[0].conclusion === 'skipped') {
+      return hold('producer-skipped-proof-upload');
+    }
     if (producer.status === 'completed'
-        && (['failure', 'cancelled', 'timed_out', 'skipped'].includes(producer.conclusion)
-          || (upload.length === 1 && upload[0].status === 'completed' && upload[0].conclusion === 'skipped'))) {
+        && ['failure', 'cancelled', 'timed_out', 'skipped'].includes(producer.conclusion)) {
       return hold('producer-finished-without-proof');
     }
     if (requireActiveAttempt && producer.status === 'in_progress' && producer.conclusion === null) {

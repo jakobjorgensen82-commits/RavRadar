@@ -455,11 +455,8 @@ export async function closeRawCacheOverlap(options) {
     lastDecision: second};
 }
 
-// Called only by the cache-write job of the same ordinary workflow. Recheck
-// that its reader is still waiting and that main and the exact B/S have not
-// advanced before doing anything irreversible.
-export async function closeRawCacheOverlapFromHandoff({bytes, scope, githubToken, getJson,
-  verifyArtifactProducer, readProtectedB, readProtectedSVersion, savedCoverage = false, request = fetch}) {
+async function readRawRotationState({bytes, scope, getJson, verifyArtifactProducer,
+  readProtectedB, readProtectedSVersion, savedCoverage = false}) {
   const authenticateHandoff = savedCoverage ? authenticateSavedRawRotationHandoff : authenticateRawRotationHandoff;
   const restoredSuccessor = await authenticateHandoff({bytes, scope, verifyArtifactProducer,
     readProtectedB, readProtectedSVersion});
@@ -481,26 +478,49 @@ export async function closeRawCacheOverlapFromHandoff({bytes, scope, githubToken
   const raw = rawCacheStockRows(stock);
   const maxRawCopies = savedCoverage ? 3 : 4;
   if (raw.length < 2 || raw.length > maxRawCopies || raw.some(row => !isMainRawCache(row))) {
-    return {status: 'HOLD', reason: 'raw-cache-count-or-identity-unconfirmed', retiredCount: 0};
+    return {hold: {status: 'HOLD', reason: 'raw-cache-count-or-identity-unconfirmed', retiredCount: 0}};
   }
   raw.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at) || right.id - left.id);
   const retained = await Promise.all(raw.slice(0, 2).map(cache => readFinalizedRawCache({cache, repository, getJson})));
   if (retained.some(identity => identity === null)) {
+    return {hold: {status: 'HOLD', reason: 'the-newest-two-raw-saves-are-unconfirmed', retiredCount: 0}};
+  }
+  return {repository, sourceHead, ownerRunId, boundary, restoredSuccessor, current, verifyOwner, readStock,
+    maxRawCopies, raw, retained};
+}
+
+async function confirmExactlyTwoRawCopies({verifyOwner, readStock, raw, retained, restoredSuccessor, current}) {
+  if (raw.length !== 2) {
+    return {status: 'HOLD', reason: 'raw-cache-retirement-required', retiredCount: 0};
+  }
+  await verifyOwner();
+  const fresh = rawCacheStockRows(await readStock());
+  if (fresh.length !== 2 || raw[0].version !== raw[1].version || raw[0].key === raw[1].key
+      || Date.parse(raw[0].created_at) === Date.parse(raw[1].created_at)
+      || !retained.every(keep => fresh.some(row => matchesCache(row, keep)))
+      || !matchesRestoredSuccessor(restoredSuccessor, current, raw[0])) {
     return {status: 'HOLD', reason: 'the-newest-two-raw-saves-are-unconfirmed', retiredCount: 0};
   }
-  if (raw.length === 2) {
-    // Two verified copies already satisfy this stage. A reader or an unrelated
-    // workflow only needs to block retirement when a cache would be deleted.
-    await verifyOwner();
-    const fresh = rawCacheStockRows(await readStock());
-    if (fresh.length !== 2 || raw[0].version !== raw[1].version || raw[0].key === raw[1].key
-        || Date.parse(raw[0].created_at) === Date.parse(raw[1].created_at)
-        || !retained.every(keep => fresh.some(row => matchesCache(row, keep)))
-        || !matchesRestoredSuccessor(restoredSuccessor, current, raw[0])) {
-      return {status: 'HOLD', reason: 'the-newest-two-raw-saves-are-unconfirmed', retiredCount: 0};
-    }
-    return {status: 'READY', reason: 'two-verified-raw-caches', retiredCount: 0};
-  }
+  return {status: 'READY', reason: 'two-verified-raw-caches', retiredCount: 0};
+}
+
+// Two proven copies need no action from the job with cache-write permission.
+export async function confirmRestoredRawRotationPair({bytes, scope, getJson, verifyArtifactProducer,
+  readProtectedB, readProtectedSVersion}) {
+  const state = await readRawRotationState({bytes, scope, getJson, verifyArtifactProducer,
+    readProtectedB, readProtectedSVersion});
+  return state.hold ?? confirmExactlyTwoRawCopies(state);
+}
+
+// Recheck the waiting reader, main and the exact B/S before deleting anything.
+export async function closeRawCacheOverlapFromHandoff({bytes, scope, githubToken, getJson,
+  verifyArtifactProducer, readProtectedB, readProtectedSVersion, savedCoverage = false, request = fetch}) {
+  const state = await readRawRotationState({bytes, scope, getJson, verifyArtifactProducer,
+    readProtectedB, readProtectedSVersion, savedCoverage});
+  if (state.hold) return state.hold;
+  const {repository, sourceHead, ownerRunId, boundary, restoredSuccessor, current, verifyOwner,
+    readStock, maxRawCopies, raw, retained} = state;
+  if (raw.length === 2) return confirmExactlyTwoRawCopies(state);
   const readSnapshot = async () => {
     const snapshot = await readStock();
     if (savedCoverage && rawCacheStockRows(snapshot).length > maxRawCopies) {
