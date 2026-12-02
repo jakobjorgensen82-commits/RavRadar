@@ -117,6 +117,8 @@ Når det nyere kildebevis mangler eller er udløbet, bruger PR-kontrollen samme 
 
 Det planlagte job får også en kørsel den 2. Begge dage vælger samme lukkede UTC-måned, så en allerede gemt rapport genbruges. En kørsel med privat aggregering slået fra stopper før kontoopslag. Kandidaten afventer levering og den første planlagte driftskørsel.
 
+**2. december – afventende levering.** GitHub oprettede ingen af de to forventede cron-kørsler. En gennemført ordinær vejrplanvagt fra kl. 08 UTC den 1. eller 2. kan derfor give månedsjobbet et reservestartsignal. Signalet angiver tidspunktet, ikke om planvagten startede en vejrberegning. Månedsjobbet kontrollerer først kørselsjournalen med GitHubs læseadgang. Et påbegyndt rapporttrin eller uafklaret kørselsbevis fører ikke til automatisk gentagelse. Cloudflare- og Supabase-adgang bruges først efter denne kontrol. Privat aggregering står fortsat på OFF. Det faktiske reservestartsignal afprøves ved den første ordinære månedskørsel efter levering.
+
 ## 29. november — Tænd og sluk prognosebevis særskilt
 
 - [x] Tilføj de to valg i det eksisterende private statistikworkflow. Verificér lokalt præcist projekt, D1, schema, Worker-OFF, Edge-genlæsning og stop ved uafklaret skrivning.

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readTripWeatherAggregate} from './lib/trip-weather-aggregate-client.mjs';
 import {publishPrivateTripStudyAdmin} from './lib/private-trip-study-admin-transport.mjs';
+import {isPrivateStudyMonthlyExport} from './lib/private-trip-study-cadence.mjs';
 
 // Fixed diagnostic vocabulary only. Never retain child output, headers, causes,
 // report rows, credentials or arbitrary provider error strings in this receipt.
@@ -48,7 +49,7 @@ export async function publishOwnerPrivateTripStudy(){
   try {
   const env=process.env;
   const manual=env.GITHUB_EVENT_NAME==='workflow_dispatch'&&!env.PRIVATE_STUDY_EVENT_SCHEDULE;
-  const scheduled=env.GITHUB_EVENT_NAME==='schedule'&&env.PRIVATE_STUDY_EVENT_SCHEDULE==='47 6 1-2 * *'
+  const scheduled=isPrivateStudyMonthlyExport(env)
     &&(env.PRIVATE_STUDY_EXPORT_MODE||'ordinary')==='ordinary'
     &&['PRIVATE_STUDY_FROZEN_MONTH','PRIVATE_STUDY_FROZEN_BINDING_SHA256','PRIVATE_STUDY_FROZEN_REPORT_SHA256'].every(key=>!env[key]);
   if(process.argv.length!==2||(!manual&&!scheduled)||env.GITHUB_WORKFLOW!=='Private RavRadar trip weather study'
@@ -88,11 +89,13 @@ export async function publishOwnerPrivateTripStudy(){
     if(activation.state!=='EXACT_004_005_006_007'||activation.originalJobBindingReady!==true||activation.categoricalPolicyReady!==true)
       throw Error('PRIVATE_STUDY_ACTIVATION_UNVERIFIED');
   }
+  const now=Date.now();
+  if(scheduled&&!isPrivateStudyMonthlyExport(env,now))throw Error('PRIVATE_STUDY_ACTIVATION_UNVERIFIED');
   phase = 'AGGREGATE';
   const report=await readTripWeatherAggregate({supabaseUrl:'https://afqhhdrkjfjtpadntdzo.supabase.co',
     serviceRoleKey:env.SUPABASE_SERVICE_ROLE_KEY,gatewayUrl:env.CLOUDFLARE_TRIP_GATEWAY_URL,
     sharedSecret:env.TRIP_GATEWAY_SHARED_SECRET,pseudonymSecret:env.TRIP_PSEUDONYM_SECRET_V1,
-    ...(frozenReplay ? {frozenReplay} : {})});
+    ...(scheduled ? {now} : {}),...(frozenReplay ? {frozenReplay} : {})});
   phase = 'ADMIN_PUBLISH';
   return await publishPrivateTripStudyAdmin(report,{serviceRoleKey:env.SUPABASE_SERVICE_ROLE_KEY,accessToken:env.SUPABASE_ACCESS_TOKEN});
   } catch (error) {

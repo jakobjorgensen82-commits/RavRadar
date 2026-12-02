@@ -29,6 +29,7 @@ const ACCOUNT_SCHEMA_FIXTURE='scripts/test-account-erasure-outbox.mjs';
 const ACCOUNT_SCHEMA_SOURCE_TEST='node --test '+ACCOUNT_SCHEMA_FIXTURE;
 const SHARE_PROJECTION_SOURCE_TEST='node scripts/test-forecast-share-projection.mjs';
 const SHARE_ZONE_BUNDLE_MODULE='js/services/forecast-share-zone-bundle.js';
+const PRIVATE_STUDY_CADENCE_MODULE='scripts/lib/private-trip-study-cadence.mjs';
 const PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST='node scripts/test-ravscore-public-runtime-contract.mjs';
 const PUBLIC_RUNTIME_AUDIT_SOURCE_TEST='node scripts/test-ravscore-integrated-public-runtime-audit.mjs';
 const PAGES_DEPLOYMENT_COMMAND='node scripts/test-ravscore-operational-pages-deployment.mjs';
@@ -575,6 +576,7 @@ const PATH_AREAS=freeze({
   privateStudy:[
       ".github/workflows/private-trip-weather-study.yml",
       "scripts/publish-private-trip-weather-study.mjs",
+      PRIVATE_STUDY_CADENCE_MODULE,
       "scripts/lib/private-trip-study-admin-transport.mjs",
       "scripts/deploy-private-trip-study.mjs",
       "cloudflare/trip-gateway/trip-aggregate-row.js",
@@ -1616,7 +1618,8 @@ export function planSourceCurrentContractsFromGit(input){
       if(WEATHER_PROGRESS_RECOVERY_PATHS.has(file)
         &&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'))
         return refuse('CURRENT_WEATHER_PROGRESS_REQUIRES_EXISTING_REGULAR_SOURCE');
-      const addsReviewedSmallSource=(file===SHARE_ZONE_BUNDLE_MODULE||TRIP_R2_PROBE_PATHS.includes(file))
+      const addsReviewedSmallSource=(file===SHARE_ZONE_BUNDLE_MODULE||file===PRIVATE_STUDY_CADENCE_MODULE
+        ||TRIP_R2_PROBE_PATHS.includes(file))
         &&row.status==='A'&&row.beforeMode==='000000'&&row.afterMode==='100644';
       if(SMALL_USER_CONTRACT_PATHS.has(file)&&!addsReviewedSmallSource
         &&(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'))
