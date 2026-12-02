@@ -1,6 +1,12 @@
+## 2. december — bevar udgivelsesfilerne med databasebackuppen
+
+Den isolerede prøve #84 stoppede efter sammenligningen af arkivdata. Ingen af de seks R2-pladser havde længere den udgivelse, som databasebackup #12 pegede på. De pladser følger de løbende udgivelser. Databasebackuppen har sin egen opbevaringstid.
+
+Rettelsen til nye backups gemmer den eksakte, verificerede udgivelseskopi som ét krypteret objekt i den eksisterende backupgruppe. Jobbet aflæser den samme udgivelseshenvisning omkring det faste SQL-udtræk og verificerer filobjektet før den nye backup registreres. De fem SQL-filer har samme format. Ved gendannelse kontrolleres filobjektet mod udgivelsesversionen og de eksakte hashes i den isolerede database. Objektet indgår i lagergrænsen og udgår med gruppen, efter at de bevarede backups er kontrolleret. Kildekontrol, ny faktisk backup og normal gendannelsesprøve afventer.
+
 ## 2. december — prøv gendannede udgivelsesfiler fra R2
 
-Den isolerede databaseprøve får et valgfrit opslag efter den sædvanlige sammenligning af arkivdata. Den slår udgivelseshenvisningen op i den lokale, gendannede database og kontrollerer kun den tilsvarende kopi blandt de seks eksisterende R2-pladser. Filerne genskabes og genlæses i jobrunnerens egen mappe. Rapporten oplyser antal verificerede udgivelsesfiler. En manglende arkivhenvisning eller en udløbet R2-kopi stopper den anmodede prøve. Denne prøve dækker de afgrænsede udgivelsesfiler. Oprindelig lagerstatus og den beskyttede beregningspakke kræver deres egne beviser. Faktisk arkivprøve afventer.
+Den isolerede databaseprøve får et valgfrit opslag efter den sædvanlige sammenligning af arkivdata. Den slår udgivelseshenvisningen op i den lokale, gendannede database og kontrollerer kun den tilsvarende kopi blandt de seks eksisterende R2-pladser. Filerne genskabes og genlæses i jobrunnerens egen mappe. Rapporten oplyser antal verificerede udgivelsesfiler. En manglende arkivhenvisning eller en udløbet R2-kopi stopper den anmodede prøve. Denne prøve dækker de afgrænsede udgivelsesfiler. Oprindelig lagerstatus og den beskyttede beregningspakke kræver deres egne beviser. Den første faktiske arkivprøve fandt den manglende kopi som beskrevet ovenfor.
 
 ## 2. december — reserve for den daglige kapacitetsmåling af turlageret
 

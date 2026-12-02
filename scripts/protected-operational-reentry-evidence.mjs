@@ -1009,20 +1009,20 @@ async function verifyIsolatedOperationalRestore(files, runnerTemp, {check,signal
   check();
 }
 
-export async function verifyArchivedOperationalEvidenceFromR2({
-  pointerRow, repository, runnerTemp, env = process.env, fetchImpl = globalThis.fetch,
-} = {}) {
-  const policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
+async function archivedPublicationDescriptor(pointerRow, repository) {
   const row = await readPointer(async () => pointerRow === null ? [] : [pointerRow], {
-    allowMissing: false, policy,
+    allowMissing: false, policy: PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY,
   });
-  const expected = row.payload.current;
-  if (expected.repository !== repository) throw new Error('Archived operational evidence belongs to another repository');
+  const descriptor = row.payload.current;
+  if (descriptor.repository !== repository) throw new Error('Archived operational evidence belongs to another repository');
+  return descriptor;
+}
 
+async function readArchivedPublicationSlot(expected, { env, fetchImpl, signal }) {
+  const policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
   const accountId = env.RAVRADAR_R2_ACCOUNT_ID;
   const r2Origin = `https://${accountId}.eu.r2.cloudflarestorage.com`;
   const slotPrefix = `/${policy.bucketId}/operational-evidence/slots/v3/slot-`;
-  const signal = AbortSignal.timeout(10_000);
   const check = () => signal.throwIfAborted();
   const remote = createOperationalEvidenceR2Slots({
     accountId,
@@ -1046,12 +1046,35 @@ export async function verifyArchivedOperationalEvidenceFromR2({
     let files;
     const replica = await decodeOperationalSlot(await remote.read(slot), decoded => { files = decoded; });
     if (replica === null || !same(replica.header.descriptor, expected)) continue;
-    await verifyIsolatedOperationalRestore(files, runnerTemp, { check, signal });
-    return { fileCount: files.length };
+    return { archive: replica.archive, files };
   }
   const unavailable = new Error('Archived publication files are no longer in the R2 slots');
   unavailable.code = 'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE';
   throw unavailable;
+}
+
+export async function readArchivedPublicationBytesFromR2({
+  pointerRow, repository, env = process.env, fetchImpl = globalThis.fetch,
+} = {}) {
+  const signal = AbortSignal.timeout(10_000);
+  const expected = await archivedPublicationDescriptor(pointerRow, repository);
+  const { archive } = await readArchivedPublicationSlot(expected, { env, fetchImpl, signal });
+  return archive;
+}
+
+export async function verifyArchivedOperationalEvidenceFromR2({
+  pointerRow, repository, runnerTemp, backupBytes, env = process.env, fetchImpl = globalThis.fetch,
+} = {}) {
+  const signal = AbortSignal.timeout(10_000);
+  const check = () => signal.throwIfAborted();
+  const expected = await archivedPublicationDescriptor(pointerRow, repository);
+  // A sealed backup copy is authoritative for its archived pointer. A corrupted
+  // companion must not silently fall back to the independently rotated slots.
+  const files = backupBytes === undefined
+    ? (await readArchivedPublicationSlot(expected, { env, fetchImpl, signal })).files
+    : await decodeArchive(backupBytes, expected, PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY);
+  await verifyIsolatedOperationalRestore(files, runnerTemp, { check, signal });
+  return { fileCount: files.length };
 }
 
 export async function restoreProtectedOperationalEvidence({

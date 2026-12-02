@@ -9,6 +9,7 @@ import {createR2PrivateReadDenialStorage} from './lib/r2-private-read-denial-sto
 import {buildSupabaseAdminHeaders,createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
 import {BACKUP_ADMIN_PRIVACY_RPC_PATH,assertPrivateStudyAdminAccess} from './lib/private-trip-study-admin-transport.mjs';
 import {verifyDatabaseBackupReserve,confirmDatabaseBackupMain,databaseRestoreCommitment,databaseReserveReceiptReady} from './supabase-backup-lifecycle.mjs';
+import {PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as OPERATIONAL,readArchivedPublicationBytesFromR2} from './protected-operational-reentry-evidence.mjs';
 
 export const DB_REMOTE_BACKUP_POLICY=Object.freeze({project:'https://afqhhdrkjfjtpadntdzo.supabase.co',bucket:'ravradar-supabase-backup',
   locatorKey:'supabase-database-backup-locator',maximumObjectBytes:50_000_000,maximumCipherBytes:CIPHER.partBytes,
@@ -16,6 +17,11 @@ export const DB_REMOTE_BACKUP_POLICY=Object.freeze({project:'https://afqhhdrkjfj
 export const DB_BOOTSTRAP_POLICY=Object.freeze({maximumListedObjects:512,maximumListBytes:2*1024*1024,maximumCandidates:64,maximumIndexWireBytes:128*1024,maximumCandidateBytes:8*1024*1024,maximumSearchMs:120_000});
 const B=DB_BOOTSTRAP_POLICY,P=DB_REMOTE_BACKUP_POLICY,INDEX_PURPOSE=LOCAL.purpose+'/INDEX',INDEX_MAGIC=Buffer.from('RR-SUPABASE-DB-INDEX-1\n'),SELF_INDEX_MAGIC=Buffer.from('RR-SUPABASE-DB-INDEX-2\n');
 const NAMES=['roles.sql','schema.sql','data.sql','history-schema.sql','history-data.sql'];
+const PUBLICATION_PURPOSE=LOCAL.purpose+'/PUBLICATION';
+const PUBLICATION_MAGIC=Buffer.from('RR-SUPABASE-DB-PUBLICATION-1\n');
+const PUBLICATION_OVERHEAD=PUBLICATION_MAGIC.length+16+12+16;
+const PUBLICATION_RESERVE=OPERATIONAL.maximumArchiveBytes+PUBLICATION_OVERHEAD+8192;
+export const DB_BACKUP_CAPTURE_RESERVATION_BYTES=CIPHER.wireBytes+PUBLICATION_RESERVE;
 const ROLE_GRANT_AUDIT_MAX_BYTES=4*1024*1024;
 // The hosted operation is pinned without publishing the protected archive selector or origin.
 const ROLE_GRANT_SELECTOR_DOMAIN='RavRadar/SupabaseRoleGrantAudit/v1/selector';
@@ -61,8 +67,39 @@ function unframe(kind,body){need(Buffer.isBuffer(body)&&body.length>0&&body.leng
   need(x.kind==='SUPABASE_DB_'+kind+'_FRAME_V1'&&positive(x.bytes)&&x.bytes<=maximum&&hash(x.sha256)&&typeof x.data==='string'&&x.data.length===4*Math.ceil(x.bytes/3),'FRAME_INVALID');
   const binary=Buffer.from(x.data,'base64');need(binary.length===x.bytes&&binary.toString('base64')===x.data&&sha(binary)===x.sha256,'FRAME_BINARY_SHA');return binary;}
 function indexAad(pointer){return encode({purpose:INDEX_PURPOSE,context:checkContext(pointer.context),exportReceiptSha256:pointer.exportReceiptSha256,manifestSha256:pointer.manifestSha256});}
-function indexKey(env,salt){need(typeof env.SUPABASE_SERVICE_ROLE_KEY==='string'&&env.SUPABASE_SERVICE_ROLE_KEY.length>=32,'EXISTING_MASTER_REQUIRED');
-  return Buffer.from(crypto.hkdfSync('sha256',Buffer.from(env.SUPABASE_SERVICE_ROLE_KEY),salt,Buffer.from(`RavRadar/${LOCAL.repository}/${INDEX_PURPOSE}`),32));}
+function indexKey(env,salt,purpose=INDEX_PURPOSE){need(typeof env.SUPABASE_SERVICE_ROLE_KEY==='string'&&env.SUPABASE_SERVICE_ROLE_KEY.length>=32,'EXISTING_MASTER_REQUIRED');
+  return Buffer.from(crypto.hkdfSync('sha256',Buffer.from(env.SUPABASE_SERVICE_ROLE_KEY),salt,Buffer.from(`RavRadar/${LOCAL.repository}/${purpose}`),32));}
+// Ordinal 999 is reserved for the companion; SQL has at most CIPHER.parts parts.
+const publicationPath=(pointer,digest)=>partPath(pointer.manifestSha256,999,digest);
+function publicationAad(pointer,documentVersion,contentSha256){
+  return encode({purpose:PUBLICATION_PURPOSE,context:checkContext(pointer.context),
+    manifestSha256:pointer.manifestSha256,exportReceiptSha256:pointer.exportReceiptSha256,documentVersion,contentSha256});
+}
+function sealPublication(bytes,pointer,documentVersion,env){
+  need(Buffer.isBuffer(bytes)&&positive(bytes.length)&&bytes.length<=OPERATIONAL.maximumArchiveBytes
+    &&positive(documentVersion),'PUBLICATION_INPUT');
+  const contentSha256=sha(bytes),salt=crypto.randomBytes(16),nonce=crypto.randomBytes(12);
+  const cipher=crypto.createCipheriv('aes-256-gcm',indexKey(env,salt,PUBLICATION_PURPOSE),nonce);
+  cipher.setAAD(publicationAad(pointer,documentVersion,contentSha256));
+  const body=gzipSync(Buffer.concat([PUBLICATION_MAGIC,salt,nonce,cipher.update(bytes),cipher.final(),cipher.getAuthTag()]),{level:0});
+  need(body.length<=PUBLICATION_RESERVE,'PUBLICATION_WIRE');
+  return {body,entry:{documentVersion,contentSha256,object:describeObject(body,digest=>publicationPath(pointer,digest))}};
+}
+function openPublication(body,pointer,{documentVersion,contentSha256},env){
+  need(body.length>PUBLICATION_OVERHEAD&&body.length<=PUBLICATION_RESERVE,'PUBLICATION_WIRE');
+  let encrypted;
+  try{encrypted=gunzipSync(body,{maxOutputLength:OPERATIONAL.maximumArchiveBytes+PUBLICATION_OVERHEAD});}
+  catch{fail('PUBLICATION_WIRE');}
+  need(encrypted.length>PUBLICATION_OVERHEAD&&encrypted.subarray(0,PUBLICATION_MAGIC.length).equals(PUBLICATION_MAGIC),'PUBLICATION_WIRE');
+  const at=PUBLICATION_MAGIC.length;
+  const decipher=crypto.createDecipheriv('aes-256-gcm',indexKey(env,encrypted.subarray(at,at+16),PUBLICATION_PURPOSE),encrypted.subarray(at+16,at+28));
+  decipher.setAAD(publicationAad(pointer,documentVersion,contentSha256));decipher.setAuthTag(encrypted.subarray(-16));
+  let bytes;
+  try{bytes=Buffer.concat([decipher.update(encrypted.subarray(at+28,-16)),decipher.final()]);}
+  catch{fail('PUBLICATION_AUTHENTICATION');}
+  need(sha(bytes)===contentSha256,'PUBLICATION_CONTENT_SHA');
+  return bytes;
+}
 function headerBytes(pointer){return encode({kind:'SUPABASE_DB_INDEX_HEADER_V2',purpose:INDEX_PURPOSE,context:checkContext(pointer.context),exportReceiptSha256:pointer.exportReceiptSha256,manifestSha256:pointer.manifestSha256});}
 function envelopeSize(raw,pointer){return SELF_INDEX_MAGIC.length+4+headerBytes(pointer).length+44+raw.length;}
 function sealIndex(raw,pointer,env){const header=headerBytes(pointer);need(header.length<=4096&&envelopeSize(raw,pointer)<=P.maximumMetadataBytes,'INDEX_BOUND');
@@ -131,7 +168,7 @@ async function privacy(c){
     need(Array.isArray(version?.policies)&&version.policies.length===2&&version.policies.every(p=>Object.hasOwn(aliases,p.name)),'LOCATOR_PRIVACY');
     assertPrivateStudyAdminAccess([{metadata:{...version,policies:version.policies.map(p=>({...p,name:aliases[p.name]}))}}]);
   }catch{fail('LOCATOR_PRIVACY');}}
-function clients(env,fetchImpl,{bootstrap=false,readOnly=false,rotation=false,receiptWrite=false,storageInspection=false}={}){
+function clients(env,fetchImpl,{bootstrap=false,readOnly=false,rotation=false,receiptWrite=false,storageInspection=false,capturePublication=false}={}){
   need((bootstrap||env.SUPABASE_URL?.replace(/\/$/,'')===P.project)&&typeof env.SUPABASE_SERVICE_ROLE_KEY==='string'&&env.SUPABASE_SERVICE_ROLE_KEY.length>=32,'EXACT_PROJECT_MASTER');
   const state={started:Date.now(),writes:new Set(),unknown:false,fatal:null,readBytes:0,bootstrap,listing:null,searchDeadline:null,objectReadBound:P.maximumObjectBytes,archiveCreates:0,locatorWrites:0,candidateReadBytes:0},host=String(env.RAVRADAR_R2_ACCOUNT_ID)+'.eu.r2.cloudflarestorage.com';
   const guarded=async(url,options={})=>{
@@ -154,7 +191,9 @@ function clients(env,fetchImpl,{bootstrap=false,readOnly=false,rotation=false,re
       &&q.get('limit')==='2'&&/^eq\.[a-f0-9]{64}$/.test(q.get('payload->index->>sha256')??'')
       &&[...q.keys()].sort().join(',')==='document_key,limit,payload->index->>sha256,select','ROTATION_HISTORICAL_LOCATOR_READ');}
     if(admin){const q=u.searchParams;need(q.get('select')==='document_key,payload,version','LOCATOR_SELECT');
-      if(method==='GET')need(q.get('document_key')==='eq.'+P.locatorKey&&q.get('limit')==='2'&&[...q.keys()].sort().join(',')==='document_key,limit,select','LOCATOR_GET');
+      if(method==='GET')need((q.get('document_key')==='eq.'+P.locatorKey||
+        capturePublication&&q.get('document_key')==='eq.'+OPERATIONAL.documentKey)
+        &&q.get('limit')==='2'&&[...q.keys()].sort().join(',')==='document_key,limit,select','LOCATOR_GET');
       else{const b=parse(Buffer.from(options.body||''),'LOCATOR_BODY');if(method==='POST'){fields(b,['document_key','payload','updated_by'],'LOCATOR_BODY');need(b.document_key===P.locatorKey&&q.get('on_conflict')==='document_key'&&[...q.keys()].sort().join(',')==='on_conflict,select','LOCATOR_INSERT');}
         else{fields(b,['payload','updated_by'],'LOCATOR_BODY');need(q.get('document_key')==='eq.'+P.locatorKey&&/^eq\.[1-9][0-9]*$/.test(q.get('version')||'')&&[...q.keys()].sort().join(',')==='document_key,select,version','LOCATOR_CAS');}
         need(b.updated_by===null&&Buffer.byteLength(options.body)<=P.maximumMetadataBytes,'LOCATOR_BODY');checkPointer(b.payload);}}
@@ -204,7 +243,9 @@ function decodedBase64(value,max,code){need(typeof value==='string'&&value.lengt
   need(b.length>0&&b.length<=max&&b.toString('base64')===value,code);return b;}
 function validateIndex(raw,pointer){
   need(raw.length<=P.maximumMetadataBytes-128,'INDEX_BOUND');const x=parse(raw,'INDEX_JSON');
-  fields(x,['kind','exportReceiptSha256','manifestSha256','manifestBase64','exportReceiptBase64','objects'],'INDEX_FIELDS');
+  const hasPublication=x!==null&&Object.hasOwn(x,'publication');
+  fields(x,['kind','exportReceiptSha256','manifestSha256','manifestBase64','exportReceiptBase64','objects',
+    ...(hasPublication?['publication']:[])],'INDEX_FIELDS');
   const chunked=x.kind==='SUPABASE_DB_BACKUP_INDEX_V2';
   need((chunked||x.kind==='SUPABASE_DB_BACKUP_INDEX_V1')&&x.exportReceiptSha256===pointer.exportReceiptSha256&&x.manifestSha256===pointer.manifestSha256,'INDEX_GROUP');
   const manifestBytes=decodedBase64(x.manifestBase64,LOCAL.maximumManifestBytes,'MANIFEST_BASE64'),m=validateManifest(manifestBytes,pointer,{chunked});
@@ -235,6 +276,15 @@ function validateIndex(raw,pointer){
     need(offset===f.cipherBytes,'CHUNK_LENGTH');
   }
   if(chunked)need(ordinal<=CIPHER.parts&&wireBytes<=CIPHER.wireBytes,'R2_CAPTURE_HEADROOM');
+  if(hasPublication){
+    const publication=x.publication;
+    fields(publication,['documentVersion','contentSha256','object'],'PUBLICATION_FIELDS');
+    checkObject(publication.object,digest=>publicationPath(pointer,digest));
+    need(positive(publication.documentVersion)&&hash(publication.contentSha256)
+      &&publication.object.bytes>PUBLICATION_OVERHEAD&&publication.object.bytes<=PUBLICATION_RESERVE
+      &&!paths.has(publication.object.path),'PUBLICATION_DESCRIPTOR');
+    wireBytes+=publication.object.bytes;
+  }
   return{index:x,manifest:m,manifestBytes,receiptBytes,startedAt:receipt.startedAt,completedAt:receipt.completedAt,chunked,cipherPartCount:ordinal,wireBytes};
 }
 const GET_SUFFIX='?document_key=eq.'+P.locatorKey+'&select=document_key,payload,version&limit=2';
@@ -242,6 +292,12 @@ function locatorRows(rows){need(Array.isArray(rows)&&rows.length<=1,'LOCATOR_ROW
   fields(r,['document_key','payload','version'],'LOCATOR_ROW');need(r.document_key===P.locatorKey&&positive(r.version),'LOCATOR_IDENTITY');
   return {document_key:r.document_key,payload:checkPointer(r.payload),version:r.version};}
 async function readLocator(c){return locatorRows(await c.admin(GET_SUFFIX,{},'backup locator read'));}
+async function readPublicationLocator(c){
+  const rows=await c.admin('?document_key=eq.'+OPERATIONAL.documentKey+'&select=document_key,payload,version&limit=2',{},'backup publication locator read');
+  need(Array.isArray(rows)&&rows.length===1&&rows[0].document_key===OPERATIONAL.documentKey
+    &&positive(rows[0].version),'PUBLICATION_LOCATOR');
+  return rows[0];
+}
 async function publishLocator(c,before,pointer){
   const fresh=await readLocator(c);need(same(fresh,before),'LOCATOR_CHANGED');let rows;
   if(before){need(before.version<Number.MAX_SAFE_INTEGER,'LOCATOR_VERSION');rows=await c.admin('?document_key=eq.'+P.locatorKey+'&version=eq.'+before.version+'&select=document_key,payload,version',
@@ -285,7 +341,11 @@ async function stageParts(c,source,entry,directory,pointer,staged){
     return{file:entry.file,parts};
   }finally{await handle.close();}
 }
-async function storeChunked(c,local,manifest,pointer,index,before){
+async function storePublication(c,pointer,publication){
+  const readback=await store(c,publication.body,digest=>publicationPath(pointer,digest));
+  need(same(readback,publication.entry.object),'PUBLICATION_READBACK');
+}
+async function storeChunked(c,local,manifest,pointer,index,before,publication){
   const staged=[],directory=await privateDirectory(c.env);index.kind='SUPABASE_DB_BACKUP_INDEX_V2';index.objects=[];
   for(const entry of manifest.files)index.objects.push(await stageParts(c,path.join(local.directory,entry.cipherFile),entry,directory,pointer,staged));
   const indexBytes=encode(index);validateIndex(indexBytes,pointer);
@@ -300,6 +360,7 @@ async function storeChunked(c,local,manifest,pointer,index,before){
     const stored=await store(c,bytes,digest=>partPath(pointer.manifestSha256,ordinal,digest));
     need(same(stored,object),'CAPTURE_CHUNK_CHANGED');
   }
+  await storePublication(c,pointer,publication);
   need(same(await store(c,wire),pointer.index)&&openIndex(unframe('ENCRYPTED_INDEX',wire),pointer,c.env).equals(indexBytes),'INDEX_ROUNDTRIP');
   return{cipherPartCount:checked.cipherPartCount,archiveWireBytes:checked.wireBytes};
 }
@@ -310,7 +371,10 @@ async function capture(c,options,dependencies){
     sourceHead:c.env.GITHUB_SHA,runId:c.env.GITHUB_RUN_ID,runAttempt:c.env.GITHUB_RUN_ATTEMPT});
   // Read-only admission before any DB export, SQL/cipher file or upload.
   await privacy(c);const preflightLocator=await readLocator(c);await c.r2.ensurePrivateBucket();const usage=await c.r2.bucketUsage();
-  need(usage.usedBytes+CIPHER.wireBytes<=P.maximumBucketBytes,'R2_CAPTURE_HEADROOM');
+  need(usage.usedBytes+DB_BACKUP_CAPTURE_RESERVATION_BYTES<=P.maximumBucketBytes,'R2_CAPTURE_HEADROOM');
+  const publicationLocator=await readPublicationLocator(c);
+  const publicationBytes=await readArchivedPublicationBytesFromR2({pointerRow:publicationLocator,
+    repository:expectedContext.repository,env:c.env,fetchImpl:dependencies.fetchImpl??globalThis.fetch});
   // The normal fixed export + local verifier is the only capture admission.
   // A supplied local directory, receipt or boolean cannot qualify a remote backup.
   const local=await captureLocalDatabaseBackup(options,dependencies),manifestBytes=await readLocal(path.join(local.directory,'manifest.json'),LOCAL.maximumManifestBytes);
@@ -320,19 +384,27 @@ async function capture(c,options,dependencies){
   const chunked=Array.isArray(initial.files)&&initial.files.some(f=>f?.cipherBytes>P.maximumCipherBytes);
   const m=validateManifest(manifestBytes,pointer,{chunked}),receiptBytes=await readLocal(path.join(path.dirname(local.directory),'export-receipt.json'),LOCAL.maximumManifestBytes);
   need(sha(receiptBytes)===pointer.exportReceiptSha256,'EXPORT_RECEIPT_SHA');
+  // Both production lock groups cover this fixed dump. The exact publication
+  // row must also be unchanged across it; the restore checks the archived row itself.
+  need(same(await readPublicationLocator(c),publicationLocator),'PUBLICATION_LOCATOR_CHANGED');
+  const publication=sealPublication(publicationBytes,pointer,publicationLocator.version,c.env);
+  need(openPublication(publication.body,pointer,publication.entry,c.env).equals(publicationBytes),'PUBLICATION_ROUNDTRIP');
   const index={kind:'SUPABASE_DB_BACKUP_INDEX_V1',exportReceiptSha256:pointer.exportReceiptSha256,manifestSha256:pointer.manifestSha256,
-    manifestBase64:manifestBytes.toString('base64'),exportReceiptBase64:receiptBytes.toString('base64'),objects:NAMES.map(file=>({file,object:{path:objectPath('0'.repeat(64)),sha256:'0'.repeat(64),bytes:P.maximumObjectBytes}}))};
+    manifestBase64:manifestBytes.toString('base64'),exportReceiptBase64:receiptBytes.toString('base64'),
+    objects:NAMES.map(file=>({file,object:{path:objectPath('0'.repeat(64)),sha256:'0'.repeat(64),bytes:P.maximumObjectBytes}})),
+    publication:publication.entry};
   // Check every file and worst-case index framing before the first upload.
   need(envelopeSize(encode(index),pointer)<=P.maximumMetadataBytes,'INDEX_BOUND');
   await privacy(c);const before=await readLocator(c);need(same(before,preflightLocator),'LOCATOR_CHANGED');await c.r2.ensurePrivateBucket();await c.r2.bucketUsage();
   let chunkedMetrics={};
-  if(chunked)chunkedMetrics=await storeChunked(c,local,m,pointer,index,before);
+  if(chunked)chunkedMetrics=await storeChunked(c,local,m,pointer,index,before,publication);
   else{
     index.objects=[];
     for(const f of m.files){const cipher=await readLocal(path.join(local.directory,f.cipherFile),P.maximumCipherBytes);
       need(cipher.length===f.cipherBytes&&sha(cipher)===f.cipherSha256,'CAPTURE_CIPHER_CHANGED');
       const body=frame('SQL_CIPHERTEXT',cipher),object=await store(c,body);need(unframe('SQL_CIPHERTEXT',body).equals(cipher),'FRAME_ROUNDTRIP');index.objects.push({file:f.file,object});}
     const indexBytes=encode(index);validateIndex(indexBytes,pointer);const encrypted=sealIndex(indexBytes,pointer,c.env),wire=frame('ENCRYPTED_INDEX',encrypted);
+    await storePublication(c,pointer,publication);
     pointer.index=await store(c,wire);checkPointer(pointer);need(openIndex(unframe('ENCRYPTED_INDEX',wire),pointer,c.env).equals(indexBytes),'INDEX_ROUNDTRIP');
   }
   const locator=await publishLocator(c,before,pointer);
@@ -340,7 +412,7 @@ async function capture(c,options,dependencies){
     files:local.files.map((file,i)=>({...file,cipherBytes:m.files[i].cipherBytes})),totalSqlBytes:local.totalSqlBytes,...chunkedMetrics,remoteArchiveVerified:true,centralLocatorVerified:true,archiveWrittenThisOperation:c.state.archiveCreates>0,centralLocatorWrittenThisOperation:c.state.locatorWrites>0,
     authRestoreVerified:false,fullDatabaseBackupVerified:false,atomicDatabaseSnapshot:false,freeReady:false,sourceAdmission:false,automaticRetry:false};
 }
-async function verifyRemoteGroup(c,pointer,opened,roleGrantAudit=null){
+async function verifyRemoteGroup(c,pointer,opened,roleGrantAudit=null,receivePublicationBackup=null){
   const {index,manifest,manifestBytes,chunked}=validateIndex(opened,pointer);
   if(roleGrantAudit&&!Object.hasOwn(roleGrantAudit,'targetSystemRoles')){
     const {sourceHead,runId,runAttempt}=pointer.context;
@@ -390,6 +462,12 @@ async function verifyRemoteGroup(c,pointer,opened,roleGrantAudit=null){
   }
   await fs.writeFile(path.join(directory,'manifest.json'),manifestBytes,{flag:'wx',mode:0o600});
   const verified=await verifyLocalDatabaseBackup({directory},{env:c.env});need(verified.manifestSha256===pointer.manifestSha256,'RESTORED_MANIFEST_SHA');
+  if(index.publication){
+    const {documentVersion,object}=index.publication;
+    const body=await remoteBody(c,object,digest=>publicationPath(pointer,digest));
+    const bytes=openPublication(body,pointer,index.publication,c.env);
+    receivePublicationBackup?.({documentVersion,bytes});
+  }
   return{verified,directory};
 }
 async function discover(c,materialization=null){
@@ -474,7 +552,8 @@ async function bootstrap(c,indexSha256,materialization=null,roleGrantAudit=null)
     remoteArchiveVerified:false,centralLocatorVerified:false,archiveWrittenThisOperation:false,centralLocatorWrittenThisOperation:false,
     authRestoreVerified:false,fullDatabaseBackupVerified:false,atomicDatabaseSnapshot:false,freeReady:false,sourceAdmission:false,automaticRetry:false};
   if(indexSha256===null)return{status:'R2_BOOTSTRAP_AUTHENTICATED_INDEX_CANDIDATES_ONLY',...result};
-  need(selected,'BOOTSTRAP_SELECTED_NOT_AUTHENTICATED');const {verified,directory}=await verifyRemoteGroup(c,selected.pointer,selected.opened);
+  need(selected,'BOOTSTRAP_SELECTED_NOT_AUTHENTICATED');
+  const {verified,directory}=await verifyRemoteGroup(c,selected.pointer,selected.opened,null,materialization?.receivePublicationBackup);
   if(materialization){
     const sql=await materializeLocalDatabaseBackup({directory,destination:materialization.destination,manifestSha256:selected.pointer.manifestSha256},materialization.dependencies);
     return{...result,...sql,status:'R2_BOOTSTRAP_FIVE_SQL_FILES_MATERIALIZED_ONLY',selectionRequired:false,
@@ -610,8 +689,7 @@ export async function inspectSupabaseDatabaseBackupStock(expectedIndexCommitment
     c.state.objectReadBound=B.maximumIndexWireBytes;
     const {locator,pointer,group,selfDescribing}=await lifecycleCurrent(c,expectedIndexCommitment);
     const inventory=await rotationInventory(c,{requireKnownNamespace:false});
-    const expected=[pointer.index,...group.index.objects.flatMap(entry=>group.chunked
-      ?entry.parts.map(part=>part.object):[entry.object])];
+    const expected=[pointer.index,...backupGroupObjects(group)];
     requireListedBackupObjects(inventory,expected,'BACKUP_STOCK_CURRENT_OBJECT_MISSING_OR_CHANGED');
     const pair=dependencies.qualifyPair===true?await qualifyListedBackupPair(c,inventory,pointer):{};
     const databaseStorage=await readDatabaseStorage(c);
@@ -629,6 +707,10 @@ async function rotationInventory(c,{requireKnownNamespace=true}={}){
   if(requireKnownNamespace)need(inventory.unsupported===0,'ROTATION_UNKNOWN_NAMESPACE');
   return inventory;
 }
+function backupGroupObjects({index,chunked}){
+  return [...index.objects.flatMap(entry=>chunked?entry.parts.map(part=>part.object):[entry.object]),
+    ...(index.publication?[index.publication.object]:[])];
+}
 async function rotationGroups(c,inventory){
   const eligible=[...inventory.objects.values()].filter(object=>positive(object.bytes)&&object.bytes<=B.maximumIndexWireBytes);
   need(eligible.length<=B.maximumCandidates&&eligible.reduce((sum,object)=>sum+object.bytes,0)<=B.maximumCandidateBytes,'ROTATION_INDEX_BOUND');
@@ -644,8 +726,7 @@ async function rotationGroups(c,inventory){
     if(binary.subarray(0,INDEX_MAGIC.length).equals(INDEX_MAGIC)){legacyIndexSeen=true;continue;}
     const pointer=selfIndexHeader(binary).pointer;pointer.index=descriptor;
     const opened=openIndex(binary,pointer,c.env),group=validateIndex(opened,pointer);
-    groups.push({pointer,opened,group,objects:[...group.index.objects.flatMap(entry=>group.chunked
-      ?entry.parts.map(part=>part.object):[entry.object]),pointer.index]});
+    groups.push({pointer,opened,group,objects:[...backupGroupObjects(group),pointer.index]});
   }
   for(const item of groups){
     item.receipts=receipts.filter(receipt=>receipt.body.indexSha256===item.pointer.index.sha256);
@@ -780,8 +861,10 @@ export async function rotateSupabaseDatabaseBackups({reserveIndexSha256,reserveI
       // absent part is settled; an unknown listing or changed byte identity stops.
       if(!listed){need(!fresh.parts.has(object.path)&&!fresh.objects.has(object.path),'ROTATION_LIST_IDENTITY_MISSING');continue;}
       need(listed.bytes===object.bytes,'ROTATION_OBJECT_CHANGED');
-      await remoteBody(c,object,digest=>partName.test(object.path)
-        ?partPath(retiring.pointer.manifestSha256,ordinal,digest):objectPath(digest));
+      await remoteBody(c,object,digest=>{
+        if(object.path===retiring.group.index.publication?.object.path)return publicationPath(retiring.pointer,digest);
+        return partName.test(object.path)?partPath(retiring.pointer.manifestSha256,ordinal,digest):objectPath(digest);
+      });
       await c.r2.removeExact(object.path);
       const after=await rotationInventory(c);
       need(!after.objects.has(object.path)&&!after.parts.has(object.path),'ROTATION_DELETE_NOT_OBSERVED');
@@ -807,17 +890,20 @@ export async function runSupabaseDatabaseArchive(options={},dependencies={}){
     need((dependencies.processImpl??process).platform==='linux','MATERIALIZATION_LINUX_REQUIRED');
     need(typeof destination==='string'&&path.isAbsolute(destination),'MATERIALIZATION_TARGET');
     need(dependencies.signal===undefined||dependencies.signal instanceof AbortSignal,'MATERIALIZATION_SIGNAL');
+    need(dependencies.receivePublicationBackup===undefined||typeof dependencies.receivePublicationBackup==='function'
+      &&indexCommitmentSha256!==null,'MATERIALIZATION_PUBLICATION_RECEIVER');
   }else need(destination===null,'MATERIALIZATION_OPTIONS');
   fields(exportOptions,Object.keys(exportOptions),'EXPORT_OPTIONS');
   need(mode==='capture'||Object.keys(exportOptions).length===0,'DISCOVERY_EXPORT_OPTIONS');
   const env=dependencies.env??process.env;let c;
   const bootstrapMode=mode==='bootstrap'||mode==='materialize'&&(indexSha256!==null||indexCommitmentSha256!==null);
-  try{c=clients(env,dependencies.fetchImpl??globalThis.fetch,{bootstrap:bootstrapMode,readOnly:mode==='materialize'});
+  try{c=clients(env,dependencies.fetchImpl??globalThis.fetch,{bootstrap:bootstrapMode,readOnly:mode==='materialize',capturePublication:mode==='capture'});
     let materialization=null;
     if(mode==='materialize'){
       const remaining=Math.min(P.maximumMs,P.maximumMs-(Date.now()-c.state.started));need(remaining>0,'REMOTE_DEADLINE');
       const horizon=AbortSignal.timeout(remaining),signal=dependencies.signal===undefined?horizon:AbortSignal.any([dependencies.signal,horizon]);
-      materialization={destination,indexCommitmentSha256,includeCaptureWindow,dependencies:{env,signal,processImpl:dependencies.processImpl??process}};
+      materialization={destination,indexCommitmentSha256,includeCaptureWindow,
+        receivePublicationBackup:dependencies.receivePublicationBackup,dependencies:{env,signal,processImpl:dependencies.processImpl??process}};
     }
     return mode==='capture'?await capture(c,exportOptions,{...dependencies,env}):bootstrapMode
       ?await bootstrap(c,indexSha256,materialization):await discover(c,materialization);

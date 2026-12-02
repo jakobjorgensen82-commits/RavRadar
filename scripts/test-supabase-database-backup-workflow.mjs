@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {runHostedSupabaseBackup as run} from './run-hosted-supabase-backup.mjs';
-import {FIXED_844_ROLE_GRANT_COMMITMENTS as commitments} from './archive-supabase-database-backup.mjs';
+import {DB_BACKUP_CAPTURE_RESERVATION_BYTES,FIXED_844_ROLE_GRANT_COMMITMENTS as commitments} from './archive-supabase-database-backup.mjs';
 const workflow=fs.readFileSync(new URL('../.github/workflows/backup-supabase-database.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const realController=fs.readFileSync(new URL('./archive-supabase-database-backup.mjs',import.meta.url),'utf8');
 const workflowName='Back up RavRadar Supabase database',captureConfirmation='CAPTURE-PRIVATE-SUPABASE-DATABASE-BACKUP';
@@ -117,9 +117,9 @@ test('hosted backup caller: segmented counts and exact grouped bounds stay on th
   assert(!/files|wireBytes|egressBytes/.test(JSON.stringify(result)));
   // Five nonempty logical files can use all twelve parts at exactly 288 MB.
   const maximumFiles=files.map((file,i)=>({...file,cipherBytes:i===0?287_999_996:1}));
-  const maximum={...captureBytes,files:maximumFiles,cipherPartCount:12,archiveWireBytes:300_000_000};
+  const maximum={...captureBytes,files:maximumFiles,cipherPartCount:12,archiveWireBytes:DB_BACKUP_CAPTURE_RESERVATION_BYTES};
   assert.equal(fixture(captureEnv(),{captureBytes:maximum}).invoke().totalCipherBytes,288_000_000);
-  for(const change of [{cipherPartCount:11},{cipherPartCount:13},{archiveWireBytes:287_999_999},{archiveWireBytes:300_000_001},
+  for(const change of [{cipherPartCount:11},{cipherPartCount:13},{archiveWireBytes:287_999_999},{archiveWireBytes:DB_BACKUP_CAPTURE_RESERVATION_BYTES+1},
     {files:maximumFiles.map((file,i)=>i===0?{...file,cipherBytes:287_999_997}:file)}]){
     const f=fixture(captureEnv(),{captureBytes:{...maximum,...change}});
     code(()=>f.invoke(),'SUPABASE_BACKUP_CAPTURE_BYTES');assert.equal(f.controllerCalls.length,1);

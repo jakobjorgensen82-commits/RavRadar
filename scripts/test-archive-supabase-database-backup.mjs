@@ -7,7 +7,9 @@ import crypto from 'node:crypto';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
-import {runSupabaseDatabaseArchive as run,auditSupabaseDatabaseArchiveRoleGrant as auditGrant,FIXED_844_ROLE_GRANT_COMMITMENTS as commitments,DB_REMOTE_BACKUP_POLICY as P,DB_BOOTSTRAP_POLICY as B} from './archive-supabase-database-backup.mjs';
+import {runSupabaseDatabaseArchive as run,auditSupabaseDatabaseArchiveRoleGrant as auditGrant,FIXED_844_ROLE_GRANT_COMMITMENTS as commitments,DB_REMOTE_BACKUP_POLICY as P,DB_BOOTSTRAP_POLICY as B,DB_BACKUP_CAPTURE_RESERVATION_BYTES} from './archive-supabase-database-backup.mjs';
+import {buildProtectedOperationalEvidenceArchive,PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as OPERATIONAL} from './protected-operational-reentry-evidence.mjs';
+import {writeOperationalPublicationFixture} from './test-operational-publication-fixture.mjs';
 import {BACKUP_ADMIN_PRIVACY_RPC_PATH,PRIVATE_STUDY_ADMIN_FUNCTIONS} from './lib/private-trip-study-admin-transport.mjs';
 import {databaseRestoreCommitment} from './supabase-backup-lifecycle.mjs';
 import {inspectDatabaseBackupPlan} from './inspect-supabase-database-backup.mjs';
@@ -38,12 +40,31 @@ const databaseStorage={
   adminHistoryBytes:300_000_000,
   adminHistoryToastBytes:295_000_000,
 };
+const publicationVersion=3;
+const publicationSlotKind='RAVRADAR_OPERATIONAL_EVIDENCE_SLOT_V3';
+const publicationEnvelopePrefix=Buffer.from('RR-SUPABASE-DB-PUBLICATION-1\n');
+let operationalPublication;
+async function syntheticOperationalPublication(temp,repository){
+  operationalPublication??=(async()=>{
+    const directory=path.join(temp,'operational-publication-fixture');
+    const deploymentId='pages-8106-1',sourceHead='b'.repeat(40);
+    await writeOperationalPublicationFixture(directory,{deploymentId,sourceHead,repository});
+    const {archive,descriptor}=await buildProtectedOperationalEvidenceArchive({directory,deploymentId,repository});
+    const row={document_key:OPERATIONAL.documentKey,version:publicationVersion,payload:{
+      schemaVersion:OPERATIONAL.schemaVersion,kind:OPERATIONAL.pointerKind,current:descriptor,previous:null,
+    }};
+    const header={kind:publicationSlotKind,slot:1,generation:'c'.repeat(64),admittedPointerVersion:publicationVersion,descriptor};
+    const wire=Buffer.concat([Buffer.from(publicationSlotKind+'\n'+JSON.stringify(header)+'\n'),archive]);
+    return {row,wire,archive};
+  })();
+  return operationalPublication;
+}
 function fixture(temp,behavior={}){
   const env={RUNNER_TEMP:temp,PATH:'synthetic-normal-cli-path',SUPABASE_ACCESS_TOKEN:'synthetic-access-never-real',SUPABASE_DB_PASSWORD:'synthetic-password-never-real',
     SUPABASE_SERVICE_ROLE_KEY:'synthetic-existing-db-backup-master-never-real',SUPABASE_URL:P.project,GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',RUNNER_OS:'Linux',
     GITHUB_REPOSITORY:'jakobjorgensen82-commits/RavRadar',GITHUB_SHA:'a'.repeat(40),GITHUB_RUN_ID:'12345',GITHUB_RUN_ATTEMPT:'1',
     RAVRADAR_R2_ACCOUNT_ID:'b'.repeat(32),RAVRADAR_R2_ACCESS_KEY_ID:'synthetic-r2-access-never-real',RAVRADAR_R2_SECRET_ACCESS_KEY:'synthetic-r2-secret-never-real'};
-  const calls=[],children=[],objects=new Map(),oldLocators=[],processImpl=Object.assign(new EventEmitter(),{platform:'linux',versions:{node:'24.19.0'}});let pid=5000,now=0,locator=null;
+  const calls=[],children=[],objects=new Map(),oldLocators=[],processImpl=Object.assign(new EventEmitter(),{platform:'linux',versions:{node:'24.19.0'}});let pid=5000,now=0,locator=null,publicationReads=0;
   const spawnImpl=(command,args,options)=>{children.push({command,args,options});const child=Object.assign(new EventEmitter(),{pid:++pid,stdout:new PassThrough(),stderr:new PassThrough(),unref(){}});
     children.at(-1).child=child;child.alive=true;queueMicrotask(async()=>{let code=0;try{if(args[0]==='--version')child.stdout.write('3.4.0\n');else if(args[0]==='db'){
       const file=args[args.indexOf('--file')+1],name=path.basename(file);await fs.writeFile(file,behavior.sql?.(name)??sql(name),{mode:0o600,flag:'wx'});if(name===behavior.failDump)code=1;}
@@ -87,7 +108,14 @@ function fixture(temp,behavior={}){
       return json(behavior.historyRows?behavior.historyRows(clone(rows)):rows);
     }
     if(u.origin===P.project){assert.ok(!behavior.denySupabase,'bootstrap must never contact Supabase');assert.equal(u.pathname,'/rest/v1/admin_documents');assert.equal(headers.get('apikey'),env.SUPABASE_SERVICE_ROLE_KEY);
-      if(method==='GET'){assert.equal(u.searchParams.get('document_key'),'eq.'+P.locatorKey);if(behavior.beforeLocatorGet)behavior.beforeLocatorGet(api);return json(locatorRepresentation(method));}
+      if(method==='GET'){
+        if(u.searchParams.get('document_key')==='eq.'+OPERATIONAL.documentKey){
+          const row=clone((await syntheticOperationalPublication(temp,env.GITHUB_REPOSITORY)).row);
+          publicationReads++;behavior.mutatePublicationRow?.(row,publicationReads);
+          return json([row]);
+        }
+        assert.equal(u.searchParams.get('document_key'),'eq.'+P.locatorKey);if(behavior.beforeLocatorGet)behavior.beforeLocatorGet(api);return json(locatorRepresentation(method));
+      }
       const payload=JSON.parse(body);assert.equal(payload.updated_by,null);assert.equal(payload.payload.bucket,P.bucket);
       if(behavior.locatorUnknown)throw new Error('synthetic private response never returned');
       if(behavior.casConflict)return json([]);
@@ -96,7 +124,17 @@ function fixture(temp,behavior={}){
         oldLocators.push(clone(locator));locator={...locator,payload:payload.payload,version:locator.version+1};}
       return json(locatorRepresentation(method));
     }
-    assert.equal(u.hostname,env.RAVRADAR_R2_ACCOUNT_ID+'.eu.r2.cloudflarestorage.com');assert.ok(u.pathname.startsWith('/'+P.bucket));
+    assert.equal(u.hostname,env.RAVRADAR_R2_ACCOUNT_ID+'.eu.r2.cloudflarestorage.com');
+    const slotPattern=new RegExp('^/'+OPERATIONAL.bucketId+'/operational-evidence/slots/v3/slot-([1-6])\\.bin$');
+    const slot=slotPattern.exec(u.pathname);
+    if(slot){
+      assert.equal(method,'GET');assert.ok(headers.has('authorization'));
+      assert.equal(options.redirect,'manual');assert.equal(body,undefined);assert.equal(u.search,'');
+      const {wire}=await syntheticOperationalPublication(temp,env.GITHUB_REPOSITORY);
+      if(slot[1]!=='1'||behavior.publicationSlotMissing)return response('<Error><Code>NoSuchKey</Code></Error>',404);
+      return response(wire,200,{'content-length':String(wire.length),etag:'"'+sha(wire)+'"'});
+    }
+    assert.ok(u.pathname.startsWith('/'+P.bucket));
     const key=u.pathname.slice(P.bucket.length+2),authenticated=headers.has('authorization');
     if(!authenticated){assert.equal(method,'GET');assert.equal(headers.get('range'),'bytes=0-0');assert.equal(options.redirect,'manual');
       if(behavior.anonymousResponse)return behavior.anonymousResponse();
@@ -111,7 +149,11 @@ function fixture(temp,behavior={}){
     if(method==='HEAD')return response('',objects.has(key)?200:404);
     if(method==='PUT'){assert.equal(headers.get('content-type'),'application/gzip');assert.equal(headers.get('if-none-match'),'*');
       assert.ok(Buffer.isBuffer(body));assert.ok(body.length<=P.maximumObjectBytes);assert.equal(sha(body),part?part[1]:key.split('/').at(-1).split('.')[0]);
-      if(part)assert.ok(gunzipSync(body,{maxOutputLength:P.maximumCipherBytes}).length>0);
+       if(part){
+         if(key.includes('/part-999-'))assert.ok(gunzipSync(body,{maxOutputLength:P.maximumCipherBytes})
+           .subarray(0,publicationEnvelopePrefix.length).equals(publicationEnvelopePrefix));
+         else assert.ok(gunzipSync(body,{maxOutputLength:P.maximumCipherBytes}).length>0);
+       }
       else{
         const frame=JSON.parse(gunzipSync(body));assert.match(frame.kind,/^SUPABASE_DB_(SQL_CIPHERTEXT|ENCRYPTED_INDEX|ENCRYPTED_RESTORE_RECEIPT)_FRAME_V1$/);
         assert.equal(sha(Buffer.from(frame.data,'base64')),frame.sha256);assert.equal(Buffer.from(frame.data,'base64').length,frame.bytes);
@@ -145,8 +187,10 @@ function encryptedIndex(f){const key=f.locator.payload.index.path,wire=f.objects
   return{index:JSON.parse(Buffer.concat([d.update(bytes.subarray(at+28,-16)),d.final()])),key};}
 
 test('fixed normal five dumps -> honest gzip frames -> R2 exact readback -> central CAS; fresh discovery needs no local receipt',async t=>{
-  const {f,result}=await captured(t);assert.equal(f.children.length,processesPerCapture);assert.equal(f.objects.size,6);assert.equal(writeCalls(f).length,7);assert.equal(f.locator.version,1);
+  const {f,result}=await captured(t);assert.equal(f.children.length,processesPerCapture);assert.equal(f.objects.size,7);assert.equal(writeCalls(f).length,8);assert.equal(f.locator.version,1);
   const {index}=encryptedIndex(f);assert.deepEqual(index.objects.map(x=>x.file),names);
+  assert.deepEqual([...f.objects.keys()],[...index.objects.map(entry=>entry.object.path),index.publication.object.path,f.locator.payload.index.path]);
+  assert.match(index.publication.object.path,/\/part-999-[0-9a-f]{64}\.json\.gz\.part$/);
   const receipt=Buffer.from(index.exportReceiptBase64,'base64'),m=Buffer.from(index.manifestBase64,'base64');assert.equal(sha(receipt),f.locator.payload.exportReceiptSha256);assert.equal(sha(m),f.locator.payload.manifestSha256);
   assert.deepEqual(result.files.map(x=>x.cipherBytes),JSON.parse(m).files.map(x=>x.cipherBytes));
   const discovered=await run({},f.dependencies());
@@ -154,12 +198,12 @@ test('fixed normal five dumps -> honest gzip frames -> R2 exact readback -> cent
   for(const r of [result,discovered]){assert.equal(r.remoteArchiveVerified,true);assert.equal(r.centralLocatorVerified,true);assert.equal(Object.hasOwn(r,'archiveUploaded'),false);assert.equal(Object.hasOwn(r,'centralLocatorPublished'),false);assert.equal(r.authRestoreVerified,false);
     assert.equal(r.fullDatabaseBackupVerified,false);assert.equal(r.freeReady,false);assert.equal(r.sourceAdmission,false);assert.equal(r.automaticRetry,false);
     assert.deepEqual(r.files.map(x=>x.sqlSha256),names.map(n=>sha(sql(n))));assert.ok(!JSON.stringify(r).includes('INSERT')&&!JSON.stringify(r).includes('synthetic-password'));}
-  assert.equal(f.children.length,processesPerCapture,'discovery does not invoke the DB CLI');assert.equal(writeCalls(f).length,7,'discovery never writes remote state');
+  assert.equal(f.children.length,processesPerCapture,'discovery does not invoke the DB CLI');assert.equal(writeCalls(f).length,8,'discovery never writes remote state');
   assert.ok(f.calls.every(c=>c.method!=='DELETE'));assert.ok(f.children.every(c=>!c.options.env.SUPABASE_SERVICE_ROLE_KEY&&!c.options.env.RAVRADAR_R2_SECRET_ACCESS_KEY));
 });
-test('second capture uses guarded new version; original six archive objects and previous locator remain',async t=>{
+test('second capture uses guarded new version; original seven archive objects and previous locator remain',async t=>{
   const {f}=await captured(t),old=clone(f.locator),objects=new Map(f.objects);const r=await run({mode:'capture'},f.dependencies());
-  assert.equal(r.locatorVersion,2);assert.deepEqual(f.oldLocators,[old]);assert.equal(f.objects.size,12);for(const [key,b] of objects)assert.ok(f.objects.get(key).equals(b));
+  assert.equal(r.locatorVersion,2);assert.deepEqual(f.oldLocators,[old]);assert.equal(f.objects.size,14);for(const [key,b] of objects)assert.ok(f.objects.get(key).equals(b));
 });
 test('PostgreSQL JSONB locator order preserves exact capture CAS and current and legacy readback',async t=>{
   const {f,result:first}=await captured(t,{reorderLocatorJsonb:true});
@@ -229,17 +273,17 @@ test('PUT transport uncertainty or retryable HTTP produces one actual PUT and st
 });
 test('central mutation uncertainty is not repeated and never becomes discovery/restore authority',async t=>{
   const f=fixture(await host(t),{locatorUnknown:true});await rejectCode(()=>run({mode:'capture'},f.dependencies()),'DB_BACKUP_WRITE_OUTCOME_UNKNOWN');
-  assert.equal(f.calls.filter(c=>new URL(c.url).origin===P.project&&c.method==='POST').length,1);assert.equal(f.objects.size,6);assert.equal(f.locator,null);
+  assert.equal(f.calls.filter(c=>new URL(c.url).origin===P.project&&c.method==='POST').length,1);assert.equal(f.objects.size,7);assert.equal(f.locator,null);
 });
 test('CAS conflict preserves archives and refuses to claim successful locator publication',async t=>{
-  const f=fixture(await host(t),{casConflict:true});await rejectCode(()=>run({mode:'capture'},f.dependencies()),'LOCATOR_CAS_REJECTED');assert.equal(f.objects.size,6);assert.equal(f.locator,null);
+  const f=fixture(await host(t),{casConflict:true});await rejectCode(()=>run({mode:'capture'},f.dependencies()),'LOCATOR_CAS_REJECTED');assert.equal(f.objects.size,7);assert.equal(f.locator,null);
 });
 test('existing unknown locator shape/key cannot be clobbered',async t=>{
   const f=fixture(await host(t));f.locator={document_key:P.locatorKey,payload:{kind:'OTHER_ARCHIVE'},version:1};await assert.rejects(()=>run({mode:'capture'},f.dependencies()));assert.equal(writeCalls(f).length,0);
 });
 test('changed central export-receipt hash or context fails authenticated index, even for unchanged wire SHA',async t=>{
   const {f}=await captured(t),original=clone(f.locator);for(const mutate of [p=>{p.exportReceiptSha256='c'.repeat(64);},p=>{p.context.runId='54321';},p=>{p.manifestSha256='d'.repeat(64);}]){
-    f.locator=clone(original);mutate(f.locator.payload);await rejectCode(()=>run({},f.dependencies()),'INDEX_GCM_AUTHENTICATION');}assert.equal(writeCalls(f).length,7);
+    f.locator=clone(original);mutate(f.locator.payload);await rejectCode(()=>run({},f.dependencies()),'INDEX_GCM_AUTHENTICATION');}assert.equal(writeCalls(f).length,8);
 });
 test('two captures in the same run cannot exchange their authenticated manifest/index group',async t=>{
   const {f}=await captured(t),old=clone(f.locator);await run({mode:'capture'},f.dependencies());assert.deepEqual(f.locator.payload.context,old.payload.context);
@@ -254,7 +298,7 @@ test('ciphertext from another capture cannot replace one file behind a still-pin
   await rejectCode(()=>run({},f.dependencies()),'REMOTE_OBJECT_SHA');
 });
 test('wrong existing master refuses index GCM; no payload or new mutation is returned',async t=>{
-  const {f}=await captured(t);f.env.SUPABASE_SERVICE_ROLE_KEY='another-synthetic-master-never-real-12345';await rejectCode(()=>run({},f.dependencies()),'INDEX_GCM_AUTHENTICATION');assert.equal(writeCalls(f).length,7);
+  const {f}=await captured(t);f.env.SUPABASE_SERVICE_ROLE_KEY='another-synthetic-master-never-real-12345';await rejectCode(()=>run({},f.dependencies()),'INDEX_GCM_AUTHENTICATION');assert.equal(writeCalls(f).length,8);
 });
 test('fresh locator drift after remote verification is refused',async t=>{
   const {f}=await captured(t);let gets=0;f.behavior.beforeLocatorGet=api=>{if(++gets===2)api.locator.version++;};await rejectCode(()=>run({},f.dependencies()),'LOCATOR_CHANGED');
@@ -302,7 +346,7 @@ test('capture preflight never replaces fresh privacy/locator/bucket checks after
 });
 test('capture preflight detects a concurrent locator change across export before any new upload',async t=>{
   const {f}=await captured(t),priorWrites=writeCalls(f).length;let reads=0;f.behavior.beforeLocatorGet=api=>{if(++reads===2)api.locator.version++;};
-  await rejectCode(()=>run({mode:'capture'},f.dependencies()),'LOCATOR_CHANGED');assert.equal(writeCalls(f).length,priorWrites);assert.equal(f.objects.size,6);assert.equal(f.children.length,2*processesPerCapture);
+  await rejectCode(()=>run({mode:'capture'},f.dependencies()),'LOCATOR_CHANGED');assert.equal(writeCalls(f).length,priorWrites);assert.equal(f.objects.size,7);assert.equal(f.children.length,2*processesPerCapture);
 });
 
 function addObject(f,body){const digest=sha(body),key='bundles/sha256/'+digest+'.json.gz';f.objects.set(key,body);return digest;}
@@ -322,7 +366,7 @@ test('bootstrap enumerates authenticated indices with no DB/CLI/write; explicit 
   const {f}=await captured(t),wanted=f.locator.payload.index.sha256,priorWrites=writeCalls(f).length,priorCalls=f.calls.length,priorNames=await fs.readdir(f.env.RUNNER_TEMP);withoutDatabase(f);
   const list=await run({mode:'bootstrap'},f.dependencies());assert.equal(list.status,'R2_BOOTSTRAP_AUTHENTICATED_INDEX_CANDIDATES_ONLY');assert.equal(list.selectionRequired,true);
   assert.equal(list.candidates.length,1);assert.equal(list.candidates[0].indexSha256,wanted);assert.equal(new Date(list.candidates[0].completedAt).toISOString(),list.candidates[0].completedAt);
-  assert.equal(list.diagnostics.listedObjects,6);assert.equal(list.diagnostics.nonIndexSqlFrames,5);assert.deepEqual(list.diagnostics.invalidOrUnsupported,{});
+  assert.equal(list.diagnostics.listedObjects,7);assert.equal(list.diagnostics.nonIndexSqlFrames,5);assert.deepEqual(list.diagnostics.invalidOrUnsupported,{});
   assert.equal(list.remoteArchiveVerified,false);assert.equal(list.centralLocatorVerified,false);assert.equal(list.archiveWrittenThisOperation,false);assert.equal(list.centralLocatorWrittenThisOperation,false);
   assert.deepEqual(await fs.readdir(f.env.RUNNER_TEMP),priorNames,'enumeration creates no local restore directory');assert.equal(Object.hasOwn(list,'files'),false);
   const selected=await run({mode:'bootstrap',indexSha256:wanted},f.dependencies());assert.equal(selected.status,'R2_BOOTSTRAP_AUTHENTICATED_SQL_BYTE_ROUNDTRIP_ONLY');
@@ -342,10 +386,10 @@ test('bootstrap never uses runId or equal authenticated completedAt as automatic
 });
 test('bootstrap uses normal paginated bucketUsage and rejects duplicate or inconsistent listing rather than a partial success',async t=>{
   const {f}=await captured(t);f.behavior.listXml=(api,q)=>{const rows=[...api.objects];return q.has('continuation-token')?listing(rows.slice(3)):listing(rows.slice(0,3),{truncated:true,token:'second'});};
-  withoutDatabase(f);const list=await run({mode:'bootstrap'},f.dependencies());assert.equal(list.candidates.length,1);assert.equal(list.diagnostics.listedObjects,6);
+  withoutDatabase(f);const list=await run({mode:'bootstrap'},f.dependencies());assert.equal(list.candidates.length,1);assert.equal(list.diagnostics.listedObjects,7);
   f.behavior.listXml=(api,q)=>{const rows=[...api.objects];return q.has('continuation-token')?listing(rows.slice(2)):listing(rows.slice(0,3),{truncated:true,token:'second'});};
   await rejectCode(()=>run({mode:'bootstrap'},f.dependencies()),'BOOTSTRAP_LIST_DUPLICATE');
-  f.behavior.listXml=api=>listing([...api.objects],{keyCount:7});await assert.rejects(()=>run({mode:'bootstrap'},f.dependencies()));
+  f.behavior.listXml=api=>listing([...api.objects],{keyCount:api.objects.size+1});await assert.rejects(()=>run({mode:'bootstrap'},f.dependencies()));
 });
 test('bootstrap reports unsupported names and corrupt/non-index candidates without printing unknown paths or claiming complete backups',async t=>{
   const {f}=await captured(t);f.objects.set('synthetic-unsupported-private-name',Buffer.from('x'));addObject(f,gzipSync(Buffer.from('{"kind":"OTHER"}')));
@@ -426,7 +470,8 @@ test('archive materialization: explicit bootstrap SHA authenticates its own mani
 });
 test('archive materialization: one private commitment binds only the exact authenticated archive',async t=>{
   const {f}=await captured(t,{sql:materializationSql}),index=f.locator.payload.index;
-  const {startedAt,completedAt}=JSON.parse(Buffer.from(encryptedIndex(f).index.exportReceiptBase64,'base64'));
+  const {index:archiveIndex}=encryptedIndex(f);
+  const {startedAt,completedAt}=JSON.parse(Buffer.from(archiveIndex.exportReceiptBase64,'base64'));
   await run({mode:'capture'},f.dependencies());
   const current=f.locator.payload.index;
   assert.notEqual(current.sha256,index.sha256);
@@ -457,7 +502,8 @@ test('archive materialization: one private commitment binds only the exact authe
   assert.equal(Object.hasOwn(result,'captureWindow'),false);
   assert.ok(!JSON.stringify(result).includes(index.sha256));
   assert.ok(!Object.hasOwn(result,'candidates')&&!Object.hasOwn(result,'diagnostics'));
-  assert.equal(objectGets().length,6);
+  assert.deepEqual(objectGets().map(call=>new URL(call.url).pathname),[index.path,
+    ...archiveIndex.objects.map(entry=>entry.object.path),archiveIndex.publication.object.path].map(key=>'/'+P.bucket+'/'+key));
   assert.ok(objectGets()[0].url.endsWith('/'+index.path));
   assert.ok(objectGets().every(c=>!c.url.endsWith('/'+current.path)));
   const listAt=f.calls.map((c,i)=>[c,i]).filter(([c])=>new URL(c.url).searchParams.has('list-type')).at(-1)[1];
@@ -525,7 +571,7 @@ test('archive materialization: existing target and actual aborted signal keep ow
   assert.ok((await fs.readFile(path.join(destination,'keep'))).equals(sentinel));assert.deepEqual(await fs.readdir(destination),['keep']);
   const abortDestination=await materializationTarget(f,'abort-parent'),controller=new AbortController();controller.abort();
   await rejectCode(()=>run({mode:'materialize',destination:abortDestination},{...f.dependencies(),signal:controller.signal}),'MATERIALIZATION_ABORTED');
-  assert.equal(await absent(abortDestination),true);assert.equal(f.children.length,processesPerCapture);assert.equal(writeCalls(f).length,7);
+  assert.equal(await absent(abortDestination),true);assert.equal(f.children.length,processesPerCapture);assert.equal(writeCalls(f).length,8);
 });
 test('archive materialization: actual CLI rejects incomplete or caller manifest flags without payload or transport',async()=>{
   const {execFile}=await import('node:child_process'),{fileURLToPath}=await import('node:url');
@@ -588,14 +634,61 @@ function rewriteSyntheticSelfIndex(f,mutate){
   base.payload.index={path:object,bytes:wire.length,sha256:digest};return base;
 }
 
+test('capture refuses a missing or changing publication before any backup write',async t=>{
+  const missing=fixture(await host(t),{publicationSlotMissing:true});
+  await rejectCode(()=>run({mode:'capture'},missing.dependencies()),'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE');
+  assert.equal(missing.children.length,0);assert.equal(writeCalls(missing).length,0);
+  const changed=fixture(await host(t),{mutatePublicationRow(row,reads){if(reads===2)row.version++;}});
+  await rejectCode(()=>run({mode:'capture'},changed.dependencies()),'PUBLICATION_LOCATOR_CHANGED');
+  assert.equal(changed.children.length,processesPerCapture);assert.equal(writeCalls(changed).length,0);
+});
+
+test('an owned archive restores its authenticated publication companion after the live slots rotate',async t=>{
+  const {f}=await captured(t,{sql:materializationSql});
+  const {archive}=await syntheticOperationalPublication(f.env.RUNNER_TEMP,f.env.GITHUB_REPOSITORY);
+  const {index}=encryptedIndex(f),original=clone(f.locator);
+  assert.equal(index.publication.documentVersion,publicationVersion);
+  assert.equal(index.publication.contentSha256,sha(archive));
+  const wrongVersion=rewriteSyntheticSelfIndex(f,value=>{value.publication.documentVersion++;});
+  const legacy=rewriteSyntheticSelfIndex(f,value=>{delete value.publication;});
+  f.behavior.publicationSlotMissing=true;
+  withoutDatabase(f);f.calls.length=0;
+  const received=[];
+  const materialize=(locator,destination)=>run({mode:'materialize',destination,
+    indexCommitmentSha256:databaseRestoreCommitment(locator.payload.index.sha256)},
+  {...f.dependencies(),receivePublicationBackup:entry=>received.push(entry)});
+  const target=await materializationTarget(f,'paired');
+  const result=await materialize(original,target);
+  assert.equal(result.materializationCompleted,true);
+  assert.deepEqual(received,[{documentVersion:publicationVersion,bytes:archive}]);
+  assert.deepEqual((await fs.readdir(target)).sort(),[...names].sort());
+  assert.equal(Object.hasOwn(result,'publication'),false);
+  assert.equal(Object.hasOwn(result,'publicationBackup'),false);
+  assert.ok(f.calls.every(call=>['GET','HEAD'].includes(call.method)&&new URL(call.url).pathname.startsWith('/'+P.bucket)));
+
+  const wrongTarget=await materializationTarget(f,'wrong-version');
+  await rejectCode(()=>materialize(wrongVersion,wrongTarget),'PUBLICATION_AUTHENTICATION');
+  assert.equal(await absent(wrongTarget),true);
+  const badTarget=await materializationTarget(f,'changed-bytes');
+  f.behavior.readObject=(key,bytes)=>{
+    if(key===index.publication.object.path)bytes[bytes.length-1]^=1;
+    return bytes;
+  };
+  await rejectCode(()=>materialize(original,badTarget),'REMOTE_OBJECT_SHA');
+  assert.equal(await absent(badTarget),true);
+  delete f.behavior.readObject;
+  assert.equal((await materialize(legacy,await materializationTarget(f,'legacy-sql-only'))).materializationCompleted,true);
+  assert.equal(received.length,1);
+});
+
 test('segmented capture over 50 MB rejects altered groups and restores exact five SQL files without database access',async t=>{
   const large=crypto.randomBytes(50_001_024),expected=name=>name==='data.sql'?large:materializationSql(name);
   const {f,result}=await captured(t,{sql:expected}),original=clone(f.locator),{index}=encryptedIndex(f);
-  assert.equal(index.kind,'SUPABASE_DB_BACKUP_INDEX_V2');assert.equal(result.cipherPartCount,6);assert.equal(f.objects.size,7);
+  assert.equal(index.kind,'SUPABASE_DB_BACKUP_INDEX_V2');assert.equal(result.cipherPartCount,6);assert.equal(f.objects.size,8);
   assert.equal(result.archiveWireBytes,[...f.objects.values()].reduce((total,b)=>total+b.length,0));
   assert.ok(result.files[2].cipherBytes>50_000_000);
   assert.deepEqual(index.objects.map(entry=>entry.parts.length),[1,1,2,1,1]);
-  assert.equal(writeCalls(f).length,8);
+  assert.equal(writeCalls(f).length,9);
   const before=writeCalls(f).length;
   for(const [label,mutate,code] of [
     ['order',x=>x.objects[2].parts.reverse(),'CHUNK_ORDER_OR_LENGTH'],
@@ -875,13 +968,13 @@ test('hosted stock plan reads only current archive metadata and listing; extra o
   const plan=await inspectDatabaseBackupPlan(options);
   assert.deepEqual(plan,{status:'DATABASE_BACKUP_STOCK_INSPECTED',expectedArchiveCurrent:true,
     locatorVersion:locator.version,archiveCompletedAt:JSON.parse(archivedReceipt).completedAt,
-    objectCount,databaseStorage,usedBytes,bucketLimitBytes:2_000_000_000,reservedCaptureBytes:300_000_000,
+    objectCount,databaseStorage,usedBytes,bucketLimitBytes:P.maximumBucketBytes,reservedCaptureBytes:DB_BACKUP_CAPTURE_RESERVATION_BYTES,
     captureHeadroomAvailable:true,rotationState:'SINGLE_CURRENT_ARCHIVE',durableRestoreReceipt:false,nextEligibleWeeklyAction:'restore'});
   assert.equal(historyReads.length,2);
   assert.equal(mainChecks,2);
   // A plausible small flat object can be either encrypted SQL or metadata.
   f.objects.set('bundles/sha256/'+'e'.repeat(64)+'.json.gz',Buffer.from('synthetic ambiguous body'));
-  f.behavior.existingUsageBytes=1_700_000_001-usedBytes;
+  f.behavior.existingUsageBytes=P.maximumBucketBytes-DB_BACKUP_CAPTURE_RESERVATION_BYTES+1-usedBytes;
   const held=await inspectDatabaseBackupPlan(options);
   assert.equal(held.rotationState,'UNCLASSIFIED_STOCK');
   assert.equal(held.durableRestoreReceipt,null);
@@ -950,10 +1043,11 @@ test('normal database rotation retires one authenticated tiny group index-last a
     reserveIndexCommitment:'rr-supabase-restore-v1:'+databaseRestoreCommitment(q.reserve.payload.index.sha256)};
   const held=await rotate({...committed,holdIndexSha256:[q.retiring.payload.index.sha256]},q.dependencies());
   assert.equal(held.deletedObjects,0);
-  const result=await rotate(committed,q.dependencies());assert.equal(result.deletedObjects,6);
+  const result=await rotate(committed,q.dependencies());assert.equal(result.deletedObjects,7);
   assert.equal(result.status,'DATABASE_BACKUP_ONE_GROUP_RETIRED');assert.deepEqual(q.f.locator,current);
   const deleted=q.f.calls.filter(call=>call.method==='DELETE').map(call=>new URL(call.url).pathname.slice(P.bucket.length+2));
-  assert.equal(deleted.length,6);assert.equal(deleted.at(-1),q.retiring.payload.index.path);
+  assert.equal(deleted.length,7);assert.equal(deleted.at(-1),q.retiring.payload.index.path);
+  assert.match(deleted.at(-2),new RegExp(q.retiring.payload.manifestSha256+'/part-999-'));
   for(const [key,wire]of before)if(!deleted.includes(key))assert.ok(q.f.objects.get(key).equals(wire));
   assert.ok(q.f.objects.has(q.reserve.payload.index.path)&&q.f.objects.has(current.payload.index.path));
   assert.ok(q.f.objects.has(unresolvedNewer.payload.index.path),'a newer non-current group is preserved');
@@ -965,9 +1059,9 @@ test('normal database rotation settles runner-loss absence under the existing wr
   await rejectCode(()=>rotate(q.options,q.dependencies()),'DB_BACKUP_WRITE_OUTCOME_UNKNOWN');
   const first=q.f.calls.filter(call=>call.method==='DELETE');assert.equal(first.length,1);
   assert.ok(q.f.objects.has(q.retiring.payload.index.path));q.f.behavior.deleteUnknown=false;
-  const result=await rotate(q.options,q.dependencies());assert.equal(result.deletedObjects,5);
-  const deletes=q.f.calls.filter(call=>call.method==='DELETE');assert.equal(deletes.length,6);
-  assert.equal(new Set(deletes.map(call=>call.url)).size,6,'already absent object is not deleted again');
+  const result=await rotate(q.options,q.dependencies());assert.equal(result.deletedObjects,6);
+  const deletes=q.f.calls.filter(call=>call.method==='DELETE');assert.equal(deletes.length,7);
+  assert.equal(new Set(deletes.map(call=>call.url)).size,7,'already absent object is not deleted again');
 });
 test('normal database rotation fails closed on no reserve, current-as-reserve and unobserved deletion',async t=>{
   const {rotateSupabaseDatabaseBackups:rotate}=await import('./archive-supabase-database-backup.mjs');
@@ -1197,6 +1291,6 @@ test('rotation v2 resumes a published group after uncertain receipt deletion wit
   const result=await rotate(q.options,q.dependencies());assert.equal(result.deletedObjects,1);
   assert.equal(q.f.objects.has(q.retiring.payload.index.path),false);
   const deleted=q.f.calls.filter(call=>call.method==='DELETE').map(call=>call.url);
-  assert.equal(deleted.length,7);assert.equal(new Set(deleted).size,7);
+  assert.equal(deleted.length,8);assert.equal(new Set(deleted).size,8);
   assert.equal(deleted.filter(url=>new URL(url).pathname.endsWith(receiptKey)).length,1);
 });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {DB_BACKUP_CIPHER_LIMITS as CIPHER} from './seal-supabase-database-export.mjs';
-import {FIXED_844_ROLE_GRANT_COMMITMENTS,FIXED_844_ROLE_GRANT_CONFIRMATION} from './archive-supabase-database-backup.mjs';
+import {DB_BACKUP_CAPTURE_RESERVATION_BYTES,FIXED_844_ROLE_GRANT_COMMITMENTS,FIXED_844_ROLE_GRANT_CONFIRMATION} from './archive-supabase-database-backup.mjs';
 import {verifyDatabaseBackupTrigger} from './supabase-backup-lifecycle.mjs';
 const WORKFLOW='Back up RavRadar Supabase database',REPOSITORY='jakobjorgensen82-commits/RavRadar',BUCKET='ravradar-supabase-backup';
 const need=(ok,code)=>{if(!ok){const e=new Error(code);e.code=code;throw e;}},hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -120,7 +120,7 @@ export function runHostedSupabaseBackup({phase='preflight',automatic=false}={},d
       if(r.files.some(file=>file.cipherBytes>CIPHER.partBytes)){
         const expectedParts=r.files.reduce((n,file)=>n+Math.ceil(file.cipherBytes/CIPHER.partBytes),0);
         need(r.cipherPartCount===expectedParts&&expectedParts<=CIPHER.parts&&Number.isSafeInteger(r.archiveWireBytes)
-          &&r.archiveWireBytes>=totalCipherBytes&&r.archiveWireBytes<=CIPHER.wireBytes,'SUPABASE_BACKUP_CAPTURE_BYTES');
+          &&r.archiveWireBytes>=totalCipherBytes&&r.archiveWireBytes<=DB_BACKUP_CAPTURE_RESERVATION_BYTES,'SUPABASE_BACKUP_CAPTURE_BYTES');
       }
       captureBytes={totalSqlBytes,totalCipherBytes};
     }
