@@ -9,7 +9,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {runSupabaseDatabaseArchive as run,auditSupabaseDatabaseArchiveRoleGrant as auditGrant,FIXED_844_ROLE_GRANT_COMMITMENTS as commitments,DB_REMOTE_BACKUP_POLICY as P,DB_BOOTSTRAP_POLICY as B,DB_BACKUP_CAPTURE_RESERVATION_BYTES} from './archive-supabase-database-backup.mjs';
 import {buildProtectedOperationalEvidenceArchive,PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as OPERATIONAL} from './protected-operational-reentry-evidence.mjs';
-import {writeOperationalPublicationFixture} from './lib/test-operational-publication-fixture.mjs';
+import {writeOperationalPublicationFixture} from './test-operational-publication-fixture.mjs';
 import {BACKUP_ADMIN_PRIVACY_RPC_PATH,PRIVATE_STUDY_ADMIN_FUNCTIONS} from './lib/private-trip-study-admin-transport.mjs';
 import {databaseRestoreCommitment} from './supabase-backup-lifecycle.mjs';
 import {inspectDatabaseBackupPlan} from './inspect-supabase-database-backup.mjs';

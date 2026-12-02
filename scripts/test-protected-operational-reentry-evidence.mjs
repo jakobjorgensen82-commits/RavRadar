@@ -13,7 +13,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-import { writeOperationalPublicationFixture } from './lib/test-operational-publication-fixture.mjs';
+import { writeOperationalPublicationFixture } from './test-operational-publication-fixture.mjs';
 import {
   PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as policy,
   buildProtectedOperationalEvidenceArchive,

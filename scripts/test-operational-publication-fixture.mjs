@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ravScoreModelBinding } from '../../js/core/ravscore-model-contract.js';
-import { computeRavScorePublicBrowserClosure } from './ravscore-public-browser-closure.mjs';
-import { sha256CanonicalJson } from '../ravscore-operational-pages-recovery.mjs';
+import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
+import { computeRavScorePublicBrowserClosure } from './lib/ravscore-public-browser-closure.mjs';
+import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const clone = value => structuredClone(value);
 
 export async function writeOperationalPublicationFixture(directory, { deploymentId, repository, hour = '10', sourceHead = 'a'.repeat(40) }) {
