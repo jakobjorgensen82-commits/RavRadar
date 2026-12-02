@@ -100,8 +100,10 @@ function ownedCacheNativeInvocation(command,runtime){
   if(command===OWNED_CACHE_DEPENDENCY_COMMAND)return {program:runtime.node24,
     args:['scripts/test-owned-dmi-cache-dependency.mjs'],env:runtime.environment};
   assert.equal(command,OWNED_CACHE_NATIVE_COMMAND,'SOURCE_OWNED_CACHE_COMMAND_REFUSED');
+  const runnerMetadata=Object.fromEntries(['RUNNER_ENVIRONMENT','ImageOS']
+    .filter(key=>typeof process.env[key]==='string').map(key=>[key,process.env[key]]));
   return {program:'python',args:['-B','scripts/test-owned-dmi-grib-save-native.py','--node24-path',runtime.node24],
-    env:runtime.environment};
+    env:{...runtime.environment,...runnerMetadata}};
 }
 
 function prepareSelectedScalarSourceTarget(commands){
