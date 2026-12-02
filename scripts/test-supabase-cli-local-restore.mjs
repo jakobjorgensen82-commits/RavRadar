@@ -595,6 +595,14 @@ function laterErasureJournalSelection(env,{archive,inventoryOnly}){
   return match[1];
 }
 
+function archiveErasureReplaySelection(env,laterJournalCommitment){
+  const input=env.RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT;
+  if(input===undefined||input==='')return null;
+  const match=/^rr-supabase-erasure-replay-v1:([a-f0-9]{64})$/.exec(input);
+  need(laterJournalCommitment!==null&&match,'ARCHIVE_ERASURE_REPLAY_COMMITMENT');
+  return match[1];
+}
+
 async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env,archive=null,comparisonSide=null}={}){
   need(/^[a-f0-9]{64}$/.test(indexCommitmentSha256),'ARCHIVE_INDEX_COMMITMENT');
   need([null,'restored','journal'].includes(comparisonSide),'ARCHIVE_COMPARISON_SIDE');
@@ -1058,18 +1066,30 @@ function authRequestShape(c,p,route,body,method,status){
   const adminUser=/^\/admin\/users\/([a-f0-9-]{36})$/i.exec(route),refresh=route==='/token?grant_type=refresh_token';
   const original=['/admin/users','/token?grant_type=password','/user'].includes(route);
   const logout=c.archive===false&&p.side==='B'&&route==='/logout?scope=global';
-  need(original||c.archive===false&&p.side==='B'&&(refresh||logout||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
   const actualMethod=method??(body?'POST':'GET'),readback=Array.isArray(status);
+  const permit=c.archiveReplayAuth;
+  const archiveReplay=c.archive===true&&p.side==='B'&&permit?.project===p&&adminUser!==null
+    &&adminUser[1]===permit.targetUserId&&actualMethod===permit.method
+    &&(actualMethod==='GET'?readback:status===200);
+  need(original||archiveReplay||c.archive===false&&p.side==='B'&&(refresh||logout||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
   need(!logout||actualMethod==='POST'&&body===null&&status===204,'AUTH_LOGOUT_SHAPE');
   need(adminUser?actualMethod==='GET'&&body===null||actualMethod==='DELETE'
       &&body?.should_soft_delete===false&&Object.keys(body).length===1
     :actualMethod===(route==='/user'?'GET':'POST'),'AUTH_METHOD');
   need(!readback||adminUser&&actualMethod==='GET'&&JSON.stringify(status)==='[200,404]','AUTH_READBACK_STATUS');
   return {method:actualMethod,admin:route==='/admin/users'||Boolean(adminUser),readback,
-    kind:adminUser?(actualMethod==='DELETE'?'DELETE':'ADMIN_USER'):logout?'LOGOUT':refresh?'REFRESH':route==='/admin/users'?'CREATE':route==='/user'?'USER':'PASSWORD'};
+    kind:adminUser?(actualMethod==='DELETE'?'DELETE':'ADMIN_USER'):logout?'LOGOUT':refresh?'REFRESH':route==='/admin/users'?'CREATE':route==='/user'?'USER':'PASSWORD',
+    ...(archiveReplay?{archiveReplay:true}:{})};
+}
+function qualifyArchiveReplayAuthAbsence(status,bytes){
+  if(status!==404)return;
+  let detail;
+  try{detail=JSON.parse(bytes.toString('utf8'));}catch{}
+  need(detail?.code===404&&detail?.error_code==='user_not_found','ARCHIVE_REPLAY_AUTH_ABSENCE_UNQUALIFIED');
 }
 async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
   const shape=authRequestShape(c,p,route,body,method,status);
+  if(shape.archiveReplay)need(token===p.service&&typeof token==='string'&&token.length>0,'ARCHIVE_REPLAY_AUTH_SERVICE');
   c.stage=p.side+'_AUTH_'+shape.kind;
   need(Date.now()<c.deadline,'OPERATION_DEADLINE');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(10_000,c.deadline-Date.now()));
@@ -1086,6 +1106,7 @@ async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
     if(endpoint)assert.deepEqual(await archiveAuthEndpoint(c,p),endpoint,'ARCHIVE_AUTH_ENDPOINT_MOVED');
     c.authRequests.push({project:p.side,kind:c.stage,status:response.status,bodyBytes:n});
     need(shape.readback?status.includes(response.status):response.status===status,'AUTH_STATUS_'+response.status);
+    if(shape.archiveReplay&&shape.readback)qualifyArchiveReplayAuthAbsence(response.status,Buffer.concat(chunks));
     const user=response.status===200?JSON.parse(Buffer.concat(chunks).toString('utf8')):null;
     return shape.readback?{status:response.status,user}:user;
   }finally{clearTimeout(timer);controller.abort();}
@@ -2525,7 +2546,7 @@ async function verifyArchiveDataParity(c,p,archive){
   return {status:'PASS',scope:actual.scope,digest:sha(Buffer.from(JSON.stringify({files:archive.files.filter(f=>['data.sql','history-data.sql'].includes(f.file)),...expected})))};
 }
 
-async function archiveErasureComparisonInput(c,restored,journal,parity){
+async function archiveErasureJournalCopy(c,restored,journal,parity){
   need(parity?.status==='PASS'&&parity.scope==='AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES'
     &&/^[a-f0-9]{64}$/.test(parity.digest??''),'ARCHIVE_ERASURE_ORIGINAL_PARITY');
   need(restored.comparisonSide==='restored'&&journal.comparisonSide==='journal'
@@ -2540,12 +2561,42 @@ async function archiveErasureComparisonInput(c,restored,journal,parity){
     need(bytes<=P.fileBytes,'ARCHIVE_ERASURE_JOURNAL_BOUND');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function archiveErasureComparisonInput(c,restored,journal,parity,verifiedCopy=null){
   // Only release the exact COPY after the whole journal input and ignored tail
   // have verified their original byte hashes, format and file identity.
+  const copy=verifiedCopy??await archiveErasureJournalCopy(c,restored,journal,parity);
   const {restoredAccountErasureReplayPreflightSql}=await import('./lib/pg-restore-account-erasure-comparison.mjs');
   const statement=await restoredAccountErasureReplayPreflightSql(restored.captureWindow.completedAt,journal.captureWindow.completedAt);
-  chunks.push(Buffer.from(statement+'\n'));
-  return Buffer.concat(chunks);
+  return Buffer.concat([copy,Buffer.from(statement+'\n')]);
+}
+
+function archiveReplayGeneration(value){
+  if(typeof value!=='string')return null;
+  const date=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}0{0,3}))?Z$/.exec(value);
+  if(!date)return null;
+  const millis=Date.parse(value);
+  if(!Number.isFinite(millis)||new Date(millis).toISOString().slice(0,19)!==date[1])return null;
+  return date[1]+'.'+(date[2]??'').slice(0,6).padEnd(6,'0')+'Z';
+}
+
+function readArchiveReplayTarget(raw,restored,journal,commitment){
+  need(Buffer.isBuffer(raw)&&raw.length<=1024,'ARCHIVE_ERASURE_REPLAY_TARGET_BOUND');
+  let binding;
+  try{binding=JSON.parse(raw.toString('utf8'));}catch{}
+  const ids=binding&&[binding.operationId,binding.targetUserId,binding.actorId,binding.controlUserId];
+  need(binding&&Object.keys(binding).sort().join(',')==='actorId,authUserCreatedAt,controlDigest,controlUserId,operationId,targetUserId'
+    &&ids.every(v=>uuid(v)&&v===v.toLowerCase()&&v!=='00000000-0000-0000-0000-000000000000')
+    &&new Set(ids).size===ids.length&&/^[a-f0-9]{64}$/.test(binding.controlDigest??'')
+    &&archiveReplayGeneration(binding.authUserCreatedAt)===binding.authUserCreatedAt,
+  'ARCHIVE_ERASURE_REPLAY_TARGET_SHAPE');
+  const actual=sha(Buffer.from(JSON.stringify(['RavRadar/SupabaseArchiveErasureReplay/v1',
+    restored.indexCommitmentSha256,journal.indexCommitmentSha256,binding.operationId,
+    binding.targetUserId,binding.authUserCreatedAt])));
+  need(actual===commitment,'ARCHIVE_ERASURE_REPLAY_TARGET_MISMATCH');
+  return Object.freeze(binding);
 }
 
 function readArchiveErasureComparison(bytes,{withOlderCapture=false,withReplayPreflight=false}={}){
@@ -2798,6 +2849,12 @@ SELECT value FROM pg_temp.rr_restore_check_diagnostic_capture;
     retainedDirectAndReplicaAlwaysTriggerViolationsRefused:true,sameBuilderAndPsqlReader:true};
 }
 
+async function requireOwnedArchiveAuthStopped(c,b){
+  const [auth,...others]=await jsonCommand(c,'ARCHIVE_MANAGED_AUTH_STOPPED',['inspect',b.auth]);
+  need(others.length===0&&ownedContainer(auth,b,'auth',true,{stopped:true})===b.auth
+    &&auth.Image===c.images?.auth?.id,'ARCHIVE_MANAGED_AUTH_NOT_STOPPED');
+}
+
 async function restoreArchiveManagedAuthTriggers(c,b,parity,{compareJournal=false}={}){
   need(c.archive===true&&b.side==='B'&&b.closed!==true
     &&parity?.scope==='AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES'&&parity.status==='PASS'
@@ -2805,9 +2862,7 @@ async function restoreArchiveManagedAuthTriggers(c,b,parity,{compareJournal=fals
     &&c.archiveRelationInventory?.complete===true
     &&c.archiveRelationInventory.relations.filter(row=>row.phase==='HISTORY_DATA'&&row.kind==='COPY'
       &&row.relationClass==='MIGRATION_HISTORY').length===1,'ARCHIVE_MANAGED_AUTH_ORIGINAL_PARITY');
-  const [auth,...others]=await jsonCommand(c,'ARCHIVE_MANAGED_AUTH_STOPPED',['inspect',b.auth]);
-  need(others.length===0&&ownedContainer(auth,b,'auth',true,{stopped:true})===b.auth
-    &&auth.Image===c.images?.auth?.id,'ARCHIVE_MANAGED_AUTH_NOT_STOPPED');
+  await requireOwnedArchiveAuthStopped(c,b);
   const {archiveManagedAuthTriggerSql,readArchiveManagedAuthTriggerReport}=await import('./lib/pg-restore-managed-auth-triggers.mjs');
   const input=await archiveManagedAuthTriggerSql({compareJournal});
   const output=await command(c,'ARCHIVE_MANAGED_AUTH_TRIGGERS','docker',archiveBootstrapPsqlArguments(c,b),
@@ -2815,11 +2870,97 @@ async function restoreArchiveManagedAuthTriggers(c,b,parity,{compareJournal=fals
   return readArchiveManagedAuthTriggerReport(output);
 }
 
+async function startOwnedArchiveAuth(c,b,stage){
+  await command(c,stage,'docker',['start',b.auth],{maxMs:30_000});
+  const end=Math.min(c.deadline,Date.now()+60_000);
+  while(Date.now()<end){
+    const [info,...others]=await jsonCommand(c,'RESTORED_AUTH_HEALTH',['inspect',b.auth]);
+    if(info.State?.Health?.Status==='healthy'){
+      need(others.length===0&&ownedContainer(info,b,'auth',true)===b.auth
+        &&info.Image===c.images?.auth?.id,'RESTORED_AUTH_IDENTITY');
+      return;
+    }
+    await sleep(500);
+  }
+  need(false,'RESTORED_AUTH_NOT_HEALTHY');
+}
 
-async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null}={}){
+async function stopOwnedArchiveReplayAuth(c,b){
+  await command(c,'REPLAY_B_AUTH_STOP','docker',['stop','--time','10',b.auth],{maxMs:30_000});
+  await requireOwnedArchiveAuthStopped(c,b);
+}
+
+async function deleteOneArchivedAuthUser(c,b,binding,{start=startOwnedArchiveAuth,request=auth,stop=stopOwnedArchiveReplayAuth}={}){
+  const targetUserId=binding.targetUserId;
+  const route='/admin/users/'+targetUserId;
+  const options={token:b.service,status:[200,404]};
+  let firstFailure=false;
+  try{
+    await start(c,b,'REPLAY_B_AUTH_START');
+    const permit={project:b,targetUserId,method:'GET'};
+    c.archiveReplayAuth=permit;
+    const before=await request(c,b,route,options);
+    need(before.status===200&&before.user?.id===targetUserId
+      &&archiveReplayGeneration(before.user.created_at)===binding.authUserCreatedAt,'ARCHIVE_ERASURE_REPLAY_AUTH_GENERATION');
+    permit.method='DELETE';
+    try {
+      await request(c,b,route,{token:b.service,body:{should_soft_delete:false},method:'DELETE'});
+    } catch { /* The same owned issuer decides absence after any ambiguous result. */ }
+    permit.method='GET';
+    const after=await request(c,b,route,options);
+    need(after.status===404&&after.user===null,'ARCHIVE_ERASURE_REPLAY_AUTH_NOT_ABSENT');
+  }catch(error){firstFailure=true;throw error;}
+  finally{
+    delete c.archiveReplayAuth;
+    const firstStage=c.stage;
+    try{
+      await stop(c,b);
+    }catch(error){if(!firstFailure)throw error;}
+    finally{if(firstFailure)c.stage=firstStage;}
+  }
+}
+
+function runArchiveErasureSql(c,b,stage,input){
+  return command(c,stage,'docker',archiveBootstrapPsqlArguments(c,b),{input,maxMs:90_000,archivePsql:true});
+}
+
+async function replayOneArchivedErasure(c,b,{restored,journal,commitment,verifiedCopy,comparison}){
+  need(c.archive===true&&b.side==='B'&&b.startAttempted===true&&b.closed!==true
+    &&!/[^a-f0-9]/.test(commitment)&&commitment.length===64,'ARCHIVE_ERASURE_REPLAY_SCOPE');
+  need(comparison.status==='CONFIRMED_ERASURE_PRESENT'&&comparison.replayPreflight.candidateAuthTargets===1
+    &&comparison.replayPreflight.heldAuthTargets===0,'ARCHIVE_ERASURE_REPLAY_ONE_TARGET');
+  const {readArchivedAccountErasureReplayTargetSql,stageArchivedAccountErasureReplaySql,fenceArchivedAccountErasureReplaySql}
+    =await import('./lib/pg-restore-account-erasure-comparison.mjs');
+  const older=restored.captureWindow.completedAt,later=journal.captureWindow.completedAt;
+  const read=(stage,statement)=>runArchiveErasureSql(c,b,stage,Buffer.concat([verifiedCopy,Buffer.from(statement+'\n')]));
+  await requireOwnedArchiveAuthStopped(c,b);
+  const target=await read('ARCHIVE_ERASURE_REPLAY_READ',await readArchivedAccountErasureReplayTargetSql(older,later));
+  const binding=readArchiveReplayTarget(target,restored,journal,commitment);
+  const stage=JSON.parse((await read('ARCHIVE_ERASURE_REPLAY_STAGE',
+    await stageArchivedAccountErasureReplaySql(older,later,binding))).toString('utf8'));
+  need(stage?.status==='ISOLATED_ERASURE_PG_EFFECT_OBSERVED'&&stage.stagedProfiles===1
+    &&Number.isSafeInteger(stage.removedObservations)&&stage.removedObservations>=0
+    &&stage.authDeleteAttempted===false&&stage.d1AcknowledgementCopied===false
+    &&stage.replayAuthority===false&&stage.reopenAuthority===false,'ARCHIVE_ERASURE_REPLAY_PG_STAGE');
+  await deleteOneArchivedAuthUser(c,b,binding);
+  const fence=JSON.parse((await read('ARCHIVE_ERASURE_REPLAY_FENCE',
+    await fenceArchivedAccountErasureReplaySql(older,later,binding))).toString('utf8'));
+  need(fence?.status==='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL'&&fence.insertedFences===1&&fence.exactHistoricalFence===true
+    &&fence.controlPreserved===true&&fence.d1AcknowledgementCopied===false&&fence.reopenAuthority===false,
+  'ARCHIVE_ERASURE_REPLAY_FENCE');
+  const input=await archiveErasureComparisonInput(c,restored,journal,null,verifiedCopy);
+  const report=readArchiveErasureComparison(await runArchiveErasureSql(c,b,'ARCHIVE_ERASURE_REPLAY_VERIFY',input),
+    {withOlderCapture:true,withReplayPreflight:true});
+  need(report.status==='ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL','ARCHIVE_ERASURE_REPLAY_VERIFY');
+  return {...report,isolatedArchiveReplay:{profilesStaged:1,observationsRemoved:stage.removedObservations,
+    authAbsenceVerified:true,exactHistoricalFence:true,controlPreserved:true,d1AcknowledgementCopied:false}};
+}
+
+async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=null,replayCommitment=null}={}){
   const compareJournal=laterJournalCommitment!==null;
   need(!compareJournal||/^[a-f0-9]{64}$/.test(laterJournalCommitment)
     &&laterJournalCommitment!==indexCommitmentSha256,'ARCHIVE_ERASURE_JOURNAL_COMMITMENT');
+  need(replayCommitment===null||compareJournal&&/^[a-f0-9]{64}$/.test(replayCommitment),'ARCHIVE_ERASURE_REPLAY_COMMITMENT');
   await startProject(c,b);
   need((await query(c,b,'ARCHIVE_TARGET_EMPTY','select to_jsonb((select count(*) from auth.users)=0);'))===true,'ARCHIVE_TARGET_NOT_EMPTY');
   await auditArchiveSystemRoles(c,b,indexCommitmentSha256);
@@ -2843,17 +2984,16 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
   if(compareJournal){
     c.stage='ARCHIVE_ERASURE_JOURNAL_INPUT';
     const journal=await materializeArchiveInputs(c,laterJournalCommitment,{comparisonSide:'journal'});
-    const input=await archiveErasureComparisonInput(c,archive,journal,parity);
-    // Both temporary journal COPY and aggregate SELECT run in one owned
-    // transaction. This inspection ends before the ordinary Auth restart.
-    const report=await command(c,'ARCHIVE_ERASURE_JOURNAL_COMPARISON','docker',archiveBootstrapPsqlArguments(c,b),{input,maxMs:90_000});
-    return readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true});
+    const verifiedCopy=await archiveErasureJournalCopy(c,archive,journal,parity);
+    const input=await archiveErasureComparisonInput(c,archive,journal,parity,verifiedCopy);
+    const report=await runArchiveErasureSql(c,b,'ARCHIVE_ERASURE_JOURNAL_COMPARISON',input);
+    // The usual archive comparison keeps Auth stopped. Replay requires the
+    // additional commitment to the single complete record in the later journal.
+    if(replayCommitment===null)return readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true});
+    return replayOneArchivedErasure(c,b,{restored:archive,journal,commitment:replayCommitment,verifiedCopy,
+      comparison:readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true})});
   }
-  await command(c,'RESTART_B_AUTH','docker',['start',b.auth],{maxMs:30_000});
-  let healthy=false;const end=Math.min(c.deadline,Date.now()+60_000);
-  while(Date.now()<end){const info=(await jsonCommand(c,'RESTORED_AUTH_HEALTH',['inspect',b.auth]))[0];
-    if(info.State?.Health?.Status==='healthy'){ownedContainer(info,b,'auth',true);healthy=true;break;}await sleep(500);}
-  need(healthy,'RESTORED_AUTH_NOT_HEALTHY');
+  await startOwnedArchiveAuth(c,b,'RESTART_B_AUTH');
   const legacySignupProfileVerified=await verifyArchiveAuthFunction(c,b,managedAuthTriggers);
   return {status:'PASS',scope:'authenticated-archive-isolated-sql-restore',sourceHead:process.env.EXPECTED_HEAD_SHA,cliVersion:P.cli,
     archiveIndexCommitmentSha256:indexCommitmentSha256,
@@ -2984,6 +3124,7 @@ async function archiveInventoryFixture(c,indexCommitmentSha256,temp,rootIdentity
 async function fixture({archive=false,inventoryOnly=false}={}){
   need(typeof inventoryOnly==='boolean'&&(!inventoryOnly||archive===true),'ARCHIVE_INVENTORY_MODE');
   const laterJournalCommitment=laterErasureJournalSelection(process.env,{archive,inventoryOnly});
+  const replayCommitment=archiveErasureReplaySelection(process.env,laterJournalCommitment);
   need(process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'
     &&process.env.RUNNER_OS==='Linux'&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch','HOSTED_LINUX_ONLY');
   need(process.env.GITHUB_REPOSITORY==='jakobjorgensen82-commits/RavRadar'&&process.env.GITHUB_RUN_ATTEMPT==='1','FIXED_REPOSITORY_ATTEMPT');
@@ -3008,7 +3149,7 @@ async function fixture({archive=false,inventoryOnly=false}={}){
     const [a,b]=projects;
     if(archive){
       await requireArchiveCurrentMain(c);
-      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment});
+      result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment,replayCommitment});
     }else{
     await startProject(c,a);
     const migrations=path.join(a.dir,'supabase/migrations');await fs.mkdir(migrations,{recursive:true,mode:0o700});
@@ -4655,6 +4796,73 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       assert(!Object.hasOwn(options.env,'RESTORE_LATER_JOURNAL_INDEX_COMMITMENT'));
       return Buffer.from(JSON.stringify(archiveErasureJournalReport(refusal,null,true)));
     }}),{code:'DATABASE_BACKUP_ARCHIVE_RESTORE_NOT_VERIFIED'});
+  });
+  test('archive replay authorizes a single exact journal target, generation and owned Auth route',async()=>{
+    const restored={indexCommitmentSha256:'a'.repeat(64)},journal={indexCommitmentSha256:'b'.repeat(64)};
+    const id=serial=>'11111111-2222-3333-4444-'+String(serial).padStart(12,'0');
+    const binding={operationId:id(1),targetUserId:id(2),actorId:id(3),controlUserId:id(4),
+      authUserCreatedAt:'2026-11-25T05:30:01.010200Z',controlDigest:'d'.repeat(64)};
+    const bytes=Buffer.from(JSON.stringify(binding));
+    const commitment=sha(Buffer.from(JSON.stringify(['RavRadar/SupabaseArchiveErasureReplay/v1',
+      restored.indexCommitmentSha256,journal.indexCommitmentSha256,binding.operationId,binding.targetUserId,binding.authUserCreatedAt])));
+    const env={RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT:'rr-supabase-erasure-replay-v1:'+commitment};
+    assert.equal(archiveErasureReplaySelection({},null),null);
+    assert.equal(archiveErasureReplaySelection(env,journal.indexCommitmentSha256),commitment);
+    assert.throws(()=>archiveErasureReplaySelection(env,null),{code:'ARCHIVE_ERASURE_REPLAY_COMMITMENT'});
+    assert.throws(()=>archiveErasureReplaySelection({RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT:commitment},journal.indexCommitmentSha256),
+      {code:'ARCHIVE_ERASURE_REPLAY_COMMITMENT'});
+    assert.deepEqual(readArchiveReplayTarget(bytes,restored,journal,commitment),binding);
+    assert.throws(()=>readArchiveReplayTarget(bytes,journal,restored,commitment),{code:'ARCHIVE_ERASURE_REPLAY_TARGET_MISMATCH'});
+    assert.throws(()=>readArchiveReplayTarget(Buffer.from(JSON.stringify({...binding,targetUserId:id(5)})),restored,journal,commitment),
+      {code:'ARCHIVE_ERASURE_REPLAY_TARGET_MISMATCH'});
+    assert.equal(archiveReplayGeneration('2026-11-25T05:30:01.0102Z'),binding.authUserCreatedAt);
+    assert.equal(archiveReplayGeneration('2026-11-25T05:30:01.010200001Z'),null);
+    assert.equal(archiveReplayGeneration('2026-02-31T05:30:01.0102Z'),null);
+
+    const b={side:'B'},c={archive:true},route='/admin/users/'+binding.targetUserId;
+    assert.throws(()=>authRequestShape(c,b,route,null,null,[200,404]),{code:'AUTH_ROUTE'});
+    const permit={project:b,targetUserId:binding.targetUserId,method:'GET'};
+    c.archiveReplayAuth=permit;
+    assert.equal(authRequestShape(c,b,route,null,null,[200,404]).archiveReplay,true);
+    assert.throws(()=>authRequestShape(c,{side:'B'},route,null,null,[200,404]),{code:'AUTH_ROUTE'});
+    assert.throws(()=>authRequestShape(c,b,'/admin/users/'+binding.controlUserId,null,null,[200,404]),{code:'AUTH_ROUTE'});
+    assert.throws(()=>authRequestShape(c,b,route,{should_soft_delete:false},'DELETE',200),{code:'AUTH_ROUTE'});
+    permit.method='DELETE';
+    assert.equal(authRequestShape(c,b,route,{should_soft_delete:false},'DELETE',200).archiveReplay,true);
+    assert.throws(()=>authRequestShape(c,b,route,{should_soft_delete:true},'DELETE',200),{code:'AUTH_METHOD'});
+    assert.doesNotThrow(()=>qualifyArchiveReplayAuthAbsence(404,Buffer.from('{"code":404,"error_code":"user_not_found"}')));
+    assert.throws(()=>qualifyArchiveReplayAuthAbsence(404,Buffer.from('{"message":"no matching Kong route"}')),
+      {code:'ARCHIVE_REPLAY_AUTH_ABSENCE_UNQUALIFIED'});
+
+    for(const sameGeneration of [true,false]){
+      const operations=[];
+      let gets=0;
+      const handlers={start:async()=>operations.push('start'),stop:async()=>{
+        assert(!c.archiveReplayAuth);
+        operations.push('stop');
+      },request:async(context,project,requested,options)=>{
+        assert.equal(context,c);assert.equal(project,b);assert.equal(requested,route);
+        const shape=authRequestShape(context,project,requested,options.body??null,options.method,options.status??200);
+        assert.equal(shape.archiveReplay,true);
+        operations.push(shape.method);
+        if(shape.method==='DELETE')throw new Error('test interrupted after issuer commit');
+        if(++gets>1)return {status:404,user:null};
+        return {status:200,user:{id:binding.targetUserId,created_at:sameGeneration?'2026-11-25T05:30:01.0102Z':'2026-11-25T05:30:01.010201Z'}};
+      }};
+      if(sameGeneration)await deleteOneArchivedAuthUser(c,b,binding,handlers);
+      else await assert.rejects(()=>deleteOneArchivedAuthUser(c,b,binding,handlers),{code:'ARCHIVE_ERASURE_REPLAY_AUTH_GENERATION'});
+      assert.deepEqual(operations,sameGeneration?['start','GET','DELETE','GET','stop']:['start','GET','stop']);
+    }
+
+    const workflow=await fs.readFile(new URL('../.github/workflows/verify-supabase-cli-local-restore.yml',import.meta.url),'utf8');
+    assert.equal((workflow.match(/inputs\.archive_replay_target_commitment/g)??[]).length,2);
+    const [guard,afterGuard]=workflow.split('      - uses: actions/checkout@v7');
+    assert.match(guard,/test -n "\$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT"/);
+    const [beforeArchive,archiveStep]=afterGuard.split('      - name: Materialize the exact authenticated archive and restore only to owned local PostgreSQL');
+    const [selected,inventory]=archiveStep.split('      - name: Read only the authenticated archive vendor-target inventory');
+    assert(!beforeArchive.includes('RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT'));
+    assert(selected.includes('RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT'));
+    assert(!inventory.includes('RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT'));
   });
   test('archive parity emits COPY-preserving PostgreSQL content duplicate and sequence checks',async()=>{
     const payload='--row-is-data\t9007199254740993.123456789\tt\tfirst\nsame\t1\tf\tduplicate\nsame\t1\tf\tduplicate\n'
