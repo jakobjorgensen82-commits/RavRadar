@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {ACCOUNT_ERASURE_APP_MIGRATION, readAccountErasureSource,
   readAccountSessionActivityGuardSource} from '../verify-account-erasure-schema.mjs';
 import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION,
@@ -11,6 +12,10 @@ const families=[
     triggers:[{name:'account_session_activity_admission',events:23},
       {name:'account_session_activity_verification',events:21,deferred:true}]},
 ];
+const legacySignup={table:'users',functionName:'handle_new_ravradar_user',
+  trigger:{name:'on_auth_user_created_ravradar',events:21,emailUpdate:true}};
+const legacySignupBody='c505d852be7a5000f4068e6b3f69dc130a34403d1e491664f1be1b6cc019f247';
+const legacySignupTrigger='5724336791dfbe53fc6a332a39ec62f01723f8316fb68d17da52ae5ff6c5d9b8';
 const hash=text=>createHash('sha256').update(text).digest('hex');
 
 function triggerStatement(source,trigger) {
@@ -23,7 +28,9 @@ function triggerStatement(source,trigger) {
 function triggerCatalog(family,trigger) {
   const attribute=family.table==='sessions'?
     "(select a.attnum::text from pg_catalog.pg_attribute a where a.attrelid=t.tgrelid and a.attname='refreshed_at' and a.attnum>0 and not a.attisdropped and a.atttypid='pg_catalog.timestamp'::regtype)"
-    : "''";
+    : trigger.emailUpdate
+      ? "(select a.attnum::text from pg_catalog.pg_attribute a where a.attrelid=t.tgrelid and a.attname='email' and a.attnum>0 and not a.attisdropped and a.atttypid in ('pg_catalog.text'::regtype,'pg_catalog.varchar'::regtype))"
+      : "''";
   const timing=trigger.deferred?String.raw`t.tgdeferrable and t.tginitdeferred
       and exists(select from pg_catalog.pg_constraint k where k.oid=t.tgconstraint and k.contype='t'
         and k.conname=t.tgname and k.conrelid=t.tgrelid and k.condeferrable and k.condeferred)`
@@ -140,13 +147,78 @@ begin
       raise exception 'ARCHIVE_MANAGED_AUTH_TRIGGER_BINDING' using errcode='P01A3';
     end if;
   end if;
-  insert into pg_temp.rr_managed_auth_restore values ('${family.key}',restored_state,default_execute_removed);
+  insert into pg_temp.rr_managed_auth_restore(family,state,default_execute_removed)
+    values ('${family.key}',restored_state,default_execute_removed);
 end;
 $rr_auth_restore$;
 `;
 }
 
-export async function archiveManagedAuthTriggerSql() {
+async function restoreLegacySignup() {
+  const installer=(await readFile(new URL('../../supabase/INSTALL-RAVRADAR-4.0.43.sql',import.meta.url),'utf8')).replaceAll('\r\n','\n');
+  const {functionName,trigger}=legacySignup;
+  const statement=triggerStatement(installer,trigger);
+  const definitions=installer.split('create or replace function public.'+functionName+'()');
+  const body=definitions.length===2?/\nas \$\$\n([\s\S]+?)\n\$\$;/.exec(definitions[1])?.[1]:null;
+  if(!body||hash(body.trim())!==legacySignupBody||hash(statement)!==legacySignupTrigger)
+    throw new Error('ARCHIVE_LEGACY_SIGNUP_SOURCE');
+  return String.raw`
+do $rr_legacy_signup$
+declare
+  function_oid oid:=pg_catalog.to_regprocedure('public.${functionName}()');
+  function_body text;
+  function_rows integer;
+  trigger_rows integer;
+  restored_state text:='UNQUALIFIED';
+  profile_role text;
+begin
+  select count(*) into function_rows from pg_catalog.pg_proc p where p.pronamespace='public'::regnamespace and p.proname='${functionName}';
+  select count(*) into trigger_rows from pg_catalog.pg_trigger t
+    where t.tgname='${trigger.name}' or t.tgfoid=function_oid;
+  select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.btrim(pg_catalog.replace(p.prosrc,E'\r\n',E'\n'),E' \n\r\t'),'UTF8')),'hex') into function_body
+    from pg_catalog.pg_proc p where p.oid=function_oid;
+  if function_body='${legacySignupBody}' or trigger_rows<>0 then
+    if not exists(select from pg_catalog.pg_class r where r.oid='auth.users'::regclass and r.relkind='r'
+      and pg_catalog.pg_get_userbyid(r.relowner)='supabase_auth_admin')
+      or function_rows<>1 or function_body is distinct from '${legacySignupBody}'
+      or not exists(select from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid=p.prolang
+        join pg_catalog.pg_roles owner on owner.oid=p.proowner
+        where p.oid=function_oid and p.prokind='f' and p.prorettype='pg_catalog.trigger'::regtype
+          and p.prosecdef and not p.proretset and not p.proisstrict and p.provolatile='v' and l.lanname='plpgsql'
+          and p.proconfig=array['search_path=public'] and owner.rolname='postgres' and (owner.rolsuper or owner.rolbypassrls)
+          and not exists(select from pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+            left join pg_catalog.pg_roles grantee on grantee.oid=a.grantee
+            where a.grantee<>p.proowner and (a.grantor<>p.proowner or a.privilege_type<>'EXECUTE' or a.is_grantable
+              or (a.grantee<>0 and not coalesce(grantee.rolname in ('anon','authenticated','service_role'),false))))) then
+      raise exception 'ARCHIVE_LEGACY_SIGNUP_FUNCTION' using errcode='P01A7';
+    end if;
+    select case pg_catalog.pg_get_expr(d.adbin,d.adrelid)
+      when $$'expert'::text$$ then 'expert' when $$'user'::text$$ then 'user' end into profile_role
+      from pg_catalog.pg_class c
+      join pg_catalog.pg_attribute a on a.attrelid=c.oid and a.attname='role' and a.attnum>0 and not a.attisdropped
+      join pg_catalog.pg_attrdef d on d.adrelid=c.oid and d.adnum=a.attnum
+      where c.oid=pg_catalog.to_regclass('public.profiles') and c.relkind='r' and c.relrowsecurity
+        and a.atttypid='pg_catalog.text'::regtype and a.attnotnull;
+    if profile_role is null then raise exception 'ARCHIVE_LEGACY_SIGNUP_PROFILE' using errcode='P01A8'; end if;
+    if trigger_rows=0 then
+      execute $rr_legacy_trigger$${statement}$rr_legacy_trigger$;
+      restored_state:='REATTACHED';
+    elsif trigger_rows=1 then
+      restored_state:='ORIGINAL';
+    end if;
+    if restored_state='UNQUALIFIED' or not (${triggerCatalog(legacySignup,trigger)}) then
+      raise exception 'ARCHIVE_LEGACY_SIGNUP_TRIGGER' using errcode='P01A9';
+    end if;
+  end if;
+  insert into pg_temp.rr_managed_auth_restore(family,state,default_execute_removed,profile_role_default)
+    values ('legacySignup',restored_state,false,profile_role);
+end;
+$rr_legacy_signup$;
+`;
+}
+
+export async function archiveManagedAuthTriggerSql({compareJournal=false}={}) {
   const erasure=readAccountErasureSource();
   const session=readAccountSessionActivityGuardSource();
   const sql=await readAccountSessionActivityGuardSql();
@@ -156,17 +228,19 @@ set local statement_timeout='30s';
 set local session_replication_role='origin';
 lock table auth.users, auth.sessions in share row exclusive mode;
 create temporary table rr_managed_auth_restore(
-  family text primary key, state text not null, default_execute_removed boolean not null
+  family text primary key, state text not null, default_execute_removed boolean not null, profile_role_default text
 ) on commit drop;
 ${restoreFamily(families[0],{version:ACCOUNT_ERASURE_APP_MIGRATION.version,
     name:'account_erasure_outbox_off',sql:erasure.sql,bodySha256:erasure.bodies.account_erasure_auth_uuid_guard})}
 ${restoreFamily(families[1],{version:ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version,
     name:'account_session_activity_guard_off',sql,bodySha256:session.guardBodySha256})}
-select pg_catalog.jsonb_build_object('kind','ARCHIVE_MANAGED_AUTH_TRIGGERS_V2',
+${compareJournal?'':await restoreLegacySignup()}
+select pg_catalog.jsonb_build_object('kind','ARCHIVE_MANAGED_AUTH_TRIGGERS_V3',
   'erasureUuid',(select state from pg_temp.rr_managed_auth_restore where family='erasureUuid'),
   'sessionActivity',(select state from pg_temp.rr_managed_auth_restore where family='sessionActivity'),
-  'defaultExecuteRemoved',(select pg_catalog.jsonb_object_agg(family,default_execute_removed) from pg_temp.rr_managed_auth_restore),
-  'legacySignup','UNQUALIFIED');
+  'defaultExecuteRemoved',(select pg_catalog.jsonb_object_agg(family,default_execute_removed) from pg_temp.rr_managed_auth_restore where family<>'legacySignup'),
+  'legacySignup',coalesce((select state from pg_temp.rr_managed_auth_restore where family='legacySignup'),'UNQUALIFIED'),
+  'legacySignupRole',(select profile_role_default from pg_temp.rr_managed_auth_restore where family='legacySignup'));
 `);
 }
 
@@ -174,8 +248,10 @@ export function readArchiveManagedAuthTriggerReport(bytes) {
   if(!Buffer.isBuffer(bytes)||bytes.length>1024)throw new Error('ARCHIVE_MANAGED_AUTH_TRIGGER_REPORT');
   const report=JSON.parse(bytes.toString('utf8').trim());
   const states=['NOT_APPLICABLE','ORIGINAL','REATTACHED'];
-  if(Object.keys(report??{}).sort().join(',')!=='defaultExecuteRemoved,erasureUuid,kind,legacySignup,sessionActivity'
-    ||report.kind!=='ARCHIVE_MANAGED_AUTH_TRIGGERS_V2'||report.legacySignup!=='UNQUALIFIED'
+  if(Object.keys(report??{}).sort().join(',')!=='defaultExecuteRemoved,erasureUuid,kind,legacySignup,legacySignupRole,sessionActivity'
+    ||report.kind!=='ARCHIVE_MANAGED_AUTH_TRIGGERS_V3'
+    ||(report.legacySignup==='UNQUALIFIED'?report.legacySignupRole!==null
+      : !['ORIGINAL','REATTACHED'].includes(report.legacySignup)||!['expert','user'].includes(report.legacySignupRole))
     ||Object.keys(report.defaultExecuteRemoved??{}).sort().join(',')!=='erasureUuid,sessionActivity'
     ||families.some(({key})=>!states.includes(report[key])||typeof report.defaultExecuteRemoved[key]!=='boolean'
       ||(report[key]==='NOT_APPLICABLE'&&report.defaultExecuteRemoved[key])))

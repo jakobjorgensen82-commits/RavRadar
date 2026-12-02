@@ -1,3 +1,7 @@
+## 2. december — RavRadar-profil ved isoleret databasegendannelse
+
+Efter arkivets datakontrol kan den isolerede gendannelse tilknytte den kendte 4.0.43-trigger til den eksisterende profilfunktion. Funktionen og dens rettigheder kontrolleres før start af loginserveren. Den lokale prøvekonto skal få samme ID og mail i RavRadar-profilen og arkivets almindelige standardrolle uden tildelte rettigheder. Kvitteringen angiver særskilt, om profilen blev verificeret. En ukendt ældre profilfunktion uden en tilknyttet trigger får status uafklaret. GitHub-kontrol og prøve med et autentificeret arkiv afventer.
+
 ## 2. december — fælles kvote for prognosebevis til turstatistik
 
 Det afgrænsede prognoseopslag kontrollerer først klientens minut- og timegrænser og genlæser brugerens gemte statistikvalg. Den fælles grænse på 24 opslag per UTC-døgn bruges kun, når valget er bekræftet. Ved opbevaring af et prognosebevis genlæser kaldet stadig samme valg og revision. Den målrettede prøve dækker fravalg, ukendt valg, brugt kvote og en ændring af valget under hentningen. Statistikindsamling og opgørelse står slået fra. Kildekontrol og faktisk levering afventer.
