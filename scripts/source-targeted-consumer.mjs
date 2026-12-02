@@ -375,16 +375,26 @@ export async function discoverTargetedSourceGate(env,sourceTreeSha256,dependenci
       }finally{clearTimeout(timer);controller.abort();}
     }
     const json=route=>bounded(getJson,route),repo='/repos/'+env.GITHUB_REPOSITORY;
-    const pulls=await json(repo+'/commits/'+env.GITHUB_SHA+'/pulls?per_page=100');
-    assert(Array.isArray(pulls)&&pulls.length<=100);
+    const associatedPulls=await json(repo+'/commits/'+env.GITHUB_SHA+'/pulls?per_page=100');
+    assert(Array.isArray(associatedPulls)&&associatedPulls.length<=100);
+    // GitHub can return an empty commit association immediately after a merge.
+    // The closed list is only a locator for the same exact, independently verified V4 receipt.
+    const fromRecentMerges=associatedPulls.length===0;
+    const pulls=fromRecentMerges
+      ? await json(repo+'/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10')
+      : associatedPulls;
+    assert(Array.isArray(pulls)&&pulls.length<=(fromRecentMerges?10:100));
     const candidates=pulls.filter(pull=>positive(pull.number)&&pull.state==='closed'
       &&typeof pull.merged_at==='string'&&Number.isFinite(Date.parse(pull.merged_at))
       &&pull.merge_commit_sha===env.GITHUB_SHA&&oid(pull.head?.sha)
       &&pull.head?.repo?.full_name===env.GITHUB_REPOSITORY&&pull.base?.ref==='main'
       &&pull.base?.repo?.full_name===env.GITHUB_REPOSITORY).sort((a,b)=>b.number-a.number);
-    assert(candidates.length<=4&&new Set(candidates.map(pull=>pull.number)).size===candidates.length);
+    assert(candidates.length<=(fromRecentMerges?1:4)
+      &&new Set(candidates.map(pull=>pull.number)).size===candidates.length);
+    const contracts=fromRecentMerges ? [CURRENT_CHANGE_SOURCE_CONTRACT]
+      : [CURRENT_CHANGE_SOURCE_CONTRACT,CURRENT_CONTRACT_SOURCE_CONTRACT,DOMAIN_TARGETED_SOURCE_CONTRACT,TARGETED_SOURCE_CONTRACT];
     for(const pull of candidates){
-     for(const contractId of [CURRENT_CHANGE_SOURCE_CONTRACT,CURRENT_CONTRACT_SOURCE_CONTRACT,DOMAIN_TARGETED_SOURCE_CONTRACT,TARGETED_SOURCE_CONTRACT]){
+     for(const contractId of contracts){
       const artifactName=artifactNameFor({contractId},{pullRequest:pull.number,head:pull.head.sha,sourceTreeSha256});
       const listing=await json(repo+'/actions/artifacts?name='+encodeURIComponent(artifactName)+'&per_page=100');
       assert(Array.isArray(listing.artifacts)&&Number.isSafeInteger(listing.total_count)
