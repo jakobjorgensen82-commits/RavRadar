@@ -1,6 +1,12 @@
+## 2. december — fælles kvote for prognosebevis til turstatistik
+
+Det afgrænsede prognoseopslag kontrollerer først klientens minut- og timegrænser og genlæser brugerens gemte statistikvalg. Den fælles grænse på 24 opslag per UTC-døgn bruges kun, når valget er bekræftet. Ved opbevaring af et prognosebevis genlæser kaldet stadig samme valg og revision. Den målrettede prøve dækker fravalg, ukendt valg, brugt kvote og en ændring af valget under hentningen. Statistikindsamling og opgørelse står slået fra. Kildekontrol og faktisk levering afventer.
+
 ## 2. december — standardrettigheder ved isoleret databasegendannelse
 
-Prøve #81 stoppede før genstart af Auth, da katalogkontrollen af den gendannede beskyttelsesfunktion ikke bestod. En isoleret PostgreSQL-prøve har reproduceret det samme afslag med Supabases standardrettigheder. Efter kontrol af funktionens identitet og arkivets migrationsjournal kan gendannelsen genanvende migrationens tilbagekaldelse, når de ekstra rettigheder svarer til de kendte standardrettigheder. Direkte og effektive rettigheder kontrolleres før tilknytning af triggerne. Kvitteringen angiver, om tilbagekaldelsen var nødvendig for hver gruppe. Årsagen i det konkrete arkiv og en fuld gendannelse af det skal stadig efterprøves.
+Prøve #81 stoppede før genstart af Auth på grund af ekstra standardrettigheder til beskyttelsesfunktionen. Prøve #82 gendannede samme arkiv, fjernede de kendte standardrettigheder og genoprettede UUID-spærringen. Prøven bekræftede arkivets data, lokal loginfunktion og lukning af prøvebasen.
+
+Ved sammenligning med en nyere slettejournal genoprettes arkivets beskyttelsesregler, før den isolerede kopi undersøges. Prøven optæller konti, hvis gendannede oprettelsestid svarer til den afsluttede sletning i den nyere journal, og kontrollerer ejer, lager og beskyttede referencer. Resultatet indeholder optællinger. Loginserveren forbliver stoppet under sammenligningen. Den eksisterende arkivkombination havde ingen afsluttede sletninger i perioden. En afprøvning med en nyere journal, der indeholder en afsluttet testsletning, afventer.
 
 ## 1. december — læs profiltriggeren og den aktuelle Auth-hook
 

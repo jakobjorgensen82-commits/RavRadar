@@ -1,10 +1,45 @@
-import { enforceRateLimits, fetchWithTimeout, GatewayError } from "./public-gateway.ts";
+import { fetchWithTimeout, GatewayError } from "./public-gateway.ts";
 import { tripStorageMode } from "./trip-store.ts";
 import { externalOwnerSubject, normalizeCloudflareGatewayUrl, tripGatewaySignature } from "./trip-storage.js";
 import { TRIP_FORECAST_WITNESS_PATH } from "./trip-forecast-witness-contract.js";
 
+const WITNESS_RATE_SCOPE = "trip-forecast-witness";
+
 export function tripForecastWitnessEnabled() {
   return Deno.env.get("TRIP_FORECAST_WITNESS_ENABLED") === "true";
+}
+
+async function consumeWitnessLimit(window: string, subjectHash: string, limit: number, windowSeconds: number) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !serviceKey) throw new GatewayError(503, "RATE_LIMIT_NOT_CONFIGURED");
+  const headers: Record<string, string> = { apikey: serviceKey, "Content-Type": "application/json" };
+  if (!serviceKey.startsWith("sb_secret_")) headers.Authorization = `Bearer ${serviceKey}`;
+  const response = await fetchWithTimeout(new URL("/rest/v1/rpc/consume_public_request_limit", url), {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ p_scope: `${WITNESS_RATE_SCOPE}:${window}`, p_subject_hash: subjectHash,
+      p_limit: limit, p_window_seconds: windowSeconds }),
+    redirect: "error",
+  }, 5_000);
+  if (!response.ok) throw new GatewayError(503, "RATE_LIMIT_UNAVAILABLE");
+  return (await response.json()) === true;
+}
+
+async function enforceWitnessClientLimits(request: Request) {
+  const secret = Deno.env.get("PUBLIC_RATE_LIMIT_SECRET") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!secret) throw new GatewayError(503, "RATE_LIMIT_NOT_CONFIGURED");
+  // Match the existing client buckets when separating the daily quota.
+  const forwarded = request.headers.get("x-real-ip") || request.headers.get("cf-connecting-ip")
+    || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const agent = request.headers.get("user-agent") || "unknown";
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = await crypto.subtle.sign("HMAC", key, encoder.encode(`${WITNESS_RATE_SCOPE}|${forwarded}|${agent}`));
+  const subject = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  const checks = await Promise.all([consumeWitnessLimit("minute", subject, 4, 60),
+    consumeWitnessLimit("hour", subject, 24, 3600)]);
+  if (checks.some(allowed => !allowed)) throw new GatewayError(429, "RATE_LIMITED");
 }
 
 async function readEnabledStatisticsPreference(request: Request) {
@@ -55,13 +90,14 @@ let lookupRunning = false;
 
 export async function captureOwnTripForecastWitness(request: Request, userId: string, tripId: string, clientObservationId: string) {
   if (!tripForecastWitnessEnabled() || tripStorageMode() !== "d1") return false;
-  await enforceRateLimits(request, "trip-forecast-witness", { minute: 4, hour: 24, globalDay: 24 });
+  await enforceWitnessClientLimits(request);
   const preference = await readEnabledStatisticsPreference(request);
   if (!preference) return false;
   const secret = Deno.env.get("TRIP_PSEUDONYM_SECRET_V1");
   if (!secret) throw new GatewayError(503, "TRIP_FORECAST_WITNESS_UNAVAILABLE");
   const owner = await externalOwnerSubject({ userId, secret });
   const identity = { trip_id: tripId, client_observation_id: clientObservationId, owner_subject: owner.subject };
+  if (!(await consumeWitnessLimit("global-day", "global", 24, 86400))) throw new GatewayError(429, "RATE_LIMITED");
   const { candidate } = await callWitnessGateway(identity);
   if (!candidate || lookupRunning) return false;
 
