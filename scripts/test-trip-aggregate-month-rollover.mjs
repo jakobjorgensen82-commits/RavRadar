@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {readHistoricalPrivateStudySources} from './lib/pages-closure-historical-test-input.mjs';
+import {isPrivateStudyMonthlyExport, privateStudyCron, privateStudyMonthlyAdmission}
+  from './lib/private-trip-study-cadence.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { advanceTripWeatherAggregateJob as advance }
   from '../cloudflare/trip-gateway/trip-aggregate-job.js';
@@ -956,7 +958,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
   const {fileURLToPath,pathToFileURL} = await import('node:url');
   const url = new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
   let source = fs.readFileSync(url,'utf8');
-  assert.equal((source.match(/^import /gm) ?? []).length,5);
+  assert.equal((source.match(/^import /gm) ?? []).length,6);
   source = source.replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'')
     .replaceAll('import.meta.url','moduleUrl');
   const secret = 'PRIVATE_FIXTURE_SENSITIVE';
@@ -972,13 +974,20 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
   const done = new Promise(resolve => {complete=resolve;});
   const context = {
     moduleUrl:url.href,path,pathToFileURL,
+    isPrivateStudyMonthlyExport:(env, now=options.now??Date.parse('2026-12-02T09:00:00Z')) =>
+      isPrivateStudyMonthlyExport(env,now),
+    Date:class extends Date {
+      static now() { return options.now ?? Date.parse('2026-12-02T09:00:00Z'); }
+    },
     process:{argv:['node',fileURLToPath(url)],env,exitCode:undefined},
     console:{log:line=>{stdout.push(line);complete();},error:line=>{stderr.push(line);complete();}},
     execFileSync:(command,args,config)=>{
       calls.read++;
       assert.equal(config.timeout,60000);assert.equal(config.maxBuffer,65536);
       if(command==='node'&&args[0]==='scripts/deploy-private-trip-study.mjs'){
-        assert.equal(config.env.GITHUB_EVENT_NAME,'schedule');assert.equal(config.env.PRIVATE_STUDY_EVENT_SCHEDULE,'47 6 1-2 * *');
+        assert.equal(config.env.GITHUB_EVENT_NAME,env.GITHUB_EVENT_NAME);
+        assert.equal(config.env.PRIVATE_STUDY_EVENT_SCHEDULE,env.PRIVATE_STUDY_EVENT_SCHEDULE);
+        assert.equal(config.env.PRIVATE_STUDY_MONTHLY_PERIOD,env.PRIVATE_STUDY_MONTHLY_PERIOD);
         assert.equal(config.env.TRIP_PRIVATE_STUDY_MODE,'plan');assert.equal(config.env.CLOUDFLARE_API_TOKEN,secret);
         for(const key of ['TRIP_PRIVATE_STUDY_APPLY_ALLOWED','TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED',
           'TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED','TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED'])assert.equal(config.env[key],'false');
@@ -1255,7 +1264,7 @@ test('frozen replay verifies one stored report before private publication withou
     assert.deepEqual(replay,report);assert.equal(aggregateCalls,0);assert.equal(verifyCalls,1);
     assert.deepEqual(f.header(),saved);assert.deepEqual(f.accounting(),[1,0]);
     const publisherUrl=new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
-    let source=fs.readFileSync(publisherUrl,'utf8');assert.equal((source.match(/^import /gm)||[]).length,5);
+    let source=fs.readFileSync(publisherUrl,'utf8');assert.equal((source.match(/^import /gm)||[]).length,6);
     source=source.replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'').replaceAll('import.meta.url','moduleUrl');
     source=source.slice(0,source.indexOf('if(process.argv[1]'));
     const baseEnv={GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW:'Private RavRadar trip weather study',GITHUB_REF:'refs/heads/main',
@@ -1265,7 +1274,7 @@ test('frozen replay verifies one stored report before private publication withou
       PRIVATE_STUDY_EXPORT_MODE:'frozen-replay',PRIVATE_STUDY_FROZEN_MONTH:frozenReplay.month,
       PRIVATE_STUDY_FROZEN_BINDING_SHA256:frozenReplay.modelBindingSha256,PRIVATE_STUDY_FROZEN_REPORT_SHA256:frozenReplay.reportSha256};
     const publish=async(overrides={})=>{
-      const context={moduleUrl:publisherUrl.href,path,pathToFileURL,process:{argv:['node',fileURLToPath(publisherUrl)],env:{...baseEnv,...overrides}},
+      const context={moduleUrl:publisherUrl.href,path,pathToFileURL,isPrivateStudyMonthlyExport,process:{argv:['node',fileURLToPath(publisherUrl)],env:{...baseEnv,...overrides}},
         execFileSync:(command,args)=>command==='node'?'Source gate: required=false; reason=synthetic-proof\n':args[0]==='fetch'?'':'a'.repeat(40)+'\n',
         readTripWeatherAggregate:input=>readTripWeatherAggregate({...input,fetchImpl}),
         publishPrivateTripStudyAdmin:(value,input)=>publishPrivateTripStudyAdmin(value,{...input,fetchImpl})};
@@ -1294,7 +1303,7 @@ test('frozen replay verifies one stored report before private publication withou
     assert.equal(verifyCalls,1);assert.equal(aggregateCalls,0);assert.equal(f.header().phase,'INVALIDATED');assert.equal(adminWrites,1);
     const workflow=fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8');
     for(const name of ['export_mode','frozen_month','frozen_binding_sha256','frozen_report_sha256'])assert(workflow.includes('inputs.'+name));
-    assert(workflow.includes('options: [ordinary, frozen-replay]'));assert(workflow.includes('group: ravradar-weather-production-v2'));
+    assert(workflow.includes('options: [ordinary, frozen-replay]'));assert(workflow.includes("&& 'ravradar-weather-production-v2'"));
     assert(workflow.includes('group: ravradar-trip-storage-production'));assert(workflow.includes('cancel-in-progress: false'));
   } finally {fixtures.forEach(f=>f.close());globalThis.fetch=originalFetch;}
 });
@@ -1390,13 +1399,73 @@ test('binary cell ordering preserves closed keys, candidates, noise order and fr
   }finally{globalThis.fetch=oldFetch;}
 });
 
+const monthlyEnv = {GITHUB_JOB:'private-study-export', PRIVATE_STUDY_MONTHLY_PERIOD:'2026-12',
+  GITHUB_EVENT_NAME:'schedule', PRIVATE_STUDY_EVENT_SCHEDULE:privateStudyCron, PRIVATE_STUDY_EXPORT_MODE:'ordinary'};
+const fallbackEnv = {...monthlyEnv,GITHUB_EVENT_NAME:'workflow_run',PRIVATE_STUDY_EVENT_SCHEDULE:''};
+
+test('private-study monthly admission verifies the pulse and holds after an earlier export attempt', async () => {
+  const now=Date.parse('2026-12-02T09:00:00Z');
+  const identity={repository:{id:1306858343},head_repository:{id:1306858343},
+    head_branch:'main',head_sha:'a'.repeat(40),run_attempt:1};
+  const current={...identity,id:202,event:'workflow_run',path:'.github/workflows/private-trip-weather-study.yml',
+    created_at:'2026-12-02T08:03:00Z'};
+  const prior={...current,id:201,event:'schedule',status:'completed',created_at:'2026-12-01T06:48:00Z'};
+  const parent={...identity,id:102,path:'.github/workflows/watch-missed-weather-schedule.yml',
+    workflow_id:368678463,event:'workflow_dispatch',status:'completed',conclusion:'success',
+    created_at:'2026-12-02T08:00:00Z',updated_at:'2026-12-02T08:03:00Z'};
+  const job={id:301,name:'Produce only private monthly blob in existing protected admin storage',
+    run_id:201,run_attempt:1,head_sha:identity.head_sha,status:'completed',conclusion:'success'};
+  const exportStep={name:'Fixed source and access checks then insert-only protected aggregate blob'};
+  const fixture=({run=current, event={action:'completed',repository:identity.repository,workflow_run:parent},
+    runs=[run,prior], jobs=[{...job,steps:[{...exportStep,conclusion:'skipped'}]}],
+    incomplete=false, clock=now}={}) => {
+    const calls=[];
+    return {calls,admit:()=>privateStudyMonthlyAdmission({
+      env:{...monthlyEnv,GITHUB_REPOSITORY:'jakobjorgensen82-commits/RavRadar',GITHUB_REF:'refs/heads/main',
+        GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:String(run.id),GITHUB_SHA:run.head_sha,GITHUB_EVENT_NAME:run.event},
+      event,now:clock,readMetadata:async route=>{
+        calls.push(route);
+        if(route.endsWith('/runs/'+run.id))return run;
+        if(route.includes('/workflows/private-trip-weather-study.yml/runs?')){
+          assert.match(route,/branch=main&created=%3E%3D2026-12-01T00%3A00%3A00.000Z&per_page=100$/);
+          return {total_count:runs.length+Number(incomplete),workflow_runs:runs};
+        }
+        assert.match(route,/\/runs\/201\/attempts\/1\/jobs\?per_page=100$/);
+        return {total_count:jobs.length,jobs};
+      },
+    })};
+  };
+  assert.deepEqual(await fixture().admit(),{due:true,period:'2026-12'});
+  const native={...prior,status:'in_progress'};
+  assert.deepEqual(await fixture({run:native,event:{schedule:privateStudyCron},runs:[native]}).admit(),
+    {due:true,period:'2026-12'});
+  for(const conclusion of ['success','failure',null]){
+    const steps=[{...exportStep,conclusion,started_at:'2026-12-01T06:49:00Z'}];
+    assert.deepEqual(await fixture({jobs:[{...job,steps}]}).admit(),{due:false});
+  }
+  await assert.rejects(fixture({incomplete:true}).admit(),/MONTHLY_INVENTORY/);
+  await assert.rejects(fixture({runs:[prior]}).admit(),/MONTHLY_INVENTORY/);
+  await assert.rejects(fixture({jobs:[{...job,steps:[]}]}).admit(),/MONTHLY_STEP/);
+  for (const invalid of [{head_sha:'b'.repeat(40)},{workflow_id:999},{run_attempt:2},
+    {head_repository:{id:999}},{conclusion:'failure'}]){
+    const foreign=fixture({event:{action:'completed',repository:identity.repository,workflow_run:{...parent,...invalid}}});
+    await assert.rejects(foreign.admit(),/MONTHLY_PARENT/);
+    assert.deepEqual(foreign.calls,[]);
+  }
+  const expired=fixture({clock:Date.parse('2026-12-03T00:00:00Z')});
+  assert.deepEqual(await expired.admit(),{due:false});
+  assert.deepEqual(expired.calls,[]);
+});
+
 test('private-study monthly schedule uses the actual fixed publisher without activation or retry', async () => {
-  const scheduled = { GITHUB_EVENT_NAME:'schedule', PRIVATE_STUDY_EVENT_SCHEDULE:'47 6 1-2 * *',
-    PRIVATE_STUDY_EXPORT_MODE:'ordinary' };
+  const scheduled = monthlyEnv;
   const success = await invokePrivateStudyOperatorFixture({ env:scheduled });
   assert.equal(success.failure,null);
   assert.equal(success.receipt?.kind,'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED');
   assert.deepEqual(success.calls,{read:5,aggregate:1,publish:1});
+  const fallback = await invokePrivateStudyOperatorFixture({env:fallbackEnv});
+  assert.equal(fallback.failure,null);
+  assert.deepEqual(fallback.calls,success.calls);
   const cases = [
     { env:{...scheduled,PRIVATE_STUDY_EVENT_SCHEDULE:'48 6 1-2 * *'},phase:'AUTHORITY' },
     { env:{...scheduled,PRIVATE_STUDY_EVENT_SCHEDULE:''},phase:'AUTHORITY' },
@@ -1404,12 +1473,15 @@ test('private-study monthly schedule uses the actual fixed publisher without act
     { env:{...scheduled,GITHUB_REF:'refs/heads/foreign'},phase:'AUTHORITY' },
     { env:{...scheduled,GITHUB_RUN_ATTEMPT:'2'},phase:'AUTHORITY' },
     { env:{...scheduled,TRIP_STORAGE_OPERATION:'existing-private-study-upgrade'},phase:'AUTHORITY' },
+    { env:{...scheduled,PRIVATE_STUDY_MONTHLY_PERIOD:'2026-11'},phase:'AUTHORITY' },
+    { env:{...fallbackEnv,GITHUB_JOB:'private-study-upgrade'},phase:'AUTHORITY' },
+    { env:fallbackEnv,now:Date.parse('2026-12-03T00:00:00Z'),phase:'AUTHORITY' },
     { env:{...scheduled,GITHUB_EVENT_NAME:'workflow_dispatch'},phase:'AUTHORITY' },
     { env:{...scheduled,PRIVATE_STUDY_EXPORT_MODE:'frozen-replay',PRIVATE_STUDY_FROZEN_MONTH:'2026-10',
       PRIVATE_STUDY_FROZEN_BINDING_SHA256:'a'.repeat(64),PRIVATE_STUDY_FROZEN_REPORT_SHA256:'b'.repeat(64)},phase:'AUTHORITY' },
   ];
   for (const item of cases) {
-    const result = await invokePrivateStudyOperatorFixture({env:item.env});
+    const result = await invokePrivateStudyOperatorFixture(item);
     assert.equal(result.failure?.phase,item.phase);
     assert.equal(result.failure.errorCode,'PRIVATE_STUDY_OPERATOR_AUTHORITY');
     assert.equal(result.failure.writeOutcome,'NOT_STARTED');
@@ -1432,11 +1504,13 @@ test('private-study monthly schedule uses the actual fixed publisher without act
 test('private-study monthly workflow only selects ordinary export and preserves the normal locks', () => {
   const source = fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8');
   assert(source.includes("  schedule:\n    - cron: '47 6 1-2 * *'\n"));
-  assert(source.includes("github.event_name == 'schedule' && 'export' || inputs.operation"));
-  assert(source.includes("github.event_name == 'schedule' && 'ordinary' || inputs.export_mode"));
+  assert(source.includes("github.event_name != 'workflow_dispatch' && 'export' || inputs.operation"));
+  assert(source.includes("github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode"));
   assert(source.includes("PRIVATE_STUDY_EVENT_SCHEDULE: " + '$' + '{{ github.event.schedule || ' + "'' }}"));
   assert(source.includes("test \"$PRIVATE_STUDY_EVENT_SCHEDULE\" = '47 6 1-2 * *'"));
-  assert.match(source,/group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(source,/&& 'ravradar-weather-production-v2'[^\n]*\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(source,/workflow_run:\n    workflows: \[[^\n]+\]\n    types: \[completed\]\n    branches: \[main\]/);
+  assert.match(source,/workflow_run\.head_sha == github\.sha/);
   const upgrade = source.slice(source.indexOf('  private-study-upgrade:'),source.indexOf('  private-study-export:'));
   const dispatch = upgrade.match(/^    if: \$\{\{ (.+) \}\}$/m);
   assert(dispatch, 'private study writes require an explicit manual operation');
@@ -1444,7 +1518,12 @@ test('private-study monthly workflow only selects ordinary export and preserves 
     condition.match(/^inputs\.operation == '([a-z-]+)'$/)?.[1]);
   assert.deepEqual(allowed.sort(), ['deliver', 'enable', 'plan', 'witness-off', 'witness-on']);
   const exported = source.slice(source.indexOf('  private-study-export:'));
-  assert(exported.includes("if: " + '$' + "{{ inputs.operation == 'export' || github.event_name == 'schedule' }}"));
+  assert(exported.includes("if: " + '$' + "{{ inputs.operation == 'export' || github.event_name != 'workflow_dispatch' }}"));
+  assert.match(exported,/needs: validate-operation/);
+  const credentialedStep=exported.indexOf('      - name: Fixed source and access checks');
+  assert(credentialedStep>exported.indexOf('run: node scripts/lib/private-trip-study-cadence.mjs'));
+  assert.doesNotMatch(exported.slice(0,credentialedStep),/secrets\./);
+  assert.match(exported.slice(credentialedStep),/steps\.monthly\.outputs\.due == 'true'/);
   assert.match(exported,/group: ravradar-trip-storage-production\n      cancel-in-progress: false/);
   assert.equal(exported.split('run: node scripts/publish-private-trip-weather-study.mjs').length,2);
   assert.doesNotMatch(exported,/allow_00[45678]|APPLY_ALLOWED|deploy-private-trip-study|upload-artifact/);
@@ -1452,7 +1531,7 @@ test('private-study monthly workflow only selects ordinary export and preserves 
 
 
 test('private-study monthly OFF is a successful no-op before account or aggregate inputs',async()=>{
-  const env={GITHUB_EVENT_NAME:'schedule',PRIVATE_STUDY_EVENT_SCHEDULE:'47 6 1-2 * *'};
+  const env=fallbackEnv;
   const off=await invokePrivateStudyOperatorFixture({env,activation:'off'});
   assert.equal(off.failure,null);assert.equal(off.exitCode,undefined);
   assert.equal(off.receipt.kind,'PRIVATE_STUDY_MONTHLY_SKIPPED');assert.equal(off.receipt.status,'SKIPPED_PRIVATE_AGGREGATION_OFF');

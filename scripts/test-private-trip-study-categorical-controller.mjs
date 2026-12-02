@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import {readHistoricalPrivateStudySources} from './lib/pages-closure-historical-test-input.mjs';
+import {isPrivateStudyMonthlyExport, privateStudyCron} from './lib/private-trip-study-cadence.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
@@ -290,6 +291,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
   const gatewayUrl='https://trip-study-fixture.example.workers.dev';
   let healthReads=0;
   const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,tripObservationSchemaVariant,
+    isPrivateStudyMonthlyExport:env=>isPrivateStudyMonthlyExport(env,Date.parse('2026-12-02T09:00:00Z')),
     exactRelativeModuleSpecifiers,verifyExistingWorkerBindings:attest,normalizeCloudflareGatewayUrl,
     PORTABLE_TRIP_R2_PROBE_BUCKET:'ravradar-turlog-restaurering-proeve',
     roundTripPortableTripSnapshot:async({snapshot,context,credentials})=>{
@@ -375,6 +377,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     },boundedFetch:transport,
     process:{platform:'linux',on(){},off(){},env:{GITHUB_EVENT_NAME:eventName,PRIVATE_STUDY_EVENT_SCHEDULE:eventSchedule,GITHUB_WORKFLOW:'Private RavRadar trip weather study',
       GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'123',GITHUB_SHA:head,
+      GITHUB_JOB:'private-study-export',PRIVATE_STUDY_MONTHLY_PERIOD:'2026-12',
       SUPABASE_PROJECT_ID:supabaseProject,SUPABASE_URL:edgeUrl,SUPABASE_ACCESS_TOKEN:'SYNTHETIC_NOT_A_CREDENTIAL',
       SUPABASE_PUBLISHABLE_KEY:'synthetic-publishable',TRIP_STORAGE_OPERATION:'existing-private-study-upgrade',TRIP_STORAGE_PRIVATE_STUDY:'1',
       TRIP_PRIVATE_STUDY_MODE:mode,TRIP_PRIVATE_STUDY_APPLY_ALLOWED:allow004,TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED:allow005,
@@ -668,7 +671,7 @@ test('private-study enable: raw workflow and controller are exact additive succe
 test('private-study monthly plan proves actual OFF or ON with no DDL or mutation',async()=>{
   for(const workerOff of [true,false]){
     const fx=controllerFixture({state:'EXACT_004_005_006_007',mode:'plan',allow007:'false',workerOff,
-      eventName:'schedule',eventSchedule:'47 6 1-2 * *'});
+      eventName:workerOff?'workflow_run':'schedule',eventSchedule:workerOff?'':privateStudyCron});
     try{
       const out=await fx.invoke();
       assert.equal(out.operation,'READ_ONLY_PLAN');assert.equal(out.privateAggregationEnabled,!workerOff);
@@ -686,7 +689,7 @@ test('private-study monthly plan rejects unknown flag, bad authority and incompl
   const valid={state:'EXACT_004_005_006_007',mode:'plan',allow007:'false',eventName:'schedule',eventSchedule:'47 6 1-2 * *'};
   for(const change of [
     {eventSchedule:'48 6 1-2 * *'},{mode:'enable'}, {allow007:'true'}, {eventName:'workflow_dispatch'},
-    {envOverrides:{GITHUB_RUN_ATTEMPT:'2'}},
+    {envOverrides:{GITHUB_RUN_ATTEMPT:'2'}}, {envOverrides:{PRIVATE_STUDY_MONTHLY_PERIOD:'2026-11'}},
     {failure:'plan-off-binding-missing'},{failure:'plan-off-binding-drift'},
     {failure:'monthly-unknown-flag'}, {state:'EXACT_004_005_006',workerOff:false},
   ]){
