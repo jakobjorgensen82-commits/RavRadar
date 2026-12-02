@@ -20,6 +20,10 @@ on:
         description: Optional later authenticated archive commitment for an isolated erasure comparison; archive only
         type: string
         default: ''
+      archive_replay_target_commitment:
+        description: Optional commitment to one completed erasure to replay in the owned local copy
+        type: string
+        default: ''
       archive_confirmation:
         description: RESTORE-PRIVATE-ARCHIVE-IN-ISOLATED-LOCAL-POSTGRES; archive modes only
         type: string
@@ -50,6 +54,7 @@ jobs:
           RESTORE_MODE: ${{ inputs.restore_mode }}
           RESTORE_ARCHIVE_INDEX_COMMITMENT: ${{ inputs.archive_index_commitment }}
           RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: ${{ inputs.later_journal_index_commitment }}
+          RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT: ${{ inputs.archive_replay_target_commitment }}
           RESTORE_ARCHIVE_CONFIRMATION: ${{ inputs.archive_confirmation }}
         run: |
           set -euo pipefail
@@ -76,6 +81,11 @@ jobs:
             test "$RESTORE_MODE" = archive
             [[ "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT" =~ ^rr-supabase-restore-v1:[a-f0-9]{64}$ ]]
             test "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT" != "$RESTORE_ARCHIVE_INDEX_COMMITMENT"
+          fi
+          if [[ -n "$RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT" ]]; then
+            test "$RESTORE_MODE" = archive
+            test -n "$RESTORE_LATER_JOURNAL_INDEX_COMMITMENT"
+            [[ "$RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT" =~ ^rr-supabase-erasure-replay-v1:[a-f0-9]{64}$ ]]
           fi
       - uses: actions/checkout@v7
         with:
@@ -128,6 +138,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head }}
           RESTORE_ARCHIVE_INDEX_COMMITMENT: ${{ inputs.archive_index_commitment }}
           RESTORE_LATER_JOURNAL_INDEX_COMMITMENT: ${{ inputs.later_journal_index_commitment }}
+          RESTORE_ARCHIVE_REPLAY_TARGET_COMMITMENT: ${{ inputs.archive_replay_target_commitment }}
           RESTORE_ARCHIVE_CONFIRMATION: ${{ inputs.archive_confirmation }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}

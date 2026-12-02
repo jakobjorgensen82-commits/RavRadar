@@ -1,3 +1,7 @@
+## 2. december — genanvend én bekræftet sletning i en isoleret backup
+
+Det manuelle arkivjob kan med en særskilt bekræftelse knytte én afsluttet sletning, den oprindelige kontogeneration og begge autentificerede arkiver sammen. Efter sammenligning af de originale data kontrollerer prøven slettejournalen og udfører kun den afgrænsede sletning i sin egen lokale kopi. Loginserveren åbnes kort på det isolerede net til afprøvningen. Den samme kontogeneration kontrolleres lige før sletning, og udstederen skal bagefter bekræfte fraværet. Når loginserveren er stoppet igen, etableres spærringen med den oprindelige journalpost. Slutkontrollen kræver nul rester af slettede konti og en uberørt kontrolbruger. Kvitteringen gælder den isolerede database, og D1 kræver sit eget bevis. Lokal afprøvning er gennemført. GitHub-kvalifikation og afprøvning med to faktiske arkiver afventer.
+
 ## 2. december — RavRadar-profil ved isoleret databasegendannelse
 
 Efter arkivets datakontrol kan den isolerede gendannelse tilknytte den kendte 4.0.43-trigger til den eksisterende profilfunktion. Funktionen og dens rettigheder kontrolleres før start af loginserveren. Den lokale prøvekonto skal få samme ID og mail i RavRadar-profilen og arkivets almindelige standardrolle uden tildelte rettigheder. Kvitteringen angiver særskilt, om profilen blev verificeret. En ukendt ældre profilfunktion uden en tilknyttet trigger får status uafklaret. GitHub-kontrol og prøve med et autentificeret arkiv afventer.
