@@ -571,6 +571,7 @@ function assertOwnedCacheNativePreparation(){
   const ownRoot='/own/source',node24='/tools/node24/bin/node';
   let calls=[],filesystem=0,failInstall=false,version='v24.0.0\n';
   const ownEnvironment={PATH:'/usr/bin',LANG:'C.UTF-8',RAVRADAR_SOURCE_NODE24:node24,
+    RUNNER_ENVIRONMENT:'github-hosted',ImageOS:'ubuntu24',
     GITHUB_TOKEN:'synthetic-never-forward',ACTIONS_RUNTIME_TOKEN:'synthetic-never-forward',
     NODE_OPTIONS:'synthetic-never-forward',SUPABASE_SERVICE_ROLE_KEY:'synthetic-never-forward'};
   const fakeFs={constants:{O_WRONLY:1,O_CREAT:2,O_EXCL:4,O_NOFOLLOW:8},
@@ -586,6 +587,7 @@ function assertOwnedCacheNativePreparation(){
       calls.push({executable,args:Array.from(args),options});
       for(const key of ['GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','SUPABASE_SERVICE_ROLE_KEY','NODE_OPTIONS'])
         assert.equal(options.env[key],undefined);
+      assert.equal(options.env.RUNNER_ENVIRONMENT,undefined);assert.equal(options.env.ImageOS,undefined);
       if(args[0]==='--version')return version;
       assert.equal(executable,node24);
       assert.deepEqual(Array.from(args),['/tools/node24/lib/node_modules/npm/bin/npm-cli.js','ci','--ignore-scripts','--no-audit','--no-fund']);
@@ -605,6 +607,10 @@ function assertOwnedCacheNativePreparation(){
   assert.equal(dependency.program,node24);assert.deepEqual(Array.from(dependency.args),['scripts/test-owned-dmi-cache-dependency.mjs']);
   assert.equal(native.program,'python');assert.deepEqual(Array.from(native.args),
     ['-B','scripts/test-owned-dmi-grib-save-native.py','--node24-path',node24]);
+  assert.equal(dependency.env.RUNNER_ENVIRONMENT,undefined);assert.equal(dependency.env.ImageOS,undefined);
+  assert.deepEqual({...native.env},{...runtime.environment,RUNNER_ENVIRONMENT:'github-hosted',ImageOS:'ubuntu24'});
+  delete ownEnvironment.ImageOS;
+  assert(!Object.hasOwn(functions.ownedCacheNativeInvocation(OWNED_CACHE_NATIVE_COMMAND,runtime).env,'ImageOS'));
   assert(!native.args.includes('--official-sdk-only'),'Whole-file owner must execute the whole normal file');
   assert.throws(()=>functions.ownedCacheNativeInvocation(OWNED_CACHE_NATIVE_COMMAND+' --unknown',runtime),/COMMAND_REFUSED/);
   failInstall=true;assert.throws(()=>prepare(CURRENT_CONTRACT_COMMANDS.ownedCacheNative),/PREREQUISITE_FAILED/);failInstall=false;

@@ -750,6 +750,17 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True,
                                     lease_wait=lease_wait)
 
+    def test_terminal_progress_compact_finalize_stops_held_cohort(self):
+        self.assertEqual(sys.platform, 'linux', 'NATIVE_LINUX_REQUIRED; not a skip')
+        # A fresh short CI runner can have less uptime than the simulated
+        # elapsed portion of the handoff. Keep the kernel clock and deadline real.
+        elapsed_ms = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
+        minimum_ms = 240_000 - TERMINAL_NEAR_EXPIRY_MS
+        if elapsed_ms < minimum_ms:
+            time.sleep((minimum_ms - elapsed_ms) / 1_000)
+        self.official_chain(finalize_ok=False, ciphertext=True, staged_roundtrip=True,
+                            staged_hold_cohort=True, snapshot_version=3)
+
     def terminal_deadline_evidence(self):
         self.assertEqual(sys.platform, 'linux', 'NATIVE_LINUX_REQUIRED; not a skip')
         self.assertGreaterEqual(time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000,

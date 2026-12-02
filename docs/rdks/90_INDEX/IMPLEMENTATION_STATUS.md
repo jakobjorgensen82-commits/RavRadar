@@ -1,3 +1,7 @@
+## 2. december — reserve for den daglige kapacitetsmåling af turlageret
+
+Den eksisterende kapacitetsmåling kan også starte efter den firetimers planlægningskontrol. Den læser GitHubs afsluttede måletrin siden dagens ordinære tid kl. 06.37 UTC. En allerede gennemført måling i perioden springer den nye læsning over. De to udløsere deler pladsen i køen, og Cloudflare-adgangen bruges først ved selve målingen. Den særskilte backupkontrol beholder sin tidsplan. Virkning i GitHub og drift afventer.
+
 ## 2. december — genanvend én bekræftet sletning i en isoleret backup
 
 Det manuelle arkivjob kan med en særskilt bekræftelse knytte én afsluttet sletning, den oprindelige kontogeneration og begge autentificerede arkiver sammen. Efter sammenligning af de originale data kontrollerer prøven slettejournalen og udfører kun den afgrænsede sletning i sin egen lokale kopi. Loginserveren åbnes kort på det isolerede net til afprøvningen. Den samme kontogeneration kontrolleres lige før sletning, og udstederen skal bagefter bekræfte fraværet. Når loginserveren er stoppet igen, etableres spærringen med den oprindelige journalpost. Slutkontrollen kræver nul rester af slettede konti og en uberørt kontrolbruger. Kvitteringen gælder den isolerede database, og D1 kræver sit eget bevis. Lokal afprøvning er gennemført. GitHub-kvalifikation og afprøvning med to faktiske arkiver afventer.
