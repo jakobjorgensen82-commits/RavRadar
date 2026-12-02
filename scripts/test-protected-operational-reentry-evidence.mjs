@@ -13,8 +13,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
-import { computeRavScorePublicBrowserClosure } from './lib/ravscore-public-browser-closure.mjs';
+import { writeOperationalPublicationFixture } from './lib/test-operational-publication-fixture.mjs';
 import {
   PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as policy,
   buildProtectedOperationalEvidenceArchive,
@@ -23,6 +22,7 @@ import {
   readReentryMainHead,
   restoreProtectedOperationalEvidence,
   validateProtectedOperationalEvidencePointer,
+  readArchivedPublicationBytesFromR2,
   verifyArchivedOperationalEvidenceFromR2,
 } from './protected-operational-reentry-evidence.mjs';
 import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
@@ -160,72 +160,8 @@ test('historical pre-POST closure refuses other owners, incomplete logs and unsa
   // complete log; no private log is committed or invented for these tests.
 });
 
-async function fixture(directory, { deploymentId, hour = '10', sourceHead = 'a'.repeat(40) }) {
-  await fs.mkdir(directory, { recursive: true });
-  const binding = ravScoreModelBinding();
-  const closure = (await computeRavScorePublicBrowserClosure({ root })).manifest;
-  const contractText = await fs.readFile(path.join(root, 'js/core/ravscore-model-contract.js'), 'utf8');
-  const bundleText = await fs.readFile(path.join(root, 'js/core/ravscore-model-bundle.generated.js'), 'utf8');
-  const implementation = { implementationClosureSha256: 'e'.repeat(64) };
-  const [, runId, runAttempt] = deploymentId.match(/^pages-([0-9]+)-([0-9]+)$/);
-  const manifest = {
-    schemaVersion: 4,
-    generatedAt: `2026-09-19T${hour}:05:00.000Z`,
-    productionReferenceAt: `2026-09-19T${hour}:00:00.000Z`,
-    datasetId: `rr-20260919${hour}0000-210`,
-    complete: true,
-    zoneCount: 210,
-    coastalPartCount: 673,
-    ravScoreModelBinding: clone(binding),
-    ravScoreRuntime: { modelBinding: clone(binding) },
-  };
-  const seal = {
-    schemaVersion: 'ravscore-operational-pages-artifact-seal-v1',
-    repository,
-    runId: Number(runId),
-    runAttempt: Number(runAttempt),
-    headSha: sourceHead,
-    ref: 'refs/heads/main',
-    attemptId: deploymentId,
-    artifactId: Number(runId) + 1000,
-    artifactName: 'github-pages',
-    artifactDigestSha256: 'b'.repeat(64),
-    artifactSizeBytes: 12345,
-    targetPublicManifestSha256: sha256CanonicalJson(manifest),
-    targetImplementationClosureSha256: implementation.implementationClosureSha256,
-    targetModelBinding: clone(binding),
-    createdAt: `2026-09-19T${hour}:06:00.000Z`,
-    privatePayloadIncluded: false,
-  };
-  const handoff = {
-    schemaVersion: 'ravscore-operational-deploy-handoff-v2',
-    action: 'integrated',
-    sourceHead,
-    centralVersion: 3,
-    legacySourceRequired: false,
-    checkpointDisposition: 'READY_PUBLISHED',
-    checkpointDispositionSha256: 'c'.repeat(64),
-    checkpointDatasetId: manifest.datasetId,
-    checkpointRuntimeAuditSha256: 'd'.repeat(64),
-    checkpointBuildOutcome: 'success',
-    checkpointSaveOutcome: 'success',
-    checkpointPublishOutcome: 'success',
-    privatePayloadIncluded: false,
-  };
-  const writes = {
-    'manifest.json': JSON.stringify(manifest),
-    'handoff.json': JSON.stringify(handoff),
-    'pages-artifact-seal.json': JSON.stringify(seal),
-    'target-binding.json': JSON.stringify(binding),
-    'target-public-closure.json': JSON.stringify(closure),
-    'target-contract.js': contractText,
-    'target-bundle.generated.js': bundleText,
-    'public-audit.json': JSON.stringify({ datasetId: manifest.datasetId, privatePayloadIncluded: false }),
-    'checkpoint-disposition.json': JSON.stringify({ datasetId: manifest.datasetId, privatePayloadIncluded: false }),
-    'checkpoint-runtime-audit.json': JSON.stringify({ datasetId: manifest.datasetId, privatePayloadIncluded: false }),
-  };
-  await Promise.all(Object.entries(writes).map(([name, text]) => fs.writeFile(path.join(directory, name), text)));
-  return { binding, closure, implementation, manifest, seal };
+function fixture(directory, options) {
+  return writeOperationalPublicationFixture(directory, { ...options, repository });
 }
 
 function remote() {
@@ -1255,6 +1191,8 @@ test('an archived pointer verifies exact R2 publication files without original S
       },
     };
     let start = transport.events.length;
+    const backupBytes = await readArchivedPublicationBytesFromR2(options);
+    assert.deepEqual(backupBytes, archived.built.archive);
     const result = await verifyArchivedOperationalEvidenceFromR2(options);
     assert.deepEqual(result, { fileCount: (await fs.readdir(archived.directory)).length });
     assert(transport.events.length > start);
@@ -1279,6 +1217,16 @@ test('an archived pointer verifies exact R2 publication files without original S
     await assert.rejects(verifyArchivedOperationalEvidenceFromR2(options),
       { code: 'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE' });
     assert.deepEqual(transport.events.slice(start), Array(6).fill('r2-GET'));
+    start = transport.events.length;
+    const restored = await verifyArchivedOperationalEvidenceFromR2({ ...options, backupBytes });
+    assert.deepEqual(restored, result);
+    const changed = Buffer.from(backupBytes);
+    changed[0] ^= 1;
+    await assert.rejects(verifyArchivedOperationalEvidenceFromR2({ ...options, backupBytes: changed }),
+      /object integrity is invalid/);
+    await assert.rejects(verifyArchivedOperationalEvidenceFromR2({ ...options, backupBytes: null }),
+      /object integrity is invalid/);
+    assert.deepEqual(transport.events.slice(start), []);
     assert.deepEqual(await fs.readdir(runnerTemp), []);
     transport.check();
   } finally {

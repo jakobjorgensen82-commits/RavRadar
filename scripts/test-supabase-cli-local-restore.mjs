@@ -603,9 +603,10 @@ function archiveErasureReplaySelection(env,laterJournalCommitment){
   return match[1];
 }
 
-async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env,archive=null,comparisonSide=null}={}){
+async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env,archive=null,comparisonSide=null,withPublicationBackup=false}={}){
   need(/^[a-f0-9]{64}$/.test(indexCommitmentSha256),'ARCHIVE_INDEX_COMMITMENT');
   need([null,'restored','journal'].includes(comparisonSide),'ARCHIVE_COMPARISON_SIDE');
+  need(typeof withPublicationBackup==='boolean'&&(!withPublicationBackup||comparisonSide===null),'ARCHIVE_PUBLICATION_BACKUP_MODE');
   const area=path.join(c.root,comparisonSide==='journal'?'archive-journal-materialization':'archive-materialization');
   await fs.mkdir(area,{mode:0o700});
   const destination=path.join(area,'sql');
@@ -618,9 +619,18 @@ async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env
   const remaining=c.deadline-Date.now();need(remaining>0,'OPERATION_DEADLINE');
   const signal=AbortSignal.timeout(remaining);
   const materialize=archive??(await import('./archive-supabase-database-backup.mjs')).runSupabaseDatabaseArchive;
+  let publicationBackup,publicationBackupCallbacks=0;
   const receipt=await materialize({mode:'materialize',destination,indexCommitmentSha256,
     ...(comparisonSide===null?{}:{includeCaptureWindow:true})},{env:archiveEnv,signal,
+    ...(withPublicationBackup?{receivePublicationBackup(companion){
+      need(++publicationBackupCallbacks===1&&companion&&Object.keys(companion).sort().join(',')==='bytes,documentVersion'
+        &&Number.isSafeInteger(companion.documentVersion)&&companion.documentVersion>0
+        &&Buffer.isBuffer(companion.bytes)&&companion.bytes.length>0&&companion.bytes.length<=10*1024*1024,
+      'ARCHIVE_PUBLICATION_BACKUP_RECEIPT');
+      publicationBackup={documentVersion:companion.documentVersion,bytes:Buffer.from(companion.bytes)};
+    }}:{}),
     fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal})});
+  need(publicationBackupCallbacks===0||publicationBackupCallbacks===1&&publicationBackup,'ARCHIVE_PUBLICATION_BACKUP_RECEIPT');
   need(receipt?.status==='R2_BOOTSTRAP_FIVE_SQL_FILES_MATERIALIZED_ONLY'&&receipt.indexCommitmentSha256===indexCommitmentSha256
     &&!Object.hasOwn(receipt,'indexSha256')&&!Object.hasOwn(receipt,'candidates')
     &&receipt.remoteArchiveVerified===true&&receipt.materializationCompleted===true&&receipt.selectionRequired===false
@@ -633,7 +643,8 @@ async function materializeArchiveInputs(c,indexCommitmentSha256,{env=process.env
     &&f.bytes>0&&f.bytes<=ARCHIVE_SQL.fileBytes&&/^[a-f0-9]{64}$/.test(f.sha256??''),'ARCHIVE_FILE_DESCRIPTOR');total+=f.bytes;}
   need(total===receipt.totalSqlBytes&&Number.isSafeInteger(total)&&total<=ARCHIVE_SQL.totalBytes,'ARCHIVE_TOTAL_BYTES');
   const actual=(await fs.readdir(destination)).sort();assert.deepEqual(actual,[...ARCHIVE_FILES].sort());
-  const materialized={directory:destination,files:receipt.files,totalSqlBytes:total,manifestSha256:receipt.manifestSha256};
+  const materialized={directory:destination,files:receipt.files,totalSqlBytes:total,manifestSha256:receipt.manifestSha256,
+    ...(publicationBackup?{publicationBackup}:{})};
   if(comparisonSide===null)return materialized;
   const capture=receipt.captureWindow;
   const canonicalTime=time=>typeof time==='string'&&Number.isFinite(Date.parse(time))&&new Date(time).toISOString()===time;
@@ -2956,7 +2967,7 @@ async function replayOneArchivedErasure(c,b,{restored,journal,commitment,verifie
     authAbsenceVerified:true,exactHistoricalFence:true,controlPreserved:true,d1AcknowledgementCopied:false}};
 }
 
-async function verifyRestoredPublicationFiles(c, b) {
+async function verifyRestoredPublicationFiles(c, b, companion) {
   const {PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY: policy, verifyArchivedOperationalEvidenceFromR2} =
     await import('./protected-operational-reentry-evidence.mjs');
   const rows = await query(c, b, 'ARCHIVE_PUBLICATION_POINTER', `
@@ -2968,9 +2979,11 @@ async function verifyRestoredPublicationFiles(c, b) {
       limit 2
     ) as row_data;`);
   need(Array.isArray(rows) && rows.length === 1, 'ARCHIVE_PUBLICATION_POINTER_UNAVAILABLE');
+  need(!companion||rows[0].version===companion.documentVersion,'ARCHIVE_PUBLICATION_BACKUP_VERSION');
   c.stage = 'ARCHIVE_PUBLICATION_FILES_R2';
   return verifyArchivedOperationalEvidenceFromR2({
     pointerRow: rows[0], repository: process.env.GITHUB_REPOSITORY, runnerTemp: c.root,
+    ...(companion?{backupBytes:companion.bytes}:{}),
   });
 }
 
@@ -2983,7 +2996,7 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
   need((await query(c,b,'ARCHIVE_TARGET_EMPTY','select to_jsonb((select count(*) from auth.users)=0);'))===true,'ARCHIVE_TARGET_NOT_EMPTY');
   await auditArchiveSystemRoles(c,b,indexCommitmentSha256);
   const archive=await materializeArchiveInputs(c,indexCommitmentSha256,
-    compareJournal?{comparisonSide:'restored'}:{});c.dumps=archive.files;
+    compareJournal?{comparisonSide:'restored'}:{withPublicationBackup:true});c.dumps=archive.files;
   c.archiveRelationInventory=await collectArchiveRelationInventory(c,archive);
   await command(c,'QUIESCE_B_AUTH','docker',['stop','--time','10',b.auth],{maxMs:30_000});
   await observeArchiveLocalAuthBootstrap(c,b);
@@ -3011,7 +3024,8 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     return replayOneArchivedErasure(c,b,{restored:archive,journal,commitment:replayCommitment,verifiedCopy,
       comparison:readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true})});
   }
-  const archivedPublicationFiles=verifyPublicationFiles?await verifyRestoredPublicationFiles(c,b):null;
+  const archivedPublicationFiles=verifyPublicationFiles||archive.publicationBackup
+    ?await verifyRestoredPublicationFiles(c,b,archive.publicationBackup):null;
   await startOwnedArchiveAuth(c,b,'RESTART_B_AUTH');
   const legacySignupProfileVerified=await verifyArchiveAuthFunction(c,b,managedAuthTriggers);
   return {status:'PASS',scope:'authenticated-archive-isolated-sql-restore',sourceHead:process.env.EXPECTED_HEAD_SHA,cliVersion:P.cli,
@@ -4694,12 +4708,36 @@ ${syntheticNativeActivityInstrumentationSql()}`);
 
   test('archive materialization uses the existing read-only API and isolated master/R2 environment',async()=>{
     await ownArchive(async({c,env,index,materialize,getObserved})=>{
-      const archive=await materializeArchiveInputs(c,index,{env,archive:materialize});
+      const archive=await materializeArchiveInputs(c,index,{env,archive:(options,dependencies)=>{
+        assert(!Object.hasOwn(dependencies,'receivePublicationBackup'));
+        return materialize(options,dependencies);
+      }});
       assert.equal(archive.files.length,5);assert(!Object.hasOwn(archive,'indexSha256'));assert(getObserved());
       const child=restoreChildEnvironment({...env,PATH:'synthetic-path'},path.join(c.root,'home'),c.root);
       assert.deepEqual(Object.keys(child).sort(),['PATH','HOME','TMPDIR','LANG','LC_ALL','CI','SUPABASE_TELEMETRY_DISABLED'].sort());
       for(const key of Object.keys(env).filter(k=>k!=='RUNNER_TEMP'))assert(!Object.hasOwn(child,key));
     });
+  });
+  test('ordinary archive materialization accepts one bounded in-process publication backup',async()=>{
+    const bytes=Buffer.from('synthetic publication evidence');
+    for(const callbacks of [[],[{documentVersion:7,bytes}],
+      [{documentVersion:0,bytes}],[{documentVersion:7,bytes:new Uint8Array(1)}],
+      [{documentVersion:7,bytes},{documentVersion:7,bytes}]]){
+      await ownArchive(async({c,env,index,materialize})=>{
+        const run=materializeArchiveInputs(c,index,{env,withPublicationBackup:true,archive:async(options,dependencies)=>{
+          const receipt=await materialize(options,dependencies);
+          for(const callback of callbacks)dependencies.receivePublicationBackup(callback);
+          return receipt;
+        }});
+        if(callbacks.length>1||callbacks.some(callback=>callback.documentVersion!==7||!Buffer.isBuffer(callback.bytes))){
+          await assert.rejects(run,{code:'ARCHIVE_PUBLICATION_BACKUP_RECEIPT'});
+        }else{
+          const result=await run;
+          assert.deepEqual(result.publicationBackup,callbacks[0]);
+          if(callbacks.length)assert.notEqual(result.publicationBackup.bytes,bytes);
+        }
+      });
+    }
   });
   test('only the pinned setup registry reaches the Supabase CLI without archive or registry credentials',()=>{
     const env={PATH:'synthetic-path',SUPABASE_INTERNAL_IMAGE_REGISTRY:'ghcr.io',

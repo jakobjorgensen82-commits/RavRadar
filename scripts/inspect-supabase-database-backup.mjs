@@ -1,7 +1,6 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {DB_REMOTE_BACKUP_POLICY, inspectSupabaseDatabaseBackupStock} from './archive-supabase-database-backup.mjs';
-import {DB_BACKUP_CIPHER_LIMITS} from './seal-supabase-database-export.mjs';
+import {DB_BACKUP_CAPTURE_RESERVATION_BYTES,DB_REMOTE_BACKUP_POLICY,inspectSupabaseDatabaseBackupStock} from './archive-supabase-database-backup.mjs';
 import {confirmDatabaseBackupMain, requireNoUnresolvedDatabaseCapture} from './supabase-backup-lifecycle.mjs';
 
 const workflow = 'Inspect RavRadar database backup stock';
@@ -28,7 +27,7 @@ export async function inspectDatabaseBackupPlan({env=process.env, confirmMain=co
   }
   confirmMain(env);
   const bucketLimitBytes = DB_REMOTE_BACKUP_POLICY.maximumBucketBytes;
-  const reservedCaptureBytes = DB_BACKUP_CIPHER_LIMITS.wireBytes;
+  const reservedCaptureBytes = DB_BACKUP_CAPTURE_RESERVATION_BYTES;
   return {
     status: 'DATABASE_BACKUP_STOCK_INSPECTED',
     expectedArchiveCurrent: true,

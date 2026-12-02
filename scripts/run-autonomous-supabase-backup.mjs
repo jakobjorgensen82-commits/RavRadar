@@ -4,10 +4,9 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {runHostedSupabaseBackup} from './run-hosted-supabase-backup.mjs';
 import {inspectSupabaseDatabaseBackupLifecycle,rotateSupabaseDatabaseBackups,persistSupabaseDatabaseRestoreReceipt,
-  DB_REMOTE_BACKUP_POLICY} from './archive-supabase-database-backup.mjs';
+  DB_BACKUP_CAPTURE_RESERVATION_BYTES,DB_REMOTE_BACKUP_POLICY} from './archive-supabase-database-backup.mjs';
 import {verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,DATABASE_BACKUP_INTERVAL_MS,DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED,
   databaseRestoreCommitment,databaseReserveReceiptReady} from './supabase-backup-lifecycle.mjs';
-import {DB_BACKUP_CIPHER_LIMITS} from './seal-supabase-database-export.mjs';
 
 const need=(ok,code)=>{if(!ok){const e=new Error(code);e.code=code;throw e;}};
 const pick=(env,keys)=>Object.fromEntries(keys.filter(k=>typeof env[k]==='string').map(k=>[k,env[k]]));
@@ -87,7 +86,7 @@ export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies
     :age>=DATABASE_BACKUP_INTERVAL_MS?'capture':null;
   if(!action)return {status:'DATABASE_BACKUP_SKIPPED_NOT_DUE',proceed:false,privateAccessStarted:true,...measuredPlanStock};
   if(action==='capture')need(Number.isSafeInteger(current.usedBytes)&&current.usedBytes>=0
-    &&current.usedBytes+DB_BACKUP_CIPHER_LIMITS.wireBytes<=DB_REMOTE_BACKUP_POLICY.maximumBucketBytes,
+    &&current.usedBytes+DB_BACKUP_CAPTURE_RESERVATION_BYTES<=DB_REMOTE_BACKUP_POLICY.maximumBucketBytes,
     'R2_CAPTURE_HEADROOM');
   if(phase==='plan')return {status:'DATABASE_BACKUP_MAINTENANCE_DUE',action,proceed:true,privateAccessStarted:true,...measuredPlanStock};
   if(action==='restore'){

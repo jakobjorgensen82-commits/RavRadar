@@ -315,6 +315,7 @@ const PATH_AREAS=freeze({
     'scripts/test-ravscore-operational-pages-recovery.mjs',
     'scripts/test-ravscore-operational-pages-deployment.mjs',
     'scripts/test-protected-operational-reentry-evidence.mjs',
+    'scripts/lib/test-operational-publication-fixture.mjs',
   ],
   workflowSupport:[
     'scripts/write-support-run-metadata.mjs',
@@ -533,6 +534,7 @@ const PATH_AREAS=freeze({
     'scripts/lib/pg-restore-account-erasure-comparison.mjs',
     'scripts/lib/pg-restore-managed-auth-triggers.mjs',
     'scripts/test-archive-supabase-database-backup.mjs',
+    'scripts/lib/test-operational-publication-fixture.mjs',
   ],
   mailOwnerProbe:[
     '.github/workflows/test-owner-notice-mail.yml',
