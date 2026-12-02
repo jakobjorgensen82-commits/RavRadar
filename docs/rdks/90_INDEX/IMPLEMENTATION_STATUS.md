@@ -1,3 +1,7 @@
+## 2. december — find den beståede kildekontrol lige efter en fletning
+
+Backupjob #13 stoppede før database og R2, fordi GitHubs liste over pull requests for den nye commit var tom. Den lukkede pull request viste allerede præcis den flettede commit og den beståede kontrol. Ved en tom liste søger læseren nu efter den samme commit blandt de ti senest opdaterede lukkede pull requests mod hovedgrenen. Den kan finde én aktuel V4-kvittering. Den eksisterende kontrol genlæser fortsat den præcise fletning, den beståede kørsel, kvitteringen, dens grundlag og eventuelle efterfølgende afslag. Et tvetydigt opslag giver ingen tilladelse. GitHub-kvalifikation og normal genlæsning afventer.
+
 ## 2. december — bevar udgivelsesfilerne med databasebackuppen
 
 Den isolerede prøve #84 stoppede efter sammenligningen af arkivdata. Ingen af de seks R2-pladser havde længere den udgivelse, som databasebackup #12 pegede på. De pladser følger de løbende udgivelser. Databasebackuppen har sin egen opbevaringstid.

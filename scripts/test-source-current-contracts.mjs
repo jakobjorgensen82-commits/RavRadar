@@ -1197,6 +1197,7 @@ function rebuildMaps(){
     head:{sha:base,repo:{full_name:native.ORIGIN.repository}},base:{ref:'main',repo:{full_name:native.ORIGIN.repository}}};
   maps=new Map([[actions+'/runs/'+fullRun,run(false)],[repo+'/pulls/'+fullPr,fullPull],
     [repo+'/commits/'+base+'/pulls?per_page=100',[fullPull]],
+    [repo+'/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10',[]],
     [actions+'/runs/'+fullRun+'/attempts/1/jobs?per_page=100',{total_count:1,jobs:[fullJobBody]}],
     [actions+'/runs/'+fullRun+'/artifacts?per_page=100',{total_count:2,artifacts:[fullMeta,phaseMeta]}],
     [actions+'/artifacts?name='+encodeURIComponent(fullName)+'&per_page=100',{total_count:1,artifacts:[fullMeta]}],
@@ -2171,6 +2172,34 @@ try{
   assert.equal(consumer.verifiedMainSourceFrontier(accepted).commit,main);
   assert.equal(consumer.verifiedMainSourceFrontier(clone(accepted)),null);
   assert.equal(consumer.verifiedMainSourceFrontier({required:false}),null);
+
+  const recentMergesRepo='/repos/'+context.GITHUB_REPOSITORY;
+  const associatedPullsRoute=recentMergesRepo+'/commits/'+main+'/pulls?per_page=100';
+  const recentMergesRoute=recentMergesRepo+'/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10';
+  const expectedPull=currentPull();
+  const unrelatedPull=clone(expectedPull);
+  unrelatedPull.merge_commit_sha=base;
+  maps.set(associatedPullsRoute,[]);
+  maps.set(recentMergesRoute,[unrelatedPull,expectedPull]);
+  const fromRecentMerges=await discover(context,content,{...freshAccess(),readGit});
+  assert.deepEqual(fromRecentMerges.locator,found.locator);
+  assert.equal(fromRecentMerges.deliveryAuthority,false);
+  assert.equal((await decide(fromRecentMerges.locator,context,{...freshAccess(),readGit})).required,false);
+
+  maps.set(recentMergesRoute,[expectedPull,expectedPull]);
+  assert.equal((await discover(context,content,{...freshAccess(),readGit})).frontierAvailability,'UNPROVED');
+  maps.set(recentMergesRoute,[unrelatedPull]);
+  assert.equal((await discover(context,content,{...freshAccess(),readGit})).frontierAvailability,'MISSING');
+
+  maps.set(associatedPullsRoute,[unrelatedPull]);
+  maps.set(recentMergesRoute,[expectedPull]);
+  const readsBeforeNonemptyIndex=observedRoutes.length;
+  assert.equal((await discover(context,content,{...freshAccess(),readGit})).required,true);
+  assert.equal(observedRoutes.slice(readsBeforeNonemptyIndex).includes(recentMergesRoute),false);
+  cases+=4;
+  scenarios.push('an empty merge index may locate only one exact V4 PR without granting authority');
+  rebuildMaps();
+
   const regularMerge=main;
   try{
     for(const [parent,required] of [[base,false],[head,true]]){
