@@ -505,6 +505,7 @@ const PATH_AREAS=freeze({
   ],
   backupConfirmation:[
     '.github/workflows/monitor-trip-storage.yml',
+    'scripts/monitor-trip-storage-cadence.mjs',
     'scripts/monitor-database-backup-confirmation.mjs',
     'scripts/test-monitor-database-backup-confirmation.mjs',
   ],

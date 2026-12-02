@@ -1,3 +1,7 @@
+## 2. december — reserve for den daglige kapacitetsmåling af turlageret
+
+Den eksisterende kapacitetsmåling kan også starte efter den firetimers planlægningskontrol. Den læser GitHubs afsluttede måletrin siden dagens ordinære tid kl. 06.37 UTC. En allerede gennemført måling i perioden springer den nye læsning over. De to udløsere deler pladsen i køen, og Cloudflare-adgangen bruges først ved selve målingen. Den særskilte backupkontrol beholder sin tidsplan. Virkning i GitHub og drift afventer.
+
 ## 2. december — RavRadar-profil ved isoleret databasegendannelse
 
 Efter arkivets datakontrol kan den isolerede gendannelse tilknytte den kendte 4.0.43-trigger til den eksisterende profilfunktion. Funktionen og dens rettigheder kontrolleres før start af loginserveren. Den lokale prøvekonto skal få samme ID og mail i RavRadar-profilen og arkivets almindelige standardrolle uden tildelte rettigheder. Kvitteringen angiver særskilt, om profilen blev verificeret. En ukendt ældre profilfunktion uden en tilknyttet trigger får status uafklaret. GitHub-kontrol og prøve med et autentificeret arkiv afventer.

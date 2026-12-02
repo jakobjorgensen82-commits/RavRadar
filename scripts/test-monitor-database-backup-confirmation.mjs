@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import {inspectRecentBackupConfirmation} from './monitor-database-backup-confirmation.mjs';
+import {tripStorageMeasurementDue} from './monitor-trip-storage-cadence.mjs';
 
 const now = Date.parse('2026-11-27T06:37:00Z');
 const past = hours => new Date(now - hours * 3_600_000).toISOString();
@@ -80,4 +81,68 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   assert.match(observer, /permissions:\s+contents: read\s+actions: read/);
   assert.match(observer, /run: node scripts\/monitor-database-backup-confirmation\.mjs/);
   assert.doesNotMatch(observer, /secrets\.|: write|concurrency:|needs:|actions\/cache/);
+});
+
+const d1Slot = Date.parse('2026-12-02T06:37:00Z');
+const d1Run = {...run, id: 46793760915, path: '.github/workflows/monitor-trip-storage.yml'};
+const d1Audit = {
+  ...passed(5, 'Check aggregate and largest-shard headroom', '2026-12-02T06:37:05Z'),
+  started_at: '2026-12-02T06:37:00Z',
+};
+const d1Job = {
+  ...job, run_id: d1Run.id, name: 'Audit D1 capacity without reading trips', steps: [d1Audit],
+  completed_at: '2026-12-02T06:37:06Z',
+};
+
+function checkD1Cadence({runs = [d1Run], jobs = [d1Job], runCount = runs.length} = {}) {
+  return tripStorageMeasurementDue({
+    now: d1Slot + 3_600_000,
+    currentRunId: d1Run.id + 1,
+    fetchMetadata: async route => {
+      if (route.includes('/workflows/')) {
+        const endpoint = new URL(route, 'https://api.github.com');
+        assert.match(endpoint.pathname, /\/workflows\/monitor-trip-storage\.yml\/runs$/);
+        assert.equal(endpoint.searchParams.get('branch'), 'main');
+        assert.equal(endpoint.searchParams.get('status'), 'completed');
+        assert.equal(endpoint.searchParams.get('created'), '>=2026-12-02T00:00:00.000Z');
+        return {total_count: runCount, workflow_runs: runs};
+      }
+      assert.match(route, /\/runs\/46793760915\/attempts\/1\/jobs\?per_page=100$/);
+      return {total_count: jobs.length, jobs};
+    },
+  });
+}
+
+test('the first external tick after the daily slot can replace a missed measurement', async () => {
+  assert.equal(await tripStorageMeasurementDue({
+    now: d1Slot - 1, currentRunId: 46793760916, fetchMetadata: () => assert.fail('API used before slot'),
+  }), false);
+  assert.equal(await checkD1Cadence({runs: []}), true);
+  assert.equal(await checkD1Cadence({jobs: [job]}), true);
+  assert.equal(await checkD1Cadence({jobs: [{...d1Job, steps: [{...d1Audit, conclusion: 'skipped'}]}]}), true);
+  const earlyAudit = {...d1Audit, started_at: '2026-12-02T02:16:33Z', completed_at: '2026-12-02T02:16:38Z'};
+  assert.equal(await checkD1Cadence({jobs: [{...d1Job, steps: [earlyAudit]}]}), true);
+});
+
+test('late native and external starts share the actual measurement proof', async () => {
+  for (const event of ['schedule', 'workflow_dispatch', 'workflow_run']) {
+    assert.equal(await checkD1Cadence({runs: [{...d1Run, event}]}), false);
+  }
+  await assert.rejects(checkD1Cadence({runCount: 2}), /INVENTORY_INCOMPLETE/);
+  await assert.rejects(checkD1Cadence({jobs: [{...d1Job, run_id: d1Run.id + 1}]}), /JOB_IDENTITY/);
+  await assert.rejects(checkD1Cadence({jobs: [{...d1Job, completed_at: d1Audit.started_at}]}), /STEP_TIME/);
+});
+
+test('the fallback uses the trusted default source and releases Cloudflare access only for the existing measurement', () => {
+  const text = fs.readFileSync(new URL('../.github/workflows/monitor-trip-storage.yml', import.meta.url), 'utf8');
+  const d1 = text.split(/^  monitor-database-backup-confirmation:\r?$/m)[0];
+  assert.match(d1, /workflow_run:\s+workflows: \["Guard external RavRadar weather cadence"\]\s+types: \[completed\]\s+branches: \[main\]/);
+  assert.match(d1, /group: ravradar-trip-storage-monitor\s+queue: max\s+cancel-in-progress: false/);
+  assert.match(d1, /github\.repository == 'jakobjorgensen82-commits\/RavRadar' && github\.ref == 'refs\/heads\/main' &&\s+\(github\.event_name != 'workflow_run' \|\|/);
+  assert.match(d1, /github\.event\.workflow_run\.workflow_id == 368678463/);
+  assert.match(d1, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  assert.match(d1, /ref: \$\{\{ github\.sha \}\}\s+persist-credentials: false/);
+  assert.doesNotMatch(d1, /workflow_run\.head_sha|download-artifact|actions\/cache|: write/);
+  assert.match(d1, /id: cadence[\s\S]+GITHUB_TOKEN:[^\r\n]+\s+- name: Check aggregate and largest-shard headroom\s+if: github\.event_name == 'workflow_dispatch' \|\| steps\.cadence\.outputs\.due == 'true'\s+run: node scripts\/audit-cloudflare-trip-storage\.mjs/);
+  assert.match(d1, /CLOUDFLARE_AUDIT_API_TOKEN/g);
 });
