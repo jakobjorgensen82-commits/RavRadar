@@ -1090,16 +1090,30 @@ async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
     return shape.readback?{status:response.status,user}:user;
   }finally{clearTimeout(timer);controller.abort();}
 }
-async function verifyArchiveAuthFunction(c,p){
+async function verifyArchiveAuthFunction(c,p,managedAuthTriggers){
   const email='isolated-archive-'+crypto.randomBytes(16).toString('hex')+'@example.invalid';
   const password=crypto.randomBytes(32).toString('base64url'),metadata={scope:'disposable-isolated-archive-restore-probe'};
   const created=await auth(c,p,'/admin/users',{token:p.service,body:{email,password,email_confirm:true,user_metadata:metadata}});
   need(uuid(created.id),'ARCHIVE_PROBE_USER_ID');
+  const role=managedAuthTriggers.legacySignupRole;
+  if(role!==null){
+    need(['expert','user'].includes(role),'ARCHIVE_PROBE_PROFILE_ROLE');
+    const profile=await query(c,p,'ARCHIVE_PROBE_PROFILE',`select jsonb_build_object(
+      'ordinary',exists(select from public.profiles p where p.id='${created.id}'::uuid and p.email='${email}'
+        and p.display_name=split_part('${email}','@',1) and p.role='${role}' and p.is_active)
+        and not exists(select from public.user_permissions where user_id='${created.id}'::uuid and enabled),
+      'legacyRolesPresent',to_regclass('public.app_user_roles') is not null);`);
+    need(profile?.ordinary===true&&typeof profile.legacyRolesPresent==='boolean','ARCHIVE_PROBE_PROFILE_OR_PERMISSIONS');
+    if(profile.legacyRolesPresent)need(await query(c,p,'ARCHIVE_PROBE_PROFILE_LEGACY_ROLES',
+      `select to_jsonb(not exists(select from public.app_user_roles where user_id='${created.id}'::uuid));`)===true,
+    'ARCHIVE_PROBE_PROFILE_LEGACY_ROLES');
+  }
   const login=await auth(c,p,'/token?grant_type=password',{body:{email,password}});
   need(login.user?.id===created.id&&typeof login.access_token==='string','ARCHIVE_PROBE_AUTH_LOGIN');
   const user=await auth(c,p,'/user',{token:login.access_token});need(user.id===created.id,'ARCHIVE_PROBE_AUTH_USER');
   need(user.user_metadata?.scope===metadata.scope,'ARCHIVE_PROBE_AUTH_METADATA');
   await auth(c,p,'/token?grant_type=password',{body:{email,password:password+'wrong'},status:400});
+  return role!==null;
 }
 // This probe creates and deletes only its dedicated user in synthetic B.
 // Original archive Auth verification and every original restore SQL byte stay separate.
@@ -2784,7 +2798,7 @@ SELECT value FROM pg_temp.rr_restore_check_diagnostic_capture;
     retainedDirectAndReplicaAlwaysTriggerViolationsRefused:true,sameBuilderAndPsqlReader:true};
 }
 
-async function restoreArchiveManagedAuthTriggers(c,b,parity){
+async function restoreArchiveManagedAuthTriggers(c,b,parity,{compareJournal=false}={}){
   need(c.archive===true&&b.side==='B'&&b.closed!==true
     &&parity?.scope==='AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES'&&parity.status==='PASS'
     &&/^[a-f0-9]{64}$/.test(parity.digest??'')
@@ -2795,7 +2809,7 @@ async function restoreArchiveManagedAuthTriggers(c,b,parity){
   need(others.length===0&&ownedContainer(auth,b,'auth',true,{stopped:true})===b.auth
     &&auth.Image===c.images?.auth?.id,'ARCHIVE_MANAGED_AUTH_NOT_STOPPED');
   const {archiveManagedAuthTriggerSql,readArchiveManagedAuthTriggerReport}=await import('./lib/pg-restore-managed-auth-triggers.mjs');
-  const input=await archiveManagedAuthTriggerSql();
+  const input=await archiveManagedAuthTriggerSql({compareJournal});
   const output=await command(c,'ARCHIVE_MANAGED_AUTH_TRIGGERS','docker',archiveBootstrapPsqlArguments(c,b),
     {input,maxMs:60_000});
   return readArchiveManagedAuthTriggerReport(output);
@@ -2825,7 +2839,7 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     'authUsers',(select count(*) from auth.users),
     'migrationHistoryPresent',to_regclass('supabase_migrations.schema_migrations') is not null);`);
   need(restored.database==='postgres'&&restored.role==='postgres'&&/^17[0-9]{4}$/.test(restored.serverVersion),'ARCHIVE_RESTORED_DATABASE');
-  const managedAuthTriggers=await restoreArchiveManagedAuthTriggers(c,b,parity);
+  const managedAuthTriggers=await restoreArchiveManagedAuthTriggers(c,b,parity,{compareJournal});
   if(compareJournal){
     c.stage='ARCHIVE_ERASURE_JOURNAL_INPUT';
     const journal=await materializeArchiveInputs(c,laterJournalCommitment,{comparisonSide:'journal'});
@@ -2840,13 +2854,14 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
   while(Date.now()<end){const info=(await jsonCommand(c,'RESTORED_AUTH_HEALTH',['inspect',b.auth]))[0];
     if(info.State?.Health?.Status==='healthy'){ownedContainer(info,b,'auth',true);healthy=true;break;}await sleep(500);}
   need(healthy,'RESTORED_AUTH_NOT_HEALTHY');
-  await verifyArchiveAuthFunction(c,b);
+  const legacySignupProfileVerified=await verifyArchiveAuthFunction(c,b,managedAuthTriggers);
   return {status:'PASS',scope:'authenticated-archive-isolated-sql-restore',sourceHead:process.env.EXPECTED_HEAD_SHA,cliVersion:P.cli,
     archiveIndexCommitmentSha256:indexCommitmentSha256,
     authenticatedFiveFileSqlExecuted:true,exactSqlBytesStreamed:true,isolatedAuthServiceHealthy:true,containerNetworkExternalEgressDisabled:true,
     localRestoredCatalogVerified:true,productionDatabaseRestoreExecuted:false,productionBackupVerified:false,
     productionAuthRestoreVerified:false,authRestoreVerified:true,fullDatabaseBackupVerified:false,
-    sourceDataParityVerified:true,archiveDataParity:parity,managedAuthTriggers,atomicDatabaseSnapshot:false,
+    sourceDataParityVerified:true,archiveDataParity:parity,
+    managedAuthTriggers:{...managedAuthTriggers,legacySignupProfileVerified},atomicDatabaseSnapshot:false,
     storageObjectBytesRestored:false,erasureBarriersVerified:false,freeReady:false};
 }
 async function auditArchiveSystemRoles(c,b,indexCommitmentSha256,{env=process.env,audit=null,readTarget=query}={}){
@@ -3128,10 +3143,15 @@ async function selfTest(){
       const positions=steps.map(step=>block.indexOf(step));
       assert(positions.every((at,i)=>at>=0&&(i===0||at>positions[i-1])));
     }
-    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V2',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',
-      legacySignup:'UNQUALIFIED',defaultExecuteRemoved:{erasureUuid:true,sessionActivity:false}};
+    assert.match(sql,/execute \$rr_legacy_trigger\$create trigger on_auth_user_created_ravradar\n/);
+    assert.doesNotMatch((await archiveManagedAuthTriggerSql({compareJournal:true})).toString('utf8'),/execute \$rr_legacy_trigger\$/);
+    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V3',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',
+      legacySignup:'REATTACHED',legacySignupRole:'expert',defaultExecuteRemoved:{erasureUuid:true,sessionActivity:false}};
     assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(report))),report);
-    for(const invalid of [{...report,legacySignup:'REATTACHED'},
+    const unqualified={...report,legacySignup:'UNQUALIFIED',legacySignupRole:null};
+    assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(unqualified))),unqualified);
+    for(const invalid of [{...report,legacySignupRole:'owner'},
+      {...report,legacySignup:'UNQUALIFIED'},
       {...report,defaultExecuteRemoved:{erasureUuid:true,sessionActivity:true}},
       {...report,defaultExecuteRemoved:{erasureUuid:true,sessionActivity:'false'}}])
       assert.throws(()=>readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(invalid))),
