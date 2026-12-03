@@ -1,4 +1,4 @@
-import { submitHandbookReview, exportLocalHandbookDrafts, centralReviewStorageEnabled } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129&review-owner=20261203';
+import { submitHandbookReview, exportLocalHandbookDrafts, centralReviewStorageEnabled } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129&review-owner=20261203&review-retry=20261203';
 import { authIdentityEpoch, currentSession, getCurrentRole, onAuthChange, signInAsExpert, signOut, expertLoginConfig } from '../services/auth-service.js?v=4.0.603&auth-tabs=20261129';
 import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.603';
 const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));

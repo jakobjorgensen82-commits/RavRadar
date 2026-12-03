@@ -14,7 +14,7 @@ import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.
 import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.603';
 import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.603&points=complete-revision-20261130';
 import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.603&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129&acceptance=admin-readonly-20261203';
-import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129&review-owner=20261203';
+import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129&review-owner=20261203&review-retry=20261203';
 import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.603&report=scope-20261108&auth-tabs=20261129';
 import { decodeRuntimeDiagnosticsEnvelope } from '../services/protected-runtime-envelope.js?v=4.0.603';
 import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.603';

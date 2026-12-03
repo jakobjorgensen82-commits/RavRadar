@@ -1,3 +1,7 @@
+## 3. december — genlæsning af håndbogens nødkladder
+
+Et afbrudt svar efter central gemning kunne efterlade en kladde, selv om forslaget allerede lå i databasen. Det normale genforsøg genlæser først kladdens præcise ID for den fangede konto. Den lokale kopi fjernes efter match af ejer og indhold. En ukendt genlæsning eller et indholdsafvigende svar bevarer kladden. Lokal målprøve består. Hosted kvalifikation og offentlig levering afventer.
+
 ## 3. december — ejerskab for håndbogens nødkladder
 
 Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto på samme enhed. Nye kladder gemmes separat for den konto, der startede gemningen. Ved genforsøg fjernes en kladde først efter genlæsning med samme ejer. De gamle kladder bevares i deres oprindelige lager. Den afgrænsede afprøvning består lokalt. Offentlig levering og en prøve i den udgivne brugerflade afventer.
