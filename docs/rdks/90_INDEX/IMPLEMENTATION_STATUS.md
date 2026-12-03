@@ -1,3 +1,9 @@
+## 3. december — kontoprøve ved flere nye sessioner
+
+En almindelig loginprøve blev afvist, fordi RavRadar så flere nye sessioner for ejerens konto i prøvevinduet. Den særskilte skrivefri kontoprøve kan nu skelne mellem ingen, ét og flere match med den gemte aktivitet i samme dækningsperiode. Den bruger databasekvitteringen for den afsluttede transaktion og udskriver kun en fast kategori. Ét match blandt flere sessioner giver aldrig godkendt loginbevis. Aktiveringskontrollen kræver fortsat én frisk session og ét sikkert match.
+
+Den afgrænsede SQL er afprøvet i en lokal PostgreSQL-motor med kunstige sessioner. Kildekontrol og afprøvning af den nye diagnose i drift afventer. Automatisk varsling og kontosletning er slået fra.
+
 ## 3. december — sikkerhedsopdatering af vejrjobbets cachepakker
 
 npm's advisorytjeneste fandt kendte sårbarheder i de fastlåste versioner af `undici` og `fast-xml-parser`, som vejrjobbet indlæser via GitHubs cachebibliotek. De er opdateret til henholdsvis 6.29.1 og 5.12.1. XML-opdateringen kræver to tilsvarende ændringer i dens egne afhængigheder. Kontrollen af de 49 pakker returnerede herefter ingen advisories for de låste versioner. Den officielle cache-API er fortsat på 6.1.0, og den eksisterende kontrol bruger den nye lockfilkvittering. Installation uden scripts, isoleret import af API'et og den fysiske Linux-prøve bestod i GitHub #1948. Den efterfølgende kildekontrol fandt, at pakkelåsen manglede sit normale kontrolmål. Kontrolplanen knytter nu pakkefilerne og importprøven til cachegemningens eksisterende prøver. Ny kildekvalifikation og observation af almindelig cachegemning afventer. [Undici-advisory](https://github.com/advisories/GHSA-2m5v-pch6-74hx) · [XML-advisory](https://github.com/advisories/GHSA-7cfw-w2rf-f3jc)
