@@ -1,3 +1,7 @@
+## 2. december – afgræns kontrollen for selve bevislæseren
+
+I den beståede kildekørsel #1932 brugte de selvstændige prøver af baseline og PostgreSQL-kvitteringer samlet cirka 2 minutter og 38 sekunder på uændrede moduler. Den lokale ændring lader en rettelse af bevislæseren med dens egne prøver og eventuelle Markdown-noter bruge de eksisterende integrations-, læser- og kontrolprøver. Hvis producenten, kvitteringsformatet, workflowet eller øvrige kildefiler berøres, beholder den eksisterende kontrol sit bredere omfang. Den verificerede baseline indlæses stadig gennem det normale bevisforløb. GitHub-kvalifikation og den næste sammenlignelige leveringsmåling afventer. [Kørsel #1932](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/46951942076/job/143715432835)
+
 ## 26. november – brug pull request-kørslens faktiske grundlag
 
 GitHubs metadata for et allerede åbent pull request kan vise hovedgrenen, som den så ud ved oprettelsen. I #1762 fik det den normale kildeplan til at medtage allerede leverede SQL- og vejrændringer. Den målrettede kildekontrol skal i stedet bruge første forælder til den merge-commit, GitHub har givet det konkrete job. Anden forælder skal være det præcise pull request-head. Den afsluttende genlæsning skal stadig finde den samme merge-commit, og leveringskontrollen skal stadig genkende dens faktiske base i den leverede historik.
