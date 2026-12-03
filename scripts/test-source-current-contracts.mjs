@@ -515,13 +515,11 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
 }
 
 
-// Existing whole account target also owns its normally imported month/controller modules.
+// The standalone rollover test runs on its own when no other study input changed.
 function assertPrivateStudyPlanScope({baselineCommit,baselineTree,rewriteTree,makeCommit,checkoutCommit,plan,restoreHead}){
-  const paths=[".github/workflows/private-trip-weather-study.yml","scripts/publish-private-trip-weather-study.mjs","scripts/deploy-private-trip-study.mjs","scripts/test-trip-aggregate-month-rollover.mjs","scripts/test-private-trip-study-categorical-controller.mjs","scripts/test-account-statistics-assistant-callers.mjs","cloudflare/trip-gateway/trip-aggregate-row.js","cloudflare/trip-gateway/trip-aggregate-ledger.js"],command='node --test scripts/test-account-statistics-assistant-callers.mjs';
+  const rollover='scripts/test-trip-aggregate-month-rollover.mjs',rolloverCommand='node --test '+rollover;
+  const paths=[".github/workflows/private-trip-weather-study.yml","scripts/publish-private-trip-weather-study.mjs","scripts/deploy-private-trip-study.mjs",rollover,"scripts/test-private-trip-study-categorical-controller.mjs","scripts/test-account-statistics-assistant-callers.mjs","cloudflare/trip-gateway/trip-aggregate-row.js","cloudflare/trip-gateway/trip-aggregate-ledger.js"],command='node --test scripts/test-account-statistics-assistant-callers.mjs';
   assert.deepEqual(CURRENT_CONTRACT_COMMANDS.privateStudy,[command]);
-  // The one normal account target executes its imported month/controller cases.
-  // Check the exact registration of every input, then qualify their union
-  // through the normal Git planner once.
   const owners=[{area:'privateStudy',commands:[command]}];
   assert.deepEqual(currentWorkflowTargets(paths[0]),{path:paths[0],owners});
   for(const file of paths){
@@ -537,17 +535,19 @@ function assertPrivateStudyPlanScope({baselineCommit,baselineTree,rewriteTree,ma
     const candidate=makeCommit(rewriteTree(tree,[...changes,...extra]),[prior],'synthetic private-study scope');
     checkoutCommit(candidate);const result=plan({baselineCommit:prior,candidateCommit:candidate,expectedHead:candidate});results.push(result);return result;
   };
-  const safe=result=>{
+  const safe=(result,expectedCommand=command)=>{
     assert.equal(result.selection,'CURRENT_CONTRACTS',JSON.stringify(result));
-    assert.deepEqual(result.areas.privateStudy.commands,[command]);
+    assert.deepEqual(result.areas.privateStudy.commands,[expectedCommand]);
     assert.equal(result.controlQualificationRequired,true);
     assert.deepEqual(result.protectedInputs,{postgresUnchanged:true,CUnchanged:true,IUnchanged:true,TUnchanged:true});
-    assert.equal(result.commands.filter(value=>value===command).length,1);
+    assert.equal(result.commands.filter(value=>value===expectedCommand).length,1);
     assert.equal(result.authority,'PLANNING_ONLY');
     for(const field of ['baselineQualified','skipAuthorized','productionAuthority'])assert.equal(result[field],false);
   };
   const refused=result=>{assert.equal(result.selection,'FULL',JSON.stringify(result));assert.deepEqual(result.commands,[]);};
   try{
+    const rolloverOnly=select([rollover]);safe(rolloverOnly,rolloverCommand);
+    assert.deepEqual(rolloverOnly.commands,[...CURRENT_CONTRACT_COMMANDS.core,rolloverCommand]);
     const together=select(paths);safe(together);assert.deepEqual(together.areas.privateStudy.changedPaths,[...paths].sort());
     assert.deepEqual(together.commands,[...CURRENT_CONTRACT_COMMANDS.core,command]);
     for(const neighbour of ['scripts/publish-private-trip-weather-study-extra.mjs','.github/workflows/private-trip-weather-study-extra.yml','cloudflare/trip-gateway/trip-aggregate-row-extra.js','cloudflare/trip-gateway/trip-aggregate-ledger-extra.js']){

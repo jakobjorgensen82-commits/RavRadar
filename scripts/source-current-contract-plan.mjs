@@ -72,6 +72,7 @@ const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-uploa
 const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
 const TRIP_R2_PROBE_SOURCE_TEST='node --test scripts/test-portable-trip-r2-probe.mjs';
 const TRIP_R2_PROBE_PATHS=['scripts/lib/portable-trip-r2-probe.mjs','scripts/test-portable-trip-r2-probe.mjs'];
+const PRIVATE_STUDY_ROLLOVER_TEST='scripts/test-trip-aggregate-month-rollover.mjs';
 const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
@@ -584,7 +585,7 @@ const PATH_AREAS=freeze({
       "cloudflare/trip-gateway/trip-aggregate-job-binding.js",
       "cloudflare/trip-gateway/trip-aggregate-policy-gate.js",
       "cloudflare/trip-gateway/trip-aggregate-ledger.js",
-      "scripts/test-trip-aggregate-month-rollover.mjs",
+      PRIVATE_STUDY_ROLLOVER_TEST,
       "scripts/test-private-trip-study-categorical-controller.mjs",
       "scripts/test-account-statistics-assistant-callers.mjs"
   ],
@@ -1708,6 +1709,8 @@ export function planSourceCurrentContractsFromGit(input){
       commands:area==='pages'?pagesContractCommandsForChangedInputs(changedInputs)
         :area==='sourceControls'?sourceControlCommandsForChangedInputs(changedInputs)
         :area==='tripStorage'?[...new Set(selected.get(area).flatMap(file=>SOURCE_EXECUTION_TARGETS[file]??COMMANDS.tripStorage))]
+        :area==='privateStudy'&&selected.get(area).every(file=>file===PRIVATE_STUDY_ROLLOVER_TEST)
+          ?['node --test '+PRIVATE_STUDY_ROLLOVER_TEST]
         :area==='historicalUpdaterOracles'?historicalUpdaterCommandsForChangedInputs(changedInputs):[...COMMANDS[area]],
       changedPaths:[...new Set(selected.get(area))].sort()};
     out.commands=[...new Set(Object.values(out.areas).flatMap(area=>area.commands))];
