@@ -2338,6 +2338,26 @@ test('own export preserves a completed offline trip before it enters the observa
     assert.equal(alsoStored.stored_trips.length, 1);
     assert.equal(JSON.stringify([...h.storage.values]), before);
     assert.equal(h.state.submits.length, 0);
+
+    h.state.tripLogResponse = Response.json({
+      rows: [{ client_observation_id: firstTrip, trip_id: secondTrip }],
+      snapshot_at: '2026-10-09T22:00:00.000Z', next_cursor: null,
+    });
+    const differentTrip = await h.service.getOwnTripExport();
+    assert.equal(differentTrip.pending_trip_evidence[0].tripId, firstTrip);
+
+    h.storage.setItem(tripEvidenceStorageKeys.pending, JSON.stringify([
+      { ...historical, calibrationFeatures: {
+        ...historical.calibrationFeatures, reasonCodes: [{ accountMarker: 'omit-local-marker' }],
+      } },
+    ]));
+    h.state.tripLogResponse = Response.json({
+      rows: [], snapshot_at: '2026-10-09T22:00:00.000Z', next_cursor: null,
+    });
+    const malformedBefore = JSON.stringify([...h.storage.values]);
+    await assert.rejects(h.service.getOwnTripExport(), /TRIP_EXPORT_LOCAL_INVALID/);
+    assert.equal(JSON.stringify([...h.storage.values]), malformedBefore);
+    assert.equal(h.state.submits.length, 0);
   } finally { h.finish(); }
 });
 

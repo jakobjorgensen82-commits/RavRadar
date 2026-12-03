@@ -10,6 +10,21 @@ const COMPLETED_EVIDENCE_FIELDS = [
   'found', 'grams', 'forecastSnapshotId', 'forecastIssuedAt', 'forecastValidAt',
   'forecastCapturedAt', 'observationOrigin',
 ];
+const TEXT_LIST_FIELDS = new Set(['dataQualityFlags', 'historyReasonCodes', 'reasonCodes']);
+
+function exportFields(source, names) {
+  const entries = [];
+  for (const name of names) {
+    if (!Object.hasOwn(source, name)) continue;
+    const value = source[name];
+    const valid = TEXT_LIST_FIELDS.has(name)
+      ? Array.isArray(value) && value.every(item => typeof item === 'string')
+      : value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value);
+    if (!valid) throw new Error('TRIP_EXPORT_LOCAL_INVALID');
+    entries.push([name, value]);
+  }
+  return Object.fromEntries(entries);
+}
 
 function exportCompletedEvidence(queued) {
   const started = Date.parse(queued.tripStartedAt), ended = Date.parse(queued.tripEndedAt);
@@ -21,11 +36,9 @@ function exportCompletedEvidence(queued) {
     || typeof queued.calibrationFeatures !== 'object') throw new Error('TRIP_EXPORT_LOCAL_INVALID');
   // Keep the historical values as saved. Upload's current-model eligibility
   // checks do not determine whether an older completed trip belongs in a file.
-  const fields = (source, names) => Object.fromEntries(names
-    .filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
   const evidence = {
-    ...fields(queued, COMPLETED_EVIDENCE_FIELDS),
-    calibrationFeatures: fields(queued.calibrationFeatures, CALIBRATION_FEATURE_FIELD_NAMES),
+    ...exportFields(queued, COMPLETED_EVIDENCE_FIELDS),
+    calibrationFeatures: exportFields(queued.calibrationFeatures, CALIBRATION_FEATURE_FIELD_NAMES),
   };
   assertNoSensitiveTripData(evidence);
   return structuredClone(evidence);
@@ -80,8 +93,8 @@ export async function collectOwnTripExport({
   const own = list => structuredClone(list.filter(row => row?.user_id === userId));
   const deviceTrips = own(deviceRows);
   const pendingTrips = own(pendingRows);
-  const representedTrips = new Set([...identities, ...[rows, deviceTrips, pendingTrips]
-    .flatMap(list => list.map(row => row.trip_id || row.id))]);
+  const representedTrips = new Set([rows, deviceTrips, pendingTrips]
+    .flatMap(list => list.map(row => row.trip_id || row.client_observation_id || row.id)));
   const additionalEvidence = new Map();
   for (const queued of queuedEvidence) {
     if (queued?.localDraftOwnerId !== userId || !Object.hasOwn(queued, 'localDraftOwnerId')
