@@ -987,6 +987,7 @@ test('session guard enable readback keeps the initial hook and exact managed log
           assert.match(query,/when \(select count\(\*\) from fresh_sessions\) <> 1/);
           assert.match(query,/c\.upper_xid::text::numeric < 4295067296/);
           assert.match(query,/pg_catalog\.pg_xact_status\(a\.last_native_issue_xact\) = 'committed'/);
+          assert.equal(query.includes('MANAGED_OWNER_LOGIN_MULTIPLE_ONE_MATCH'), Boolean(env));
         }
         const rows = structuredClone(installed);
         rows[0].sessionGuard.observerEnabled = observerEnabled;
@@ -1044,6 +1045,15 @@ test('session guard enable readback keeps the initial hook and exact managed log
   assert.deepEqual(await routed.prepared,{status:'MANAGED_OWNER_LOGIN_OBSERVED',observerEnabled:false,
     noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,authHookStatus:'HOOK_ENABLED_EXPECTED'});
   assert.deepEqual(routed.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST','GET']);
+  for (const suffix of ['NO_MATCH', 'ONE_MATCH', 'NONUNIQUE_MATCH']) {
+    const status = 'MANAGED_OWNER_LOGIN_MULTIPLE_' + suffix;
+    const diagnostic = begin({env,observations:[status]});
+    assert.deepEqual(await diagnostic.prepared,{status,observerEnabled:false,
+      noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false});
+    assert.deepEqual(diagnostic.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST']);
+    const strict = await begin({observations:[status]}).prepared;
+    assert.deepEqual(await strict(),{status:'MANAGED_OWNER_LOGIN_READ_REFUSED',activationAuthority:false});
+  }
   for (const [options,status,requests] of [
     [{observerEnabled:true},'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',['GET','POST']],
     [{hooks:[false]},'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED',['GET']],

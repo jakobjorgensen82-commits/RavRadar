@@ -602,6 +602,11 @@ const managedOwnerLoginStatuses = new Set([
   'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED', 'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED',
   'MANAGED_OWNER_LOGIN_COVERAGE_UNVERIFIED', 'MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED',
 ]);
+const managedOwnerLoginDiagnosticStatuses = new Set([
+  'MANAGED_OWNER_LOGIN_MULTIPLE_NO_MATCH',
+  'MANAGED_OWNER_LOGIN_MULTIPLE_ONE_MATCH',
+  'MANAGED_OWNER_LOGIN_MULTIPLE_NONUNIQUE_MATCH',
+]);
 
 function validManagedOwnerLoginAnchor(anchor) {
   return onlyKeys(anchor, ['ownerHash', 'coverageHash', 'observedAt', 'snapshotUpperXid'])
@@ -611,7 +616,26 @@ function validManagedOwnerLoginAnchor(anchor) {
     && BigInt(anchor.snapshotUpperXid) >= 3n && BigInt(anchor.snapshotUpperXid) < 2n ** 64n;
 }
 
-function managedOwnerLoginQuery(catalogQuery, anchor, waitForOwner = false) {
+function managedOwnerLoginQuery(catalogQuery, anchor, waitForOwner, diagnoseMultiple) {
+  const transactionMatch = anchor === null ? '' : `
+          from fresh_sessions s join public.account_lifecycle_activity a on a.user_id = s.user_id
+          where a.revision > 0 and a.last_activity_at >= s.created_at and a.last_activity_at <= c.observed_at
+            and case when a.last_native_issue_xact::text::numeric >= ${anchor.snapshotUpperXid}
+              and a.last_native_issue_xact < c.upper_xid
+              and s.row_xid >= 3
+              and pg_catalog.mod(a.last_native_issue_xact::text::numeric, 4294967296) = s.row_xid
+              then pg_catalog.pg_xact_status(a.last_native_issue_xact) = 'committed'
+              else false end`;
+  // Only the standalone diagnostic explains a rejected multi-session window.
+  // One matching row in that window is never returned as successful proof.
+  const multipleDiagnostic = diagnoseMultiple && anchor !== null ? `
+        when (select count(*) from fresh_sessions) > 1 then
+          case (select count(*) ${transactionMatch}
+            and a.coverage_epoch = (select coverage_epoch from public.account_inactivity_policy where singleton))
+            when 0 then 'MANAGED_OWNER_LOGIN_MULTIPLE_NO_MATCH'
+            when 1 then 'MANAGED_OWNER_LOGIN_MULTIPLE_ONE_MATCH'
+            else 'MANAGED_OWNER_LOGIN_MULTIPLE_NONUNIQUE_MATCH'
+          end` : '';
   const projection = anchor === null
     ? `pg_catalog.jsonb_build_object(
         'ownerHash', (select owner_hash from existing_owner),
@@ -630,19 +654,10 @@ function managedOwnerLoginQuery(catalogQuery, anchor, waitForOwner = false) {
           or c.upper_xid::text::numeric - ${anchor.snapshotUpperXid} > 1000000
           or pg_catalog.trunc(c.upper_xid::text::numeric / 4294967296)
             <> pg_catalog.trunc(${anchor.snapshotUpperXid}::numeric / 4294967296)
-          then 'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED'${waitForOwner ? "\n        when not exists (select from fresh_sessions) then '" + MANAGED_OWNER_LOGIN_PENDING + "'" : ''}
+          then 'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED'${waitForOwner ? "\n        when not exists (select from fresh_sessions) then '" + MANAGED_OWNER_LOGIN_PENDING + "'" : ''}${multipleDiagnostic}
         when (select count(*) from fresh_sessions) <> 1
           then 'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED'
-        when not exists (
-          select from fresh_sessions s join public.account_lifecycle_activity a on a.user_id = s.user_id
-          where a.revision > 0 and a.last_activity_at >= s.created_at and a.last_activity_at <= c.observed_at
-            and case when a.last_native_issue_xact::text::numeric >= ${anchor.snapshotUpperXid}
-              and a.last_native_issue_xact < c.upper_xid
-              and s.row_xid >= 3
-              and pg_catalog.mod(a.last_native_issue_xact::text::numeric, 4294967296) = s.row_xid
-              then pg_catalog.pg_xact_status(a.last_native_issue_xact) = 'committed'
-              else false end
-        ) then 'MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED'
+        when not exists (select ${transactionMatch}) then 'MANAGED_OWNER_LOGIN_TRANSACTION_UNVERIFIED'
         else 'MANAGED_OWNER_LOGIN_OBSERVED'
       end`;
   const freshSessions = anchor === null ? '' : `, fresh_sessions as materialized (
@@ -675,10 +690,10 @@ export async function beginFixedManagedOwnerLoginObservation({ accessToken, expe
   return beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, false);
 }
 
-async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, requireCapturing) {
+async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, requireCapturing, diagnoseMultiple = false) {
   const read = anchor => readFixedNativeActivityReceiptState({
     accessToken, fetchImpl, expectedCheckReference, sessionGuardPhase: 'installed-off', managedOwnerLoginAnchor: anchor,
-    requireCapturingForManagedLogin: requireCapturing,
+    requireCapturingForManagedLogin: requireCapturing, diagnoseMultipleManagedSessions: diagnoseMultiple,
   });
   if (expectedCheckReference === undefined) throw new Error('MANAGED_OWNER_LOGIN_CATALOG_REQUIRED');
   const before = await read(null);
@@ -686,7 +701,8 @@ async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckRefere
   const anchor = Object.freeze(before.managedOwnerLogin);
   return async () => {
     const after = await read(anchor);
-    if (!managedOwnerLoginStatuses.has(after.managedOwnerLogin)) {
+    if (!managedOwnerLoginStatuses.has(after.managedOwnerLogin)
+      && !(diagnoseMultiple && managedOwnerLoginDiagnosticStatuses.has(after.managedOwnerLogin))) {
       return { status: 'MANAGED_OWNER_LOGIN_READ_REFUSED', activationAuthority: false };
     }
     return {
@@ -699,13 +715,17 @@ async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckRefere
 // A future fixed writer can start this readback under its own locks before the
 // owner signs in. Both probes stay in one process. This helper never writes or
 // treats a login as permission to change an operational policy.
-export async function beginFixedSessionGuardEnableReadback({ accessToken, fetchImpl = globalThis.fetch }) {
+export async function beginFixedSessionGuardEnableReadback(options) {
+  return beginCapturingManagedOwnerLoginReadback(options, false);
+}
+
+async function beginCapturingManagedOwnerLoginReadback({ accessToken, fetchImpl = globalThis.fetch }, diagnoseMultiple) {
   const { readFixedAccountInactivityCheckReference } = await import('./verify-account-erasure-schema.mjs');
   const expectedCheckReference = readFixedAccountInactivityCheckReference();
   const hookOptions = { accessToken, fetchImpl };
   if ((await readFixedAccountActivityHookProjection(hookOptions)).status !== 'HOOK_ENABLED_EXPECTED')
     throw new Error('MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED');
-  const finish = await beginManagedOwnerLoginReadback({ ...hookOptions, expectedCheckReference }, true);
+  const finish = await beginManagedOwnerLoginReadback({ ...hookOptions, expectedCheckReference }, true, diagnoseMultiple);
   let mayRead = true;
   return async () => {
     if (!mayRead) return { status: 'MANAGED_OWNER_LOGIN_READ_REFUSED', activationAuthority: false };
@@ -723,9 +743,13 @@ export async function beginFixedSessionGuardEnableReadback({ accessToken, fetchI
 // This is the read-only part of the future hook job. Call it only after that
 // job has the fixed locks and has separately verified the installed SQL92.
 // The ready signal contains only a fixed status and carries no authority.
-export async function observeFixedSessionGuardEnableReadback({ onReady, ...options }) {
+export async function observeFixedSessionGuardEnableReadback(options) {
+  return observeCapturingManagedOwnerLogin(options, false);
+}
+
+async function observeCapturingManagedOwnerLogin({ onReady, ...options }, diagnoseMultiple) {
   if (typeof onReady !== 'function') throw new Error('MANAGED_OWNER_LOGIN_READY_CALLBACK_REQUIRED');
-  const finish = await beginFixedSessionGuardEnableReadback(options);
+  const finish = await beginCapturingManagedOwnerLoginReadback(options, diagnoseMultiple);
   const deadline = performance.now() + 60_000;
   onReady('MANAGED_OWNER_LOGIN_READY');
   while (performance.now() < deadline) {
@@ -747,7 +771,7 @@ export async function runFixedSessionGuardLoginReadback({ env, accessToken, onRe
     return { status: 'OWNER_REQUIRED', activationAuthority: false };
   }
   try {
-    const result = await observeFixedSessionGuardEnableReadback({ accessToken, onReady, fetchImpl });
+    const result = await observeCapturingManagedOwnerLogin({ accessToken, onReady, fetchImpl }, true);
     return result.status === 'MANAGED_OWNER_LOGIN_OBSERVED'
       ? { ...result, authHookStatus: 'HOOK_ENABLED_EXPECTED' } : result;
   } catch (error) {
@@ -759,7 +783,7 @@ export async function runFixedSessionGuardLoginReadback({ env, accessToken, onRe
 
 async function readFixedNativeActivityReceiptState({
   accessToken, fetchImpl = globalThis.fetch, expectedCheckReference, includeSignupBootstrap = false, sessionGuardPhase,
-  managedOwnerLoginAnchor, requireCapturingForManagedLogin = false,
+  managedOwnerLoginAnchor, requireCapturingForManagedLogin = false, diagnoseMultipleManagedSessions = false,
 }) {
   if (typeof accessToken !== 'string' || !accessToken.trim()) return { status: 'CREDENTIAL_UNAVAILABLE' };
   const controller = new AbortController();
@@ -773,7 +797,8 @@ async function readFixedNativeActivityReceiptState({
       || managedOwnerLoginAnchor !== null && !validManagedOwnerLoginAnchor(managedOwnerLoginAnchor))) {
       return { status: 'NATIVE_RECEIPT_REFUSED' };
     }
-    const queryToRun = managedOwnerLoginAnchor === undefined ? catalogQuery : managedOwnerLoginQuery(catalogQuery, managedOwnerLoginAnchor, requireCapturingForManagedLogin);
+    const queryToRun = managedOwnerLoginAnchor === undefined ? catalogQuery
+      : managedOwnerLoginQuery(catalogQuery, managedOwnerLoginAnchor, requireCapturingForManagedLogin, diagnoseMultipleManagedSessions);
     const response = await fetchImpl(DATABASE_QUERY_URL, {
       method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
       headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
