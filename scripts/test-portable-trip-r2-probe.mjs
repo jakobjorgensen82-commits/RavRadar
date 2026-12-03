@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import {
-  PORTABLE_TRIP_R2_PROBE_BUCKET, portableTripR2ProbeErrorStage, roundTripPortableTripSnapshot, verifyPortableTripR2ProbeAccess,
+  PORTABLE_TRIP_R2_PROBE_BUCKET, capturePortableTripR2Snapshot, portableTripR2ProbeErrorStage,
+  restorePortableTripR2Snapshot, roundTripPortableTripSnapshot, verifyPortableTripR2ProbeAccess,
 } from './lib/portable-trip-r2-probe.mjs';
 
 const context = {
@@ -58,6 +59,95 @@ function fakeBucket() {
 }
 
 const run = (storage, overrides = {}) => roundTripPortableTripSnapshot({ snapshot, context, storage, ...overrides });
+
+const recoveryContext = { ...context, runId: '15', sourceSha: 'b'.repeat(40) };
+const capture = (storage, archiveKey, overrides = {}) =>
+  capturePortableTripR2Snapshot({ snapshot, context, storage, archiveKey, ...overrides });
+
+test('a later run restores the exact captured object using only its public selector and independent key', async () => {
+  const { storage, history, objects, uploaded } = fakeBucket();
+  const archiveKey = Buffer.alloc(32, 0x61);
+  const captured = await capture(storage, archiveKey);
+  const [{ path, copy }] = uploaded;
+  const hash = createHash('sha256').update(copy).digest('hex');
+  assert.deepEqual(captured, {
+    selector: { captureRunId: context.runId, sourceSha: context.sourceSha,
+      ciphertextSha256: hash, ciphertextBytes: copy.length },
+    receipt: { byteExactReadback: true, anonymousDenied: true },
+  });
+  assert.equal(path, 'bundles/sha256/' + hash + '.json.gz');
+  assert.deepEqual(history, ['head', 'list', 'put', 'get', 'anonymous']);
+  assert.equal(objects.size, 1);
+  assert.deepEqual(archiveKey, Buffer.alloc(32, 0x61));
+
+  const result = await restorePortableTripR2Snapshot({
+    selector: JSON.parse(JSON.stringify(captured.selector)),
+    context: recoveryContext,
+    archiveKey: Buffer.alloc(32, 0x61),
+    storage: { ...storage },
+    async restore(restored) {
+      history.push('restore');
+      assert.deepEqual(restored, snapshot);
+      assert.notEqual(restored.rows[1][0][0], snapshot.rows[1][0][0]);
+      assert.equal(objects.size, 1);
+      return true;
+    },
+  });
+  assert.deepEqual(history.slice(5), ['head', 'list', 'get', 'anonymous', 'restore', 'delete', 'list']);
+  assert.deepEqual(result, { ciphertextBytes: copy.length, byteExactReadback: true, anonymousDenied: true,
+    isolatedRestoreVerified: true, cleanupVerified: true });
+  assert.equal(objects.size, 0);
+});
+
+test('a split capture requires a valid key, an empty private bucket, proof of denial and bounded ciphertext', async () => {
+  const { storage, history, objects } = fakeBucket();
+  const archiveKey = Buffer.alloc(32, 0x61);
+  await assert.rejects(capture(storage, Buffer.alloc(31)), error('CONFIGURATION_INVALID'));
+  await assert.rejects(capture(storage, archiveKey, { maximumBytes: 16_000_001 }), error('CONFIGURATION_INVALID'));
+  assert.deepEqual(history, []);
+  await assert.rejects(capture(storage, archiveKey, { maximumBytes: 100 }), error('SIZE_LIMIT'));
+  assert(!history.includes('put'));
+  objects.set('unexpected-object', Buffer.from('keep'));
+  await assert.rejects(capture(storage, archiveKey), error('BUCKET_NOT_EMPTY'));
+  assert.deepEqual([...objects.keys()], ['unexpected-object']);
+  objects.delete('unexpected-object');
+  storage.anonymousReadDenial = async () => ({ denied: false });
+  await assert.rejects(capture(storage, archiveKey), error('ANONYMOUS_READ_NOT_DENIED'));
+  assert.equal(objects.size, 0);
+});
+
+test('a split restore never deletes on invalid scope, wrong bytes or key, or a failed isolated recovery', async () => {
+  const { storage, history, objects, uploaded } = fakeBucket();
+  const archiveKey = Buffer.alloc(32, 0x61);
+  const { selector } = await capture(storage, archiveKey);
+  const [{ path, copy }] = uploaded;
+  let restored = 0;
+  const recover = (overrides = {}) => restorePortableTripR2Snapshot({
+    selector, context: recoveryContext, storage, archiveKey,
+    async restore() { restored += 1; return true; }, ...overrides,
+  });
+  await assert.rejects(recover({ context }), error('CONFIGURATION_INVALID'));
+  objects.set('unexpected-object', Buffer.from('keep'));
+  await assert.rejects(recover(), error('BUCKET_LIST_UNVERIFIED'));
+  assert.deepEqual([...objects.keys()], [path, 'unexpected-object']);
+  objects.delete('unexpected-object');
+  const tampered = Buffer.from(copy);
+  tampered[tampered.length - 1] ^= 1;
+  objects.set(path, tampered);
+  await assert.rejects(recover(), error('READBACK_UNVERIFIED'));
+  objects.set(path, copy);
+  await assert.rejects(recover({ archiveKey: Buffer.alloc(32, 0x62) }), error('DECRYPT_UNVERIFIED'));
+  for (const scope of [{ captureRunId: '16' }, { sourceSha: 'c'.repeat(40) }]) {
+    await assert.rejects(recover({ selector: { ...selector, ...scope } }), error('DECRYPT_UNVERIFIED'));
+  }
+  await assert.rejects(recover({ storage: { ...storage, async anonymousReadDenial() { return { denied: false }; } } }),
+    error('ANONYMOUS_READ_NOT_DENIED'));
+  await assert.rejects(recover({ async restore() { throw new Error(testRow); } }), error('ISOLATED_RESTORE_UNVERIFIED'));
+  await assert.rejects(recover({ async restore() { return false; } }), error('ISOLATED_RESTORE_UNVERIFIED'));
+  assert.equal(restored, 0);
+  assert.deepEqual([...objects.keys()], [path]);
+  assert(!history.includes('delete'));
+});
 
 test('decrypts only the fetched immutable bytes and confirms the bucket is empty', async () => {
   const { objects, history, uploaded, storage } = fakeBucket();

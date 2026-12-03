@@ -109,14 +109,19 @@ function makeStorage({ credentials, storage, maximumBytes }) {
   });
 }
 
-async function observeEmptyBucket(storage) {
+async function observeBucketUsage(storage) {
   const usage = await storage.bucketUsage();
   if (!Number.isSafeInteger(usage?.usedBytes) || usage.usedBytes < 0
     || !Number.isSafeInteger(usage?.objectCount) || usage.objectCount < 0
     || (usage.objectCount === 0 && usage.usedBytes !== 0)) {
     throw new ProbeFailure('BUCKET_LIST_UNVERIFIED');
   }
-  return usage.usedBytes === 0 && usage.objectCount === 0;
+  return usage;
+}
+
+async function observeEmptyBucket(storage) {
+  const { usedBytes, objectCount } = await observeBucketUsage(storage);
+  return usedBytes === 0 && objectCount === 0;
 }
 
 async function admitProbeBucket({ context, credentials, storage, maximumBytes }) {
@@ -159,6 +164,135 @@ async function removeAndVerify(storage, path) {
   }
 }
 
+function archivePath(ciphertextSha256) {
+  return 'bundles/sha256/' + ciphertextSha256 + '.json.gz';
+}
+
+async function uploadAndReadBack(storage, path, expected) {
+  let stage = 'UPLOAD_OR_READBACK_UNVERIFIED';
+  try {
+    await storage.uploadImmutable(path, expected);
+    stage = 'READBACK_UNVERIFIED';
+  } catch {
+    // Conditional creation may have committed before the response was lost.
+  }
+  let fetched;
+  try {
+    fetched = await storage.download(path);
+  } catch {
+    throw new ProbeFailure(stage);
+  }
+  if (!Buffer.isBuffer(fetched) || !expected.equals(fetched)) throw new ProbeFailure('READBACK_UNVERIFIED');
+  return fetched;
+}
+
+async function verifyAnonymousDenial(storage, path) {
+  const denial = await storage.anonymousReadDenial(path);
+  if (denial?.denied !== true) throw new ProbeFailure('ANONYMOUS_READ_NOT_DENIED');
+}
+
+function copyArchiveKey(archiveKey) {
+  if (!Buffer.isBuffer(archiveKey) || archiveKey.length !== 32) throw new ProbeFailure('CONFIGURATION_INVALID');
+  return Buffer.from(archiveKey);
+}
+
+/**
+ * Capture one encrypted snapshot for a distinct, trusted recovery run.
+ * The caller must enforce the approved privacy, retention and writer-lock conditions.
+ * Only the ciphertext selector and receipt may leave this run.
+ */
+export async function capturePortableTripR2Snapshot({
+  snapshot, context, credentials, archiveKey, storage, maximumBytes = maximumProbeBytes,
+} = {}) {
+  let stage = 'SNAPSHOT_INVALID';
+  let key;
+  try {
+    verifySnapshot(snapshot);
+    key = copyArchiveKey(archiveKey);
+    const { scope, admittedStorage } = await admitProbeBucket({ context, credentials, storage, maximumBytes });
+    stage = 'SEAL_UNVERIFIED';
+    const expected = sealSnapshot(snapshot, key, scope, maximumBytes);
+    const ciphertextSha256 = digest(expected);
+    const path = archivePath(ciphertextSha256);
+
+    await uploadAndReadBack(admittedStorage, path, expected);
+    stage = 'ANONYMOUS_READ_NOT_DENIED';
+    try {
+      await verifyAnonymousDenial(admittedStorage, path);
+    } catch (error) {
+      await removeAndVerify(admittedStorage, path);
+      throw error;
+    }
+
+    return {
+      selector: {
+        captureRunId: context.runId,
+        sourceSha: context.sourceSha,
+        ciphertextSha256,
+        ciphertextBytes: expected.length,
+      },
+      receipt: { byteExactReadback: true, anonymousDenied: true },
+    };
+  } catch (error) {
+    throw portableTripR2ProbeErrorStage(error) ? error : new ProbeFailure(stage);
+  } finally {
+    key?.fill(0);
+  }
+}
+
+/**
+ * Authenticate the exact captured object and pass its contents to isolated SQLite.
+ * The caller must obtain the selector from a verified capture receipt within its
+ * retention window and return true from restore only when the isolated trial passes.
+ */
+export async function restorePortableTripR2Snapshot({
+  selector, context, credentials, archiveKey, restore, storage, maximumBytes = maximumProbeBytes,
+} = {}) {
+  let stage = 'CONFIGURATION_INVALID';
+  let key;
+  try {
+    snapshotScope(context, maximumBytes);
+    if (!selector
+      || Object.keys(selector).sort().join(',') !== 'captureRunId,ciphertextBytes,ciphertextSha256,sourceSha'
+      || selector.captureRunId === context.runId
+      || typeof selector.ciphertextSha256 !== 'string' || !hashPattern.test(selector.ciphertextSha256)
+      || !Number.isSafeInteger(selector.ciphertextBytes)
+      || selector.ciphertextBytes < 1 || selector.ciphertextBytes > maximumBytes
+      || typeof restore !== 'function') {
+      throw new ProbeFailure(stage);
+    }
+    const scope = snapshotScope({ ...context, runId: selector.captureRunId, sourceSha: selector.sourceSha }, maximumBytes);
+    const admittedStorage = makeStorage({ credentials, storage, maximumBytes });
+    key = copyArchiveKey(archiveKey);
+    const path = archivePath(selector.ciphertextSha256);
+
+    stage = 'BUCKET_HEAD_UNVERIFIED';
+    if (await admittedStorage.ensurePrivateBucket() !== true) throw new ProbeFailure(stage);
+    stage = 'BUCKET_LIST_UNVERIFIED';
+    const { usedBytes, objectCount } = await observeBucketUsage(admittedStorage);
+    if (objectCount !== 1 || usedBytes !== selector.ciphertextBytes) throw new ProbeFailure(stage);
+    stage = 'READBACK_UNVERIFIED';
+    const fetched = await admittedStorage.download(path);
+    if (!Buffer.isBuffer(fetched) || fetched.length !== selector.ciphertextBytes
+      || digest(fetched) !== selector.ciphertextSha256) throw new ProbeFailure(stage);
+    stage = 'ANONYMOUS_READ_NOT_DENIED';
+    await verifyAnonymousDenial(admittedStorage, path);
+
+    stage = 'DECRYPT_UNVERIFIED';
+    const restored = openSnapshot(fetched, key, scope, maximumBytes);
+    stage = 'ISOLATED_RESTORE_UNVERIFIED';
+    if (await restore(restored) !== true) throw new ProbeFailure(stage);
+    await removeAndVerify(admittedStorage, path);
+
+    return { ciphertextBytes: fetched.length, byteExactReadback: true, anonymousDenied: true,
+      isolatedRestoreVerified: true, cleanupVerified: true };
+  } catch (error) {
+    throw portableTripR2ProbeErrorStage(error) ? error : new ProbeFailure(stage);
+  } finally {
+    key?.fill(0);
+  }
+}
+
 /**
  * Round-trip one already verified snapshot through the dedicated private EU test bucket.
  * The caller must confirm the bucket privacy and expiration policy before invoking this.
@@ -182,24 +316,14 @@ export async function roundTripPortableTripSnapshot({
     key = randomBytes(32);
     const expected = sealSnapshot(snapshot, key, scope, maximumBytes);
     snapshot = null;
-    const path = 'bundles/sha256/' + digest(expected) + '.json.gz';
+    const path = archivePath(digest(expected));
     let ownershipVerified = false;
     try {
-      stage = 'UPLOAD_OR_READBACK_UNVERIFIED';
-      try {
-        await admittedStorage.uploadImmutable(path, expected);
-        stage = 'READBACK_UNVERIFIED';
-      } catch {
-        // Conditional creation may have committed before the response was lost.
-      }
-      const fetched = await admittedStorage.download(path);
-      stage = 'READBACK_UNVERIFIED';
-      if (!Buffer.isBuffer(fetched) || !expected.equals(fetched)) throw new ProbeFailure(stage);
+      const fetched = await uploadAndReadBack(admittedStorage, path, expected);
       ownershipVerified = true;
 
       stage = 'ANONYMOUS_READ_NOT_DENIED';
-      const denial = await admittedStorage.anonymousReadDenial(path);
-      if (denial?.denied !== true) throw new ProbeFailure(stage);
+      await verifyAnonymousDenial(admittedStorage, path);
 
       stage = 'DECRYPT_UNVERIFIED';
       const restored = openSnapshot(fetched, key, scope, maximumBytes);

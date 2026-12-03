@@ -69,6 +69,14 @@ on:
         description: Kontrollér de samme aflæsninger og lageradgang uden upload
         type: boolean
         default: false
+      verify_r2_capture:
+        description: Læg én krypteret prøvekopi af turlageret i det private R2-lager til en særskilt gendannelse
+        type: boolean
+        default: false
+      r2_restore_capture_run:
+        description: Kørsels-id for den færdige R2-prøvekopi, der skal gendannes isoleret
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -108,6 +116,9 @@ jobs:
       PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
       PRIVATE_STUDY_VERIFY_R2_RECOVERY: ${{ inputs.verify_r2_recovery && 'true' || 'false' }}
       PRIVATE_STUDY_VERIFY_R2_PROBE_ACCESS: ${{ inputs.verify_r2_probe_access && 'true' || 'false' }}
+      PRIVATE_STUDY_VERIFY_R2_CAPTURE: ${{ inputs.verify_r2_capture && 'true' || 'false' }}
+      PRIVATE_STUDY_R2_RESTORE_CAPTURE_RUN: ${{ inputs.r2_restore_capture_run }}
+      PRIVATE_STUDY_SCHEMA_WRITE_REQUESTED: ${{ (inputs.allow_004 || inputs.allow_005 || inputs.allow_006 || inputs.allow_007 || inputs.allow_008) && 'true' || 'false' }}
       PRIVATE_STUDY_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
       PRIVATE_STUDY_ENABLE_CONFIRMATION: ${{ inputs.enable_confirmation }}
       PRIVATE_STUDY_EXPORT_MODE: ${{ github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode }}
@@ -135,6 +146,20 @@ jobs:
             test "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" = true
             test "$PRIVATE_STUDY_VERIFY_R2_RECOVERY" = false
           fi
+          if [[ "$PRIVATE_STUDY_VERIFY_R2_CAPTURE" == true || -n "$PRIVATE_STUDY_R2_RESTORE_CAPTURE_RUN" ]]; then
+            test "$PRIVATE_STUDY_EVENT_NAME" = workflow_dispatch
+            test "$PRIVATE_STUDY_OPERATION" = plan
+            test "$PRIVATE_STUDY_SCHEMA_WRITE_REQUESTED" = false
+            test -z "$PRIVATE_STUDY_ENABLE_CONFIRMATION"
+            test "$PRIVATE_STUDY_VERIFY_R2_PROBE_ACCESS$PRIVATE_STUDY_VERIFY_R2_RECOVERY" = falsefalse
+            if [[ "$PRIVATE_STUDY_VERIFY_R2_CAPTURE" == true ]]; then
+              test "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" = true
+              test -z "$PRIVATE_STUDY_R2_RESTORE_CAPTURE_RUN"
+            else
+              test "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" = false
+              [[ "$PRIVATE_STUDY_R2_RESTORE_CAPTURE_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+            fi
+          fi
           case "$PRIVATE_STUDY_OPERATION" in
             plan|deliver|export) ;;
             enable) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = ENABLE_PRIVATE_UNISSUED_STUDY_ONLY ;;
@@ -152,7 +177,7 @@ jobs:
 
   private-study-upgrade:
     needs: validate-operation
-    if: ${{ inputs.operation == 'plan' || inputs.operation == 'deliver' || inputs.operation == 'enable' || inputs.operation == 'witness-on' || inputs.operation == 'witness-off' }}
+    if: ${{ inputs.r2_restore_capture_run == '' && (inputs.operation == 'plan' || inputs.operation == 'deliver' || inputs.operation == 'enable' || inputs.operation == 'witness-on' || inputs.operation == 'witness-off') }}
     concurrency:
       group: ravradar-trip-storage-production
       cancel-in-progress: false
@@ -181,6 +206,7 @@ jobs:
       TRIP_PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY: ${{ inputs.verify_portable_recovery && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_VERIFY_R2_RECOVERY: ${{ inputs.verify_r2_recovery && 'true' || 'false' }}
       TRIP_PRIVATE_STUDY_VERIFY_R2_PROBE_ACCESS: ${{ inputs.verify_r2_probe_access && 'true' || 'false' }}
+      TRIP_PRIVATE_STUDY_VERIFY_R2_CAPTURE: ${{ inputs.verify_r2_capture && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -200,11 +226,42 @@ jobs:
           restore-keys: |
             weather-source-proof-v2-${{ runner.os }}-${{ github.sha }}-
       - name: Fixed private-study controller verifies actual source before any write
+        id: private-study-controller
         run: node scripts/deploy-private-trip-study.mjs
         env:
-          CLOUDFLARE_AUDIT_API_TOKEN: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access) && secrets.CLOUDFLARE_AUDIT_API_TOKEN || '' }}
-          TRIP_PORTABLE_R2_ACCESS_KEY_ID: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access) && secrets.TRIP_PORTABLE_R2_ACCESS_KEY_ID || '' }}
-          TRIP_PORTABLE_R2_SECRET_ACCESS_KEY: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access) && secrets.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY || '' }}
+          CLOUDFLARE_AUDIT_API_TOKEN: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access || inputs.verify_r2_capture) && secrets.CLOUDFLARE_AUDIT_API_TOKEN || '' }}
+          TRIP_PORTABLE_R2_ACCESS_KEY_ID: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access || inputs.verify_r2_capture) && secrets.TRIP_PORTABLE_R2_ACCESS_KEY_ID || '' }}
+          TRIP_PORTABLE_R2_SECRET_ACCESS_KEY: ${{ (inputs.verify_r2_recovery || inputs.verify_r2_probe_access || inputs.verify_r2_capture) && secrets.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY || '' }}
+          TRIP_PORTABLE_R2_ARCHIVE_KEY: ${{ inputs.verify_r2_capture && secrets.TRIP_PORTABLE_R2_ARCHIVE_KEY || '' }}
+      - name: Bind portable capture ${{ steps.private-study-controller.outputs.ciphertext_sha256 }} ${{ steps.private-study-controller.outputs.ciphertext_bytes }}
+        if: inputs.verify_r2_capture
+        run: ':'
+
+  portable-r2-restore:
+    needs: validate-operation
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'plan' && inputs.r2_restore_capture_run != ''
+    concurrency:
+      group: ravradar-trip-storage-production
+      cancel-in-progress: false
+    name: Restore only the bounded encrypted R2 test snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify the independent runner can restore the exact snapshot and remove it
+        run: node scripts/restore-portable-trip-r2-probe.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TRIP_PORTABLE_R2_ACCESS_KEY_ID: ${{ secrets.TRIP_PORTABLE_R2_ACCESS_KEY_ID }}
+          TRIP_PORTABLE_R2_SECRET_ACCESS_KEY: ${{ secrets.TRIP_PORTABLE_R2_SECRET_ACCESS_KEY }}
+          TRIP_PORTABLE_R2_ARCHIVE_KEY: ${{ secrets.TRIP_PORTABLE_R2_ARCHIVE_KEY }}
+          TRIP_PORTABLE_R2_CAPTURE_RUN: ${{ inputs.r2_restore_capture_run }}
 
   private-study-export:
     needs: validate-operation

@@ -71,7 +71,7 @@ const TRIP_EVIDENCE_UI_SOURCE_TEST='node --test scripts/test-trip-evidence-uploa
   + ' scripts/test-public-page-resume-4.0.292.mjs';
 const TRIP_RECOVERY_SOURCE_TEST='node --test scripts/test-reconcile-held-trip-erasures.mjs';
 const TRIP_R2_PROBE_SOURCE_TEST='node --test scripts/test-portable-trip-r2-probe.mjs';
-const TRIP_R2_PROBE_PATHS=['scripts/lib/portable-trip-r2-probe.mjs','scripts/test-portable-trip-r2-probe.mjs'];
+const TRIP_R2_PROBE_PATHS=['scripts/lib/portable-trip-r2-probe.mjs','scripts/restore-portable-trip-r2-probe.mjs','scripts/test-portable-trip-r2-probe.mjs'];
 const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-panel.mjs';
 
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';

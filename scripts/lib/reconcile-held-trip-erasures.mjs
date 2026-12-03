@@ -731,10 +731,13 @@ async function captureCurrentTripSnapshot(connection, bindings) {
 // trip submissions and erasures remain open; two matching passes are required.
 export async function verifyCloudflarePortableTripReplay({
   accountId, cloudflareToken, expectedBindings, expectedVersion, verifyRecoveryLock,
-  archiveRoundTrip, archiveAccessCheck, d1ReadToken = cloudflareToken, fetchImpl = fetch,
+  archiveRoundTrip, archiveAccessCheck, archiveCapture, d1ReadToken = cloudflareToken, fetchImpl = fetch,
 }) {
-  const checkR2 = archiveRoundTrip !== undefined || archiveAccessCheck !== undefined;
-  if (archiveRoundTrip !== undefined && archiveAccessCheck !== undefined) throw currentTripSnapshotError();
+  const archiveOperations = [archiveAccessCheck, archiveRoundTrip, archiveCapture].filter(operation => operation !== undefined);
+  if (archiveOperations.length > 1 || archiveOperations.some(operation => typeof operation !== 'function')) {
+    throw currentTripSnapshotError();
+  }
+  const checkR2 = archiveOperations.length === 1;
   let stage = 'TRIP_R2_CURRENT_LOCK_UNVERIFIED';
   const safeR2Stage = error => {
     const code = portableTripR2ProbeErrorStage(error);
@@ -779,8 +782,15 @@ export async function verifyCloudflarePortableTripReplay({
       archiveCreated: false });
   }
 
-  const databases = [];
   try {
+    if (archiveCapture !== undefined) {
+      stage = 'TRIP_R2_ARCHIVE_CAPTURE_UNVERIFIED';
+      const { selector, receipt } = await archiveCapture(snapshot);
+      if (receipt?.byteExactReadback !== true || receipt.anonymousDenied !== true || await verifyRecoveryLock() !== true) {
+        throw currentTripSnapshotError();
+      }
+      return Object.freeze({ kind: 'TRIP_R2_ARCHIVE_CAPTURED', selector, receipt });
+    }
     let archiveReceipt;
     if (archiveRoundTrip !== undefined) {
       stage = 'TRIP_R2_ARCHIVE_READBACK_UNVERIFIED';
@@ -802,20 +812,37 @@ export async function verifyCloudflarePortableTripReplay({
     }
 
     stage = 'TRIP_R2_ISOLATED_ROWS_REPLAY_UNVERIFIED';
+    const restored = await replayPortableTripSnapshot(snapshot, { verifyErasure: Boolean(archiveReceipt) });
+    if (archiveReceipt) {
+      return Object.freeze({ kind: 'TRIP_R2_ARCHIVE_REPLAY_VERIFIED', ...restored, archive: archiveReceipt });
+    }
+    return Object.freeze({ kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', ...restored });
+  } catch (error) {
+    throw Object.assign(new Error('TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED'),
+      { stage: checkR2 ? safeR2Stage(error) ?? (error?.stage === 'TRIP_R2_ISOLATED_SYNTHETIC_ERASURE_UNVERIFIED'
+        ? error.stage : stage) : undefined });
+  }
+}
+
+export async function replayPortableTripSnapshot(snapshot, { verifyErasure = false } = {}) {
+  if (!Array.isArray(snapshot?.rows) || snapshot.rows.length !== 10
+    || !Array.isArray(snapshot.variants) || !retainedVariantsMatchRows(snapshot.variants, snapshot.rows)
+    || retainedDigest(snapshot.rows, new Set()) !== snapshot.sha256) throw currentTripSnapshotError();
+  verifyRetainedIdentities(snapshot.rows);
+  const databases = [];
+  try {
     const { DatabaseSync } = await import('node:sqlite');
     const migrations = ['001_trip_observations', '002_owner_export_keyset', '003_owner_erasure_insert_guard']
       .map(name => readFileSync(new URL(`../../cloudflare/trip-gateway/migrations/${name}.sql`, import.meta.url), 'utf8'));
     const witnessMigration = snapshot.variants.includes('forecast-witness') ? readFileSync(new URL(
       '../../cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql', import.meta.url,
     ), 'utf8') : null;
-    for (let index = 0; index < snapshot.rows.length; index += 1) {
+    for (const variant of snapshot.variants) {
       const database = new DatabaseSync(':memory:');
       databases.push(database);
       database.exec('PRAGMA temp_store=MEMORY');
       for (const migration of migrations) database.exec(migration);
-      if (snapshot.variants[index] === 'forecast-witness') {
-        database.exec(witnessMigration);
-      }
+      if (variant === 'forecast-witness') database.exec(witnessMigration);
     }
     const shards = databases.map(database => ({ prepare(sql) {
       const statement = database.prepare(sql);
@@ -833,18 +860,11 @@ export async function verifyCloudflarePortableTripReplay({
       || canonicalJson(restored.variants) !== canonicalJson(snapshot.variants)) throw currentTripSnapshotError();
     const counts = [0, 0, 0];
     for (const tables of restored.rows) tables.forEach((rows, index) => { counts[index] += rows.length; });
-    if (archiveReceipt) {
-      stage = 'TRIP_R2_ISOLATED_SYNTHETIC_ERASURE_UNVERIFIED';
-      await verifyErasureInPortableTripCopy(shards, restored);
-      return Object.freeze({ kind: 'TRIP_R2_ARCHIVE_REPLAY_VERIFIED', databases: shards.length,
-        observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2],
-        archive: archiveReceipt, isolatedSyntheticErasureReplayVerified: true });
-    }
-    return Object.freeze({ kind: 'TRIP_CURRENT_ROWS_REPLAY_VERIFIED', databases: shards.length,
-      observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2] });
-  } catch (error) {
-    throw Object.assign(new Error('TRIP_CURRENT_ROWS_REPLAY_UNVERIFIED'),
-      { stage: checkR2 ? safeR2Stage(error) ?? stage : undefined });
+    const result = { databases: shards.length, observations: counts[0], registryEntries: counts[1], erasureMarkers: counts[2] };
+    if (!verifyErasure) return result;
+    try { await verifyErasureInPortableTripCopy(shards, restored); }
+    catch { throw currentTripSnapshotError('TRIP_R2_ISOLATED_SYNTHETIC_ERASURE_UNVERIFIED'); }
+    return { ...result, isolatedSyntheticErasureReplayVerified: true };
   } finally {
     for (const database of databases) database.close();
   }
