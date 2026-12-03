@@ -16,6 +16,15 @@ import {createProtectedRavScoreCheckpointVersionRequester, PROTECTED_RAVSCORE_CH
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const WORKFLOW = REPOSITORY + '/.github/workflows/run-current-weather-once.yml@refs/heads/main';
+const REPORTABLE_EVIDENCE_ERRORS = new Set([
+  'GITHUB_CACHE_INVENTORY_CHANGED',
+  'GITHUB_CACHE_INVENTORY_INCOMPLETE',
+  'GITHUB_CACHE_INVENTORY_ROW_UNPROVED',
+  'GITHUB_CACHE_INVENTORY_SIZE_UNPROVED',
+  'GITHUB_CACHE_USAGE_UNPROVED',
+  'RAW_ROTATION_HANDOFF_EVIDENCE_INVALID',
+  'RAW_ROTATION_OWNER_MOVED',
+]);
 
 function requireScope(ok) {
   if (!ok) throw new Error('RAW_CACHE_ROTATION_SAME_RUN_REFUSED');
@@ -59,16 +68,46 @@ async function readRunnerFile(parent, name, {local = false, maximum = 1024} = {}
   return bytes;
 }
 
-async function getScopedJson(route, token) {
+function metadataResource(endpoint) {
+  if (endpoint === 'actions/caches') return 'cache-inventory';
+  if (endpoint === 'actions/cache/usage') return 'cache-usage';
+  if (endpoint.endsWith('/artifacts')) return 'artifact-list';
+  if (endpoint.endsWith('/jobs')) return 'workflow-jobs';
+  if (endpoint.startsWith('actions/runs/')) return 'workflow-run';
+  if (endpoint === 'actions/runs') return 'workflow-run-list';
+  if (endpoint === 'git/ref/heads/main') return 'main-ref';
+  return 'other-metadata';
+}
+
+export async function readRawRotationGithubMetadata(route, token, {request = fetch, reportFailure = console.error} = {}) {
   const prefix = '/repos/' + REPOSITORY + '/';
   requireScope(route.startsWith(prefix) && !route.includes('..'));
-  const response = await fetch('https://api.github.com' + route, {
-    method: 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8_000),
-    headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2026-03-10'},
-  });
-  requireScope(response.ok);
-  return response.json();
+  // The job's log is public. Describe fixed resources and failure categories only.
+  const report = category => reportFailure('RAW_CACHE_ROTATION_GITHUB_READ ' +
+    metadataResource(route.slice(prefix.length).split('?', 1)[0]) + ' ' + category);
+  const signal = AbortSignal.timeout(8_000);
+  let response;
+  try {
+    response = await request('https://api.github.com' + route, {
+      method: 'GET', redirect: 'error', cache: 'no-store', signal,
+      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2026-03-10'},
+    });
+  } catch (error) {
+    report(signal.aborted || error?.name === 'TimeoutError' ? 'request-timeout' : 'transport-unavailable');
+    throw error;
+  }
+  if (!response.ok) {
+    const status = response.status;
+    report(Number.isInteger(status) && status >= 100 && status <= 599 ? 'http-' + status : 'http-unknown');
+    requireScope(false);
+  }
+  try {
+    return await response.json();
+  } catch (error) {
+    report(signal.aborted || error?.name === 'TimeoutError' ? 'body-timeout' : 'unreadable-body');
+    throw error;
+  }
 }
 
 async function main(mode, env) {
@@ -106,7 +145,7 @@ async function main(mode, env) {
 
   const githubToken = env.GITHUB_TOKEN;
   requireScope(githubToken && env.GITHUB_API_URL === 'https://api.github.com');
-  const getJson = route => getScopedJson(route, githubToken);
+  const getJson = route => readRawRotationGithubMetadata(route, githubToken);
   if (confirmLocalPair) {
     const proofDigest = env.RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256;
     const readLocalProof = async () => {
@@ -136,6 +175,9 @@ async function main(mode, env) {
       repositoryId: Number(env.GITHUB_REPOSITORY_ID),
       runId: Number(scope.runId), attempt: 1, head: scope.sourceHead, getJson,
       expectedArtifactId: Number(env.RAW_ROTATION_ARTIFACT_ID), expectedDigest: env.RAW_ROTATION_ARTIFACT_DIGEST});
+    if (result.status !== 'FOUND') {
+      console.error('RAW_CACHE_ROTATION_RECEIPT_REFUSED ' + (result.reason ?? 'artifact-not-ready'));
+    }
     requireScope(result.status === 'FOUND');
   };
   const protectedReaders = createRawRotationProtectedMetadataReaders();
@@ -179,8 +221,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     requireScope(process.argv.length === 3);
     await main(process.argv[2], process.env);
-  } catch {
+  } catch (error) {
     console.error('RAW_CACHE_ROTATION_SAME_RUN_REFUSED');
+    if (REPORTABLE_EVIDENCE_ERRORS.has(error?.message)) {
+      console.error('RAW_CACHE_ROTATION_EVIDENCE_REFUSED ' + error.message);
+    }
     process.exitCode = 2;
   }
 }

@@ -467,6 +467,8 @@ const PATH_AREAS=freeze({
   ownedCacheNative:[
     '.github/actions/save-owned-dmi-grib/action.yml',
     '.github/actions/save-owned-dmi-grib/index.cjs',
+    '.github/actions/save-owned-dmi-grib/package.json',
+    '.github/actions/save-owned-dmi-grib/package-lock.json',
     'scripts/run-owned-dmi-grib-save.py',
     'scripts/test-owned-dmi-grib-save-native.py',
     'scripts/test-owned-dmi-cache-dependency.mjs',
@@ -788,6 +790,9 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   '.github/actions/save-owned-dmi-grib/index.cjs':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
   'scripts/run-owned-dmi-grib-save.py':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
   'scripts/test-owned-dmi-grib-save-native.py':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
+  '.github/actions/save-owned-dmi-grib/package.json':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
+  '.github/actions/save-owned-dmi-grib/package-lock.json':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
+  'scripts/test-owned-dmi-cache-dependency.mjs':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
   'scripts/check-weather-cadence-watchdog.mjs':['node --test scripts/test-weather-cadence-watchdog.mjs'],
   'scripts/read-weather-cadence-github.mjs':['node --test scripts/test-weather-cadence-watchdog.mjs'],
   '.github/workflows/update-and-deploy.yml':[
