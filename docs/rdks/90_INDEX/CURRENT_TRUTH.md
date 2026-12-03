@@ -6,6 +6,10 @@ Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto p�
 
 Eksporten læser den færdige turkø før observationslagrene. En færdig tur med samme ejer medtages i `pending_trip_evidence`, hvis den endnu ikke er med i de øvrige grupper. Eksporten bruger turens oprindeligt gemte modeloplysninger, udelader den lokale ejernøgle fra gruppen og bruger den eksisterende kontokontrol og størrelsesgrænse. Rettelsen er lokalt afprøvet. GitHub-kontrol og offentlig levering afventer.
 
+## 3. december — ét forsøg ad gangen i kontoformularen
+
+Kontoformularen accepterer én loginhandling ad gangen, også når dialogen lukkes og åbnes igen, mens svaret afventes. Ved fejl bliver knapperne tilgængelige igen. Den afgrænsede lokale prøve består. Offentlig udgivelse og en ny faktisk kontoprøve afventer.
+
 ## 3. december — skrivefri adminkontrol
 
 Overblikkets lagerkontrol og den samlede sitetest læser de centrale dokumenter uden at gemme testændringer eller testreviews. Sitetesten kræver en bekræftet version for stationrouting, retningsreviews og kystlinjer. Skriveprøven hører til i den isolerede CI-kørsel. Se DEC-0018. Rettelsen er lokalt afprøvet og afventer levering.
