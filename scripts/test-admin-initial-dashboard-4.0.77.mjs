@@ -100,8 +100,8 @@ function normalCaller({coastlineRead=null,initialPublicReject=true}={}){
   editor:()=>({mounts:editorMounts,config:editorConfig}),
   allowFailedNormalSave:()=>{context.saveAdminDocumentNow=async()=>({ok:false,error:'synthetic central rejection'});},
   stats:()=>({renders,counterMounts,manifestReads}),
-  releaseConnections:(ok=true)=>{connectionRead.resolve({ok});storageRead.resolve({ok,documents:{
-   'water-level-station-routing':{ok,exists:true,version:1},'direction-reviews':{ok,exists:true,version:1},'coastline-overrides':{ok,exists:true,version:1}}});},
+  releaseConnections:(ok=true,overrides={})=>{connectionRead.resolve({ok});storageRead.resolve({ok,documents:{
+   'water-level-station-routing':{ok,exists:true,version:1},'direction-reviews':{ok,exists:true,version:1},'coastline-overrides':{ok,exists:true,version:1},...overrides}});},
   releasePublic:()=>publicRead.resolve(),
   nextPublic:(reject=false)=>{publicRead=deferred();rejectPublic=reject;},
   nextConnections:()=>{connectionRead=deferred();storageRead=deferred();},
@@ -190,6 +190,23 @@ assert.equal(pending.context.ops.view().storageLabel,'IKKE BEKRÆFTET');
 assert(pending.context.ops.view().documentRows.includes('✕ Fejl'));
 pending.nextConnections();const recoveredConnections=pending.context.ops.connections();pending.releaseConnections();await recoveredConnections;
 assert.equal(pending.context.ops.view().connectionLabel,'TILSLUTTET');
+assert.equal(pending.context.ops.view().storageLabel,'KLAR');
+for(const [row,expected] of [
+ [{ok:true,exists:false,version:null},'○ Ikke oprettet endnu'],
+ [{ok:true,exists:true},'Ikke bekræftet'],
+ [{ok:true,exists:true,version:0},'Ikke bekræftet'],
+ [{ok:true,exists:true,version:'1'},'Ikke bekræftet'],
+]){
+ pending.nextConnections();
+ const reading=pending.context.ops.connections();
+ pending.releaseConnections(true,{'direction-reviews':row});
+ await reading;
+ const view=pending.context.ops.view();
+ assert.equal(view.storageLabel,'IKKE BEKRÆFTET');
+ assert.equal(view.storageClass,'metric status-warning');
+ assert.match(view.documentRows,new RegExp('<td>direction-reviews</td><td>'+expected+'</td><td>—</td><td>—</td>'));
+ assert.equal((view.documentRows.match(/✓ Centralt/g)||[]).length,2);
+}
 
 // A response arriving on another tab cannot replace a user's editing view.
 const connectionBefore='navigation-sentinel';run.nodes.get('adminConnectionState').textContent=connectionBefore;

@@ -8,6 +8,13 @@ Punkt 4 er historisk og erstattet af DEC-0075. Regelværkstedet og rettighederne
 RavRadar. De øvrige punkter om områder og verificeret central lagring gælder
 fortsat.
 
+Fra 3. december 2026 er browserdelen af punkt 6 og punkt 7 erstattet. Admins
+kontrol af den centrale lagring læser de eksisterende dokumenter og deres
+versioner. Den samlede sitetest bruger samme skrivefri læsevej. Begge undgår
+testændringer i driftsdokumenter og oprettelse af testreviews. Den isolerede
+CI-prøve i punkt 8 dækker fortsat skrivning og oprydning. Ejerens normale
+redigering og kravet om genlæsning i punkt 5 gælder fortsat.
+
 ## Beslutning
 1. Et foruddefineret geografisk område skal være baseret på en fælles, testbar områdedefinition og ikke på løs, lokal tekstmatchning i brugerfladen.
 2. Valg af et område skal forvælge alle matchende zoner. Brugeren må derefter fravælge enkelte zoner, og filtrering må ikke ændre det underliggende udvalg.

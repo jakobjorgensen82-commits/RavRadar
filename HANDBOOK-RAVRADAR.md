@@ -10776,6 +10776,10 @@ Ejeren har valgt og godkendt offentlig aktivering af Cloudflare `@cf/openai/gpt-
 
 ## 26. Administration, Supabase og ekspertrettigheder
 
+### Skrivefri kontrol af admin
+
+I **Overblik** læser **Kontrollér nu** de senest gemte centrale dokumenter og deres versioner. Den samlede sitetest kontrollerer også kortet, prognosen og de synlige adminfaner. Kontrollerne gemmer ingen ændringer i de centrale dokumenter eller testreviews. Afprøvning af skrivning og gendannelse foregår med isolerede testdata.
+
 ### Privat besøgsstatistik – 4.0.215
 
 RavRadar tæller sidevisninger og browserbesøg uden at oprette en offentlig tæller. En sidevisning er hver indlæsning. Et browserbesøg tælles højst én gang pr. åben browserfane og kalenderdag, også hvis siden genindlæses. Det er derfor et mål for browser-sessioner, ikke for unikke mennesker.

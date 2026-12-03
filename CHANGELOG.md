@@ -1,3 +1,7 @@
+## 4.0.603 — skrivefri adminkontrol
+
+Overblikkets lagerkontrol og den samlede sitetest læser de centrale dokumenter og deres versioner. Skriveprøven udføres med isolerede testdata i CI.
+
 ## 4.0.603 — åbn den valgte Top 20-dag
 
 - Et klik på en zone i Top 20 åbner den samme dato i zonens femdagesprognose. Kortets tidsskyder vender fortsat tilbage til nu.
