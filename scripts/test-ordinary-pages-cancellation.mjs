@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { previousOrdinaryHadPagesFailure, readOrdinaryPagesEvidence,
+import { createAutomaticPagesGithubReader, previousOrdinaryHadPagesFailure, readOrdinaryPagesEvidence,
   selectAutomaticCompletedPrivateRuntime } from './select-automatic-completed-private-runtime.mjs';
 import { parseOrdinaryPagesCancellation, readOrdinaryPagesCancellation } from './lib/ordinary-pages-cancellation.mjs';
 import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
@@ -221,6 +221,59 @@ test('a later completed Pages deploy takes precedence over an older failure', as
   };
   assert.equal(await previousOrdinaryHadPagesFailure(read, ordinaryContext), false);
   assert.equal(calls, 2);
+});
+
+test('ordinary Pages selection retries temporary metadata reads and fails closed on invalid evidence', async () => {
+  const calls = [];
+  const waits = [];
+  const unavailable = new Response('fixture ignored body', { status: 503, headers: { 'Retry-After': '1' } });
+  const reader = createAutomaticPagesGithubReader('fixture-token', {
+    async fetchImpl(url, options) {
+      assert.equal(options.method, 'GET');
+      calls.push({ url, signal: options.signal });
+      if (calls.length === 1) {
+        throw new TypeError('fixture upstream text', { cause: { code: 'ECONNRESET' } });
+      }
+      if (calls.length === 2) {
+        return Response.json(runList(ordinaryRun(101), { ...ordinaryRun(102), conclusion: 'success' }));
+      }
+      if (calls.length === 3) return unavailable;
+      return Response.json(jobList(ordinaryPages(202, 'success')));
+    },
+    async wait(ms) { waits.push(ms); },
+  });
+  assert.equal(await previousOrdinaryHadPagesFailure(reader, ordinaryContext), false);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].url, calls[1].url);
+  assert.equal(calls[2].url, calls[3].url);
+  assert.match(calls[2].url, /\/102\/attempts\/1\/jobs/);
+  assert(calls.every(call => call.signal === calls[0].signal));
+  assert.deepEqual(waits, [250, 1_000]);
+  assert.equal(unavailable.bodyUsed, true);
+
+  const paginated = Response.json(runList(), { headers: { Link: '<https://api.github.com/fixture>; rel="next"' } });
+  const invalidCases = [
+    ['GITHUB_RUN_LIST_HTTP_403', () => new Response(null, { status: 403 })],
+    ['GITHUB_RUN_LIST_HTTP_429', () => new Response(null, { status: 429, headers: { 'Retry-After': '120' } })],
+    ['GITHUB_RUN_LIST_HTTP_503', () => new Response(null, { status: 503, headers: { 'Retry-After': 'invalid wait' } })],
+    ['GITHUB_RUN_LIST_HTTP_503', () => new Response(null, { status: 503,
+      headers: { 'Retry-After': new Date(Date.now() + 60_000).toUTCString() } })],
+    ['GITHUB_RUN_LIST_BODY_INVALID', () => new Response(null)],
+    ['GITHUB_RUN_LIST_JSON_INVALID', () => new Response('fixture private invalid JSON')],
+    ['GITHUB_RUN_LIST_PAGINATION', () => paginated],
+    ['INCOMPLETE_LIST', () => Response.json({ total_count: 2, workflow_runs: [ordinaryRun(101)] })],
+    ['GITHUB_RUN_LIST_FETCH_INVALID', () => { throw new TypeError('fixture private fetch detail'); }],
+  ];
+  for (const [code, response] of invalidCases) {
+    let reads = 0;
+    const invalidReader = createAutomaticPagesGithubReader('fixture-token', {
+      async fetchImpl() { reads += 1; return response(); },
+      async wait() { assert.fail('invalid or out-of-budget metadata must not be retried'); },
+    });
+    await assert.rejects(previousOrdinaryHadPagesFailure(invalidReader, ordinaryContext), { message: 'PAGES_AUTO_' + code });
+    assert.equal(reads, 1);
+  }
+  assert.equal(paginated.bodyUsed, true);
 });
 
 test('an unknown outcome at the Pages deploy step stops instead of treating it as a skipped run', async () => {

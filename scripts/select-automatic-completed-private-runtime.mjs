@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { cancelledReplayAnchor, createOrdinaryPagesBaselineReaders } from './pages-cancelled-replay-continuity.mjs';
@@ -21,6 +22,10 @@ const scheduledClosed = 'Confirm scheduled Pages writes are terminal and unpubli
 const artifactSeal = 'Resolve and seal the exact uploaded Pages artifact';
 const sha = /^[a-f0-9]{64}$/;
 const headSha = /^[a-f0-9]{40}$/;
+const githubReadBudgetMs = 30_000;
+// Same transient HTTP and connection categories as the RAW receipt reader.
+const transientStatuses = new Set([429, 500, 502, 503, 504]);
+const transientConnections = new Set(['EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const runShell = promisify(execFile);
 const booleanModes = ['current_family_cold_start', 'completed_private_runtime', 'quick_confirmation',
@@ -71,16 +76,95 @@ export function exactPriorProducer(runs, { consumerRunId, head, saved }) {
   'PAGES_AUTO_PRODUCER_NOT_EXACT');
 }
 
-function githubReader(token) {
+function githubReadStage(route) {
+  if (route.startsWith('/actions/workflows/')) return 'RUN_LIST';
+  if (route.startsWith('/compare/')) return 'ANCESTRY';
+  if (route === '/git/ref/heads/main') return 'MAIN_REF';
+  if (route.includes('/jobs?')) return 'JOBS';
+  if (route.includes('/artifacts?')) return 'ARTIFACTS';
+  return 'RUN';
+}
+
+function githubResponseDelay(response) {
+  const retryAfter = response.headers.get('retry-after') ?? '';
+  const reset = response.headers.get('x-ratelimit-reset') ?? '';
+  const exhausted = response.headers.get('x-ratelimit-remaining') === '0';
+  const now = Date.now();
+  let headerDelay = 0;
+  if (/^\d+$/.test(retryAfter)) headerDelay = Number(retryAfter) * 1000;
+  else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/.test(retryAfter)) {
+    headerDelay = Date.parse(retryAfter) - now;
+  } else if (retryAfter) headerDelay = Infinity;
+  const rateLimited = response.status === 429 || (response.status === 403 && (exhausted || headerDelay > 0));
+  if (!rateLimited && !transientStatuses.has(response.status)) return null;
+  if (!Number.isFinite(headerDelay)) return Infinity;
+  const resetDelay = exhausted && /^\d{1,10}$/.test(reset) ? Number(reset) * 1000 - now : 0;
+  return Math.max(headerDelay, resetDelay, 0) || (rateLimited ? 60_000 : 0);
+}
+
+function transientReadError(error) {
+  return error?.name === 'TimeoutError' || error?.name === 'AbortError'
+    || transientConnections.has(error?.cause?.code ?? error?.code);
+}
+
+export function createAutomaticPagesGithubReader(token, {
+  fetchImpl = fetch, wait = (ms, signal) => sleep(ms, undefined, { signal }),
+} = {}) {
   assert(typeof token === 'string' && /^\S{1,4096}$/.test(token), 'PAGES_AUTO_TOKEN');
-  const signal = AbortSignal.timeout(30_000);
+  const deadline = performance.now() + githubReadBudgetMs;
+  const signal = AbortSignal.timeout(githubReadBudgetMs);
+  const expired = () => signal.aborted || performance.now() >= deadline;
   return async (route, paginatedComparison = false) => {
-    const r = await fetch('https://api.github.com/repos/' + repo + route, { redirect: 'error', signal,
-      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28', 'Cache-Control': 'no-cache' } });
-    assert(r.status === 200 && (paginatedComparison || !/rel="?next(?=[";,\s]|$)/i.test(r.headers.get('link') ?? '')),
-      'PAGES_AUTO_GITHUB_HTTP');
-    return JSON.parse(await readBoundedPublicManifest(r, 1024 * 1024));
+    const stage = githubReadStage(route);
+    // Keep exception details private. They can contain an authenticated route or response.
+    const failure = (category, retryDelayMs = null) =>
+      Object.assign(new Error('PAGES_AUTO_GITHUB_' + stage + '_' + category), { retryDelayMs });
+    const transportFailure = (part, error) => {
+      if (expired()) return failure('DEADLINE');
+      const temporary = transientReadError(error);
+      return failure(part + (temporary ? '_TEMPORARY' : '_INVALID'), temporary ? 0 : null);
+    };
+    const read = async () => {
+      if (expired()) throw failure('DEADLINE');
+      let response;
+      try {
+        response = await fetchImpl('https://api.github.com/repos/' + repo + route, { method: 'GET', redirect: 'error', signal,
+          headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28', 'Cache-Control': 'no-cache' } });
+      } catch (error) {
+        throw transportFailure('FETCH', error);
+      }
+      const refuseResponse = (category, retryDelayMs) => {
+        void response.body?.cancel().catch(() => {});
+        return failure(category, retryDelayMs);
+      };
+      if (response.status !== 200) throw refuseResponse('HTTP_' + response.status, githubResponseDelay(response));
+      if (!paginatedComparison && /rel="?next(?=[";,\s]|$)/i.test(response.headers.get('link') ?? '')) {
+        throw refuseResponse('PAGINATION');
+      }
+      let body;
+      try {
+        body = await readBoundedPublicManifest(response, 1024 * 1024);
+      } catch (error) {
+        throw transportFailure('BODY', error);
+      }
+      if (expired()) throw failure('DEADLINE');
+      try {
+        return JSON.parse(body);
+      } catch {
+        throw failure('JSON_INVALID');
+      }
+    };
+    try {
+      return await read();
+    } catch (error) {
+      if (error.retryDelayMs === null || expired()) throw error;
+      const ms = Math.max(250, error.retryDelayMs);
+      if (!(ms < deadline - performance.now())) throw error;
+      try { await wait(ms, signal); }
+      catch { throw failure(expired() ? 'DEADLINE' : 'WAIT_INVALID'); }
+      return read();
+    }
   };
 }
 
@@ -310,7 +394,7 @@ async function main(env) {
   assert.equal(process.argv.length, 2);
   const context = assertOrdinaryPagesSelectorRequest(env);
   const token = env.GITHUB_TOKEN;
-  const read = githubReader(token);
+  const read = createAutomaticPagesGithubReader(token);
   if (!await previousOrdinaryHadPagesFailure(read, context)) {
     await fs.appendFile(env.GITHUB_OUTPUT, 'completed_private_runtime=false\n');
     console.log('PAGES_AUTO_ORDINARY');
