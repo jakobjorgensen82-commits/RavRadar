@@ -134,6 +134,8 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-ravscore-public-data-service-binding.mjs',
   ],
   adminUI:[
+    'node scripts/test-admin-persistence-e2e-ui-4.0.63.mjs',
+    'node scripts/test-site-function-suite-4.0.70.mjs',
     'node scripts/test-admin-initial-dashboard-4.0.77.mjs',
     'node scripts/test-admin-direction-audit.mjs',
     'node scripts/test-admin-active-ravscore-runtime.mjs',
@@ -410,6 +412,7 @@ const PATH_AREAS=freeze({
     'js/services/admin-account-categories.js','js/services/admin-trip-count.js',
     'js/services/private-trip-study.js',
     'js/services/persistence-test-service.js','js/services/site-function-test-service.js',
+    'scripts/test-admin-persistence-e2e-ui-4.0.63.mjs','scripts/test-site-function-suite-4.0.70.mjs',
     'scripts/test-admin-initial-dashboard-4.0.77.mjs',
     'scripts/test-admin-direction-audit.mjs',
     'scripts/test-admin-active-ravscore-runtime.mjs',

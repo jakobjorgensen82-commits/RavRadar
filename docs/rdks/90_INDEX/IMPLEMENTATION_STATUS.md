@@ -1,3 +1,7 @@
+## 3. december — skrivefri adminkontrol
+
+Den lokale kandidat til 4.0.603 fjerner browserens skriveprøve fra Overblik og fra den samlede sitetest. Prøven kunne gendanne en ældre kopi oven i en anden redigering. De normale kontroller af læseadgang, versionsnumre og sitefunktioner er afprøvet med isolerede svar. Ejerens redigering og den isolerede skriveprøve består. De nye browserfiler har en fælles cachemarkering. GitHub-kvalifikation og offentlig kontrol afventer.
+
 ## 2. december — find den beståede kildekontrol lige efter en fletning
 
 Backupjob #13 stoppede før database og R2, fordi GitHubs liste over pull requests for den nye commit var tom. Den lukkede pull request viste allerede præcis den flettede commit og den beståede kontrol. Ved en tom liste søger læseren nu efter den samme commit blandt de ti senest opdaterede lukkede pull requests mod hovedgrenen. Den kan finde én aktuel V4-kvittering. Den eksisterende kontrol genlæser fortsat den præcise fletning, den beståede kørsel, kvitteringen, dens grundlag og eventuelle efterfølgende afslag. Et tvetydigt opslag giver ingen tilladelse. GitHub-kvalifikation og normal genlæsning afventer.
