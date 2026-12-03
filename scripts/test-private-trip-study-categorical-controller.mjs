@@ -476,6 +476,18 @@ test('portable recovery replays current trips only in the manual locked plan wit
   }
 });
 
+test('the separate R2 restore runner has no live database or deploy credentials',()=>{
+  const source=fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8');
+  const restore=source.slice(source.indexOf('  portable-r2-restore:'),source.indexOf('  private-study-export:'));
+  assert.match(restore,/needs: validate-operation/);
+  assert.match(restore,/if: github\.event_name == 'workflow_dispatch' && inputs\.operation == 'plan' && inputs\.r2_restore_capture_run != ''/);
+  assert.match(restore,/group: ravradar-trip-storage-production/);
+  assert.match(restore,/run: node scripts\/restore-portable-trip-r2-probe\.mjs/);
+  assert.deepEqual([...restore.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]).sort(),[
+    'CLOUDFLARE_ACCOUNT_ID','TRIP_PORTABLE_R2_ACCESS_KEY_ID','TRIP_PORTABLE_R2_ARCHIVE_KEY','TRIP_PORTABLE_R2_SECRET_ACCESS_KEY',
+  ]);
+});
+
 test('private-study007: normal deliver uses exact OFF-before-maintenance, one control0 write and full46 readbacks',async()=>{
   const fx=controllerFixture();try{
     const out=await fx.invoke();assert.equal(out.categoricalDdlApplied,true);assert.equal(out.categoricalPolicyReady,true);

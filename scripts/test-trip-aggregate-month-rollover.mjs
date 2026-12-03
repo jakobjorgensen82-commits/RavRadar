@@ -1546,11 +1546,11 @@ test('private-study monthly workflow only selects ordinary export and preserves 
   assert.match(source,/&& 'ravradar-weather-production-v2'[^\n]*\n  queue: max\n  cancel-in-progress: false/);
   assert.match(source,/workflow_run:\n    workflows: \[[^\n]+\]\n    types: \[completed\]\n    branches: \[main\]/);
   assert.match(source,/workflow_run\.head_sha == github\.sha/);
-  const upgrade = source.slice(source.indexOf('  private-study-upgrade:'),source.indexOf('  private-study-export:'));
-  const dispatch = upgrade.match(/^    if: \$\{\{ (.+) \}\}$/m);
+  const upgrade = source.slice(source.indexOf('  private-study-upgrade:'),source.indexOf('  portable-r2-restore:'));
+  const dispatch = upgrade.match(/^    if: (.+)$/m);
   assert(dispatch, 'private study writes require an explicit manual operation');
-  const allowed = dispatch[1].split(' || ').map(condition =>
-    condition.match(/^inputs\.operation == '([a-z-]+)'$/)?.[1]);
+  assert(dispatch[1].includes("inputs.r2_restore_capture_run == ''"));
+  const allowed = [...dispatch[1].matchAll(/inputs\.operation == '([a-z-]+)'/g)].map(match=>match[1]);
   assert.deepEqual(allowed.sort(), ['deliver', 'enable', 'plan', 'witness-off', 'witness-on']);
   const exported = source.slice(source.indexOf('  private-study-export:'));
   assert(exported.includes("if: " + '$' + "{{ inputs.operation == 'export' || github.event_name != 'workflow_dispatch' }}"));
