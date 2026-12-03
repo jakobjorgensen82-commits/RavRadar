@@ -83,6 +83,12 @@ assert.deepEqual(sourceCommandsForChangedPaths(['.github/workflows/deploy-trip-s
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/lib/pages-closure-historical-test-input.mjs']),[]);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/audit-cloudflare-trip-storage.mjs']),
   ['node scripts/test-hybrid-trip-storage-4.0.287.mjs']);
+const rawCacheCaller = sourceCommandsForChangedPaths(['.github/actions/save-owned-dmi-grib/index.cjs']);
+assert.equal(rawCacheCaller.length,1);
+assert(rawCacheCaller[0].includes('scripts/test-terminal-dmi-cache.mjs'));
+for(const dependency of ['.github/actions/save-owned-dmi-grib/package.json','.github/actions/save-owned-dmi-grib/package-lock.json',
+  'scripts/test-owned-dmi-cache-dependency.mjs'])
+  assert.deepEqual(sourceCommandsForChangedPaths([dependency]),rawCacheCaller);
 assert.deepEqual(sourceCommandsForChangedPaths(['supabase/functions/_shared/admin-account-categories.ts']),
   ['node scripts/test-hybrid-trip-storage-4.0.287.mjs']);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/audit-pages-artifact-privacy.mjs',
