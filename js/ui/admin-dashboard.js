@@ -14,7 +14,7 @@ import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.
 import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.603';
 import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.603&points=complete-revision-20261130';
 import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.603&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129&acceptance=admin-readonly-20261203';
-import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129';
+import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.603&auth-tabs=20261129&review-owner=20261203';
 import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.603&report=scope-20261108&auth-tabs=20261129';
 import { decodeRuntimeDiagnosticsEnvelope } from '../services/protected-runtime-envelope.js?v=4.0.603';
 import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.603';
@@ -809,6 +809,7 @@ async function renderUsers(){
 }
 
 async function renderHandbook(){
+ const reviewIdentity={id:currentSession()?.user?.id??null,epoch:authIdentityEpoch()};
  const request=++adminHandbookRead,current=currentAdminRead();
  const keep=()=>request===adminHandbookRead&&state.tab==='handbook'&&current();
  if(!keep())return;
@@ -819,7 +820,7 @@ async function renderHandbook(){
   if(!book)throw new Error('Håndbogen er ikke installeret i Supabase.');
   const canReview=allowed('handbook_review'),canManage=state.access?.profile?.role==='owner'||state.access?.permissions?.has('full_admin');
   const reviewRows=Array.isArray(reviews)?reviews:(reviews.rows||[]),reviewError=Array.isArray(reviews)?null:reviews.error;
-  const localDrafts=listLocalHandbookDrafts();
+  const localDrafts=listLocalHandbookDrafts(reviewIdentity);
   const statusLabel=x=>({new:'Ny',reviewing:'Under vurdering',accepted:'Accepteret',implemented:'Implementeret',rejected:'Afvist',archived:'Slettet'})[x]||x||'Ny';
   const reviewCards=reviewRows.length?reviewRows.map(row=>`<article class="admin-card handbook-review-card" data-review-id="${esc(row.id)}"><div class="rule-card-head"><div><span class="badge ${row.status==='new'?'draft':row.status==='implemented'?'active':''}">${esc(statusLabel(row.status))}</span><h3>${esc(row.section_title||row.section_id||'Ukendt afsnit')}</h3></div><small>${row.created_at?new Date(row.created_at).toLocaleString('da-DK'):'—'}</small></div><p><b>Problem:</b> ${esc(row.issue||'—')}</p><p><b>Forslag:</b> ${esc(row.proposal||'—')}</p><details><summary>Faglig begrundelse og metadata</summary><p>${esc(row.reasoning||'—')}</p><p class="hint">${esc(row.expertise||'')} · ${esc(row.expert_name||row.client_payload?.expertName||'Ukendt afsender')} ${row.organization||row.client_payload?.organization?'· '+esc(row.organization||row.client_payload?.organization):''}</p></details>${canManage?`<div class="toolbar"><select class="review-status"><option value="new" ${row.status==='new'?'selected':''}>Ny</option><option value="reviewing" ${row.status==='reviewing'?'selected':''}>Under vurdering</option><option value="accepted" ${row.status==='accepted'?'selected':''}>Accepteret</option><option value="rejected" ${row.status==='rejected'?'selected':''}>Afvist</option></select><button class="admin-button secondary save-review-status">Gem status</button><button class="admin-button implement-review">Åbn implementering</button><button class="admin-button danger archive-review">Slet fra køen</button></div><div class="review-implementation" hidden><p class="hint">Redigér hele håndbogsafsnittet. Forslaget er indsat nederst som kladde. Først når du gemmer, ændres den centrale håndbog og reviewet markeres som implementeret.</p><textarea class="implementation-body" rows="14"></textarea><label>Notat om gennemførelsen<input class="implementation-note" value="Forslaget er indarbejdet og kontrolleret af ejer."></label><div class="toolbar"><button class="admin-button save-implementation">Gem i håndbogen</button><button class="admin-button secondary cancel-implementation">Annullér</button></div><p class="form-status"></p></div>`:''}</article>`).join(''):reviewError?'<div class="empty">Reviewkøens indhold er ukendt.</div>':'<div class="empty">Reviewkøen er tom.</div>';
  const localCards=localDrafts.length?localDrafts.map(row=>`<article class="admin-card local-handbook-draft" data-local-review-id="${esc(row.id)}"><h3>${esc(row.sectionTitle||row.sectionId)}</h3><p><b>Problem:</b> ${esc(row.issue)}</p><p><b>Forslag:</b> ${esc(row.proposal)}</p><p class="status-warning">Kun gemt på denne enhed: ${esc(row.lastError||'Central lagring mislykkedes.')}</p><div class="toolbar"><button class="admin-button retry-local-review">Send igen til Supabase</button><button class="admin-button danger delete-local-review">Slet lokal kladde</button></div><p class="form-status"></p></article>`).join(''):'<div class="empty">Ingen lokale nødkladder.</div>';
@@ -827,16 +828,50 @@ async function renderHandbook(){
   document.querySelector('#jumpReviewQueue').onclick=()=>document.querySelector('#handbookReviewQueue').scrollIntoView({behavior:'smooth'});
   document.querySelector('#jumpLocalDrafts').onclick=()=>document.querySelector('#handbookLocalDrafts').scrollIntoView({behavior:'smooth'});
   document.querySelector('#refreshReviewQueue').onclick=()=>renderHandbook();
-  document.querySelector('#exportLocalDrafts')?.addEventListener('click',exportLocalHandbookDrafts);
-  content.querySelectorAll('.inline-handbook-review').forEach(form=>form.onsubmit=async e=>{e.preventDefault();const fd=new FormData(form),button=form.querySelector('button'),status=form.querySelector('.form-status');button.disabled=true;status.textContent='Gemmer og læser tilbage fra Supabase…';const result=await submitHandbookReview({handbookVersion:book.handbookVersion,sectionId:fd.get('sectionId'),sectionTitle:fd.get('sectionTitle'),expertise:fd.get('expertise'),issue:fd.get('issue'),proposal:fd.get('proposal'),reasoning:fd.get('reasoning'),expertName:fd.get('expertName'),organization:fd.get('organization')});if(result.central){status.innerHTML='Gemt centralt og verificeret. <button type="button" class="link-button open-review-after-save">Åbn reviewkøen</button>';form.reset();status.querySelector('.open-review-after-save').onclick=()=>renderHandbook();}else status.textContent=`Central gemning fejlede: ${result.error}. En lokal nødkladde er gemt og kan findes nederst på denne fane.`;button.disabled=false;});
+  document.querySelector('#exportLocalDrafts')?.addEventListener('click',()=>{if(keep())exportLocalHandbookDrafts(reviewIdentity);});
+  content.querySelectorAll('.inline-handbook-review').forEach(form=>form.onsubmit=async event=>{
+   event.preventDefault();
+   const button=form.querySelector('button'),status=form.querySelector('.form-status');
+   if(!keep()||button.disabled)return;
+   const fd=new FormData(form);
+   button.disabled=true;status.textContent='Gemmer og læser tilbage fra Supabase…';
+   try{
+    const result=await submitHandbookReview({handbookVersion:book.handbookVersion,sectionId:fd.get('sectionId'),sectionTitle:fd.get('sectionTitle'),expertise:fd.get('expertise'),issue:fd.get('issue'),proposal:fd.get('proposal'),reasoning:fd.get('reasoning'),expertName:fd.get('expertName'),organization:fd.get('organization')},reviewIdentity);
+    if(!keep())return;
+    if(result.central){
+     status.innerHTML='Gemt centralt og verificeret. <button type="button" class="link-button open-review-after-save">Åbn reviewkøen</button>';
+     form.reset();
+     status.querySelector('.open-review-after-save').onclick=()=>{if(keep())renderHandbook();};
+    }else{
+     status.textContent='Central gemning fejlede. En lokal nødkladde til din konto er gemt. '+result.error;
+    }
+   }catch(error){if(keep())status.textContent=error.message;}
+   finally{if(keep())button.disabled=false;}
+  });
   content.querySelectorAll('.archive-review').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-review-id]');if(!confirm('Slet denne post fra den normale reviewkø? Auditsporet bevares som soft-delete.'))return;button.disabled=true;try{await archiveHandbookReview(card.dataset.reviewId);await renderHandbook();}catch(error){alert(error.message);button.disabled=false;}});
   document.querySelector('#clearSystemReviews')?.addEventListener('click',async()=>{const rows=reviewRows.filter(x=>x.handbook_version==='systemtest'||x.section_id==='system-test'||/Automatisk systemtest/i.test(x.section_title||''));if(!rows.length){alert('Der er ingen synlige systemtestposter.');return;}if(!confirm(`Fjern ${rows.length} automatiske systemtestposter fra reviewkøen? Auditsporet bevares.`))return;for(const row of rows)await archiveHandbookReview(row.id,'Automatisk systemtest ryddet af ejer');await renderHandbook();});
   content.querySelectorAll('.save-review-status').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-review-id]'),status=card.querySelector('.review-status').value;button.disabled=true;try{await updateHandbookReview(card.dataset.reviewId,{status,resolution_note:`Status ændret af ejer ${new Date().toISOString()}`});await renderHandbook();}catch(error){alert(error.message);}finally{button.disabled=false;}});
   content.querySelectorAll('.implement-review').forEach(button=>button.onclick=()=>{const card=button.closest('[data-review-id]'),row=reviewRows.find(x=>x.id===card.dataset.reviewId),section=(book.sections||[]).find(x=>x.id===(row?.section_id||row?.client_payload?.sectionId));const panel=card.querySelector('.review-implementation'),textarea=panel.querySelector('.implementation-body');textarea.value=`${section?.body||''}\n\n<h4>Indarbejdet ekspertforslag</h4>\n<p>${esc(row?.proposal||'')}</p>`;panel.hidden=false;button.hidden=true;});
   content.querySelectorAll('.cancel-implementation').forEach(button=>button.onclick=()=>{const panel=button.closest('.review-implementation');panel.hidden=true;panel.closest('.handbook-review-card').querySelector('.implement-review').hidden=false;});
   content.querySelectorAll('.save-implementation').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-review-id]'),row=reviewRows.find(x=>x.id===card.dataset.reviewId),panel=button.closest('.review-implementation'),status=panel.querySelector('.form-status'),sectionId=row?.section_id||row?.client_payload?.sectionId,sections=structuredClone(book.sections||[]),index=sections.findIndex(x=>x.id===sectionId);if(index<0){status.textContent='Afsnittet findes ikke i den aktuelle håndbog.';return;}button.disabled=true;status.textContent='Renser indhold, gemmer central håndbog og verificerer readback…';try{sections[index].body=sanitizeTrustedHtml(panel.querySelector('.implementation-body').value);const nextVersion=`${book.handbookVersion||VERSION}-r${new Date().toISOString().slice(0,10).replaceAll('-','')}`;const updated={...book,sections,handbookVersion:nextVersion,updatedAt:new Date().toISOString(),lastReviewId:row.id};const saved=await saveAdminDocumentNow('handbook',updated);if(!saved.ok)throw saved.error;const readback=await loadAdminDocument('handbook',null);if(readback?.lastReviewId!==row.id)throw new Error('Håndbogsændringen kunne ikke verificeres efter gemning.');await updateHandbookReview(row.id,{status:'implemented',resolution_note:panel.querySelector('.implementation-note').value});await renderHandbook();}catch(error){status.textContent=error.message;}finally{button.disabled=false;}});
-  content.querySelectorAll('.retry-local-review').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-local-review-id]'),status=card.querySelector('.form-status');button.disabled=true;status.textContent='Sender og verificerer…';try{await retryLocalHandbookDraft(card.dataset.localReviewId);await renderHandbook();}catch(error){status.textContent=error.message;button.disabled=false;}});
-  content.querySelectorAll('.delete-local-review').forEach(button=>button.onclick=()=>{if(!confirm('Slet denne lokale nødkladde permanent?'))return;deleteLocalHandbookDraft(button.closest('[data-local-review-id]').dataset.localReviewId);renderHandbook();});
+  content.querySelectorAll('.retry-local-review').forEach(button=>button.onclick=async()=>{
+   if(!keep()||button.disabled)return;
+   const card=button.closest('[data-local-review-id]'),status=card.querySelector('.form-status');
+   button.disabled=true;status.textContent='Sender og verificerer…';
+   try{
+    await retryLocalHandbookDraft(card.dataset.localReviewId,reviewIdentity);
+    if(keep())await renderHandbook();
+   }catch(error){if(keep())status.textContent=error.message;}
+   finally{if(keep())button.disabled=false;}
+  });
+  content.querySelectorAll('.delete-local-review').forEach(button=>button.onclick=()=>{
+   if(!keep()||!confirm('Slet denne lokale nødkladde permanent?')||!keep())return;
+   const card=button.closest('[data-local-review-id]');
+   try{
+    deleteLocalHandbookDraft(card.dataset.localReviewId,reviewIdentity);
+    renderHandbook();
+   }catch(error){card.querySelector('.form-status').textContent=error.message;}
+  });
  }catch(error){if(!keep())return;content.innerHTML=`<article class="admin-card status-banner warning"><h2>Håndbogen kunne ikke hentes</h2><p>${esc(error.message)}</p></article>`;}
 }
 async function renderDocumentation(){

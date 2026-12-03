@@ -1,3 +1,7 @@
+## 3. december — ejerskab for håndbogens nødkladder
+
+Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto på samme enhed. Nye kladder gemmes separat for den konto, der startede gemningen. Ved genforsøg fjernes en kladde først efter genlæsning med samme ejer. De gamle kladder bevares i deres oprindelige lager. Den afgrænsede afprøvning består lokalt. Offentlig levering og en prøve i den udgivne brugerflade afventer.
+
 ## 3. december — en færdig tur kunne mangle i eksporten
 
 Ved afbrudt gemning kan turen ligge i den lokale kø, før den står i observationslagrene. Den normale eksport udelod denne kø. Den lokale rettelse læser køen og medtager kun færdige poster, som er gemt til samme konto, og som endnu ikke er med i filen. Afvent GitHub-kontrol og afprøvning på RavRadar.

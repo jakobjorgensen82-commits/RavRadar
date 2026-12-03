@@ -1,3 +1,7 @@
+## 89.360 — Håndbogens lokale nødkladder
+
+Når du sender et forslag til håndbogen, gemmes en lokal nødkladde til din konto, hvis den centrale gemning fejler. Log ind med samme konto på samme enhed for at se, hente eller sende kladden igen. Ved kontoskift lukkes det åbne formularvindue. Ældre nødkladder med ukendt ejer bevares i browseren.
+
 ## 89.359 — Klarstatus for forslag til kystpunkter
 
 RavRadar beregner klarstatus for den præcise version af de land- og vandpunkter, ejeren har foreslået.

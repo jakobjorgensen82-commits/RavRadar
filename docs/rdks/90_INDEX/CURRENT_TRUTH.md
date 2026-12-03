@@ -1,3 +1,7 @@
+## 3. december — ejerskab for håndbogens nødkladder
+
+Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto på samme enhed. Nye kladder gemmes separat for den konto, der startede gemningen. Ved genforsøg fjernes en kladde først efter genlæsning med samme ejer. De gamle kladder bevares i deres oprindelige lager. Den afgrænsede afprøvning består lokalt. Offentlig levering og en prøve i den udgivne brugerflade afventer.
+
 ## 3. december — turloggens lokale kø ved eksport
 
 Eksporten læser den færdige turkø før observationslagrene. En færdig tur med samme ejer medtages i `pending_trip_evidence`, hvis den endnu ikke er med i de øvrige grupper. Eksporten bruger turens oprindeligt gemte modeloplysninger, udelader den lokale ejernøgle fra gruppen og bruger den eksisterende kontokontrol og størrelsesgrænse. Rettelsen er lokalt afprøvet. GitHub-kontrol og offentlig levering afventer.
