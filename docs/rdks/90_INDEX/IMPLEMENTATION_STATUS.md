@@ -1,3 +1,7 @@
+## 3. december — ejerskab for håndbogens nødkladder
+
+Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto på samme enhed. Nye kladder gemmes separat for den konto, der startede gemningen. Ved genforsøg fjernes en kladde først efter genlæsning med samme ejer. De gamle kladder bevares i deres oprindelige lager. Den afgrænsede afprøvning består lokalt. Offentlig levering og en prøve i den udgivne brugerflade afventer.
+
 ## 3. december — kontoprøve ved flere nye sessioner
 
 En almindelig loginprøve blev afvist, fordi RavRadar så flere nye sessioner for ejerens konto i prøvevinduet. Den særskilte skrivefri kontoprøve kan nu skelne mellem ingen, ét og flere match med den gemte aktivitet i samme dækningsperiode. Den bruger databasekvitteringen for den afsluttede transaktion og udskriver kun en fast kategori. Ét match blandt flere sessioner giver aldrig godkendt loginbevis. Aktiveringskontrollen kræver fortsat én frisk session og ét sikkert match.

@@ -1,19 +1,32 @@
 import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
-import { authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
+import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
 
-const KEY='ravradar-handbook-review-drafts-v1';
+// The old shared key has no attributable owner. Leave its bytes untouched.
+const DRAFT_KEY_PREFIX='ravradar-handbook-review-drafts-v2:';
 const enabled=Boolean(PUBLIC_CONFIG.supabaseUrl&&PUBLIC_CONFIG.supabasePublishableKey);
 const TABLE_URL=()=>`${PUBLIC_CONFIG.supabaseUrl}/rest/v1/handbook_reviews`;
 
-function drafts(){try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return[]}}
-function draftsForUpdate(){
- const raw=localStorage.getItem(KEY);
+function reviewOwner(expected){
+ assertAuthIdentitySettled();
+ const epoch=authIdentityEpoch();
+ const session=currentSession();
+ if(!session?.access_token||!session?.user?.id)throw new Error('Du skal være logget ind for at bruge nødkladder.');
+ const id=session.user.id;
+ if(authIdentityEpoch()!==epoch||expected&&(expected.epoch!==epoch||expected.id!==id))
+  throw new Error('Kontoen blev ændret. Åbn rettelsen igen fra den rigtige konto.');
+ return {id,epoch};
+}
+function assertReviewOwner(owner){
+ reviewOwner(owner);
+}
+function drafts(owner){
+ const raw=localStorage.getItem(DRAFT_KEY_PREFIX+owner.id);
  let rows;
  try{rows=JSON.parse(raw??'[]');}catch{throw new Error('Lokale nødkladder kunne ikke læses sikkert.');}
  if(!Array.isArray(rows))throw new Error('Lokale nødkladder kunne ikke læses sikkert.');
  return rows;
 }
-function save(rows){localStorage.setItem(KEY,JSON.stringify(rows));}
+function saveDrafts(owner,rows){localStorage.setItem(DRAFT_KEY_PREFIX+owner.id,JSON.stringify(rows));}
 function id(){return crypto.randomUUID?.()||`review-${Date.now()}-${Math.random().toString(36).slice(2)}`;}
 export function centralReviewStorageEnabled(){return enabled&&Boolean(currentSession()?.access_token);}
 
@@ -24,8 +37,7 @@ async function responseError(response,action,raw=''){
  return new Error(`${action} (${response.status})${code}: ${message}`);
 }
 
-function reviewPayload(review,{includeOptional=true}={}){
- const session=currentSession();
+function reviewPayload(review,owner,{includeOptional=true}={}){
  const payload={
   id:review.id,
   handbook_version:review.handbookVersion,
@@ -36,62 +48,85 @@ function reviewPayload(review,{includeOptional=true}={}){
   proposal:review.proposal,
   reasoning:review.reasoning,
   status:'new',
-  created_by:session?.user?.id
+  created_by:owner.id
  };
  if(includeOptional){
   payload.expert_name=review.expertName||null;
   payload.organization=review.organization||null;
-  payload.client_payload=review;
+  const {localOnly,lastError,...clientPayload}=review;
+  payload.client_payload=clientPayload;
  }
  return payload;
 }
 
-async function insertPayload(payload){
+async function insertPayload(payload,owner){
+ assertReviewOwner(owner);
  const {response,body:rows,errorText}=await authorizedFetch(TABLE_URL(),{
   method:'POST',
   headers:{'Content-Type':'application/json',Prefer:'return=representation'},
   body:JSON.stringify(payload)
- },{consumeJson:true,consumeErrorText:true});
+ },{expectedUserId:owner.id,consumeJson:true,consumeErrorText:true});
  if(!response.ok)throw await responseError(response,'Central gemning fejlede',errorText);
  return rows?.[0]||null;
 }
 
-async function remoteInsert(review){
+async function remoteInsert(review,owner=reviewOwner()){
+ assertReviewOwner(owner);
  await requireFreshSession();
- const session=currentSession();
- if(!enabled||!session?.access_token||!session?.user?.id)throw new Error('Login kræves, og sessionen skal indeholde et bruger-id.');
+ assertReviewOwner(owner);
+ if(!enabled)throw new Error('Central lagring er ikke tilgængelig.');
  let inserted;
  try{
-  inserted=await insertPayload(reviewPayload(review));
+  inserted=await insertPayload(reviewPayload(review,owner),owner);
  }catch(error){
   // Ældre, allerede installerede Supabase-skemaer kan mangle de nyere valgfrie
   // kolonner. Bevar den eksisterende installation og genforsøg med kerneskemaet.
   if(!/client_payload|expert_name|organization|schema cache|column/i.test(error.message))throw error;
-  inserted=await insertPayload(reviewPayload(review,{includeOptional:false}));
+  inserted=await insertPayload(reviewPayload(review,owner,{includeOptional:false}),owner);
  }
- const {response:verify,body:rows,errorText}=await authorizedFetch(`${TABLE_URL()}?id=eq.${encodeURIComponent(review.id)}&select=*`,{headers:{'Cache-Control':'no-store'}},{consumeJson:true,consumeErrorText:true});
+ assertReviewOwner(owner);
+ const {response:verify,body:rows,errorText}=await authorizedFetch(`${TABLE_URL()}?id=eq.${encodeURIComponent(review.id)}&select=*`,{headers:{'Cache-Control':'no-store'}},{expectedUserId:owner.id,consumeJson:true,consumeErrorText:true});
  if(!verify.ok)throw await responseError(verify,'Rettelsen blev skrevet, men kunne ikke verificeres',errorText);
- if(!Array.isArray(rows)||rows.length!==1||rows[0]?.id!==review.id)throw new Error('Rettelsen kunne ikke læses tilbage fra Supabase. Kontrollér RLS-politikken for egne reviews.');
+ if(!Array.isArray(rows)||rows.length!==1||rows[0]?.id!==review.id||rows[0]?.created_by!==owner.id)
+  throw new Error('Rettelsen kunne ikke læses tilbage med den rigtige ejer.');
  return rows[0]||inserted;
 }
 
-export async function submitHandbookReview(input){
+export async function submitHandbookReview(input,expectedOwner){
+ const owner=reviewOwner(expectedOwner);
  const review={...input,id:id(),createdAt:new Date().toISOString(),schemaVersion:2};
- try{return{central:true,row:await remoteInsert(review)}}catch(error){
-  const rows=drafts();rows.unshift({...review,localOnly:true,lastError:error.message});save(rows);
+ try{return{central:true,row:await remoteInsert(review,owner)}}catch(error){
+  const rows=drafts(owner);rows.unshift({...review,localOnly:true,lastError:error.message});saveDrafts(owner,rows);
   return{central:false,error:error.message,review};
  }
 }
 
-export function exportLocalHandbookDrafts(){
- const data={schemaVersion:1,exportedAt:new Date().toISOString(),reviews:drafts()};
+export function exportLocalHandbookDrafts(expectedOwner){
+ let reviews;
+ try{reviews=drafts(reviewOwner(expectedOwner));}catch{return;}
+ const data={schemaVersion:1,exportedAt:new Date().toISOString(),reviews};
  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');
  a.href=URL.createObjectURL(blob);a.download=`ravradar-ekspertrettelser-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),0);
 }
-export function localHandbookDraftCount(){return drafts().length;}
-export function listLocalHandbookDrafts(){return drafts();}
-export function deleteLocalHandbookDraft(reviewId){const rows=drafts().filter(x=>x.id!==reviewId);save(rows);return rows;}
-export async function retryLocalHandbookDraft(reviewId){const rows=drafts();const review=rows.find(x=>x.id===reviewId);if(!review)throw new Error('Den lokale nødkladde findes ikke længere.');const row=await remoteInsert(review);save(draftsForUpdate().filter(x=>x.id!==reviewId));return row;}
+export function localHandbookDraftCount(){return listLocalHandbookDrafts().length;}
+export function listLocalHandbookDrafts(expectedOwner){
+ try{return drafts(reviewOwner(expectedOwner));}catch{return[];}
+}
+export function deleteLocalHandbookDraft(reviewId,expectedOwner){
+ const owner=reviewOwner(expectedOwner);
+ const rows=drafts(owner);
+ const remaining=rows.filter(draft=>draft.id!==reviewId);
+ if(remaining.length!==rows.length)saveDrafts(owner,remaining);
+ return remaining;
+}
+export async function retryLocalHandbookDraft(reviewId,expectedOwner){
+ const owner=reviewOwner(expectedOwner);
+ const review=drafts(owner).find(draft=>draft.id===reviewId);
+ if(!review)throw new Error('Den lokale nødkladde findes ikke længere.');
+ const row=await remoteInsert(review,owner);
+ saveDrafts(owner,drafts(owner).filter(draft=>draft.id!==reviewId));
+ return row;
+}
 
 export async function listHandbookReviews(){
  if(!enabled||!currentSession()?.access_token)return[];

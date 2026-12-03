@@ -1,3 +1,7 @@
+## 4.0.603 — håndbogens nødkladder følger kontoen
+
+Når du sender et forslag til håndbogen, gemmes en lokal nødkladde til din konto, hvis den centrale gemning fejler. Log ind med samme konto på samme enhed for at se, hente eller sende kladden igen. Ved kontoskift lukkes det åbne formularvindue. Ældre nødkladder med ukendt ejer bevares i browseren.
+
 ## 4.0.603 — medtag færdige ture i eksporten
 
 Filen fra **Download mine ture** medtager også dine færdige ture, der endnu kun ligger i køen på denne enhed. Downloaden sender ingen af de ventende ture.
