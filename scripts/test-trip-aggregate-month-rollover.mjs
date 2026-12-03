@@ -398,14 +398,10 @@ test('normal persisted model binding survives later releases without retagging o
   }finally{fixtures.forEach(f=>f.close());Date.now=oldClock;globalThis.fetch=oldFetch;}
 });
 
-// Samme normale SQLite/Worker/klientrapport ovenfor; kun admintransport og DOM er syntetiske.
-async function verifyPrivateOwnerReportDelivery(report){
+async function privateStudyAdminFixture(report){
   const {publishPrivateTripStudyAdmin,PRIVATE_STUDY_ADMIN_ACCESS_SQL,PRIVATE_STUDY_ADMIN_FUNCTIONS}
     =await import('./lib/private-trip-study-admin-transport.mjs');
-  const {isExactCalibrationModelBinding}=await import('../js/services/calibration-eligibility.js');
-  const vm=await import('node:vm');
   const key='trip-weather-study-'+report.period.start.slice(0,7);
-  assert.notDeepEqual(report.period,previousClosedAggregateMonth(),'positiv prøve er faktisk det afsluttede gamle job');
   const service='sb_secret_synthetic_private_transport_existing_key_only_00000',access='synthetic-existing-management-key-000000000';
   const catalogue=()=>[{metadata:{rls:true,ownerRestricted:true,anonSelect:false,authenticatedSelect:true,publicSelect:false,unsafeRoles:false,
     policies:[{name:'ravradar_admin_documents_read',permissive:'PERMISSIVE',roles:['authenticated'],command:'SELECT',
@@ -433,7 +429,17 @@ async function verifyPrivateOwnerReportDelivery(report){
       return new Response(null,{status:201});
     }};
   };
-  const publish=backend=>publishPrivateTripStudyAdmin(report,{serviceRoleKey:service,accessToken:access,fetchImpl:backend.fetchImpl});
+  const publish=(backend,input=report)=>publishPrivateTripStudyAdmin(input,
+    {serviceRoleKey:service,accessToken:access,fetchImpl:backend.fetchImpl});
+  return {key,publish,transport};
+}
+
+// Samme normale SQLite/Worker/klientrapport ovenfor; kun admintransport og DOM er syntetiske.
+async function verifyPrivateOwnerReportDelivery(report){
+  const {isExactCalibrationModelBinding}=await import('../js/services/calibration-eligibility.js');
+  const vm=await import('node:vm');
+  assert.notDeepEqual(report.period,previousClosedAggregateMonth(),'positiv prøve er faktisk det afsluttede gamle job');
+  const {key,publish,transport}=await privateStudyAdminFixture(report);
   const backend=transport(),first=await publish(backend),again=await publish(backend);
   assert.equal(first.documentKey,key);assert.equal(first.replay,false);assert.equal(again.replay,true);
   assert.equal(backend.state().writes,1);assert.deepEqual(backend.state().row.payload,report);
@@ -859,8 +865,8 @@ test('categorical report preserves global ledger and owner delivery without lega
       assert(count<=45);assert.equal(response.status,200,JSON.stringify({path:url.pathname,count,phase:f.header().phase}));
       calls.push({count,path:url.pathname});return response;
     };
-    const invoke=()=>readTripWeatherAggregate({supabaseUrl:'https://synthetic.supabase.co',serviceRoleKey:'synthetic-service-secret-only-0000000000000000',
-      gatewayUrl:'https://synthetic-categorical.workers.dev',sharedSecret:shared,pseudonymSecret:pseudonym,fetchImpl});
+    const invoke=at=>readTripWeatherAggregate({supabaseUrl:'https://synthetic.supabase.co',serviceRoleKey:'synthetic-service-secret-only-0000000000000000',
+      gatewayUrl:'https://synthetic-categorical.workers.dev',sharedSecret:shared,pseudonymSecret:pseudonym,fetchImpl,now:at});
     const legacy=await invoke();assert.equal(legacy.schemaVersion,2);assert.equal(legacy.cells.length,40);
     const oldRows=plain(f.dbs[0].prepare('select * from trip_weather_aggregate_releases').all());
     const oldCharges=plain(f.dbs[0].prepare('select * from trip_weather_aggregate_account_charges order by owner_subject').all());
@@ -875,16 +881,42 @@ test('categorical report preserves global ledger and owner delivery without lega
     const scheduleMonth=new Date(boundary);
     clock=Date.UTC(scheduleMonth.getUTCFullYear(),scheduleMonth.getUTCMonth(),1,6,47);
     assert.deepEqual(previousClosedAggregateMonth(clock),following);
-    const report=await invoke();
+    let report,admin;
+    const runMonthly=(env,activation)=>invokePrivateStudyOperatorFixture({
+      env:{...env,PRIVATE_STUDY_MONTHLY_PERIOD:new Date(clock).toISOString().slice(0,7)},now:clock,activation,
+      readAggregate:({now:at})=>{assert.equal(at,clock);return invoke(at);},
+      publishReport:async candidate=>{
+        if(!admin){
+          report=candidate;
+          const {publish,transport}=await privateStudyAdminFixture(report);
+          admin={publish,backend:transport()};
+        }
+        assert.deepEqual(candidate,report);
+        return admin.publish(admin.backend,candidate);
+      },
+    });
+    const beforeOff=f.trace.length;
+    const off=await runMonthly(monthlyEnv,'off');
+    assert.equal(off.receipt?.status,'SKIPPED_PRIVATE_AGGREGATION_OFF');
+    assert.deepEqual(off.calls,{read:5,aggregate:0,publish:0});
+    assert.equal(f.trace.length,beforeOff);assert.equal(admin,undefined);
+    const scheduled=await runMonthly(monthlyEnv);
+    assert.equal(scheduled.receipt?.kind,'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED');
+    assert.equal(scheduled.receipt.replay,false);
+    assert.deepEqual(scheduled.calls,{read:5,aggregate:1,publish:1});
     assert.equal(report.schemaVersion,3,'normal anchored producer must issue the distinct categorical format');
     assert.equal(report.cells.length,160);assert.equal(new Set(report.cells.map(c=>c.cell)).size,160);
     assert.equal(report.policyId,CATEGORICAL_POLICY.id);assert.notEqual(report.policySha256,legacy.policySha256);
     assert.equal(report.effortStatus,'ALL_VALIDATED_REPORTED_EFFORT_UNADJUSTED');await assertPrivateTripStudyReport(report);
     assert(Buffer.byteLength(canonicalJson(report))<32768,'normal private transport keeps its existing byte bound');
-    clock=Date.UTC(scheduleMonth.getUTCFullYear(),scheduleMonth.getUTCMonth(),2,6,47);
+    clock=Date.UTC(scheduleMonth.getUTCFullYear(),scheduleMonth.getUTCMonth(),2,8,19);
     assert.deepEqual(previousClosedAggregateMonth(clock),following,'The reserve day uses the same closed UTC month');
-    assert.deepEqual(await invoke(),report,'The reserve day reuses the same frozen report without a new charge');
-    assert.deepEqual(f.accounting(),[2,20]);
+    const reserve=await runMonthly(fallbackEnv);
+    assert.equal(reserve.receipt?.kind,'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED');
+    assert.equal(reserve.receipt.replay,true,'The reserve day reads back the already frozen private report');
+    assert.deepEqual(reserve.calls,{read:5,aggregate:1,publish:1});
+    assert.equal(admin.backend.state().writes,1);assert.deepEqual(admin.backend.state().row.payload,report);
+    assert.deepEqual(f.accounting(),[2,20],'The reserve day incurs no new release or privacy charge');
     const totals=plain(f.dbs[0].prepare('select owner_subject,sum(budget_units) units from trip_weather_aggregate_account_charges group by owner_subject').all());
     assert.equal(totals.length,10);assert(totals.every(row=>row.units===8));
     assert.deepEqual(plain(f.dbs[0].prepare('select * from trip_weather_aggregate_releases where period_start=?').all(previous.start)),oldRows);
@@ -945,7 +977,9 @@ test('categorical report preserves global ledger and owner delivery without lega
     console.log(JSON.stringify({kind:'PRIVATE_CATEGORICAL_REPORT_NORMAL_CALLER',syntheticNativeSQLite:true,
       populatedShards:10,legacyCells:40,currentCells:160,maximumInvocationStatements:Math.max(...calls.map(call=>call.count)),
       categoricalReportBytes:Buffer.byteLength(canonicalJson(report)),sharedGlobalMonthAndLifetimeBudget:true,
-      originalLegacyReportUnchanged:true,ownerTransportAndTable:true,installed:false,activated:false,hostedFreeQualified:false}));
+      originalLegacyReportUnchanged:true,ownerTransportAndTable:true,
+      monthlyOffNoAggregateOrWrite:true,monthlyScheduledWriteAndReadback:true,monthlyReserveReplay:true,
+      installed:false,activated:false,hostedFreeQualified:false}));
   }finally{fixtures.forEach(f=>f.close());Date.now=oldClock;globalThis.fetch=oldFetch;}
 });
 
@@ -1009,9 +1043,10 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
       return options.sourceRequired ? 'Source gate: required=true; reason=synthetic\n'
         : 'Source gate: required=false; reason=synthetic-proof\n';
     },
-    readTripWeatherAggregate:async()=>{calls.aggregate++;if(options.aggregateError)throw options.aggregateError;return {};},
-    publishPrivateTripStudyAdmin:async()=>{calls.publish++;if(options.publishError)throw options.publishError;
-      return {kind:'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED',synthetic:true};},
+    readTripWeatherAggregate:async config=>{calls.aggregate++;if(options.aggregateError)throw options.aggregateError;
+      return options.readAggregate?options.readAggregate(config):{};},
+    publishPrivateTripStudyAdmin:async report=>{calls.publish++;if(options.publishError)throw options.publishError;
+      return options.publishReport?options.publishReport(report):{kind:'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED',synthetic:true};},
   };
   let timer;
   try {
