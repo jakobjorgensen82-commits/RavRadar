@@ -1,3 +1,9 @@
+## 3. december — årsagen til afvist RAW-oprydning blev skjult
+
+Vejrkørsel #449 udgav og verificerede en ny prognose. Den særskilte oprydning bagefter meldte kun et generelt afslag og efterlod tre RAW-kopier. To opslag i Supabase gav HTTP 200, og vejr- og modelversionerne matchede kvitteringen. Den udgivne log angiver ingen præcis årsag.
+
+Den afgrænsede kandidat viser, hvilken type GitHub-læsning der fejlede, og om årsagen var et HTTP-svar, en frist eller et ulæseligt svar. Den viser også faste afslag på den gemte kvittering og cachens dokumentation. Loggen indeholder ingen adresser, id'er eller svarindhold fra opslagene. Den eksisterende afvisning og kravene til sletning bevares. GitHub-kvalifikation og faktisk drift afventer.
+
 ## 3. december — midlertidigt svigt i GitHub-læsningen før vejrhentning
 
 Vejrkørsel #447 stoppede før leverandørhentningen, da kontrollen af den seneste Pages-udgivelse kun meldte `PAGES_AUTO_SELECTION_REFUSED`. Den samme kontrol valgte senere korrekt frisk vejrhentning ud fra GitHubs oplysninger om #446. Loggen fastslår ikke den oprindelige årsag.
