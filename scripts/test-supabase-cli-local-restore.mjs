@@ -1456,6 +1456,49 @@ function nativeActivityQualifiedReady(prepared){
   }
   return prepared;
 }
+// Only the owned synthetic fixture supplies the RPC transport. No request in
+// this callback can reach an external provider or Supabase project.
+async function deliverSignedSyntheticNativeNotice({email,provider,digest,rpc}){
+  need(/^owned-native-[a-f0-9]{32}@example\.invalid$/.test(email)&&uuid(provider)
+    &&/^[a-f0-9]{64}$/.test(digest),'SYNTHETIC_NOTICE_CALLBACK_SCOPE');
+  const {receiveInactivityNoticeDelivery}=await import('../supabase/functions/_shared/account-inactivity-notice.js');
+  const originalFetch=globalThis.fetch,originalDeno=globalThis.Deno;
+  const origin='https://notice-fixture.supabase.co',secret=crypto.randomBytes(32);
+  const service='sb_secret_synthetic_only_'+crypto.randomBytes(16).toString('hex');
+  const env={SUPABASE_URL:origin,SUPABASE_ANON_KEY:'synthetic-only',
+    SUPABASE_SERVICE_ROLE_KEY:service,RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET:'whsec_'+secret.toString('base64')};
+  const {from,to,subject}=inactivityNoticeBody(email,false);
+  const raw=JSON.stringify({type:'email.delivered',data:{email_id:provider,from,to,subject}});
+  const messageId='msg_synthetic_native',timestamp=String(Math.floor(Date.now()/1000));
+  const signature='v1,'+crypto.createHmac('sha256',secret).update(messageId+'.'+timestamp+'.'+raw).digest('base64');
+  const addressHash=crypto.createHash('sha256').update(email).digest('hex');
+  let callbackCalls=0;
+  try{
+    globalThis.Deno={env:{get:name=>Object.hasOwn(env,name)?env[name]:undefined}};
+    globalThis.fetch=async (url,options)=>{
+      need(url===origin+'/rest/v1/rpc/confirm_account_notice_webhook_delivery'
+        &&options.method==='POST'&&options.headers.apikey===service,'SYNTHETIC_NOTICE_CALLBACK_TRANSPORT');
+      assert.deepEqual(JSON.parse(options.body),{
+        p_provider:provider,p_recipient_digest:digest,p_recipient_address_sha256:addressHash,
+      });
+      callbackCalls++;
+      const outcome=await rpc('service_role',`pg_catalog.to_jsonb(public.confirm_account_notice_webhook_delivery(
+        '${provider}','${digest}','${addressHash}'))`);
+      assert.equal(outcome,'COMPLETE');
+      return Response.json(outcome);
+    };
+    const response=await receiveInactivityNoticeDelivery(new Request(origin+'/functions/v1/trip-log',{
+      method:'POST',headers:{'svix-id':messageId,'svix-timestamp':timestamp,'svix-signature':signature},body:raw,
+    }));
+    assert.equal(response.status,200);
+    assert.equal(callbackCalls,1);
+  }finally{
+    globalThis.fetch=originalFetch;
+    if(originalDeno===undefined)delete globalThis.Deno;
+    else globalThis.Deno=originalDeno;
+  }
+}
+
 async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
   need(c.archive===false&&p.side==='B'&&uuid(fixtureActorId),'NATIVE_ACTIVITY_SYNTHETIC_B_ONLY');
   need(p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_STORAGE_BOOTSTRAP_REQUIRED');
@@ -1697,6 +1740,10 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(installed.catalogVerified,true);
     assert.equal(installed.activationAuthority,false);
     c.stage=priorStage;
+    const {readAccountNoticeDeliverySql}=await import('./integrated-cutover-readiness.mjs');
+    const deliverySql=await readAccountNoticeDeliverySql(path.join(source.root,'supabase/migrations'));
+    await psql(c,p,'NATIVE_AUTOMATIC_NOTICE_DELIVERY_INSTALL',Buffer.from(deliverySql));
+    const chooseNotices=()=>rpc('service_role','public.prepare_account_automatic_notice_work()');
     const automaticWork=()=>rpc('service_role','public.list_account_automatic_erasure_work()');
     const prepareAutomatic=async testUser=>{
       const ready=await qualify(testUser),attempt=crypto.randomUUID(),provider=crypto.randomUUID();
@@ -1717,7 +1764,42 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       '${receipt.noticeId}',${BigInt(receipt.revision)},${sqlString(testUser.createdAt)},'${digest}')`);
     const remains=subject=>value(`select to_jsonb(exists(select 1 from auth.users where id='${subject.id}'));`);
     const toErase=await fresh();
-    const ready=await prepareAutomatic(toErase);
+    const cancelledFirstNotice=await prepareAutomatic(toErase);
+    await flags(toErase.id);
+    await login(toErase);
+    await cancelled(cancelledFirstNotice.receipt);
+    assert.equal(await remains(toErase),true);
+    automaticCases.push('FIRST_NOTICE_CANCELLED_BY_OWNED_AUTH_LOGIN');
+
+    // Isolate this account's second inactivity period from earlier fixtures.
+    await sql(`update public.account_inactivity_policy set coverage_epoch='${crypto.randomUUID()}' where singleton;`);
+    await seedInactivityEvidence(toErase);
+    await sql('update public.account_automatic_notice_policy set enabled=true where singleton;');
+    let ready;
+    try{
+      const work=(await chooseNotices()).rows;
+      assert.deepEqual(work.map(row=>[row.targetUserId,row.actorId,row.kind]),[[toErase.id,fixtureActorId,'SEND']]);
+      const scheduled=await status(work[0]);
+      assert.notEqual(scheduled.noticeId,cancelledFirstNotice.receipt.noticeId);
+      const attempt=crypto.randomUUID(),provider=crypto.randomUUID();
+      const digest=crypto.createHash('sha256').update(JSON.stringify(inactivityNoticeBody(toErase.email,false))).digest('hex');
+      const claimed=await rpc('service_role',`public.claim_account_automatic_notice(
+        '${scheduled.noticeId}','${fixtureActorId}',${BigInt(scheduled.revision)},'${attempt}','${digest}',${sqlString(toErase.createdAt)})`);
+      assert.equal(claimed.shouldSend,true);
+      const accepted=await acknowledge(claimed,attempt,'accepted',provider);
+      assert.equal(accepted.state,'ACCEPTED');
+      assert.equal(accepted.deleteNotBefore,null);
+      await deliverSignedSyntheticNativeNotice({email:toErase.email,provider,digest,rpc});
+      const receipt=await status(scheduled);
+      assert.equal(receipt.state,'DELIVERED');
+      assert.equal(await value(`select to_jsonb(provider_id='${provider}' and
+        delete_not_before=delivered_at+interval '720 hours') from public.account_inactivity_notices
+        where notice_id='${scheduled.noticeId}' and target_user_id='${toErase.id}'`),true);
+      ready={receipt,digest};
+      automaticCases.push('SECOND_SCHEDULED_NOTICE_DELIVERED_BY_SIGNED_CALLBACK');
+    }finally{
+      await sql('update public.account_automatic_notice_policy set enabled=false where singleton;');
+    }
     await assert.rejects(()=>rpc('authenticated','public.list_account_automatic_erasure_work()'),{code:'SQLSTATE_42501'});
     assert.deepEqual((await automaticWork()).rows,[]);
     await assert.rejects(()=>stageAutomatic(ready,toErase),{code:'SQLSTATE_22023'});
@@ -1800,8 +1882,10 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       'survivorNoticePreserved',exists(select 1 from public.account_inactivity_notices where target_user_id='${toKeep.id}'));`);
     assert.deepEqual(minimized,{retainedFence:true,noticeAbsent:true,admissionAbsent:true,survivorNoticePreserved:true});
     automaticCases.push('SIGNED_WORKER_SQLITE_PURGE_AND_DURABLE_COMPLETE');
+    await assert.rejects(()=>sql(`insert into auth.users(id) values ('${toErase.id}')`),{code:'SQLSTATE_42501'});
+    assert.equal(await remains(toErase),false);
+    automaticCases.push('SAME_ACCOUNT_ARCHIVED_ID_REFUSED_BY_PG_FENCE');
     const noticeCases=[];
-    const chooseNotices=()=>rpc('service_role','public.prepare_account_automatic_notice_work()');
     await sql(`update public.account_inactivity_policy set coverage_epoch='${crypto.randomUUID()}' where singleton;`);
     const toWarn=await fresh(), manualTarget=await fresh(), recent=await fresh();
     await seedInactivityEvidence(toWarn);
