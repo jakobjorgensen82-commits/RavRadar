@@ -98,3 +98,52 @@ await api.retryLocalHandbookDraft(firstId);
 assert.deepEqual(reviewIds(),[interrupted.review.id]);
 assert.equal(storage.get(oldKey),oldBytes);
 console.log('Nødkladder kan kun læses, eksporteres og sendes fra den oprindelige konto.');
+
+// The rendered form and the store must agree on the account even if local
+// session storage changes after the form has read its fields.
+const controls=new Map(), formFields={sectionId:{value:''},sectionTitle:{value:''},issue:{value:''}};
+const control=()=>({handlers:{},addEventListener(name,handler){this.handlers[name]=handler;}});
+const form=Object.assign(control(),{elements:formFields,reset(){
+ for(const field of Object.values(this.elements))field.value='';
+}});
+const dialog=Object.assign(control(),{open:false,showModal(){this.open=true;},close(){
+ this.open=false;this.handlers.close();
+}});
+controls.set('#reviewForm',form);
+controls.set('#reviewDialog',dialog);
+function element(selector){
+ if(!controls.has(selector))controls.set(selector,{...control(),textContent:'',disabled:false,querySelector:()=>null});
+ return controls.get(selector);
+}
+const uiSource=fs.readFileSync('js/ui/handbook.js','utf8').replace(/^import .+$/gm,'').replace(/^boot\(\).*$/m,'');
+let notifyAuth, switchWhenReading=false;
+const ui={
+ document:{querySelector:element,querySelectorAll:()=>[]},
+ currentSession:()=>account?{access_token:'synthetic',user:{id:account}}:null,
+ authIdentityEpoch:()=>epoch,
+ getCurrentRole:async()=>account?'expert':null,
+ centralReviewStorageEnabled:()=>Boolean(account),
+ sanitizeTrustedHtml:value=>value,
+ onAuthChange:handler=>{notifyAuth=handler;},
+ submitHandbookReview:api.submitHandbookReview,
+ FormData:class{
+  constructor(){if(switchWhenReading)signIn('b');}
+  get(key){return formFields[key]?.value??'';}
+ },
+};
+vm.runInNewContext(uiSource+
+ "\nbook={handbookVersion:'test',sections:[{id:'one',title:'One',body:'',summary:''}]}; this.ui={refreshView,openReview};",ui);
+await ui.ui.refreshView();
+ui.ui.openReview('one');
+formFields.issue.value='En privat kladde på konto A';
+switchWhenReading=true;
+const beforeStaleSubmit=calls.length;
+const ownerDraftBefore=storage.get('ravradar-handbook-review-drafts-v2:a');
+await form.handlers.submit({preventDefault(){}});
+assert.equal(calls.length,beforeStaleSubmit,'A stale editor must not send as B');
+assert.equal(storage.get('ravradar-handbook-review-drafts-v2:a'),ownerDraftBefore);
+assert.equal(storage.has('ravradar-handbook-review-drafts-v2:b'),false);
+notifyAuth();
+assert.equal(dialog.open,false);
+assert.equal(formFields.issue.value,'');
+console.log('Håndbogens åbne formular kan ikke afsende den tidligere kontos indhold ved et faneskift.');
