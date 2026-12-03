@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import { authenticateRawRotationHandoff, authenticateSavedRawRotationHandoff, isAuthenticatedRawRotationHandoff,
   projectPublicRawRotationProof, projectRawRotationDecision, rawRotationPairDigest, requireRawRotationDecision } from './lib/raw-rotation-handoff.mjs';
 import { preparePreDmiRawSuccessorProof } from './prove-pre-dmi-restored-raw-successor.mjs';
+import { readRawRotationGithubMetadata } from './retire-verified-raw-caches.mjs';
 import {PR_SOURCE_VALIDATION} from './read-weather-cadence-github.mjs';
 import {
   DMI_CACHE_SAVE_STEP,
@@ -20,6 +21,42 @@ import {
   planRawDmiCacheRotation, readFinalizedRawCache,
   readRawCacheProtection, readRawCacheReaderActivity, retireVerifiedRawCache, verifyRawCacheRotationOwner,
 } from './lib/verified-raw-cache-rotation.mjs';
+
+{
+  const project = '/repos/jakobjorgensen82-commits/RavRadar';
+  const privateFixture = 'fixture-value-that-must-not-be-in-the-log';
+  const report = [];
+  let requests = 0;
+  const read = (route, response) => readRawRotationGithubMetadata(project + route, privateFixture, {
+    request: async (target, options) => {
+      requests += 1;
+      assert.equal(target, 'https://api.github.com' + project + route);
+      assert.equal(options.method, 'GET');
+      assert.equal(options.redirect, 'error');
+      return response();
+    },
+    reportFailure: line => report.push(line),
+  });
+  assert.deepEqual(await read('/actions/cache/usage', () => Response.json({active_caches_count: 2})), {active_caches_count: 2});
+  assert.deepEqual(report, []);
+  await assert.rejects(read('/actions/caches?page=2', () => new Response(privateFixture, {status: 503})),
+    {message: 'RAW_CACHE_ROTATION_SAME_RUN_REFUSED'});
+  await assert.rejects(read('/actions/runs/123/attempts/1/jobs', () => {
+    throw new DOMException(privateFixture, 'TimeoutError');
+  }), {name: 'TimeoutError'});
+  await assert.rejects(read('/actions/runs/123/artifacts?name=' + privateFixture,
+    () => new Response(privateFixture, {status: 200})), SyntaxError);
+  await assert.rejects(read('/actions/cache/usage', () => ({ok: true, json: async () => {
+    throw new DOMException(privateFixture, 'TimeoutError');
+  }})), {name: 'TimeoutError'});
+  assert.equal(requests, 5);
+  assert.deepEqual(report, [
+    'RAW_CACHE_ROTATION_GITHUB_READ cache-inventory http-503',
+    'RAW_CACHE_ROTATION_GITHUB_READ workflow-jobs request-timeout',
+    'RAW_CACHE_ROTATION_GITHUB_READ artifact-list unreadable-body',
+    'RAW_CACHE_ROTATION_GITHUB_READ cache-usage body-timeout',
+  ]);
+}
 
 const repository = 'owner/repository';
 const runId = 33990516150;

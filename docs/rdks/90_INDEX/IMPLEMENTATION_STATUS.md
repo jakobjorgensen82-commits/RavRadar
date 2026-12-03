@@ -2,6 +2,12 @@
 
 npm's advisorytjeneste fandt kendte sårbarheder i de fastlåste versioner af `undici` og `fast-xml-parser`, som vejrjobbet indlæser via GitHubs cachebibliotek. De er opdateret til henholdsvis 6.29.1 og 5.12.1. XML-opdateringen kræver to tilsvarende ændringer i dens egne afhængigheder. Kontrollen af de 49 pakker returnerede herefter ingen advisories for de låste versioner. Den officielle cache-API er fortsat på 6.1.0, og den eksisterende kontrol bruger den nye lockfilkvittering. Installation uden scripts, isoleret import af API'et og den fysiske Linux-prøve bestod i GitHub #1948. Den efterfølgende kildekontrol fandt, at pakkelåsen manglede sit normale kontrolmål. Kontrolplanen knytter nu pakkefilerne og importprøven til cachegemningens eksisterende prøver. Ny kildekvalifikation og observation af almindelig cachegemning afventer. [Undici-advisory](https://github.com/advisories/GHSA-2m5v-pch6-74hx) · [XML-advisory](https://github.com/advisories/GHSA-7cfw-w2rf-f3jc)
 
+## 3. december — årsagen til afvist RAW-oprydning blev skjult
+
+Vejrkørsel #449 udgav og verificerede en ny prognose. Den særskilte oprydning bagefter meldte kun et generelt afslag og efterlod tre RAW-kopier. To opslag i Supabase gav HTTP 200, og vejr- og modelversionerne matchede kvitteringen. Den udgivne log angiver ingen præcis årsag.
+
+Den afgrænsede kandidat viser, hvilken type GitHub-læsning der fejlede, og om årsagen var et HTTP-svar, en frist eller et ulæseligt svar. Den viser også faste afslag på den gemte kvittering og cachens dokumentation. Loggen indeholder ingen adresser, id'er eller svarindhold fra opslagene. Den eksisterende afvisning og kravene til sletning bevares. GitHub-kvalifikation og faktisk drift afventer.
+
 ## 3. december — midlertidigt svigt i GitHub-læsningen før vejrhentning
 
 Vejrkørsel #447 stoppede før leverandørhentningen, da kontrollen af den seneste Pages-udgivelse kun meldte `PAGES_AUTO_SELECTION_REFUSED`. Den samme kontrol valgte senere korrekt frisk vejrhentning ud fra GitHubs oplysninger om #446. Loggen fastslår ikke den oprindelige årsag.
