@@ -1,3 +1,7 @@
+## 3. december — en færdig tur kunne mangle i eksporten
+
+Ved afbrudt gemning kan turen ligge i den lokale kø, før den står i observationslagrene. Den normale eksport udelod denne kø. Den lokale rettelse læser køen og medtager kun færdige poster, som er gemt til samme konto, og som endnu ikke er med i filen. Afvent GitHub-kontrol og afprøvning på RavRadar.
+
 ## 29. november — turlog efter kontoskift
 
 Før første afsendelse havde en lokal turkladde ingen ejerbinding. Ved kontoskift kunne den nye konto komme til at sende kladden. Den lokale rettelse gemmer bindingen i browseren og kontrollerer den ved afslutning og afsendelse. Gamle kladder med ukendt ejer kan ikke tildeles en konto automatisk. En anden åben fane kunne desuden beholde den gamle session, selv efter logout. Den lokale rettelse genlæser den aktuelle session og spærrer forsinkede svar fra det tidligere login. Tokenfornyelse for samme login bevarer åbne formularer. Afvent den præcise GitHub-kontrol og offentlig verifikation.

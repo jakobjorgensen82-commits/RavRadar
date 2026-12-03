@@ -9,7 +9,7 @@ import {
   listPendingTripEvidence,
   markTripEvidenceStopped
 } from './trip-evidence-store.js?v=4.0.603&trip-owner=20261129';
-import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.603&trip-owner=20261129&trip-forecast=20261129';
+import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.603&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
 
 export function createTripEvidenceController({ storage = null, openDialog = openTripEvidenceDialog, persist = null } = {}) {
   if (typeof openDialog !== 'function') throw new Error('Turformularen mangler.');

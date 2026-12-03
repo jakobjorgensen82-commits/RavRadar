@@ -2298,6 +2298,69 @@ for (const change of ['unknown', 'remove']) test('origin: normal signed same-id 
 
 const heldExternal = external;
 const { handleRequest: heldWorkerRequest } = await import('../cloudflare/trip-gateway/worker.js');
+test('own export preserves a completed offline trip before it enters the observation stores', async () => {
+  const h = harness();
+  try {
+    h.state.failWrite = { key: 'ravradar-observations-v2', error: new Error('OFFLINE_LOCAL_WRITE_INTERRUPTED') };
+    const controller = h.controller();
+    controller.start(start(firstTrip));
+    assert.equal((await controller.stop(stop)).status, 'queued');
+    const queued = listPendingTripEvidence(h.storage)[0];
+    assert.equal(queued.localDraftOwnerId, A);
+    assert.equal(h.storage.getItem('ravradar-observations-v2'), null);
+    assert.equal(h.storage.getItem('ravradar-observation-outbox-v1'), null);
+    const historical = { ...queued, accountMarker: 'omit-local-marker',
+      calibrationFeatures: { ...queued.calibrationFeatures, modelVersion: 'historical-model' } };
+    h.storage.setItem(tripEvidenceStorageKeys.pending, JSON.stringify([
+      historical, historical, { ...queued, tripId: secondTrip, localDraftOwnerId: B },
+      { ...queued, tripId: '33333333-3333-4333-8333-333333333333', localDraftOwnerId: null },
+    ]));
+    const before = JSON.stringify([...h.storage.values]);
+    const exported = await h.service.getOwnTripExport();
+    assert.deepEqual(exported.device_trips, []);
+    assert.deepEqual(exported.pending_trips, []);
+    assert.equal(exported.pending_trip_evidence.length, 1);
+    const completed = exported.pending_trip_evidence[0];
+    assert.equal(completed.tripId, firstTrip);
+    assert.equal(completed.tripEndedAt, stop.endedAt);
+    assert.equal(completed.calibrationFeatures.modelVersion, 'historical-model');
+    assert.equal(Object.hasOwn(completed, 'localDraftOwnerId'), false);
+    assert.equal(Object.hasOwn(completed, 'accountMarker'), false);
+    assert.equal(JSON.stringify([...h.storage.values]), before);
+    assert.equal(h.state.submits.length, 0);
+
+    h.state.tripLogResponse = Response.json({
+      rows: [{ client_observation_id: secondTrip, trip_id: firstTrip }],
+      snapshot_at: '2026-10-09T22:00:00.000Z', next_cursor: null,
+    });
+    const alsoStored = await h.service.getOwnTripExport();
+    assert.deepEqual(alsoStored.pending_trip_evidence, []);
+    assert.equal(alsoStored.stored_trips.length, 1);
+    assert.equal(JSON.stringify([...h.storage.values]), before);
+    assert.equal(h.state.submits.length, 0);
+
+    h.state.tripLogResponse = Response.json({
+      rows: [{ client_observation_id: firstTrip, trip_id: secondTrip }],
+      snapshot_at: '2026-10-09T22:00:00.000Z', next_cursor: null,
+    });
+    const differentTrip = await h.service.getOwnTripExport();
+    assert.equal(differentTrip.pending_trip_evidence[0].tripId, firstTrip);
+
+    h.storage.setItem(tripEvidenceStorageKeys.pending, JSON.stringify([
+      { ...historical, calibrationFeatures: {
+        ...historical.calibrationFeatures, reasonCodes: [{ accountMarker: 'omit-local-marker' }],
+      } },
+    ]));
+    h.state.tripLogResponse = Response.json({
+      rows: [], snapshot_at: '2026-10-09T22:00:00.000Z', next_cursor: null,
+    });
+    const malformedBefore = JSON.stringify([...h.storage.values]);
+    await assert.rejects(h.service.getOwnTripExport(), /TRIP_EXPORT_LOCAL_INVALID/);
+    assert.equal(JSON.stringify([...h.storage.values]), malformedBefore);
+    assert.equal(h.state.submits.length, 0);
+  } finally { h.finish(); }
+});
+
 test('origin-export: held actual owner collector/service exports marked local+pending originals without reuse filtering', async () => {
   const h = harness();
   try {

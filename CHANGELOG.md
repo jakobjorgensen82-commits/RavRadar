@@ -1,3 +1,7 @@
+## 4.0.603 — medtag færdige ture i eksporten
+
+Filen fra **Download mine ture** medtager også dine færdige ture, der endnu kun ligger i køen på denne enhed. Downloaden sender ingen af de ventende ture.
+
 ## 4.0.603 — skrivefri adminkontrol
 
 Overblikkets lagerkontrol og den samlede sitetest læser de centrale dokumenter og deres versioner. Skriveprøven udføres med isolerede testdata i CI.

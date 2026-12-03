@@ -4,6 +4,10 @@ Vejrkørsel #447 stoppede før leverandørhentningen, da kontrollen af den senes
 
 Den afgrænsede kandidat genforsøger én gang ved en kendt midlertidig læsefejl inden for de eksisterende 30 sekunder og respekterer GitHubs anmodede ventetid. Faste fejlkoder angiver, om GitHub-kaldet, svaret eller læsningen af JSON fejlede. Manglende, tvetydige eller ufuldstændige beviser stopper fortsat vejrhentningen. Lokal afprøvning består. Kildekontrol og faktisk drift afventer.
 
+## 3. december — eksport efter en afbrudt turindberetning
+
+Den lokale kandidat medtager den færdige tur gennem den normale eksport. Prøverne dækker en afbrudt gemning, samme konto, dubletter, tidligere modeldata og de almindelige startfiler i browseren. Den præcise kildekontrol og verificeret offentlig levering afventer.
+
 ## 3. december — skrivefri adminkontrol
 
 Den lokale kandidat til 4.0.603 fjerner browserens skriveprøve fra Overblik og fra den samlede sitetest. Prøven kunne gendanne en ældre kopi oven i en anden redigering. De normale kontroller af læseadgang, versionsnumre og sitefunktioner er afprøvet med isolerede svar. Ejerens redigering og den isolerede skriveprøve består. De nye browserfiler har en fælles cachemarkering. GitHub-kvalifikation og offentlig kontrol afventer.

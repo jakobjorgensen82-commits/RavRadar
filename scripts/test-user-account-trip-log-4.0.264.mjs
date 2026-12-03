@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { AUTOMATIC_ACCOUNT_ERASURE_HEADER, isManualAccountErasureOperation, validateManualAccountErasurePayload, MANUAL_ACCOUNT_ERASURE_CONFIRMATION }
   from '../supabase/functions/_shared/account-lifecycle.js';
 import fs from 'node:fs';
+import { tripEvidenceStorageKeys } from '../js/services/trip-evidence-store.js';
 
 const account = fs.readFileSync('js/ui/account-panel.js', 'utf8');
 const accountContract = fs.readFileSync('js/services/account-trip-report-contract.js', 'utf8');
@@ -288,7 +289,7 @@ const observationScope = {
   performance: { now: () => exportClock },
   setTimeout: (callback, delay) => { exportClock += delay; callback(); },
   PUBLIC_CONFIG: { supabaseUrl: 'https://example.invalid', supabasePublishableKey: 'dummy-public-key' },
-  collectOwnTripExport, currentSession: () => ({ user: { id: serviceOwner } }),
+  collectOwnTripExport, tripEvidenceStorageKeys, currentSession: () => ({ user: { id: serviceOwner } }),
   requireFreshSession: async () => ({ user: { id: serviceOwner } }),
   localStorage: { getItem: key => storage.get(key) ?? null },
   authorizedFetch: async (url, options, guards) => {
@@ -815,7 +816,7 @@ async function scenario(boundary, action, fixture = {}) {
   { filename: 'actual-auth-for-export-integration.js' });
   const auth = authScope.api;
   const serviceScope = {
-    ...auth, PUBLIC_CONFIG: config, localStorage: storage, collectOwnTripExport,
+    ...auth, PUBLIC_CONFIG: config, localStorage: storage, collectOwnTripExport, tripEvidenceStorageKeys,
     performance: { now: () => clock },
     setTimeout(callback, delay) {
       assert.ok(delay > 0 && delay <= 1000, 'Only the actual service pacing chunks');
@@ -925,7 +926,7 @@ async function scenario(boundary, action, fixture = {}) {
     assert.equal(refreshes.length, 1);
     assert.equal(requests.length, Math.ceil(total / 200));
     assert.equal(requests.at(-1).token, 'Bearer synthetic-renewed');
-    assert.equal(localReads, 2);
+    assert.equal(localReads, 3);
     const file = JSON.parse(await blobs[0].text());
     assert.deepEqual(file.stored_trips, rows);
     assert.deepEqual(file.device_trips, [local[0]]);
@@ -1244,7 +1245,7 @@ async function scenario(action) {
   };
   vm.runInNewContext(`${authBody}\nthis.api={authEnabled,authIdentityEpoch,currentSession,requireFreshSession,authorizedFetch,refreshSession,signOut,signInWithPassword};`, authScope);
   const auth = authScope.api;
-  const serviceScope = { ...auth, PUBLIC_CONFIG: config, localStorage: storage, collectOwnTripExport,
+  const serviceScope = { ...auth, PUBLIC_CONFIG: config, localStorage: storage, collectOwnTripExport, tripEvidenceStorageKeys,
     performance: { now: () => 0 }, setTimeout() { throw new Error('Unexpected pacing on one page'); } };
   vm.runInNewContext(`${serviceBody}\nthis.getOwnTripExport=getOwnTripExport;`, serviceScope);
   const nodes = new Map();
@@ -1293,7 +1294,7 @@ async function scenario(action) {
   assert.equal(beforeRelease.pages, allowed ? 1 : 0, 'A new export cannot borrow the old session during an explicit unfinished auth choice');
   assert.equal(beforeRelease.blobs, allowed ? 1 : 0);
   assert.equal(beforeRelease.downloads, allowed ? 1 : 0);
-  assert.equal(beforeRelease.reads, allowed ? 2 : 0);
+  assert.equal(beforeRelease.reads, allowed ? 3 : 0);
   assert.equal(revoked.length, allowed ? 1 : 0);
   if (allowed) {
     assert.equal(beforeRelease.status, 'account.exportTripsReady');
