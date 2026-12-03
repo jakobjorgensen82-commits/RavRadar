@@ -119,6 +119,7 @@ const statisticsConfirmationTag = '&trip-statistics-confirmation=20261201';
 const previousStatisticsConfirmationSuffix = previousZoneLinkSuffix + statisticsConfirmationTag;
 const top20ZoneDayTag = '&top20-zone-day=20261201';
 const ownTripExportTag = '&own-trip-export=20261203';
+const accountAuthSubmitTag = '&account-auth-submit=20261203';
 const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
 assert.ok(suffix, 'The public page must load a versioned bootstrap.');
 const startupCacheParams = new URLSearchParams(suffix);
@@ -127,11 +128,13 @@ assert.equal(startupCacheParams.get('zone-link'), '20261201');
 assert.equal(startupCacheParams.get('trip-statistics-confirmation'), '20261201');
 assert.equal(startupCacheParams.get('top20-zone-day'), '20261201');
 assert.equal(startupCacheParams.get('own-trip-export'), '20261203');
+assert.equal(startupCacheParams.get('account-auth-submit'), '20261203');
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
 const previousAccountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
-const accountPanelSuffix = previousAccountPanelSuffix + statisticsConfirmationTag + ownTripExportTag;
+const previousAuthSubmitAccountSuffix = previousAccountPanelSuffix + statisticsConfirmationTag + ownTripExportTag;
+const accountPanelSuffix = previousAuthSubmitAccountSuffix + accountAuthSubmitTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
@@ -270,6 +273,7 @@ const previousDeliveredAssets = [
   [previousTripForecastSuffix, 'previous-trip-forecast'],
   [previousZoneLinkSuffix, 'previous-zone-link'],
   [previousStatisticsConfirmationSuffix, 'previous-statistics-confirmation'],
+  [suffix.replace(accountAuthSubmitTag, ''), 'previous-account-auth-submit'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
@@ -431,7 +435,7 @@ assert.equal(await cached.get(previousOriginHelpUrl).clone().text(), 'previous-o
 assert.equal(await cached.get(previousLandingHelpUrl).clone().text(), 'previous-landing-help-module');
 assert.equal(await cached.get(previousWaterChangeHelpUrl).clone().text(), 'previous-water-change-help-module');
 const tripDialogUrl = new URL(`./js/ui/trip-evidence-dialog.js${tripModuleSuffix}`, origin);
-const tripAssets = [[accountPanelUrl, previousAccountPanelSuffix], [tripDialogUrl, oldTripModuleSuffix]];
+const tripAssets = [[accountPanelUrl, previousAuthSubmitAccountSuffix], [tripDialogUrl, oldTripModuleSuffix]];
 for (const [url, oldSuffix] of tripAssets) {
   const oldUrl = url.origin + url.pathname + oldSuffix;
   cached.set(oldUrl, new Response('previous-trip-module'));

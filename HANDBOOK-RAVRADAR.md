@@ -60,6 +60,8 @@ Den offentlige 4.0.601 har leveret verificerede AI-svar på dansk, tysk og engel
 
 <div class="reader-guide"><p>Registrér aktivitet sikkert, og begynd først et 30-dages varsel på en faktisk leveringskvittering. Installationen aktiverer ingen automatisk sletning.</p></div>
 
+Kontoformularen sender ét forsøg ad gangen. Hvis du åbner Konto igen, mens et login, en oprettelse eller et loginlink afventer svar, vises den samme ventende formular. Ved fejl kan du prøve igen.
+
 App 602 forbereder registrering af positiv kontoaktivitet og et holdbart varslingsforløb. De to nye kontoappends ændrer ingen RavScore, vejrtal, kildeprioritet, centrale punkter eller geometri. Alle77 tidligere SQL-filer og601-modelfamiliens C/I/T bevares.
 
 En manglende registrering er aldrig bevis for inaktivitet. Den nye capturefunktion arbejder med kontoens eksisterende profil og journal, samme kontogeneration og en revisionskontrol. Positiv aktivitet annullerer ventende varsler. Hvis en native registrering ikke kan gennemføres, skal den konservative ugyldiggørelse af dækningen og annullering lykkes i samme transaktion, før tokenudstedelsen kan fortsætte.

@@ -104,30 +104,45 @@ assert.equal([...entries.values()].filter(value => value.old).length, 7, 'Alt ti
 
 // Run the actual normal account renderer/submit listener, replacing only imports
 // and browser/service boundaries. No real Auth request, mail or account is made.
-function harness({ emailValid = true, failure = null } = {}) {
-  let submit;
+function harness({ emailValid = true, failure = null, respond = () => {} } = {}) {
+  let submit, session = null, report, reportOptions;
   let emailChecks = 0;
   const calls = [];
   const status = { textContent: '' };
+  const buttons = Array.from({ length: 3 }, () => ({ disabled: false }));
   const form = {
     email: 'user@example.invalid', password: '',
     elements: { namedItem: name => {
       assert.equal(name, 'email');
       return { reportValidity: () => { emailChecks += 1; return emailValid; } };
     } },
+    querySelectorAll: selector => {
+      assert.equal(selector, 'button[type="submit"]');
+      return buttons;
+    },
     addEventListener: (name, listener) => { assert.equal(name, 'submit'); submit = listener; }
   };
   const content = {
     innerHTML: '',
-    querySelector: selector => selector === '#authForm' ? form : selector === '#authStatus' ? status : null
+    querySelector(selector) {
+      if (this.innerHTML.includes('id="authForm"')) {
+        return selector === '#authForm' ? form : selector === '#authStatus' ? status : null;
+      }
+      if (selector === '#accountTripReportLink' && this.innerHTML.includes('id="accountTripReportLink"')) {
+        return { addEventListener: (name, listener) => { assert.equal(name, 'click'); report = listener; } };
+      }
+      return null;
+    }
   };
-  const dialog = { open: false, querySelector: () => content, showModal() { this.open = true; } };
+  const dialog = { open: false, querySelector: () => content, showModal() { this.open = true; }, close() { this.open = false; } };
   const record = action => async (...args) => {
     calls.push([action, ...args]);
     if (failure) throw new Error(failure);
+    await respond(action);
   };
   const scope = {
-    currentSession: () => null, authEnabled: () => true, t: key => key,
+    currentSession: () => session, authIdentityEpoch: () => 1, authEnabled: () => true, t: key => key, getLanguage: () => 'da',
+    openAccountTripReportDialog: async options => { reportOptions = options; return null; },
     sendMagicLink: record('magic'), signInWithPassword: record('login'), signUpWithPassword: record('signup'),
     FormData: class { constructor(value) { this.form = value; } get(name) { return this.form[name]; } }
   };
@@ -135,7 +150,17 @@ function harness({ emailValid = true, failure = null } = {}) {
   vm.runInNewContext(`${body}\nthis.openAccountDialog = openAccountDialog;`, scope);
   scope.openAccountDialog(dialog);
   return {
-    form, calls, status, content,
+    form, calls, status, content, buttons,
+    setSession(value) { session = value; },
+    reopen(context) {
+      dialog.open = false;
+      scope.openAccountDialog(dialog, context);
+      assert.equal(dialog.open, true);
+    },
+    openReport() {
+      report({ preventDefault() {} });
+      return reportOptions;
+    },
     emailChecks: () => emailChecks,
     async send(action) {
       let prevented = false;
@@ -189,6 +214,56 @@ const failed = harness({ failure: 'Test: prøv igen senere' });
 await failed.send('magic');
 assert.equal(failed.status.textContent, 'Test: prøv igen senere');
 cases += 1;
+
+{
+  let rejectFirst;
+  const firstResult = new Promise((_, reject) => { rejectFirst = reject; });
+  let numberOfRequests = 0;
+  const test = harness({ respond: () => {
+    if (++numberOfRequests === 1) return firstResult;
+    test.setSession({ access_token: 'synthetic', user: { id: 'test-b', email: 'b@example.invalid' } });
+  } });
+  test.form.password = 'valid dummy password';
+  const first = test.send('login');
+  assert.ok(test.buttons.every(button => button.disabled));
+  const existingView = test.content.innerHTML;
+  test.reopen({ zoneId: 'new-zone', mode: 'beach' });
+  assert.equal(test.content.innerHTML, existingView);
+  await Promise.all(['login', 'signup', 'magic'].map(action => test.send(action)));
+  assert.equal(test.calls.length, 1, 'The same open or reopened dialog must not issue a competing Auth request.');
+  assert.equal(test.status.textContent, 'common.working');
+  rejectFirst(new Error('Test: første svar fejlede'));
+  await first;
+  assert.equal(test.status.textContent, 'Test: første svar fejlede');
+  assert.ok(test.buttons.every(button => !button.disabled));
+  await test.send('login');
+  assert.equal(test.calls.length, 2, 'The user can retry after failure.');
+  const report = test.openReport();
+  assert.equal(report.zoneId, 'new-zone', 'A retry must use the context from the most recent opening.');
+  assert.equal(report.mode, 'beach');
+  cases += 1;
+}
+
+{
+  let rejectOld;
+  const oldResult = new Promise((_, reject) => { rejectOld = reject; });
+  const test = harness({ respond: () => oldResult });
+  test.form.password = 'valid dummy password';
+  const old = test.send('login');
+  test.setSession({ access_token: 'synthetic', user: { id: 'test-b', email: 'b@example.invalid' } });
+  test.reopen();
+  assert.equal(test.content.querySelector('#authForm'), null, 'Reopening must show the current signed-in view after a tab switch.');
+  test.setSession(null);
+  test.reopen();
+  assert.ok(test.content.querySelector('#authForm'), 'Reopening after logout must not show the old account.');
+  assert.ok(test.buttons.every(button => button.disabled));
+  await test.send('magic');
+  assert.equal(test.calls.length, 1);
+  rejectOld(new Error('Test: forældet svar'));
+  await old;
+  assert.ok(test.buttons.every(button => !button.disabled));
+  cases += 1;
+}
 
 // Exercise the normal imported auth module, not a rewritten implementation.
 // Only browser storage and held synthetic HTTP responses are replaced.

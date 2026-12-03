@@ -12,7 +12,11 @@ const pendingHistoryViews = new WeakMap();
 function stopHistoryView(dialog) { pendingHistoryViews.get(dialog)?.dispose(); }
 
 const pendingReportViews = new WeakMap();
+const pendingAuthSubmissions = new WeakMap();
 const deferredReportFailures = new WeakMap();
+function setAuthSubmitDisabled(form, disabled) {
+  form.querySelectorAll('button[type="submit"]').forEach(button => { button.disabled = disabled; });
+}
 const unconfirmedTripReportCopy = {
   da: 'Vi kunne ikke bekræfte en tidligere indberetning. Se Mine ture og fund, før du prøver igen.',
   de: 'Eine frühere Meldung konnte nicht bestätigt werden. Prüfe Meine Touren und Funde, bevor du es erneut versuchst.',
@@ -355,16 +359,29 @@ function renderAccount(dialog, context, message = '') {
     }
   });
   content.querySelector('#signOutButton')?.addEventListener('click', async () => { await signOut(); renderAccount(dialog, context); });
-  content.querySelector('#authForm')?.addEventListener('submit', async event => {
+  const authForm = content.querySelector('#authForm');
+  if (!authForm) return;
+  if (pendingAuthSubmissions.has(dialog)) {
+    setAuthSubmitDisabled(authForm, true);
+    content.querySelector('#authStatus').textContent = t('common.working');
+  }
+  let authContext = context;
+  authForm.addEventListener('submit', async event => {
     event.preventDefault();
+    if (pendingAuthSubmissions.has(dialog)) return;
+    const form = event.currentTarget;
     const status = content.querySelector('#authStatus');
     status.textContent = '';
     // The magic button skips password constraints, not the required valid email.
-    if (!event.currentTarget.elements.namedItem('email').reportValidity()) return;
-    const data = new FormData(event.currentTarget), action = event.submitter?.value;
-    const email = String(data.get('email') || '').trim(), password = String(data.get('password') || '');
+    if (!form.elements.namedItem('email').reportValidity()) return;
+    const action = event.submitter?.value;
+    const submission = { context: authContext, form };
+    pendingAuthSubmissions.set(dialog, submission);
+    setAuthSubmitDisabled(form, true);
     status.textContent = t('common.working');
     try {
+      const data = new FormData(form);
+      const email = String(data.get('email') || '').trim(), password = String(data.get('password') || '');
       if (action === 'magic') {
         await sendMagicLink(email);
         status.textContent = t('account.magicSent');
@@ -375,14 +392,30 @@ function renderAccount(dialog, context, message = '') {
           status.textContent = t('account.created');
         } else {
           await signInWithPassword(email, password);
-          renderAccount(dialog, context);
+          renderAccount(dialog, submission.context);
         }
       }
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      pendingAuthSubmissions.delete(dialog);
+      authContext = submission.context;
+      const currentForm = content.querySelector('#authForm');
+      if (currentForm) {
+        setAuthSubmitDisabled(currentForm, false);
+        if (currentForm !== form) content.querySelector('#authStatus').textContent = '';
+      }
+    }
   });
 }
 
 export function openAccountDialog(dialog, context = {}) {
-  renderAccount(dialog, context);
+  const pending = pendingAuthSubmissions.get(dialog);
+  if (pending) {
+    pending.context = context;
+    const session = currentSession();
+    const form = dialog.querySelector('.dialog-content').querySelector('#authForm');
+    if (form !== pending.form || (session?.access_token && session?.user?.id)) renderAccount(dialog, context);
+  } else renderAccount(dialog, context);
   if (!dialog.open) dialog.showModal();
 }

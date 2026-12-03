@@ -6,6 +6,10 @@ Når du sender et forslag til håndbogen, gemmes en lokal nødkladde til din kon
 
 Filen fra **Download mine ture** medtager også dine færdige ture, der endnu kun ligger i køen på denne enhed. Downloaden sender ingen af de ventende ture.
 
+## 4.0.603 — ét forsøg ad gangen i kontoformularen
+
+Kontoformularen venter på svaret fra login, kontooprettelse eller loginlink. Ved fejl kan du prøve igen.
+
 ## 4.0.603 — skrivefri adminkontrol
 
 Overblikkets lagerkontrol og den samlede sitetest læser de centrale dokumenter og deres versioner. Skriveprøven udføres med isolerede testdata i CI.
