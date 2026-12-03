@@ -9,6 +9,7 @@ import { inversePrivateWeatherPublicationWorkflow, isPrivateWeatherPublicationWo
 import {analyzeSourceDomainInputs} from './source-impact-domain-inputs.mjs';
 import {releaseGateTestArguments} from './lib/release-gate-test-plan.mjs';
 import {OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND} from './source-current-contract-receipt.mjs';
+import {scanAllSourceDependencies} from './lib/source-impact-control-imports.mjs';
 import {isAdditiveOwnedCacheNativeWorkflowChange} from './lib/source-impact-workflow-review.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -969,7 +970,8 @@ export function pagesContractCommandsForChangedInputs(changes){
 }
 
 // Narrow control ownership still requires normal whole tests and independent review.
-const SOURCE_CONTROL_PLANNER_INPUTS=new Set(['scripts/source-current-contract-plan.mjs',
+const SOURCE_CONTROL_PLANNER='scripts/source-current-contract-plan.mjs';
+const SOURCE_CONTROL_PLANNER_INPUTS=new Set([SOURCE_CONTROL_PLANNER,
   'scripts/test-source-current-contracts.mjs']);
 const SOURCE_CONTROL_CADENCE_INPUTS=new Set(['scripts/check-weather-cadence-watchdog.mjs',
   'scripts/read-weather-cadence-github.mjs',
@@ -987,6 +989,47 @@ const SOURCE_CONTROL_PLANNER_COMMANDS=freeze([
   'node scripts/test-weather-source-gate.mjs',
   WEATHER_CADENCE_SOURCE_COMMAND,
 ]);
+const SOURCE_CONTROL_OWNER_REGISTRATION_COMMANDS=freeze(SOURCE_CONTROL_PLANNER_COMMANDS.slice(1));
+const UI_OWNER_REGISTRATION_AREAS=new Set(['accountTripUI','assistantPublic','publicUI','zoneInfoPanel','adminUI']);
+
+function hasExistingUiOwnerTest(area,file,baseline,changedPaths){
+  const tests=COMMANDS[area].flatMap(command=>command.split(' '))
+    .filter(test=>test.startsWith('scripts/test-')&&test.endsWith('.mjs')&&!changedPaths.has(test));
+  return tests.some(test=>{
+    const specifier=path.posix.relative(path.posix.dirname(test),file);
+    try{
+      const {imports}=scanAllSourceDependencies(readCommittedText(baseline,test,true));
+      return imports.some(edge=>['static','dynamic'].includes(edge.kind)&&edge.specifier===specifier);
+    }catch{
+      return false;
+    }
+  });
+}
+
+export function isOnlyUiOwnerRegistration(before,after,changes,ownsExistingTest){
+  const catalog=after.indexOf('const PATH_AREAS=freeze({\n');
+  if(catalog<0)return false;
+  const catalogEnd=after.indexOf('\n});',catalog);
+  if(catalogEnd<0)return false;
+  for(const row of changes){
+    if(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644'
+      ||!/^js\/(?:services|ui)\/[A-Za-z0-9_-]+\.js$/.test(row.path))continue;
+    const owners=pathAreas.get(row.path);
+    if(owners?.length!==1||!UI_OWNER_REGISTRATION_AREAS.has(owners[0]))continue;
+    const areaStart=after.indexOf(`\n  ${owners[0]}:[\n`,catalog);
+    if(areaStart<0||areaStart>=catalogEnd)continue;
+    const areaEnd=after.indexOf('\n  ],',areaStart);
+    if(areaEnd<0||areaEnd>=catalogEnd)continue;
+    if(before.includes(`'${row.path}'`))continue;
+    const entry=`    '${row.path}',\n`;
+    const entryStart=after.indexOf(entry,areaStart);
+    if(entryStart<0||entryStart>areaEnd||after[entryStart-1]!=='\n')continue;
+    if(after.slice(0,entryStart)+after.slice(entryStart+entry.length)===before
+      &&ownsExistingTest(owners[0],row.path))return true;
+  }
+  return false;
+}
+
 export function sourceControlCommandsForChangedInputs(changes){
   if(!Array.isArray(changes)||!changes.length
     ||changes.some(row=>!row||typeof row.path!=='string')
@@ -996,6 +1039,8 @@ export function sourceControlCommandsForChangedInputs(changes){
     return COMMANDS.sourceControls;
   if(controls.every(row=>SOURCE_CONTROL_CADENCE_INPUTS.has(row.path)))
     return SOURCE_CONTROL_CADENCE_COMMANDS;
+  if(controls.length===1&&controls[0].path===SOURCE_CONTROL_PLANNER&&controls[0].uiOwnerRegistrationOnly===true)
+    return SOURCE_CONTROL_OWNER_REGISTRATION_COMMANDS;
   if(controls.every(row=>SOURCE_CONTROL_PLANNER_INPUTS.has(row.path)))
     return SOURCE_CONTROL_PLANNER_COMMANDS;
   // The consumer and V4 integration tests verify the actual handoff. The
@@ -1714,6 +1759,15 @@ export function planSourceCurrentContractsFromGit(input){
     // kontrolgennemgang er stadig obligatorisk, men gamle resultater arves ikke.
     if(!analysis.evidenceControls.native.unchanged||!analysis.evidenceControls.setup.unchanged
       ||!analysis.evidenceControls.plannerTrustChain.unchanged)out.controlQualificationRequired=true;
+    const plannerChange=changedInputs.find(row=>row.path===SOURCE_CONTROL_PLANNER
+      &&row.status==='M'&&row.beforeMode==='100644'&&row.afterMode==='100644');
+    if(plannerChange){
+      const changedPaths=new Set(changedInputs.map(row=>row.path));
+      plannerChange.uiOwnerRegistrationOnly=isOnlyUiOwnerRegistration(
+        readCommittedText(input.baselineCommit,SOURCE_CONTROL_PLANNER,true),
+        readCommittedText(input.candidateCommit,SOURCE_CONTROL_PLANNER,true),changedInputs,
+        (area,file)=>hasExistingUiOwnerTest(area,file,input.baselineCommit,changedPaths));
+    }
     for(const area of Object.keys(COMMANDS))if(selected.has(area))out.areas[area]={
       status:area==='historicalTests'?'NOT_EXECUTED':'SELECTED',executed:false,
       commands:area==='pages'?pagesContractCommandsForChangedInputs(changedInputs)

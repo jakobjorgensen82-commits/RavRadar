@@ -8,6 +8,10 @@ Vejrkørsel #449 udgav og verificerede en ny prognose. Den særskilte oprydning 
 
 Den afgrænsede kandidat viser, hvilken type GitHub-læsning der fejlede, og om årsagen var et HTTP-svar, en frist eller et ulæseligt svar. Den viser også faste afslag på den gemte kvittering og cachens dokumentation. Loggen indeholder ingen adresser, id'er eller svarindhold fra opslagene. Den eksisterende afvisning og kravene til sletning bevares. GitHub-kvalifikation og faktisk drift afventer.
 
+## 3. december — kortere kontrol ved én registrering af filansvar
+
+Kontoeksportens kildekontrol brugte 5 minutter og 51 sekunder på at afprøve hele kildeplanen, fordi én linje placerede en eksisterende fil hos turloggens ejer. Kildeplanen genkender nu en enkelt, præcis tilføjelse for en eksisterende brugerfladefil, som også ændres i samme diff. Den korte vej kræver, at en uændret eksisterende prøve for det valgte område importerer den berørte fil direkte. Alle berørte funktionsprøver og den uafhængige gennemgang af den præcise ændring består som krav. Ændringer af kontrollogikken vælger stadig den fulde kildeplanprøve. Hosted kvalifikation og praktisk virkning afventer.
+
 ## 3. december — midlertidigt svigt i GitHub-læsningen før vejrhentning
 
 Vejrkørsel #447 stoppede før leverandørhentningen, da kontrollen af den seneste Pages-udgivelse kun meldte `PAGES_AUTO_SELECTION_REFUSED`. Den samme kontrol valgte senere korrekt frisk vejrhentning ud fra GitHubs oplysninger om #446. Loggen fastslår ikke den oprindelige årsag.
