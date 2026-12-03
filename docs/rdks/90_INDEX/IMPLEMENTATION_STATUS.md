@@ -10,7 +10,7 @@ Den afgrænsede kandidat viser, hvilken type GitHub-læsning der fejlede, og om 
 
 ## 3. december — kortere kontrol ved én registrering af filansvar
 
-Kontoeksportens kildekontrol brugte 5 minutter og 51 sekunder på at afprøve hele kildeplanen, fordi én linje placerede en eksisterende fil hos turloggens ejer. Kildeplanen genkender nu en enkelt, præcis tilføjelse for en eksisterende brugerfladefil, som også ændres i samme diff. Alle berørte funktionsprøver og den uafhængige gennemgang af den præcise ændring består som krav. Ændringer af kontrollogikken vælger stadig den fulde kildeplanprøve. Hosted kvalifikation og praktisk virkning afventer.
+Kontoeksportens kildekontrol brugte 5 minutter og 51 sekunder på at afprøve hele kildeplanen, fordi én linje placerede en eksisterende fil hos turloggens ejer. Kildeplanen genkender nu en enkelt, præcis tilføjelse for en eksisterende brugerfladefil, som også ændres i samme diff. Den korte vej kræver, at en uændret eksisterende prøve for det valgte område importerer den berørte fil direkte. Alle berørte funktionsprøver og den uafhængige gennemgang af den præcise ændring består som krav. Ændringer af kontrollogikken vælger stadig den fulde kildeplanprøve. Hosted kvalifikation og praktisk virkning afventer.
 
 ## 3. december — midlertidigt svigt i GitHub-læsningen før vejrhentning
 

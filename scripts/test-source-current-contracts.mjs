@@ -113,7 +113,9 @@ function assertPlannerControlCommandSelection(){
   const unregistered=registered.replace(exportEntry,'');
   assert.notEqual(unregistered,registered);
   const exportChange=modified(exportPath);
-  assert.equal(isOnlyUiOwnerRegistration(unregistered,registered,[exportChange]),true);passed++;
+  const registeredOwner=(area,file)=>area==='accountTripUI'&&file===exportPath;
+  assert.equal(isOnlyUiOwnerRegistration(unregistered,registered,[exportChange],registeredOwner),true);passed++;
+  assert.equal(isOnlyUiOwnerRegistration(unregistered,registered,[exportChange],()=>false),false);passed++;
   for(const [before,after,change]of [
     [registered,registered.replace(exportEntry,exportEntry+exportEntry),exportChange],
     [unregistered,registered+'\n// Additional planner change\n',exportChange],
@@ -122,7 +124,7 @@ function assertPlannerControlCommandSelection(){
     [unregistered,registered,{...exportChange,status:'A',beforeMode:'000000'}],
     [unregistered,registered,{...exportChange,afterMode:'100755'}],
   ]){
-    assert.equal(isOnlyUiOwnerRegistration(before,after,[change]),false);passed++;
+    assert.equal(isOnlyUiOwnerRegistration(before,after,[change],registeredOwner),false);passed++;
   }
   const simpleRegistration={...modified(planner[0]),uiOwnerRegistrationOnly:true};
   assert.deepEqual(sourceControlCommandsForChangedInputs([simpleRegistration,exportChange]),whole.slice(1));passed++;
@@ -497,15 +499,20 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
   };
   try{
     const plannerPath='scripts/source-current-contract-plan.mjs',exportPath='js/services/own-trip-export.js';
+    const exportTest='scripts/test-trip-evidence-upload-receipt.mjs';
     const registered=fixtureControlBytes(plannerPath).toString('utf8').replace(/\r\n/g,'\n');
-    const unregistered=registered.replace(`    '${exportPath}',\n`,'');
+    const exportEntry=`    '${exportPath}',\n`;
+    const unregistered=registered.replace(exportEntry,'');
     assert.notEqual(unregistered,registered);
     const existingExport=fixtureControlBytes(exportPath);
-    const registrationTree=rewriteTree(baselineTree,[[plannerPath,Buffer.from(unregistered)],[exportPath,existingExport]]);
+    const testBytes=fixtureControlBytes(exportTest);
+    const registrationTree=rewriteTree(baselineTree,[[plannerPath,Buffer.from(unregistered)],
+      [exportPath,existingExport],[exportTest,testBytes]]);
     const registrationBase=makeCommit(registrationTree,[baselineCommit],'synthetic existing UI source without an owner');
+    const editedExport=Buffer.concat([existingExport,Buffer.from('\n// Synthetic UI body changed with owner registration\n')]);
     const registration=select(registrationBase,registrationTree,[
       [plannerPath,Buffer.from(registered)],
-      [exportPath,Buffer.concat([existingExport,Buffer.from('\n// Synthetic UI body changed with owner registration\n')])],
+      [exportPath,editedExport],
     ],'one UI registration');
     assert.equal(registration.selection,'CURRENT_CONTRACTS',JSON.stringify(registration));
     assert.deepEqual(registration.areas.accountTripUI.commands,CURRENT_CONTRACT_COMMANDS.accountTripUI);
@@ -515,6 +522,21 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
     ]);
     assert.deepEqual(registration.protectedInputs,{postgresUnchanged:true,CUnchanged:true,IUnchanged:true,TUnchanged:true});
     assert.equal(registration.controlQualificationRequired,true);passed++;
+    const catalogStart=unregistered.indexOf('const PATH_AREAS=freeze({\n');
+    assert(catalogStart>=0);
+    const wrongOwner=unregistered.slice(0,catalogStart)+unregistered.slice(catalogStart)
+      .replace('  assistantPublic:[\n','  assistantPublic:[\n'+exportEntry);
+    assert.notEqual(wrongOwner,unregistered);
+    for(const [label,changes]of [
+      ['registration under unrelated area',[[plannerPath,Buffer.from(wrongOwner)],[exportPath,editedExport]]],
+      ['changed directly importing test',[[plannerPath,Buffer.from(registered)],[exportPath,editedExport],
+        [exportTest,Buffer.concat([testBytes,Buffer.from('\n// Synthetic test changed in the same diff\n')])]]],
+    ]){
+      const checked=select(registrationBase,registrationTree,changes,label);
+      assert.equal(checked.selection,'CURRENT_CONTRACTS',JSON.stringify(checked));
+      assert(checked.areas.sourceControls.commands.includes('node --test scripts/test-source-current-contracts.mjs'));
+      passed++;
+    }
     for(const def of definitions){
       const original=def.paths.map(file=>[file,fixtureControlBytes(file)]),tree=rewriteTree(baselineTree,original);
       const prior=makeCommit(tree,[baselineCommit],'synthetic existing '+def.area);

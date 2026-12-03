@@ -9,6 +9,7 @@ import { inversePrivateWeatherPublicationWorkflow, isPrivateWeatherPublicationWo
 import {analyzeSourceDomainInputs} from './source-impact-domain-inputs.mjs';
 import {releaseGateTestArguments} from './lib/release-gate-test-plan.mjs';
 import {OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND} from './source-current-contract-receipt.mjs';
+import {scanAllSourceDependencies} from './lib/source-impact-control-imports.mjs';
 import {isAdditiveOwnedCacheNativeWorkflowChange} from './lib/source-impact-workflow-review.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -991,7 +992,21 @@ const SOURCE_CONTROL_PLANNER_COMMANDS=freeze([
 const SOURCE_CONTROL_OWNER_REGISTRATION_COMMANDS=freeze(SOURCE_CONTROL_PLANNER_COMMANDS.slice(1));
 const UI_OWNER_REGISTRATION_AREAS=new Set(['accountTripUI','assistantPublic','publicUI','zoneInfoPanel','adminUI']);
 
-export function isOnlyUiOwnerRegistration(before,after,changes){
+function hasExistingUiOwnerTest(area,file,baseline,changedPaths){
+  const tests=COMMANDS[area].flatMap(command=>command.split(' '))
+    .filter(test=>test.startsWith('scripts/test-')&&test.endsWith('.mjs')&&!changedPaths.has(test));
+  return tests.some(test=>{
+    const specifier=path.posix.relative(path.posix.dirname(test),file);
+    try{
+      const {imports}=scanAllSourceDependencies(readCommittedText(baseline,test,true));
+      return imports.some(edge=>['static','dynamic'].includes(edge.kind)&&edge.specifier===specifier);
+    }catch{
+      return false;
+    }
+  });
+}
+
+export function isOnlyUiOwnerRegistration(before,after,changes,ownsExistingTest){
   const catalog=after.indexOf('const PATH_AREAS=freeze({\n');
   if(catalog<0)return false;
   const catalogEnd=after.indexOf('\n});',catalog);
@@ -1009,7 +1024,8 @@ export function isOnlyUiOwnerRegistration(before,after,changes){
     const entry=`    '${row.path}',\n`;
     const entryStart=after.indexOf(entry,areaStart);
     if(entryStart<0||entryStart>areaEnd||after[entryStart-1]!=='\n')continue;
-    if(after.slice(0,entryStart)+after.slice(entryStart+entry.length)===before)return true;
+    if(after.slice(0,entryStart)+after.slice(entryStart+entry.length)===before
+      &&ownsExistingTest(owners[0],row.path))return true;
   }
   return false;
 }
@@ -1745,9 +1761,13 @@ export function planSourceCurrentContractsFromGit(input){
       ||!analysis.evidenceControls.plannerTrustChain.unchanged)out.controlQualificationRequired=true;
     const plannerChange=changedInputs.find(row=>row.path===SOURCE_CONTROL_PLANNER
       &&row.status==='M'&&row.beforeMode==='100644'&&row.afterMode==='100644');
-    if(plannerChange)plannerChange.uiOwnerRegistrationOnly=isOnlyUiOwnerRegistration(
-      readCommittedText(input.baselineCommit,SOURCE_CONTROL_PLANNER,true),
-      readCommittedText(input.candidateCommit,SOURCE_CONTROL_PLANNER,true),changedInputs);
+    if(plannerChange){
+      const changedPaths=new Set(changedInputs.map(row=>row.path));
+      plannerChange.uiOwnerRegistrationOnly=isOnlyUiOwnerRegistration(
+        readCommittedText(input.baselineCommit,SOURCE_CONTROL_PLANNER,true),
+        readCommittedText(input.candidateCommit,SOURCE_CONTROL_PLANNER,true),changedInputs,
+        (area,file)=>hasExistingUiOwnerTest(area,file,input.baselineCommit,changedPaths));
+    }
     for(const area of Object.keys(COMMANDS))if(selected.has(area))out.areas[area]={
       status:area==='historicalTests'?'NOT_EXECUTED':'SELECTED',executed:false,
       commands:area==='pages'?pagesContractCommandsForChangedInputs(changedInputs)
