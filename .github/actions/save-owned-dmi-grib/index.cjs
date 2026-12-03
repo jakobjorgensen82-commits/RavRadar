@@ -18,7 +18,7 @@ const TERMINAL_CIPHER_STOP_RESERVE_MS = 2_000;
 const TERMINAL_CIPHER_OBSERVER_RESERVE_MS = 100;
 const API_VERSION = '6.1.0';
 const MAX_RECEIPT_BYTES = 4096;
-const LOCK_SHA256 = '9bd935a0c94f605ab28b4cc1ea543173bb06e213ba779e6e9855e31a4dd6a9a5';
+const LOCK_SHA256 = '1fdacad8543886bfdf046fdce11b128558122552b3631a1cb47587d989684cd0';
 
 function refused(code) { return new Error(code); }
 

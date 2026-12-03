@@ -1216,7 +1216,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
             action = ROOT / ENTRY.parent
             lock_bytes = (action / 'package-lock.json').read_bytes().replace(b'\r\n', b'\n')
             self.assertEqual(hashlib.sha256(lock_bytes).hexdigest(),
-                '9bd935a0c94f605ab28b4cc1ea543173bb06e213ba779e6e9855e31a4dd6a9a5')
+                '1fdacad8543886bfdf046fdce11b128558122552b3631a1cb47587d989684cd0')
             dependency = (action / 'node_modules').resolve(strict=True)
             package = dependency / '@actions/cache'
             self.assertEqual(json.loads((package / 'package.json').read_bytes())['version'], '6.1.0')
@@ -1586,7 +1586,7 @@ class OwnedRawDistributionNative(unittest.TestCase):
         action_source = ROOT / ENTRY.parent
         lock_bytes = (action_source / 'package-lock.json').read_bytes()
         self.assertEqual(hashlib.sha256(lock_bytes.replace(b'\r\n', b'\n')).hexdigest(),
-                         '9bd935a0c94f605ab28b4cc1ea543173bb06e213ba779e6e9855e31a4dd6a9a5')
+                         '1fdacad8543886bfdf046fdce11b128558122552b3631a1cb47587d989684cd0')
         official = action_source / 'node_modules/@actions/cache'
         self.assertEqual(json.loads((official / 'package.json').read_text())['version'], '6.1.0')
         self.assertEqual(hashlib.sha256((official / 'lib/cache.js').read_bytes()).hexdigest(),
