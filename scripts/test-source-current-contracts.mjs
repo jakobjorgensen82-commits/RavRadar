@@ -13,7 +13,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND,currentChangeCommand} from './source-current-contract-receipt.mjs';
 import {inverseOwnedCacheNativeWorkflow,OWNED_CACHE_NATIVE_EARLY_NODE24,readHistoricalSourceSetupWorkflow} from './lib/source-impact-workflow-review.mjs';
 import {sourceCommandsForChangedPaths} from './validate-source-once.mjs';
-import {CURRENT_CONTRACT_COMMANDS,currentWorkflowTargets,currentSourceTargets,isBoundedLocalRestoreFixtureChange,isArchiveRestoreOuterQueueOnlyChange,archiveRestoreWorkflowWithoutInventory,isArchiveRestoreWorkflowChange,pagesContractCommandsForChangedInputs,isAdditivePagesPublicObserverChange,sourceControlCommandsForChangedInputs,dmiBudgetWeatherBuildAreas,isDmiBudgetOnlyUpdaterChange,isDmiBudgetOnlySupervisorChange,isDmiCollectionRecoveryOnlyUpdaterChange,isDmiCollectionRecoveryOnlyFixtureChange,dmiCollectionRecoveryUpdaterAreas} from './source-current-contract-plan.mjs';
+import {CURRENT_CONTRACT_COMMANDS,currentWorkflowTargets,currentSourceTargets,isBoundedLocalRestoreFixtureChange,isArchiveRestoreOuterQueueOnlyChange,archiveRestoreWorkflowWithoutInventory,isArchiveRestoreWorkflowChange,pagesContractCommandsForChangedInputs,isAdditivePagesPublicObserverChange,sourceControlCommandsForChangedInputs,isOnlyUiOwnerRegistration,dmiBudgetWeatherBuildAreas,isDmiBudgetOnlyUpdaterChange,isDmiBudgetOnlySupervisorChange,isDmiCollectionRecoveryOnlyUpdaterChange,isDmiCollectionRecoveryOnlyFixtureChange,dmiCollectionRecoveryUpdaterAreas} from './source-current-contract-plan.mjs';
 
 import { WEATHER_PUBLICATION_PATHS, inversePrivateWeatherPublicationWorkflow, isPrivateWeatherPublicationWorkflowChange,
   PRIVATE_WEATHER_PUBLICATION_OWNER_EDITS, isAdditivePrivateWeatherPublicationOwnerChange } from './lib/private-weather-publication-workflow.mjs';
@@ -107,6 +107,26 @@ function assertPlannerControlCommandSelection(){
     const selected=sourceControlCommandsForChangedInputs(changes);
     assert.deepEqual(selected,whole);assert(Object.isFrozen(selected));passed++;
   }
+  const exportPath='js/services/own-trip-export.js';
+  const exportEntry=`    '${exportPath}',\n`;
+  const registered=fs.readFileSync(new URL('./source-current-contract-plan.mjs',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const unregistered=registered.replace(exportEntry,'');
+  assert.notEqual(unregistered,registered);
+  const exportChange=modified(exportPath);
+  assert.equal(isOnlyUiOwnerRegistration(unregistered,registered,[exportChange]),true);passed++;
+  for(const [before,after,change]of [
+    [registered,registered.replace(exportEntry,exportEntry+exportEntry),exportChange],
+    [unregistered,registered+'\n// Additional planner change\n',exportChange],
+    [unregistered,unregistered+exportEntry,exportChange],
+    [unregistered,registered,modified('js/services/unrelated-service.js')],
+    [unregistered,registered,{...exportChange,status:'A',beforeMode:'000000'}],
+    [unregistered,registered,{...exportChange,afterMode:'100755'}],
+  ]){
+    assert.equal(isOnlyUiOwnerRegistration(before,after,[change]),false);passed++;
+  }
+  const simpleRegistration={...modified(planner[0]),uiOwnerRegistrationOnly:true};
+  assert.deepEqual(sourceControlCommandsForChangedInputs([simpleRegistration,exportChange]),whole.slice(1));passed++;
+  assert.deepEqual(sourceControlCommandsForChangedInputs([simpleRegistration,exportChange,modified(planner[1])]),whole);passed++;
   for(const changes of [...cadence.map(file=>[modified(file)]),
     [...cadence.map(modified),modified('docs/rdks/10_DECISIONS/DEC-0259-EXTERNAL-FOUR-HOUR-WEATHER-CADENCE.md')]]){
     const selected=sourceControlCommandsForChangedInputs(changes);
@@ -476,6 +496,25 @@ function assertSmallUserContractPlanScope({baselineCommit,baselineTree,rewriteTr
     assert.deepEqual(selected.reasonCodes,[reason]);assert.deepEqual(selected.commands,[]);passed++;
   };
   try{
+    const plannerPath='scripts/source-current-contract-plan.mjs',exportPath='js/services/own-trip-export.js';
+    const registered=fixtureControlBytes(plannerPath).toString('utf8').replace(/\r\n/g,'\n');
+    const unregistered=registered.replace(`    '${exportPath}',\n`,'');
+    assert.notEqual(unregistered,registered);
+    const existingExport=fixtureControlBytes(exportPath);
+    const registrationTree=rewriteTree(baselineTree,[[plannerPath,Buffer.from(unregistered)],[exportPath,existingExport]]);
+    const registrationBase=makeCommit(registrationTree,[baselineCommit],'synthetic existing UI source without an owner');
+    const registration=select(registrationBase,registrationTree,[
+      [plannerPath,Buffer.from(registered)],
+      [exportPath,Buffer.concat([existingExport,Buffer.from('\n// Synthetic UI body changed with owner registration\n')])],
+    ],'one UI registration');
+    assert.equal(registration.selection,'CURRENT_CONTRACTS',JSON.stringify(registration));
+    assert.deepEqual(registration.areas.accountTripUI.commands,CURRENT_CONTRACT_COMMANDS.accountTripUI);
+    assert.deepEqual(registration.areas.sourceControls.commands,[
+      'node scripts/test-source-impact-workflow.mjs','node scripts/test-weather-source-gate.mjs',
+      'node scripts/test-weather-cadence-watchdog.mjs',
+    ]);
+    assert.deepEqual(registration.protectedInputs,{postgresUnchanged:true,CUnchanged:true,IUnchanged:true,TUnchanged:true});
+    assert.equal(registration.controlQualificationRequired,true);passed++;
     for(const def of definitions){
       const original=def.paths.map(file=>[file,fixtureControlBytes(file)]),tree=rewriteTree(baselineTree,original);
       const prior=makeCommit(tree,[baselineCommit],'synthetic existing '+def.area);
