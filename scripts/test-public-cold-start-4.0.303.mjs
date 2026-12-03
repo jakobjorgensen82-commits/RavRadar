@@ -118,6 +118,7 @@ const previousZoneLinkSuffix = previousTripForecastSuffix + '&zone-link=20261201
 const statisticsConfirmationTag = '&trip-statistics-confirmation=20261201';
 const previousStatisticsConfirmationSuffix = previousZoneLinkSuffix + statisticsConfirmationTag;
 const top20ZoneDayTag = '&top20-zone-day=20261201';
+const ownTripExportTag = '&own-trip-export=20261203';
 const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
 assert.ok(suffix, 'The public page must load a versioned bootstrap.');
 const startupCacheParams = new URLSearchParams(suffix);
@@ -125,18 +126,19 @@ assert.equal(startupCacheParams.get('v'), releaseVersion);
 assert.equal(startupCacheParams.get('zone-link'), '20261201');
 assert.equal(startupCacheParams.get('trip-statistics-confirmation'), '20261201');
 assert.equal(startupCacheParams.get('top20-zone-day'), '20261201');
+assert.equal(startupCacheParams.get('own-trip-export'), '20261203');
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
 const previousAccountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
-const accountPanelSuffix = previousAccountPanelSuffix + statisticsConfirmationTag;
+const accountPanelSuffix = previousAccountPanelSuffix + statisticsConfirmationTag + ownTripExportTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
 assert.ok(app.includes(`"./js/ui/account-panel.js${accountPanelSuffix}"`));
-assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag}'`));
-assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag}'`));
+assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag}'`));
+assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag}'`));
 assert.ok(accountPanel.includes(`"./trip-evidence-dialog.js${tripModuleSuffix}"`));
 for (const caller of [tripRuntime, tripController]) {
   assert.ok(caller.includes(`'../ui/trip-evidence-dialog.js${tripModuleSuffix}'`),
@@ -187,7 +189,7 @@ const authPath = '/js/services/auth-service.js';
 const canonicalAuth = new URL(authPath + '?v=' + releaseVersion + authTabsTag, origin).href;
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 const observationPath = '/js/services/observation-service.js';
-const canonicalObservation = new URL(observationPath + '?v=' + releaseVersion + tripOwnerTag + tripForecastTag, origin).href;
+const canonicalObservation = new URL(observationPath + '?v=' + releaseVersion + tripOwnerTag + tripForecastTag + ownTripExportTag, origin).href;
 function assetsDependingOn(paths, seeds) {
   const callers = new Set(seeds);
   let previousSize;
@@ -228,9 +230,12 @@ for (const htmlName of ['index.html', 'admin.html', 'handbook.html']) {
   for (const caller of assetsDependingOn(paths, observationAssets)) {
     assert.equal(new URL(caller).searchParams.get('trip-forecast'), '20261129',
       'An old cache entry cannot stand in for an observation caller in ' + htmlName + ': ' + caller);
+    assert.equal(new URL(caller).searchParams.get('own-trip-export'), '20261203',
+      'An old cache entry cannot stand in for an updated export caller in ' + htmlName + ': ' + caller);
   }
 }
 const cached = new Map([
+  [`${origin}${observationPath}?v=${releaseVersion}${tripOwnerTag}${tripForecastTag}`, new Response('previous-export-observations')],
   [`${origin}${observationPath}?v=${releaseVersion}${tripOwnerTag}`, new Response('previous-account-observations')],
   [`${origin}${observationPath}?v=${releaseVersion}${authTabsTag}`, new Response('previous-admin-observations')],
   [`${origin}/bootstrap.js?v=${releaseVersion}`, new Response('old-bootstrap')],

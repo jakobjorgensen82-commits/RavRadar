@@ -361,6 +361,7 @@ const PATH_AREAS=freeze({
   ],
   accountTripUI:[
     'js/services/observation-service.js',
+    'js/services/own-trip-export.js',
     'js/services/historical-analysis.js',
     'js/services/learning-analysis.js',
     'js/services/trip-evidence-controller.js',

@@ -1,9 +1,41 @@
+import { assertNoSensitiveTripData, CALIBRATION_FEATURE_FIELD_NAMES } from './calibration-eligibility.js?v=4.0.603';
+import { LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION } from './trip-evidence-contract.js?v=4.0.603';
+
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX_EXPORT_BYTES = 20 * 1024 * 1024;
+const COMPLETED_EVIDENCE_FIELDS = [
+  'schemaVersion', 'tripId', 'tripStartedAt', 'tripEndedAt', 'observedAt',
+  'searchMinutes', 'searchCoverage', 'mode', 'zoneId', 'coastalPartId',
+  'forecastZoneId', 'forecastCoastalPartId', 'calibrationEligible', 'dataQualityFlags',
+  'found', 'grams', 'forecastSnapshotId', 'forecastIssuedAt', 'forecastValidAt',
+  'forecastCapturedAt', 'observationOrigin',
+];
+
+function exportCompletedEvidence(queued) {
+  const started = Date.parse(queued.tripStartedAt), ended = Date.parse(queued.tripEndedAt);
+  if (typeof queued.tripId !== 'string' || !UUID.test(queued.tripId)
+    || ![LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION].includes(queued.schemaVersion)
+    || !Number.isFinite(started) || !Number.isFinite(ended) || ended <= started
+    || typeof queued.found !== 'boolean'
+    || !queued.calibrationFeatures || Array.isArray(queued.calibrationFeatures)
+    || typeof queued.calibrationFeatures !== 'object') throw new Error('TRIP_EXPORT_LOCAL_INVALID');
+  // Keep the historical values as saved. Upload's current-model eligibility
+  // checks do not determine whether an older completed trip belongs in a file.
+  const fields = (source, names) => Object.fromEntries(names
+    .filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
+  const evidence = {
+    ...fields(queued, COMPLETED_EVIDENCE_FIELDS),
+    calibrationFeatures: fields(queued.calibrationFeatures, CALIBRATION_FEATURE_FIELD_NAMES),
+  };
+  assertNoSensitiveTripData(evidence);
+  return structuredClone(evidence);
+}
 
 // Uses the normal authenticated service seam. No network, identity lookup,
-// write, projection, deletion or download occurs inside this collector.
-export async function collectOwnTripExport({ userId, assertOwner, readPage, readLocal, readPending, now = () => new Date() }) {
+// storage write, deletion or download occurs inside this collector.
+export async function collectOwnTripExport({
+  userId, assertOwner, readPage, readLocal, readPending, readQueuedEvidence = () => [], now = () => new Date(),
+}) {
   if (!userId || typeof assertOwner !== 'function') throw new Error('TRIP_EXPORT_OWNER_REQUIRED');
   const rows = [], identities = new Set(), cursors = new Set();
   const encoder = new TextEncoder();
@@ -40,13 +72,30 @@ export async function collectOwnTripExport({ userId, assertOwner, readPage, read
   // Limits always fail: never save a truncated file with a success label.
   if (!complete) throw new Error('TRIP_EXPORT_TOO_LARGE');
   await assertOwner();
+  // An uploader persists the observation before clearing the completion queue.
+  // Read the queue first so a different tab cannot move a trip past both reads.
+  const queuedEvidence = readQueuedEvidence();
   const deviceRows = readLocal(), pendingRows = readPending();
-  if (!Array.isArray(deviceRows) || !Array.isArray(pendingRows)) throw new Error('TRIP_EXPORT_LOCAL_INVALID');
+  if (![queuedEvidence, deviceRows, pendingRows].every(Array.isArray)) throw new Error('TRIP_EXPORT_LOCAL_INVALID');
   const own = list => structuredClone(list.filter(row => row?.user_id === userId));
+  const deviceTrips = own(deviceRows);
+  const pendingTrips = own(pendingRows);
+  const representedTrips = new Set([...identities, ...[rows, deviceTrips, pendingTrips]
+    .flatMap(list => list.map(row => row.trip_id || row.id))]);
+  const additionalEvidence = new Map();
+  for (const queued of queuedEvidence) {
+    if (queued?.localDraftOwnerId !== userId || !Object.hasOwn(queued, 'localDraftOwnerId')
+      || representedTrips.has(queued.tripId)) continue;
+    const evidence = exportCompletedEvidence(queued);
+    const previous = additionalEvidence.get(evidence.tripId);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(evidence)) throw new Error('TRIP_EXPORT_LOCAL_INVALID');
+    additionalEvidence.set(evidence.tripId, evidence);
+  }
   const result = {
     format: 'ravradar-own-trips-v1', exported_at: now().toISOString(), snapshot_at: snapshotAt,
     scope: 'stored-trip-payloads-and-this-device',
-    stored_trips: rows, device_trips: own(deviceRows), pending_trips: own(pendingRows),
+    stored_trips: rows, device_trips: deviceTrips, pending_trips: pendingTrips,
+    pending_trip_evidence: [...additionalEvidence.values()],
   };
   if (encoder.encode(JSON.stringify(result)).byteLength > MAX_EXPORT_BYTES) throw new Error('TRIP_EXPORT_TOO_LARGE');
   await assertOwner();

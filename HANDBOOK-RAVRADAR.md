@@ -20,6 +20,8 @@ Vælg **Testtur**, hvis du afprøver turloggen. Markeringen kan bruges ved turst
 
 Hvis du logger ud eller skifter konto, lukkes åbne turformularer i de opdaterede RavRadar-faner. Nye turkladder bliver i browseren og kan fortsættes med den konto, der startede turen. Fortsæt en anonym tur, mens du er logget ud. En gammel kladde med ukendt ejer bliver liggende i browseren.
 
+Vælg **Download mine ture** under Konto. Hvis en færdig tur kun ligger i køen på denne enhed, kommer den med i filens `pending_trip_evidence`. Du skal være logget ind på den konto, som turen er gemt til. Downloaden sender ingen af de ventende ture.
+
 ## 89.356 — To gendannelige råvejrkopier i GitHub
 
 Behold de to nyeste verificerede råvejrkopier, og mål den samlede GitHub-cache før en ny upload.

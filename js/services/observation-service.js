@@ -1,5 +1,5 @@
 import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
-import { collectOwnTripExport } from './own-trip-export.js?v=4.0.603';
+import { collectOwnTripExport } from './own-trip-export.js?v=4.0.603&own-trip-export=20261203';
 import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
 import {
   TRIP_EVIDENCE_SCHEMA_VERSION,
@@ -146,6 +146,7 @@ export async function getOwnTripExport({ isActive = () => true } = {}) {
   };
   return collectOwnTripExport({
     userId, assertOwner,
+    readQueuedEvidence: () => readStoredObservationRows(tripEvidenceStorageKeys.pending),
     readLocal: () => JSON.parse(localStorage.getItem(LOCAL_KEY) ?? '[]'),
     readPending: () => JSON.parse(localStorage.getItem(OUTBOX_KEY) ?? '[]'),
     readPage: async cursor => {
