@@ -1,3 +1,7 @@
+## 4. december — ventetid for råcacheoprydning før DMI
+
+Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Denne ændring er til kildekvalifikation. Faktisk virkning i en ordinær vejrkørsel afventer.
+
 ## 3. december — ejerskab for håndbogens nødkladder
 
 Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto på samme enhed. Nye kladder gemmes separat for den konto, der startede gemningen. Ved genforsøg fjernes en kladde først efter genlæsning med samme ejer. De gamle kladder bevares i deres oprindelige lager. Den afgrænsede afprøvning består lokalt. Offentlig levering og en prøve i den udgivne brugerflade afventer.

@@ -2599,7 +2599,7 @@ jobs:
       - name: Wait for the RAW rotation decision before DMI
         id: raw-rotation-decision-artifact
         if: inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && !(steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true')
-        timeout-minutes: 4
+        timeout-minutes: 9
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/find-raw-rotation-artifact.mjs --result

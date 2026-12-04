@@ -32,13 +32,17 @@ const MODEL_TRACE_MAX_BYTES = 64 * 1024;
 const RECEIPT_FILES = Object.freeze({ proof: 'handoff.json', result: 'decision.json', 'saved-coverage': 'coverage.json',
   'model-input-trace': 'ravscore-current-input-stage-trace.json' });
 const POLL_MS = 3000;
+const RESULT_FAST_POLL_WINDOW_MS = 3 * 60_000;
+const RESULT_LATE_POLL_MS = 10_000;
 const RETRYABLE_RESULT_OBSERVATIONS = new Set([
   'artifact-inventory-incomplete', 'incomplete-jobs', 'result-publication-incomplete',
 ]);
 const TEMPORARY_METADATA_HTTP = [429, 500, 502, 503, 504];
 const TEMPORARY_METADATA_CONNECTION = ['EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'];
 const MISSING_PROOF_PRODUCER_POLL_INTERVAL = 10;
-const DEADLINE_MS = { proof: 15 * 60_000, 'observe-proof': 90_000, result: 180_000, 'saved-coverage': 30_000 };
+// The cache writer can still be verifying an exact reply when the old three-minute wait ends.
+// This includes time to download proof, run the three-minute writer and publish its result.
+const DEADLINE_MS = { proof: 15 * 60_000, 'observe-proof': 90_000, result: 8 * 60_000, 'saved-coverage': 30_000 };
 const PROOF_HARD_DEADLINE_MS = 25 * 60_000;
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const timestamp = value => typeof value === 'string' ? Date.parse(value) : NaN;
@@ -305,17 +309,19 @@ export async function readTerminalWeatherArtifactOnce({ repositoryId, runId, att
 export async function findRawRotationArtifact({ pause = wait, signal, ...context } = {}) {
   if (!Object.hasOwn(DEADLINE_MS, context.kind)) return hold('invalid-context');
   const isProof = context.kind === 'proof';
+  const isResult = context.kind === 'result';
   const originalDeadline = DEADLINE_MS[context.kind];
   const startedAt = performance.now();
-  const normalLookups = Math.ceil(originalDeadline / POLL_MS);
-  const lookups = isProof ? Math.ceil(PROOF_HARD_DEADLINE_MS / POLL_MS) : normalLookups;
+  const normalLookups = Math.ceil((isResult ? RESULT_FAST_POLL_WINDOW_MS : originalDeadline) / POLL_MS);
+  const lateResultLookups = isResult ? Math.ceil((originalDeadline - RESULT_FAST_POLL_WINDOW_MS) / RESULT_LATE_POLL_MS) : 0;
+  const lookups = isProof ? Math.ceil(PROOF_HARD_DEADLINE_MS / POLL_MS) : normalLookups + lateResultLookups;
   let lastProgressPoll = -MISSING_PROOF_PRODUCER_POLL_INTERVAL;
   let lastIncompleteObservation;
   let delay = POLL_MS;
   try {
     for (let poll = 0; poll < lookups && !signal?.aborted; poll += 1) {
       if (poll) await pause(delay, undefined, { signal });
-      delay = POLL_MS;
+      delay = isResult && poll >= normalLookups - 1 ? RESULT_LATE_POLL_MS : POLL_MS;
       const extending = isProof && (poll >= normalLookups || performance.now() - startedAt >= originalDeadline);
       // Waiting longer is independent of authenticating any artifact that appears.
       if (extending && poll - lastProgressPoll >= MISSING_PROOF_PRODUCER_POLL_INTERVAL) {
@@ -334,7 +340,7 @@ export async function findRawRotationArtifact({ pause = wait, signal, ...context
         || (context.kind === 'result' && RETRYABLE_RESULT_OBSERVATIONS.has(finding.reason));
       if (!retryable) return finding;
       lastIncompleteObservation = finding;
-      delay = Math.max(POLL_MS, finding.retryDelayMs ?? 0);
+      delay = Math.max(delay, finding.retryDelayMs ?? 0);
       if (delay >= originalDeadline) return finding;
       if (isProof && !extending && delay > POLL_MS
           && performance.now() - startedAt + delay >= originalDeadline) return finding;
