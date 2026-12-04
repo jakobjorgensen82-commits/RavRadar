@@ -1,6 +1,10 @@
+## 4. december — GitHubs afsluttede vejrjob læses i mindre sider
+
+Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHub kunne returnere de afsluttede job fra første forsøg i små sider, mens opslag med 100 job gav HTTP 502. Kandidaten bruger mindre sider for nyere afsluttede, fejlede almindelige vejrjob og for tidligere afsluttede bestillinger, hvor vagten undersøger, om bestillingen nåede at starte vejr. Den bekræfter samme commit og forsøg før og efter læsning og afviser ufuldstændige lister og dubletter. De eksisterende krav til et grønt kildebevis og én bestilling består. Ændringen afventer kontrol i GitHub og drift.
+
 ## 4. december — ventetid for råcacheoprydning før DMI
 
-Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Denne ændring er til kildekvalifikation. Faktisk virkning i en ordinær vejrkørsel afventer.
+Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Rettelse #1241 ligger på hovedgrenen efter bestået kildekontrol #1962. Virkningen i en ordinær vejrkørsel afventer.
 
 ## 3. december — ejerskab for håndbogens nødkladder
 

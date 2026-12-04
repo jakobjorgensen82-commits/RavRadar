@@ -62,6 +62,49 @@ function completeJobs(result) {
     && result.jobs.length === result.total_count;
 }
 
+// The small latest-job pages are usable only while the same run remains the
+// latest completed attempt. Neither a partial inventory nor a rerun is proof.
+export async function readCompletedRunJobs({ repository, run, getJson }) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? '')
+      || !validPositiveInteger(run?.id) || !validPositiveInteger(run.run_attempt)
+      || !validSha(run.head_sha) || run.head_branch !== 'main' || typeof run.path !== 'string'
+      || run.event !== 'workflow_dispatch' || run.repository?.full_name !== repository
+      || run.head_repository?.full_name !== repository || run.status !== 'completed'
+      || !['success', 'failure'].includes(run.conclusion) || !Number.isFinite(Date.parse(run.updated_at))) return null;
+  const root = '/repos/' + repository + '/actions/runs/' + run.id;
+  const sameRun = observed => observed?.id === run.id && observed.run_attempt === run.run_attempt
+    && observed.head_sha === run.head_sha && observed.head_branch === run.head_branch
+    && observed.path === run.path && observed.event === run.event
+    && observed.repository?.full_name === repository && observed.head_repository?.full_name === repository
+    && observed.status === 'completed' && observed.conclusion === run.conclusion
+    && observed.updated_at === run.updated_at;
+  if (!sameRun(await getJson(root))) return null;
+
+  const pageSize = 10;
+  const jobs = [];
+  const jobIds = new Set();
+  const listing = root + '/jobs?filter=latest&per_page=' + pageSize;
+  let count;
+  for (let page = 1; page <= 10; page += 1) {
+    const result = await getJson(listing + '&page=' + page);
+    if (!validPositiveInteger(result?.total_count) || result.total_count > 100
+        || !Array.isArray(result.jobs) || (count !== undefined && count !== result.total_count)) return null;
+    count = result.total_count;
+    if (result.jobs.length !== Math.min(pageSize, count - jobs.length)) return null;
+    for (const job of result.jobs) {
+      if (!validPositiveInteger(job?.id) || jobIds.has(job.id) || job.run_id !== run.id
+          || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha || job.head_branch !== run.head_branch
+          || job.status !== 'completed' || typeof job.conclusion !== 'string' || !job.conclusion
+          || typeof job.name !== 'string' || !Array.isArray(job.steps)) return null;
+      jobIds.add(job.id);
+      jobs.push(job);
+    }
+    if (jobs.length === count) break;
+  }
+  if (jobs.length !== count || !sameRun(await getJson(root))) return null;
+  return { total_count: count, jobs };
+}
+
 function inspectProducerJobs(jobs, gateProducer, identity) {
   const knownStepNames = new Set(gateProducer.gates.map(gate => gate.step));
   const matches = [];
@@ -215,10 +258,12 @@ export async function inspectLaterMainEvidence({ env, proofTime, record, getJson
         || !validPositiveInteger(item.id) || !validPositiveInteger(item.run_attempt)) {
       return required('source-history-identity-mismatch');
     }
-    const evidence = await getJson(
-      `/repos/${env.GITHUB_REPOSITORY}/actions/runs/${item.id}`
-      + `/attempts/${item.run_attempt}/jobs?per_page=100`,
-    );
+    const terminalOrdinary = laterProducer.workflowId === 'run-current-weather-once.yml'
+      && item.status === 'completed' && item.conclusion === 'failure';
+    const evidence = terminalOrdinary
+      ? await readCompletedRunJobs({ repository: env.GITHUB_REPOSITORY, run: item, getJson })
+      : await getJson(`/repos/${env.GITHUB_REPOSITORY}/actions/runs/${item.id}`
+        + `/attempts/${item.run_attempt}/jobs?per_page=100`);
     if (!completeJobs(evidence)) return required('incomplete-later-jobs');
     const later = inspectProducerJobs(evidence.jobs, laterProducer, {
       headSha: env.GITHUB_SHA,

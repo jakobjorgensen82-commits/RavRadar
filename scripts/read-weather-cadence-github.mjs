@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {verifyReadOnlySourceWorkflowHeader} from './lib/source-impact-workflow-review.mjs';
+import {readCompletedRunJobs} from './lib/weather-source-gate.mjs';
 
 const routes = {
   workflow: 'run-current-weather-once.yml',
@@ -64,7 +65,7 @@ export async function readCacheIndependentValidationRuns({runs, repository, read
 }
 
 export async function readWeatherCadenceGithub({ kind, repository, token, recoveryRunId,
-  ownerOrdersSince, activeRunStatus, workflowRef, waitForInProgress = false,
+  ownerOrdersSince, activeRunStatus, workflowRef, terminalRecoveryRun, waitForInProgress = false,
   request = fetch, wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) }) {
   const recovery = kind === 'recovery-jobs';
   const ownerOrders = kind === 'owner-orders';
@@ -73,6 +74,8 @@ export async function readWeatherCadenceGithub({ kind, repository, token, recove
   if ((!recovery && !ownerOrders && !activeRuns && !workflowFile && !Object.hasOwn(routes, kind))
     || (workflowFile ? !COMMIT_SHA.test(workflowRef ?? '') : workflowRef !== undefined)
     || (recovery ? !/^[1-9][0-9]{0,14}$/.test(recoveryRunId ?? '') : recoveryRunId !== undefined)
+    || (terminalRecoveryRun !== undefined && (!recovery || String(terminalRecoveryRun?.id) !== recoveryRunId
+      || terminalRecoveryRun.run_attempt !== 1))
     || (ownerOrders ? !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(ownerOrdersSince ?? '') : ownerOrdersSince !== undefined)
     || (activeRuns ? !CADENCE_ACTIVE_STATES.includes(activeRunStatus) : activeRunStatus !== undefined)
     || typeof waitForInProgress !== 'boolean' || (waitForInProgress && activeRunStatus !== 'in_progress')
@@ -90,6 +93,25 @@ export async function readWeatherCadenceGithub({ kind, repository, token, recove
     : `https://api.github.com/repos/${repository}/actions/${route}`;
   const routeLabel = activeRuns ? `${kind}:${activeRunStatus}` : kind;
   const reject = code => fail(code, routeLabel);
+  const read = (target, signal) => request(target, { method: 'GET', redirect: 'error', cache: 'no-store', signal,
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28' } });
+  if (terminalRecoveryRun) {
+    // The pinned, terminal first attempt is verified on every job row.
+    const signal = AbortSignal.timeout(15_000);
+    const evidence = await readCompletedRunJobs({ repository, run: terminalRecoveryRun,
+      getJson: async route => {
+        let response;
+        try { response = await read('https://api.github.com' + route, signal); }
+        catch { reject('WEATHER_CADENCE_READ_UNAVAILABLE'); }
+        if (response.status === 401 || response.status === 403) reject('WEATHER_CADENCE_READ_AUTH_REJECTED');
+        if (response.status !== 200) reject('WEATHER_CADENCE_READ_HTTP_REJECTED');
+        try { return await response.json(); }
+        catch { reject('WEATHER_CADENCE_READ_JSON_REJECTED'); }
+      } });
+    if (!evidence) reject('WEATHER_CADENCE_READ_METADATA_REJECTED');
+    return evidence;
+  }
   const counted = recovery || ownerOrders || activeRuns;
   const inventoryDelays = waitForInProgress ? inProgressInventoryDelays : delays;
   // Owner inventory reads share their wait budget by running concurrently.
@@ -98,9 +120,7 @@ export async function readWeatherCadenceGithub({ kind, repository, token, recove
   for (;;) {
     const signal = AbortSignal.timeout(10_000);
     try {
-      const response = await request(url, { method: 'GET', redirect: 'error', cache: 'no-store', signal,
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28' } });
+      const response = await read(url, signal);
       if (response.status === 401 || response.status === 403) reject('WEATHER_CADENCE_READ_AUTH_REJECTED');
       if (!transient.has(response.status)) {
         if (response.status !== 200) reject('WEATHER_CADENCE_READ_HTTP_REJECTED');

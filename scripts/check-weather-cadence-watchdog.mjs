@@ -417,10 +417,10 @@ async function main() {
       ownerOrdersSince: new Date(slotFor(nowMs)).toISOString() });
     const earlier = ownerOrders(history).filter(run => Number(run.id) < Number(requestId));
     const [prior] = earlier;
-    const samePriorWorkflow = earlier.length === 1 && priorMayHaveSkippedDispatch(prior)
+    const samePriorWorkflow = earlier.length === 1 && prior.run_attempt === 1 && priorMayHaveSkippedDispatch(prior)
       && sameOwnerWorkflow(prior.head_sha, headSha);
     const priorJobs = samePriorWorkflow
-      ? await readWeatherCadenceGithub({ ...access, kind: 'recovery-jobs', recoveryRunId: String(prior.id) })
+      ? await readWeatherCadenceGithub({ ...access, kind: 'recovery-jobs', recoveryRunId: String(prior.id), terminalRecoveryRun: prior })
       : undefined;
     // Wait for the unstable list before collecting the final set together.
     // Earlier status snapshots could otherwise miss work queued during the wait.
