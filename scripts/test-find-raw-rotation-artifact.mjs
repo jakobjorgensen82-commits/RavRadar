@@ -393,13 +393,32 @@ test('a transient low-level proof read does not authorize retirement or poll on 
   assert.equal(subject.calls.length, 1);
 });
 
-test('a result still awaiting successful publication is held at the existing deadline', async () => {
+test('a delayed result after the former deadline can still be verified', async () => {
+  const subject = fixture('result');
+  subject.listing.total_count = 0;
+  subject.listing.artifacts.length = 0;
+  let waited = 0;
+  const delays = [];
+  subject.afterPause(delay => {
+    delays.push(delay);
+    waited += delay;
+    if (waited >= 210_000 && subject.listing.total_count === 0) {
+      subject.listing.total_count = 1;
+      subject.listing.artifacts.push(subject.artifact);
+    }
+  });
+  assert.deepEqual(await subject.find(), { status: 'FOUND', artifactId: 14, digest });
+  assert.equal(waited, 217_000);
+  assert.deepEqual([...new Set(delays)], [3000, 10_000]);
+});
+
+test('a result still awaiting successful publication is held at the bounded deadline', async () => {
   const subject = fixture('result');
   subject.job.status = 'completed';
   subject.job.conclusion = 'success';
   subject.job.steps = [{ ...subject.job.steps[0], completed_at: null }];
   assert.deepEqual(await subject.find(), { status: 'HOLD', reason: 'result-publication-incomplete' });
-  assert.equal(subject.calls.length, 180);
+  assert.equal(subject.calls.length, 270);
 });
 
 test('empty artifact listing polls to its fixed bound and reports a hold', async () => {
@@ -407,7 +426,7 @@ test('empty artifact listing polls to its fixed bound and reports a hold', async
   absent.listing.total_count = 0;
   absent.listing.artifacts.length = 0;
   assert.deepEqual(await absent.find(), { status: 'HOLD', reason: 'artifact-not-ready' });
-  assert.equal(absent.calls.length, 60);
+  assert.equal(absent.calls.length, 90);
 });
 
 test('initial rotation stops when the exact builder has failed without uploading proof', async () => {

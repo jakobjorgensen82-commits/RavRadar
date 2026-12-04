@@ -14,7 +14,8 @@ import {CURRENT_CONTRACT_SOURCE_CONTRACT,CURRENT_CONTRACT_SOURCE_KIND,currentCon
   currentChangeSourceArtifactName,validateCurrentChangeSourceReceipt,readCurrentChangeReview,CURRENT_CHANGE_SOURCE_MAX_FILE_BYTES}
   from './source-current-contract-receipt.mjs';
 import {ORIGIN,sourceImpactEvidenceBudget} from './native-postgres-evidence.mjs';
-import {inverseOwnedCacheNativeWorkflow,OWNED_CACHE_NATIVE_EARLY_STEP_NAMES,verifyTargetedSourceStepShape}
+import {hasIncompleteCurrentSourceStepProjection,inverseOwnedCacheNativeWorkflow,
+  OWNED_CACHE_NATIVE_EARLY_STEP_NAMES,verifyTargetedSourceStepShape}
   from './lib/source-impact-workflow-review.mjs';
 
 // Archived namespaces are parsed here without initializing their old planner.
@@ -58,7 +59,7 @@ function locatorIdentity(record,env){
   assert.equal(record.runAttempt,1);
 }
 
-function runIdentity(run,pull,jobs,record,workflowText){
+function boundTargetedJob(run,pull,jobs,record){
   assert.equal(run.id,Number(record.runId));assert.equal(run.run_attempt,record.runAttempt);
   assert.equal(run.head_sha,record.producerHeadSha);assert.equal(run.event,'pull_request');
   assert.equal(run.path,PULL_REQUEST_SOURCE_WORKFLOW);assert(success(run));
@@ -71,6 +72,11 @@ function runIdentity(run,pull,jobs,record,workflowText){
   const job=one(jobs.jobs.filter(value=>value.name===PULL_REQUEST_SOURCE_JOB));
   assert.equal(job.id,record.jobId);assert.equal(job.run_id,run.id);assert.equal(job.run_attempt,record.runAttempt);
   assert.equal(job.head_sha,record.producerHeadSha);assert(success(job));assert(Array.isArray(job.steps));
+  return job;
+}
+
+function runIdentity(run,pull,jobs,record,workflowText){
+  const job=boundTargetedJob(run,pull,jobs,record);
   if(workflowText!==undefined&&inverseOwnedCacheNativeWorkflow(workflowText)!==workflowText)
     assert.equal(record.contractId,CURRENT_CHANGE_SOURCE_CONTRACT,'OWNED_CACHE_NATIVE_REQUIRES_CURRENT_V4');
   return verifyTargetedSourceStepShape(job,workflowText);
@@ -425,7 +431,11 @@ export async function discoverTargetedSourceGate(env,sourceTreeSha256,dependenci
         const workflowBytes=readGit(['cat-file','blob',pull.head.sha+':'+PULL_REQUEST_SOURCE_WORKFLOW],{timeout});remaining();
         assert(Buffer.isBuffer(workflowBytes)&&workflowBytes.length<=65536);workflowText=workflowBytes.toString('utf8');
       }
-      const phase=runIdentity(run,pull,jobs,locator,workflowText);verifyArtifact(artifact,locator,phase);
+       const incomplete=contractId===CURRENT_CHANGE_SOURCE_CONTRACT&&workflowText!==undefined
+         &&hasIncompleteCurrentSourceStepProjection(boundTargetedJob(run,pull,jobs,locator),workflowText);
+       const phase=incomplete?{earliestArtifact:time(job.started_at),latestArtifact:time(job.completed_at)}
+         :runIdentity(run,pull,jobs,locator,workflowText);
+       verifyArtifact(artifact,locator,phase);
       const bytes=await bounded(getArtifactZip,repo+'/actions/artifacts/'+artifact.id+'/zip',true);
       assert.equal(bytes.length,artifact.size_in_bytes);assert.equal('sha256:'+sha(bytes),artifact.digest);
       const raw=decodeReceipt(bytes,remaining),receipt=JSON.parse(raw);locator.proofSha256=sha(raw);
@@ -443,6 +453,18 @@ export async function discoverTargetedSourceGate(env,sourceTreeSha256,dependenci
       if((isCurrent||isChange)&&(!Array.isArray(receipt.reportedCommandResults)
         ||receipt.reportedCommandResults.length===0||receipt.reportedCommandResults.some(row=>row?.outcome!=='PASS')))
         return {required:true,reason:'typed-source-reported-result-not-pass',frontierAvailability:'CONTRADICTION'};
+       if(incomplete){
+         const commands=receipt.execution?.commands;
+         assert(Array.isArray(commands)&&commands.length===receipt.reportedCommandResults.length);
+         assert(receipt.reportedCommandResults.every((row,index)=>row?.phase==='targeted'
+           &&typeof commands[index]==='string'&&row.command===commands[index]
+           &&Number.isFinite(row.elapsedMs)&&row.elapsedMs>=0));
+         const terminal=await json(runRoute);
+         assert.equal(terminal.updated_at,run.updated_at);
+         boundTargetedJob(terminal,pull,jobs,locator);
+         return {required:true,reason:'targeted-source-step-projection-incomplete',
+           frontierAvailability:'INCOMPLETE_JOB_PROJECTION'};
+       }
       return {locator,receipt,requiresVerification:true,deliveryAuthority:false,
         // Data for locating the original FULL proof, never inherited authority.
         ...((isCurrent||isChange)?{baselineReferenceLocator:structuredClone(receipt.baselineReference)}:{})};

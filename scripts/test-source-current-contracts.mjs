@@ -1005,6 +1005,19 @@ const dmiAfter=new Map(DMI_FILES.map(f=>[f,fs.readFileSync(path.join(SOURCE,f),'
 const takeDmiStep=(s,name)=>{const start=s.indexOf('      - name: '+name+'\n'),end=s.indexOf('\n      - ',start+1)+1;
   assert(start>=0&&end>start);return {start,end,body:s.slice(start,end)};};
 {
+  const workflow=dmiAfter.get(DMI_FILES[0]);
+  const wait=takeDmiStep(workflow,'Wait for the RAW rotation decision before DMI');
+  const replaceWait=body=>workflow.slice(0,wait.start)+body+workflow.slice(wait.end);
+  const old=replaceWait(wait.body.replace(/^        timeout-minutes: \d+$/m,'        timeout-minutes: 4'));
+  const bounded=replaceWait(wait.body.replace(/^        timeout-minutes: \d+$/m,'        timeout-minutes: 9'));
+  assert.deepEqual(dmiBudgetWeatherBuildAreas(old,bounded),['rawCacheRotation']);
+  const overLimit=replaceWait(wait.body.replace(/^        timeout-minutes: \d+$/m,'        timeout-minutes: 11'));
+  const changedCommand=replaceWait(wait.body.replace('--result','--proof'));
+  assert.equal(dmiBudgetWeatherBuildAreas(old,overLimit),null);
+  assert.equal(dmiBudgetWeatherBuildAreas(old,changedCommand),null);
+  assert.equal(dmiBudgetWeatherBuildAreas(old,bounded+'# Unrelated change\n'),null);
+}
+{
   const f=DMI_FILES[0],s=dmiAfter.get(f),a=takeDmiStep(s,'Prepare retained DMI planning snapshot'),
     b=takeDmiStep(s,'Plan global current acquisition before DMI'),c=takeDmiStep(s,'Choose DMI budget from retained five-component PART coverage');
   const printf="          printf 'cache_path=%s\\n' ";

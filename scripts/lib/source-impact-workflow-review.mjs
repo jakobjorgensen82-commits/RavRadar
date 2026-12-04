@@ -74,6 +74,34 @@ const CURRENT_SOURCE_STEP_NAMES=Object.freeze(TARGETED_OWNED_CACHE_NATIVE_SOURCE
   .filter(name=>name!==HISTORICAL_NATIONAL_STEP));
 const CURRENT_FULL_ONLY_STEPS=new Set(TARGETED_OWNED_CACHE_NATIVE_SOURCE_STEP_NAMES.slice(9,23));
 
+// A positively identified partial projection can authorize fresh validation only.
+// It must never stand in for the complete step proof checked below.
+export function hasIncompleteCurrentSourceStepProjection(job,workflowText){
+  if(!hasDependencyOnlySourceSetup(workflowText)||!Array.isArray(job.steps)||job.steps.length>100)return false;
+  const {stepNames}=verifyCurrentSourceWorkflow(workflowText);
+  const postSteps=new Set(['Post Run actions/checkout@v7','Post Run actions/setup-node@v7',
+    'Post Run actions/setup-python@v7','Post '+OWNED_CACHE_NATIVE_EARLY_STEP_NAMES[0],'Complete job']);
+  const seen=new Set();
+  let declared=0,complete=0,knownSuccess=false;
+  for(const step of job.steps){
+    if(!Number.isSafeInteger(step?.number)||step.number<1||step.number>100||seen.has(step.number))return false;
+    seen.add(step.number);
+    const name=stepNames[step.number-1];
+    if(name?step.name!==name:!postSteps.has(step.name))return false;
+    if(name)declared++;
+    if(step.status==='completed'){
+      const expected=name?(CURRENT_FULL_ONLY_STEPS.has(name)?['skipped']:['success']):['success','skipped'];
+      if(!expected.includes(step.conclusion))return false;
+      if(name){
+        complete++;
+        knownSuccess ||= step.conclusion==='success';
+      }
+    }else if(!['queued','pending','in_progress'].includes(step.status)||step.conclusion!==null||step.completed_at!=null
+      ||(CURRENT_FULL_ONLY_STEPS.has(name)&&(step.status==='in_progress'||step.started_at!=null)))return false;
+  }
+  return knownSuccess&&(declared<stepNames.length||complete<declared);
+}
+
 const DMI_PYTHON_WORKFLOW_SHA256='742835aa72adb58c50f6f404f5c3c1308a7c11b0038a528a9b5a1ac6253b3cff';
 const DMI_REQUIREMENTS_WORKFLOW_SHA256='2947d429c6df45cfc415ace970f4e5efc89410ca60d277de19529dde73882843';
 

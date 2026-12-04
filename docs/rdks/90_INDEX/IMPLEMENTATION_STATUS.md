@@ -1,3 +1,15 @@
+## 4. december — frisk kildekontrol ved bekræftet ufuldstændig trinliste
+
+GitHub-kontrol #1962 bestod og gemte sin målrettede kvittering. GitHub returnerede kun fire af jobbets trin ved næste kildekontrol. Forslaget lader både en pull request og den ordinære vejrvagt bestille en frisk kildekontrol i dette tilfælde. Den kræver en afsluttet, bestået kørsel med samme commit, kendte trin uden modstrid og den autentiske kvittering med beståede prøver. En nyere rød eller uafklaret kildekørsel stopper fortsat forløbet. Den gamle kvittering kan ikke godkende produktion på grundlag af den ufuldstændige liste. GitHub-kvalifikation og faktisk drift afventer.
+
+## 4. december — GitHubs afsluttede vejrjob læses i mindre sider
+
+Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHub kunne returnere de afsluttede job fra første forsøg i små sider, mens opslag med 100 job gav HTTP 502. Kandidaten bruger mindre sider for nyere afsluttede, fejlede almindelige vejrjob og for tidligere afsluttede bestillinger, hvor vagten undersøger, om bestillingen nåede at starte vejr. Den bekræfter samme commit og forsøg før og efter læsning og afviser ufuldstændige lister og dubletter. De eksisterende krav til et grønt kildebevis og én bestilling består. Ændringen afventer kontrol i GitHub og drift.
+
+## 4. december — ventetid for råcacheoprydning før DMI
+
+Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Rettelse #1241 ligger på hovedgrenen efter bestået kildekontrol #1962. Virkningen i en ordinær vejrkørsel afventer.
+
 ## 3. december — genlæsning af håndbogens nødkladder
 
 Et afbrudt svar efter central gemning kunne efterlade en kladde, selv om forslaget allerede lå i databasen. Det normale genforsøg genlæser først kladdens præcise ID for den fangede konto. Den lokale kopi fjernes efter match af ejer og indhold. En ukendt genlæsning eller et indholdsafvigende svar bevarer kladden. Lokal målprøve består. Hosted kvalifikation og offentlig levering afventer.
