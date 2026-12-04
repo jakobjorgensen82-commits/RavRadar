@@ -1,3 +1,7 @@
+## 4. december — klarmelding til den skrivefri loginprøve
+
+RavRadars skrivefri loginprøve #83 åbnede før dens klarmelding kunne aflæses og sluttede uden et registreret nyt login. Det efterlader brugerlogin som beskyttelse mod inaktivitetssletning ubekræftet i den aktuelle prøve. Førmåling og klarmelding afgrænses nu til to trin i samme job. Automatisk kontosletning kan først sættes i drift efter de separate beviser for aktivitet, varsling og sikker sletning.
+
 ## 3. december — genlæsning af håndbogens nødkladder
 
 Et afbrudt svar efter central gemning kunne efterlade en kladde, selv om forslaget allerede lå i databasen. Det normale genforsøg genlæser først kladdens præcise ID for den fangede konto. Den lokale kopi fjernes efter match af ejer og indhold. En ukendt genlæsning eller et indholdsafvigende svar bevarer kladden. Lokal målprøve består. Hosted kvalifikation og offentlig levering afventer.

@@ -1,3 +1,7 @@
+## 4. december — klarmelding til den skrivefri loginprøve
+
+Forslaget viser et særskilt logintrin i GitHub efter førmålingen. Førmålingen opbevares privat i samme midlertidige job og fjernes, når kontrollen bruger den. Loginvinduet har op til to et halvt minut, og positivt svar kræver stadig én frisk session med samme bekræftede Auth-transaktion og uændret aktivitetsgrundlag. Prøven er skrivefri og giver ingen aktiveringsautoritet.
+
 ## 3. december — genlæsning af håndbogens nødkladder
 
 Et afbrudt svar efter central gemning kunne efterlade en kladde, selv om forslaget allerede lå i databasen. Det normale genforsøg genlæser først kladdens præcise ID for den fangede konto. Den lokale kopi fjernes efter match af ejer og indhold. En ukendt genlæsning eller et indholdsafvigende svar bevarer kladden. Lokal målprøve består. Hosted kvalifikation og offentlig levering afventer.

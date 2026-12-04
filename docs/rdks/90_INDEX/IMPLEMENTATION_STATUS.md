@@ -1,3 +1,7 @@
+## 4. december — klarmelding til den skrivefri loginprøve
+
+Loginprøven udløb i drift, før GitHub viste loglinjen om, at forløbet var klar. Forslaget gør klarmeldingen til et selvstændigt GitHub-trin efter gennemført førmåling. Den aktuelle, skrivefri kontrol og de to eksisterende produktionslåse anvendes fortsat. Normal GitHub-kvalifikation, observeret klarmelding og faktisk loginbevis afventer.
+
 ## 4. december — frisk kildekontrol ved bekræftet ufuldstændig trinliste
 
 GitHub-kontrol #1962 bestod og gemte sin målrettede kvittering. GitHub returnerede kun fire af jobbets trin ved næste kildekontrol. Forslaget lader både en pull request og den ordinære vejrvagt bestille en frisk kildekontrol i dette tilfælde. Den kræver en afsluttet, bestået kørsel med samme commit, kendte trin uden modstrid og den autentiske kvittering med beståede prøver. En nyere rød eller uafklaret kildekørsel stopper fortsat forløbet. Den gamle kvittering kan ikke godkende produktion på grundlag af den ufuldstændige liste. GitHub-kvalifikation og faktisk drift afventer.

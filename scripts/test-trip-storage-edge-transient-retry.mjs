@@ -2938,7 +2938,11 @@ test('erasure workflow: the actual named source program runs plan/apply/check on
     const start=workflow.indexOf('      - name: '+title+'\n'),next=workflow.indexOf('\n      - name:',start+1);
     assert(start>0);assert.match(workflow.slice(start,next),/if: inputs.operation != 'existing-owner-erasure-guard'/);
   }
-  const recovery=workflow.slice(workflow.indexOf('      - name: Reattest and lease once for D1-only failure roll-forward'));
+  const recoveryStart = workflow.indexOf('      - name: Reattest and lease once for D1-only failure roll-forward');
+  assert(recoveryStart > 0);
+  const afterRecoveryStart = workflow.slice(recoveryStart);
+  const nextJob = afterRecoveryStart.search(/^  [a-zA-Z0-9_-]+:\s*$/m);
+  const recovery = nextJob < 0 ? afterRecoveryStart : afterRecoveryStart.slice(0, nextJob);
   for(const line of recovery.split('\n').filter(line=>line.startsWith('        if: ${{ ')))
     assert(line.startsWith("        if: ${{ inputs.operation != 'existing-owner-erasure-guard' && "));
   const idleHeading='      - name: Require fresh main-writer-idle metadata before owner-erasure INSERT guards\n';
