@@ -1,3 +1,7 @@
+## 4. december — GitHubs afsluttede vejrjob læses i mindre sider
+
+Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHub kunne returnere de afsluttede job fra første forsøg i små sider, mens opslag med 100 job gav HTTP 502. Kandidaten bruger mindre sider for nyere afsluttede, fejlede almindelige vejrjob og for tidligere afsluttede bestillinger, hvor vagten undersøger, om bestillingen nåede at starte vejr. Den bekræfter samme commit og forsøg før og efter læsning og afviser ufuldstændige lister og dubletter. De eksisterende krav til et grønt kildebevis og én bestilling består. Ændringen afventer kontrol i GitHub og drift.
+
 ## 3. december — ejerskab for håndbogens nødkladder
 
 Den fælles browsernøgle kunne vise eller sende en kladde fra en anden konto på samme enhed. Nye kladder gemmes separat for den konto, der startede gemningen. Ved genforsøg fjernes en kladde først efter genlæsning med samme ejer. De gamle kladder bevares i deres oprindelige lager. Den afgrænsede afprøvning består lokalt. Offentlig levering og en prøve i den udgivne brugerflade afventer.
