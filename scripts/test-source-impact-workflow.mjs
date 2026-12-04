@@ -9,7 +9,8 @@ import {projectSourceImpactWorkflowFull,SOURCE_IMPACT_FULL_WORKFLOW_ORIGIN,
   SOURCE_IMPACT_HOUR_EARLY_LINUX_REVIEW,inverseSourceImpactHourEarlyLinux,
   inverseOwnedCacheNativeWorkflow,isAdditiveOwnedCacheNativeWorkflowChange,OWNED_CACHE_NATIVE_EARLY_NODE24,
   inverseSourceImpactFullCurrent,SOURCE_IMPACT_FULL_CURRENT_COMMAND,SOURCE_IMPACT_FULL_CURRENT_PREVIOUS_COMMAND,
-  readHistoricalSourceSetupWorkflow,verifyCurrentSourceWorkflow,hasDependencyOnlySourceSetup}
+  readHistoricalSourceSetupWorkflow,verifyCurrentSourceWorkflow,hasDependencyOnlySourceSetup,
+  hasIncompleteCurrentSourceStepProjection}
   from './lib/source-impact-workflow-review.mjs';
 import {inverseSourceImpactDmiPython,SOURCE_IMPACT_DMI_PYTHON_REVIEW,SOURCE_IMPACT_DMI_REQUIREMENTS_REVIEW} from './lib/source-impact-workflow-review.mjs';
 import {verifyWorkflow,inverseSourceBeforePostgresWorkflow,inverseCandidatePublicSourceRunLine,
@@ -19,6 +20,27 @@ import {inverseCurrent586PhaseUpload} from './native-postgres-evidence.mjs';
 // Read-only normal caller/contract target. No source suite, SQL, API or provider.
 const liveSource=fs.readFileSync(new URL('../.github/workflows/validate-pull-request.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 assert.equal(verifyCurrentSourceWorkflow(liveSource).historicalNational,false);
+{
+  const steps=[
+    {number:4,name:'Set up Node24 for selected owned-cache native contracts',status:'completed',conclusion:'success'},
+    {number:5,name:'Retain actual Node24 executable for selected native contracts',status:'completed',conclusion:'success'},
+    {number:6,name:'Run actions/setup-node@v7',status:'in_progress',conclusion:null},
+    {number:46,name:'Post Run actions/setup-node@v7',status:'pending',conclusion:null},
+  ];
+  assert.equal(hasIncompleteCurrentSourceStepProjection({steps},liveSource),true);
+  const names=verifyCurrentSourceWorkflow(liveSource).stepNames;
+  const fullOnly='Validate native PostgreSQL checkpoint CAS on artificial data only';
+  for(const changed of [[],[steps[2],steps[3]],[...steps,steps[0]],
+    [...steps.slice(0,2),{...steps[2],completed_at:'2026-12-04T01:45:59Z'},steps[3]],
+    [{...steps[0],name:'An unrelated action'},...steps.slice(1)],
+    [{...steps[0],conclusion:'skipped'},...steps.slice(1)],
+    [{...steps[0],conclusion:'failure'},...steps.slice(1)],
+    [...steps.slice(0,3),{...steps[3],name:'Unknown post step'}],
+    [...steps,{number:names.indexOf(fullOnly)+1,name:fullOnly,status:'in_progress',conclusion:null}],
+    [{number:names.indexOf(fullOnly)+1,name:fullOnly,status:'completed',conclusion:'skipped'}],
+  ])assert.equal(hasIncompleteCurrentSourceStepProjection({steps:changed},liveSource),false);
+  assert.throws(()=>hasIncompleteCurrentSourceStepProjection({steps},liveSource.replace('  contents: read','  contents: write')));
+}
 assert.ok(!liveSource.includes('node scripts/national584-source-evidence.mjs'),
   'The normal PR job no longer runs the frozen national proof');
 for(const probe of ['test-fixed-public-rate-log-20261013.mjs',
@@ -263,7 +285,8 @@ const bridge=fs.readFileSync(new URL('./weather-source-gate.mjs',import.meta.url
 assert(bridge.includes("reason_code=${reasonCode}"));
 assert(bridge.includes("JSON.stringify({selection: 'FULL', reason_code: reasonCode})"));
 for(const reason of ['COMPLETE_DIFF_REQUIRES_FULL','CUMULATIVE_DIFF_REQUIRES_FULL',
-  'FULL_BASELINE_NOT_QUALIFIED','NO_QUALIFIED_FULL_ANCESTOR','TARGETED_PRECONDITION_UNAVAILABLE'])assert(bridge.includes("'"+reason+"'"));
+  'FULL_BASELINE_NOT_QUALIFIED','NO_QUALIFIED_FULL_ANCESTOR','TARGETED_PRECONDITION_UNAVAILABLE',
+  'TARGETED_BASE_STEP_PROJECTION_INCOMPLETE'])assert(bridge.includes("'"+reason+"'"));
 assert(!bridge.includes('JSON.stringify(impact)'));passed++;
 
 const once=(from,to)=>{assert.equal(source.split(from).length,2);return source.replace(from,()=>to);};

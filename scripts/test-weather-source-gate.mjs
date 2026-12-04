@@ -508,10 +508,12 @@ for (const oldLocator of [null,{contractId:'weather-source-current-change-v4',ex
 for (const [main, renewalState, later, expected] of [
   [{required:true,mainAvailability:'MISSING'},'EXPIRED',null,'source-proof-renewal-required'],
   [{required:true,mainAvailability:'MISSING'},'MISSING',null,'source-proof-renewal-required'],
+  [{required:true,mainAvailability:'MISSING'},'INCOMPLETE_JOB_PROJECTION',null,'source-proof-renewal-required'],
   [{required:true,mainAvailability:'MISSING'},'UNPROVED',null,'targeted-source-proof-unavailable'],
   [{required:true,mainAvailability:'UNPROVED',reason:'main-source-proof-discovery-unavailable'},'EXPIRED',null,'main-source-proof-discovery-unavailable'],
   [{required:true,mainAvailability:'UNPROVED',reason:'later-source-not-green'},'EXPIRED',null,'later-source-not-green'],
   [{required:true,mainAvailability:'UNPROVED',reason:'later-source-unresolved'},'EXPIRED',null,'later-source-unresolved'],
+  [{required:true,mainAvailability:'UNPROVED',reason:'later-source-unresolved'},'INCOMPLETE_JOB_PROJECTION',null,'later-source-unresolved'],
 ]) {
   const current={...env,GITHUB_OUTPUT:'synthetic-source-renewal-output'};let writes=0;
   const result=await runNormalCheck(null,current,digest,pullApi({artifacts:[]}),

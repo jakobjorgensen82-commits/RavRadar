@@ -1,3 +1,7 @@
+## 4. december — frisk kildekontrol ved bekræftet ufuldstændig trinliste
+
+GitHub-kontrol #1962 bestod og gemte sin målrettede kvittering. GitHub returnerede kun fire af jobbets trin ved næste kildekontrol. Forslaget lader både en pull request og den ordinære vejrvagt bestille en frisk kildekontrol i dette tilfælde. Den kræver en afsluttet, bestået kørsel med samme commit, kendte trin uden modstrid og den autentiske kvittering med beståede prøver. En nyere rød eller uafklaret kildekørsel stopper fortsat forløbet. Den gamle kvittering kan ikke godkende produktion på grundlag af den ufuldstændige liste. GitHub-kvalifikation og faktisk drift afventer.
+
 ## 4. december — GitHubs afsluttede vejrjob læses i mindre sider
 
 Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHub kunne returnere de afsluttede job fra første forsøg i små sider, mens opslag med 100 job gav HTTP 502. Kandidaten bruger mindre sider for nyere afsluttede, fejlede almindelige vejrjob og for tidligere afsluttede bestillinger, hvor vagten undersøger, om bestillingen nåede at starte vejr. Den bekræfter samme commit og forsøg før og efter læsning og afviser ufuldstændige lister og dubletter. De eksisterende krav til et grønt kildebevis og én bestilling består. Ændringen afventer kontrol i GitHub og drift.

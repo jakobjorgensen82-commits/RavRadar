@@ -183,6 +183,18 @@ export async function assertTargetedEventMergeBinding({pullMergeSha,expectedRef,
     'SOURCE_TARGETED_EVENT_MERGE_PROJECTION_CONFLICT');
 }
 
+async function requireClearMainSourceHistory(context,access){
+  let history;
+  try{
+    const {remaining}=sourceImpactEvidenceBudget(access.getJson,access.getArtifactZip);
+    history=await finishLaterMainSourceInspection({env:context,proofTime:0,
+      record:{runId:String(context.GITHUB_RUN_ID)},getJson:access.getJson,remaining});
+  }catch{
+    throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN','later-source-history-read-unavailable');
+  }
+  if(history)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',history.reason);
+}
+
 // No caller-selected baseline, root, paths, commands, modes or dependency skips.
 // FULL is a handoff to the existing digest/deep workflow, not a green receipt.
 export async function coordinateTargetedSourceProducer(){
@@ -258,9 +270,14 @@ export async function coordinateTargetedSourceProducer(){
     let originReference=null;
     if(!baselineHint){
       const access=sourceImpactEvidenceAccess();frontierAccess=access;
-      const found=await discoverTargetedSourceGate({GITHUB_REPOSITORY:current.repository,GITHUB_REF:'refs/heads/main',
-        GITHUB_SHA:mergeBase,GITHUB_RUN_ID:String(current.runId)},sourceTreeContentSha256(mergeBase,{git}),
+      const baseContext={GITHUB_REPOSITORY:current.repository,GITHUB_REF:'refs/heads/main',
+        GITHUB_SHA:mergeBase,GITHUB_RUN_ID:String(current.runId)};
+      const found=await discoverTargetedSourceGate(baseContext,sourceTreeContentSha256(mergeBase,{git}),
         {...access,readGit:git});
+      if(found.frontierAvailability==='INCOMPLETE_JOB_PROJECTION'){
+        await requireClearMainSourceHistory(baseContext,access);
+        return full('TARGETED_BASE_STEP_PROJECTION_INCOMPLETE');
+      }
       frontierDiscovery=found;
       if(['CONTRADICTION','UNPROVED'].includes(found.frontierAvailability))throw frontierRefused('CONTRADICTION',found.reason);
       if(found.requiresVerification===true&&found.baselineReferenceLocator){
@@ -338,13 +355,13 @@ export async function coordinateTargetedSourceProducer(){
     sourceTreeContentSha256(changeBase.commit,{git}),{...access,readGit:git});
   let frontier;
   if(found.requiresVerification!==true){
-    if(!['MISSING','EXPIRED'].includes(found.frontierAvailability))throw frontierRefused('UNPROVED',found.reason);
+    if(!['MISSING','EXPIRED','INCOMPLETE_JOB_PROJECTION'].includes(found.frontierAvailability))
+      throw frontierRefused('UNPROVED',found.reason);
     // No typed frontier supplies a temporal exemption: inspect all bounded
     // exact-base source history before choosing fresh cumulative targets.
-    const {remaining}=sourceImpactEvidenceBudget(access.getJson,access.getArtifactZip);
-    const history=await finishLaterMainSourceInspection({env:baseContext,proofTime:0,
-      record:{runId:String(current.runId)},getJson:access.getJson,remaining});
-    if(history)throw frontierRefused('LATER_NEGATIVE_OR_UNKNOWN',history.reason);
+    await requireClearMainSourceHistory(baseContext,access);
+    if(found.frontierAvailability==='INCOMPLETE_JOB_PROJECTION')
+      return full('TARGETED_BASE_STEP_PROJECTION_INCOMPLETE');
     frontier={schemaVersion:1,kind:'QUALIFIED_CHANGE_FRONTIER',mode:'FULL',repository:current.repository,
       commit:baseline.mergeCommit,gitTree:baseline.gitTree,sourceTreeSha256:baseline.sourceTreeSha256,
       sourceRecord:null,sourceProofTime:null,missingReason:found.frontierAvailability};
