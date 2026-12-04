@@ -567,7 +567,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
     'node scripts/weather-source-gate.mjs check', 'Reject unavailable source authority before Auth configuration',
     'node --test scripts/test-fixed-account-activity-hook.mjs', 'node scripts/check-fixed-supabase-account-read-idle.mjs',
     'test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"',
-    'SUPABASE_ACCESS_TOKEN:', 'node scripts/read-fixed-account-activity-hook.mjs --',
+    'SUPABASE_ACCESS_TOKEN:', 'node scripts/read-fixed-account-activity-hook.mjs --"$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION"',
   ].map(text => {
     const at = job.indexOf(text); assert.ok(at >= 0, text);
     assert.equal(job.indexOf(text, at + text.length), -1, text + ' must be unique'); return at;
@@ -583,9 +583,14 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-session-guard-login-readback'"));
   assert.ok(job.includes('test "$HOOK_CONFIRMATION" = OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF'));
   assert.ok(job.includes('echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"'));
-  assert.ok(job.includes("timeout-minutes: ${{ steps.fixed_hook_purpose.outputs.operation == 'session-guard-login-readback' && 2 || 1 }}"));
-  const calls = job.slice(job.indexOf('node scripts/read-fixed-account-activity-hook.mjs --'));
-  assert.match(calls,/if \[\[ "\$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION" == session-guard-login-readback \]\]; then/);
+  const fixedSteps = job.slice(job.indexOf('      - name: Configure the exact hook after catalog and state preconditions'));
+  const [writer, prepare, calls] = fixedSteps.split(/(?=      - name: )/).filter(Boolean);
+  assert.match(writer,/outputs\.operation != 'session-guard-login-readback'/);
+  assert.match(prepare,/Capture the fixed owner login baseline[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
+  assert.match(prepare,/--prepare-session-guard-login-readback/);
+  assert.match(calls,/Owner login window is open[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
+  assert.match(calls,/--session-guard-login-readback\n/);
+  assert.match(calls,/timeout-minutes: 4/);
   assert.match(calls,/unset SUPABASE_ACCESS_TOKEN\n\s+git fetch --no-tags/);
   assert.ok(calls.includes('test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"'));
   assert.equal((job.match(/secrets\./g) ?? []).length, 1);
@@ -964,12 +969,12 @@ test('session guard enable readback keeps the initial hook and exact managed log
   };
   const begin = ({before = 'CAPTURING', after = 'CAPTURING', hooks = [true, true],
     observations = ['MANAGED_OWNER_LOGIN_OBSERVED'], observeWindow = false, changedCheck = false,
-    env, observerEnabled = false} = {}) => {
+    env, stage = 'one-step', observerEnabled = false} = {}) => {
     const requests = [];
     const read = env ? runFixedSessionGuardLoginReadback
       : observeWindow ? observeFixedSessionGuardEnableReadback : beginFixedSessionGuardEnableReadback;
     const prepared = read({
-      env, onReady:status => requests.push(status),
+      env, stage, onReady:status => requests.push(status),
       accessToken:'SYNTHETIC',
       fetchImpl:async (url,{method,body}) => {
         const stage = requests.push(method);
@@ -1041,6 +1046,33 @@ test('session guard enable readback keeps the initial hook and exact managed log
     assert.deepEqual(wrongOwner.requests,[]);
   }
   assert.equal(isFixedActivityHookWriteOwner(env,'session-guard-login-readback'),false);
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const runnerTemp = await fs.mkdtemp(join(tmpdir(), 'rr-owner-login-'));
+  const hosted = { ...env, RUNNER_TEMP: runnerTemp, GITHUB_RUN_ID: '147' };
+  try {
+    const before = begin({ env: hosted, stage: 'prepare' });
+    assert.deepEqual(await before.prepared, { status: 'MANAGED_OWNER_LOGIN_PREPARED', activationAuthority: false });
+    assert.deepEqual(before.requests, ['GET','POST']);
+    const duplicate = begin({ env: hosted, stage: 'prepare' });
+    assert.equal((await duplicate.prepared).status, 'MANAGED_OWNER_LOGIN_READ_REFUSED');
+    const after = begin({ env: hosted, stage: 'observe' });
+    assert.equal((await after.prepared).status, 'MANAGED_OWNER_LOGIN_OBSERVED');
+    assert.deepEqual(after.requests, ['GET','MANAGED_OWNER_LOGIN_READY','POST','GET']);
+    assert.deepEqual(await fs.readdir(runnerTemp), []);
+    const replay = begin({ env: hosted, stage: 'observe' });
+    assert.equal((await replay.prepared).status, 'MANAGED_OWNER_LOGIN_READ_REFUSED');
+    assert.deepEqual(replay.requests, []);
+    const wrongHeadBefore = begin({ env: hosted, stage: 'prepare' });
+    assert.equal((await wrongHeadBefore.prepared).status, 'MANAGED_OWNER_LOGIN_PREPARED');
+    const wrongHead = begin({ env: { ...hosted, GITHUB_SHA: '9'.repeat(40) }, stage: 'observe' });
+    assert.equal((await wrongHead.prepared).status, 'MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+    assert.deepEqual(wrongHead.requests, []);
+  } finally {
+    try { await fs.unlink(join(runnerTemp, 'ravradar-owner-login-147-1.json')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await fs.rmdir(runnerTemp);
+  }
   const routed = begin({env});
   assert.deepEqual(await routed.prepared,{status:'MANAGED_OWNER_LOGIN_OBSERVED',observerEnabled:false,
     noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,authHookStatus:'HOOK_ENABLED_EXPECTED'});

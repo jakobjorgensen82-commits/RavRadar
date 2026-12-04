@@ -1,5 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { constants as fsFlags, closeSync, fstatSync, openSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { readFixedNativeActivityReceiptSource, fixedNativeActivityReceiptMigration, fixedNativeActivityReceiptArmQuery, buildFixedNativeActivityReceiptQuery } from './lib/account-native-activity-receipt-source.mjs';
 export { readFixedNativeActivityReceiptSource, fixedNativeActivityReceiptMigration, fixedNativeActivityReceiptArmQuery };
@@ -690,15 +692,16 @@ export async function beginFixedManagedOwnerLoginObservation({ accessToken, expe
   return beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, false);
 }
 
-async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, requireCapturing, diagnoseMultiple = false) {
+async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckReference, fetchImpl }, requireCapturing, diagnoseMultiple = false, window = {}) {
   const read = anchor => readFixedNativeActivityReceiptState({
     accessToken, fetchImpl, expectedCheckReference, sessionGuardPhase: 'installed-off', managedOwnerLoginAnchor: anchor,
     requireCapturingForManagedLogin: requireCapturing, diagnoseMultipleManagedSessions: diagnoseMultiple,
   });
   if (expectedCheckReference === undefined) throw new Error('MANAGED_OWNER_LOGIN_CATALOG_REQUIRED');
-  const before = await read(null);
-  if (!validManagedOwnerLoginAnchor(before.managedOwnerLogin)) throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
-  const anchor = Object.freeze(before.managedOwnerLogin);
+  const initial = window.anchor ?? (await read(null)).managedOwnerLogin;
+  if (!validManagedOwnerLoginAnchor(initial)) throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+  const anchor = Object.freeze(initial);
+  window.save?.(anchor);
   return async () => {
     const after = await read(anchor);
     if (!managedOwnerLoginStatuses.has(after.managedOwnerLogin)
@@ -719,13 +722,13 @@ export async function beginFixedSessionGuardEnableReadback(options) {
   return beginCapturingManagedOwnerLoginReadback(options, false);
 }
 
-async function beginCapturingManagedOwnerLoginReadback({ accessToken, fetchImpl = globalThis.fetch }, diagnoseMultiple) {
+async function beginCapturingManagedOwnerLoginReadback({ accessToken, fetchImpl = globalThis.fetch }, diagnoseMultiple, window) {
   const { readFixedAccountInactivityCheckReference } = await import('./verify-account-erasure-schema.mjs');
   const expectedCheckReference = readFixedAccountInactivityCheckReference();
   const hookOptions = { accessToken, fetchImpl };
   if ((await readFixedAccountActivityHookProjection(hookOptions)).status !== 'HOOK_ENABLED_EXPECTED')
     throw new Error('MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED');
-  const finish = await beginManagedOwnerLoginReadback({ ...hookOptions, expectedCheckReference }, true, diagnoseMultiple);
+  const finish = await beginManagedOwnerLoginReadback({ ...hookOptions, expectedCheckReference }, true, diagnoseMultiple, window);
   let mayRead = true;
   return async () => {
     if (!mayRead) return { status: 'MANAGED_OWNER_LOGIN_READ_REFUSED', activationAuthority: false };
@@ -747,31 +750,71 @@ export async function observeFixedSessionGuardEnableReadback(options) {
   return observeCapturingManagedOwnerLogin(options, false);
 }
 
-async function observeCapturingManagedOwnerLogin({ onReady, ...options }, diagnoseMultiple) {
+async function observeCapturingManagedOwnerLogin({ onReady, ...options }, diagnoseMultiple, window) {
   if (typeof onReady !== 'function') throw new Error('MANAGED_OWNER_LOGIN_READY_CALLBACK_REQUIRED');
-  const finish = await beginCapturingManagedOwnerLoginReadback(options, diagnoseMultiple);
-  const deadline = performance.now() + 60_000;
+  const finish = await beginCapturingManagedOwnerLoginReadback(options, diagnoseMultiple, window);
+  const deadline = performance.now() + (window ? 150_000 : 60_000);
   onReady('MANAGED_OWNER_LOGIN_READY');
   while (performance.now() < deadline) {
     const result = await finish();
     if (performance.now() >= deadline) break;
     if (result.status !== MANAGED_OWNER_LOGIN_PENDING) return result;
     const remaining = deadline - performance.now();
-    if (remaining > 0) await wait(Math.min(5_000, remaining));
+    if (remaining > 0) await wait(Math.min(window ? 10_000 : 5_000, remaining));
   }
   return { status: 'MANAGED_OWNER_LOGIN_WINDOW_UNVERIFIED', activationAuthority: false };
 }
 
+// The two hosted steps share a private runner-local anchor. It is consumed
+// before reading again and is never placed in the repository or Actions metadata.
+function ownerLoginAnchorFile(env) {
+  if (typeof env.RUNNER_TEMP !== 'string' || !isAbsolute(env.RUNNER_TEMP)
+    || !/^[1-9][0-9]{0,19}$/.test(env.GITHUB_RUN_ID ?? ''))
+    throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+  return join(env.RUNNER_TEMP, 'ravradar-owner-login-' + env.GITHUB_RUN_ID + '-' + env.GITHUB_RUN_ATTEMPT + '.json');
+}
+
+function readOwnerLoginAnchor(env) {
+  const path = ownerLoginAnchorFile(env);
+  const file = openSync(path, fsFlags.O_RDONLY | (fsFlags.O_NOFOLLOW ?? 0) | (fsFlags.O_NONBLOCK ?? 0));
+  try {
+    const stat = fstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 512
+      || (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600))
+      throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+    const bytes = Buffer.alloc(stat.size);
+    if (readSync(file, bytes) !== bytes.length) throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+    const saved = JSON.parse(bytes.toString('utf8'));
+    if (!onlyKeys(saved, ['head', 'anchor']) || saved.head !== env.GITHUB_SHA
+      || !validManagedOwnerLoginAnchor(saved.anchor))
+      throw new Error('MANAGED_OWNER_LOGIN_BASELINE_REFUSED');
+    return saved.anchor;
+  } finally {
+    closeSync(file);
+    unlinkSync(path);
+  }
+}
+
 // The owner login observation uses the same fixed job as hook configuration,
 // but never reaches the hook writer or changes the inactivity policy.
-export async function runFixedSessionGuardLoginReadback({ env, accessToken, onReady, fetchImpl = globalThis.fetch }) {
+export async function runFixedSessionGuardLoginReadback({ env, accessToken, onReady, fetchImpl = globalThis.fetch, stage = 'one-step' }) {
   if (!isFixedActivityHookConfigurationOwner(env) || env.RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED !== 'false'
     || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'session-guard-login-readback'
     || env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION !== 'OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF') {
     return { status: 'OWNER_REQUIRED', activationAuthority: false };
   }
   try {
-    const result = await observeCapturingManagedOwnerLogin({ accessToken, onReady, fetchImpl }, true);
+    const options = { accessToken, onReady, fetchImpl };
+    if (stage === 'prepare') {
+      const path = ownerLoginAnchorFile(env);
+      await beginCapturingManagedOwnerLoginReadback(options, true, {
+        save: anchor => writeFileSync(path, JSON.stringify({ head: env.GITHUB_SHA, anchor }), { flag: 'wx', mode: 0o600 }),
+      });
+      return { status: 'MANAGED_OWNER_LOGIN_PREPARED', activationAuthority: false };
+    }
+    if (stage !== 'one-step' && stage !== 'observe') return { status: 'OWNER_REQUIRED', activationAuthority: false };
+    const window = stage === 'observe' ? { anchor: readOwnerLoginAnchor(env) } : undefined;
+    const result = await observeCapturingManagedOwnerLogin(options, true, window);
     return result.status === 'MANAGED_OWNER_LOGIN_OBSERVED'
       ? { ...result, authHookStatus: 'HOOK_ENABLED_EXPECTED' } : result;
   } catch (error) {
@@ -983,13 +1026,15 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const result = await diagnoseFixedManualAccountErasureCatalog({ env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));
     if (result.status !== 'MANUAL_CATALOG_DIAGNOSTIC_PASS') process.exitCode = 1;
-  } else if (process.argv.length === 3 && process.argv[2] === '--session-guard-login-readback') {
+  } else if (process.argv.length === 3 && ['--prepare-session-guard-login-readback', '--session-guard-login-readback'].includes(process.argv[2])) {
+    const preparing = process.argv[2] === '--prepare-session-guard-login-readback';
     const result = await runFixedSessionGuardLoginReadback({
       env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN,
+      stage: preparing ? 'prepare' : 'observe',
       onReady: status => console.log(JSON.stringify({ status })),
     });
     console.log(JSON.stringify(result));
-    if (result.status !== 'MANAGED_OWNER_LOGIN_OBSERVED') process.exitCode = 1;
+    if (result.status !== (preparing ? 'MANAGED_OWNER_LOGIN_PREPARED' : 'MANAGED_OWNER_LOGIN_OBSERVED')) process.exitCode = 1;
   } else if (operation !== null) {
     const result = await runFixedAccountActivityHookOperation({ operation, env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));

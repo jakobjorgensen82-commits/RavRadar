@@ -1694,7 +1694,7 @@ jobs:
     if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' }}
     name: Configure only the fixed account activity token hook
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
     concurrency:
       group: ravradar-trip-storage-production
       queue: max
@@ -1773,8 +1773,9 @@ jobs:
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
       - name: Configure the exact hook after catalog and state preconditions
-        timeout-minutes: ${{ steps.fixed_hook_purpose.outputs.operation == 'session-guard-login-readback' && 2 || 1 }}
-        env:
+        if: ${{ steps.fixed_hook_purpose.outputs.operation != 'session-guard-login-readback' }}
+        timeout-minutes: 1
+        env: &fixed-account-hook-env
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: ${{ inputs.activity_hook_confirmation }}
@@ -1783,9 +1784,22 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/read-fixed-account-activity-hook.mjs --"$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION"
-          if [[ "$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION" == session-guard-login-readback ]]; then
-            unset SUPABASE_ACCESS_TOKEN
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
-            test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
-          fi
+
+      - name: Capture the fixed owner login baseline
+        if: ${{ steps.fixed_hook_purpose.outputs.operation == 'session-guard-login-readback' }}
+        timeout-minutes: 1
+        env: *fixed-account-hook-env
+        run: node scripts/read-fixed-account-activity-hook.mjs --prepare-session-guard-login-readback
+
+      - name: Owner login window is open
+        if: ${{ steps.fixed_hook_purpose.outputs.operation == 'session-guard-login-readback' }}
+        timeout-minutes: 4
+        env: *fixed-account-hook-env
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/read-fixed-account-activity-hook.mjs --session-guard-login-readback
+          unset SUPABASE_ACCESS_TOKEN
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
