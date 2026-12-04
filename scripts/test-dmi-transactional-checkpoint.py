@@ -63,6 +63,13 @@ PRIVATE_ID = "PRIVATE::SYNTHETIC"
 RESEARCH_ID = "RESEARCH::SYNTHETIC"
 
 
+def synthetic_grib(test: unittest.TestCase) -> Path:
+    directory = test.enterContext(tempfile.TemporaryDirectory())
+    path = Path(directory) / "synthetic.grib"
+    path.write_bytes(b"synthetic GRIB payload")
+    return path
+
+
 def zones() -> list[dict]:
     return [
         {"id": PUBLIC_ID},
@@ -124,9 +131,10 @@ def mutate_stages(
     staged_private,
     staged_outcomes,
     *,
+    _owned_read,
     allowed_parameters=None,
 ):
-    del allowed_parameters
+    del allowed_parameters, _owned_read
     public = staged_result["zones"][PUBLIC_ID]
     public["hourly"][valid_time]["sample"] = "mutated"
     public["gridPoints"]["sample"]["identity"] = "mutated"
@@ -822,7 +830,7 @@ class TransactionalAssetTests(unittest.TestCase):
             return outcome
 
         call = lambda: producer.process_grib_transactionally(
-            Path("synthetic.grib"),
+            synthetic_grib(self),
             COLLECTION,
             MODEL_RUN,
             FIRST_TIME,
@@ -872,7 +880,7 @@ class TransactionalAssetTests(unittest.TestCase):
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             with self.assertRaisesRegex(RuntimeError, "current proof rejected"):
                 producer.process_grib_transactionally(
-                    Path("synthetic.grib"),
+                    synthetic_grib(self),
                     COLLECTION,
                     MODEL_RUN,
                     FIRST_TIME,
@@ -932,15 +940,16 @@ class TransactionalAssetTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             self.assertNotIn(RESEARCH_ID, staged_result["zones"])
             return {"synthetic-field"}, {PUBLIC_ID}, False, 1, 1
 
         with patch.object(producer, "process_grib", side_effect=successful_process):
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                 zones(), result, diagnostics, shadow, private, outcomes,
             )
 
@@ -961,7 +970,7 @@ class TransactionalAssetTests(unittest.TestCase):
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             with self.assertRaisesRegex(RuntimeError, "synthetic regional proof failure"):
                 producer.process_grib_transactionally(
-                    Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                    synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                     zones(), result, diagnostics, shadow, private, outcomes,
                     finalize_shadow_stage=finalize, failure_flush=failure_flush,
                 )
@@ -990,7 +999,7 @@ class TransactionalAssetTests(unittest.TestCase):
 
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                 zones(), result, diagnostics, shadow, private, outcomes,
                 stage_validator=validate_wave, current_stage_validator=validate_current,
                 finalize_shadow_stage=finalize,
@@ -1004,7 +1013,7 @@ class TransactionalAssetTests(unittest.TestCase):
 
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"),
+                synthetic_grib(self),
                 COLLECTION,
                 MODEL_RUN,
                 FIRST_TIME,
@@ -1045,7 +1054,7 @@ class TransactionalAssetTests(unittest.TestCase):
             return mutate_stages(*args, **kwargs)
         with patch.object(producer, "process_grib", side_effect=parse):
             producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                 zones(), result, diagnostics, shadow, private, outcomes,
                 locked_operational_reference=MODEL_RUN,
             )
@@ -1074,9 +1083,10 @@ class TransactionalAssetTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             point = staged_result["zones"][PUBLIC_ID]
             point["gridPoints"]["synthetic"] = {"identity": "committed"}
             point["collections"]["synthetic"] = COLLECTION
@@ -1090,7 +1100,7 @@ class TransactionalAssetTests(unittest.TestCase):
             side_effect=process_incomplete_zone,
         ):
             producer.process_grib_transactionally(
-                Path("synthetic.grib"),
+                synthetic_grib(self),
                 COLLECTION,
                 MODEL_RUN,
                 FIRST_TIME,
@@ -1132,9 +1142,10 @@ class TransactionalAssetTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             staged_point = staged_result["zones"][PUBLIC_ID]
             if isinstance(staged_point, producer.AssetStagedZone):
                 staged_point.detach_all_hourly_rows()
@@ -1156,7 +1167,7 @@ class TransactionalAssetTests(unittest.TestCase):
             side_effect=mutate_staged_hours_then_interrupt,
         ):
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"),
+                synthetic_grib(self),
                 COLLECTION,
                 MODEL_RUN,
                 FIRST_TIME,
@@ -1554,9 +1565,10 @@ class CheckpointTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             point = staged_result["zones"][PUBLIC_ID]
             point["hourly"][valid_time] = {
                 "time": valid_time,
@@ -1567,7 +1579,7 @@ class CheckpointTests(unittest.TestCase):
 
         def apply_asset(document: dict, valid_time: str) -> None:
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, valid_time,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, valid_time,
                 [{"id": PUBLIC_ID}], document, document["diagnostics"],
             )
             run = document["runs"][COLLECTION]

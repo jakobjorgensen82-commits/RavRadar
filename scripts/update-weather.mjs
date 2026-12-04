@@ -2656,6 +2656,8 @@ function scoreCoastalPartsRuntime(
           protectedSameRunDmiRetentions[component][valueClass] += 1;
         },
       });
+      let productionSeries;
+      let admittedCurrentAtTarget;
       const traceLf7History = lf7HistoryScopeKnown && lf7ExpectedHistoryParts.has(part.partId);
       let lf7ReplayCollections = null;
       if (traceLf7History) {
@@ -2663,8 +2665,6 @@ function scoreCoastalPartsRuntime(
           lf7ReplayCollections = observeLf7ReplayCurrentCollections(recoverySources, partForecastStartAt);
         } catch { /* Keep unavailable evidence unknown. */ }
       }
-      let productionSeries;
-      let admittedCurrentAtTarget;
       savedCurrentForwardOriginalPlan?.observe({ part: { ...part, zoneId }, initialSelection,
         targetReferenceAt: generatedAt, recoverySources, liveCurrentPilot });
       try {
