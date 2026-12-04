@@ -1,3 +1,11 @@
+## 4. december — vis hvorfor kildekontrollen vælger den fulde vej
+
+Kildekontrollen får en kort årsagslinje, når den aktuelle eller samlede ændring afvises af den målrettede plan. Den viser kun planens faste årsagskategori. Den hidtidige kvalifikationsgrænse og de normale kontroller består. GitHub-kvalifikation afventer.
+
+## 4. december — kortere kontrol for et afgrænset skift i kildeproducenten
+
+En ændring af kildeproducenten kan bruge de samme seks eksisterende prøver som en afgrænset ændring af bevislæseren. Det gælder producentfilen med dens egne præcise prøver og Markdown-noter. Den gennemgående prøve af producent, modtager og kvalificeret baseline består. Den selvstændige prøve af PostgreSQL-kvitteringer og den selvstændige baselineprøve vælges bredt ved ændringer i de fælles filer, de to ender samtidig, workflowet eller øvrige kildefiler. De to prøver tog samlet 2 minutter og 38 sekunder i #1932. Datakrav og uafhængig gennemgang består. Faktisk tidsbesparelse afventer en sammenlignelig GitHub-kørsel. [Kørsel #1932](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/46951942076/job/143715432835)
+
 ## 2. december – afgræns kontrollen for selve bevislæseren
 
 I den beståede kildekørsel #1932 brugte de selvstændige prøver af baseline og PostgreSQL-kvitteringer samlet cirka 2 minutter og 38 sekunder på uændrede moduler. Den lokale ændring lader en rettelse af bevislæseren med dens egne prøver og eventuelle Markdown-noter bruge de eksisterende integrations-, læser- og kontrolprøver. Hvis producenten, kvitteringsformatet, workflowet eller øvrige kildefiler berøres, beholder den eksisterende kontrol sit bredere omfang. Den verificerede baseline indlæses stadig gennem det normale bevisforløb. GitHub-kvalifikation og den næste sammenlignelige leveringsmåling afventer. [Kørsel #1932](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/46951942076/job/143715432835)

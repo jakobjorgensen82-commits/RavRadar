@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
-import { buildZoneModeWeatherCoverage } from './lib/zone-mode-weather-coverage.mjs';
+import { buildZoneModeWeatherCoverage, createCoastalPartWeatherCoverage, formatCoastalPartWeatherCoverageSummary } from './lib/zone-mode-weather-coverage.mjs';
 import { packPrivateConditionsHourly, hydratePrivateConditionsHourly } from './lib/private-conditions-hourly.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -225,5 +225,70 @@ test('the actual normal audit preserves schema4 parent counts and emits separate
     assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
     assert.ok(path.basename(directory).startsWith('rr-local-coverage-audit-'));
     fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('coastal weather counts all 673 parts per hour with Danish days and truthful unknowns', () => {
+  const productionReferenceAt = '2026-10-24T22:00:00Z';
+  const start = Date.parse(productionReferenceAt);
+  const parts = Object.fromEntries(Array.from({ length: 673 }, (_, index) =>
+    ['part-' + index, { zoneId: 'Z' }]));
+  const full = { productionReferenceAt, zones: { Z: {} }, coastalParts: { enabled: true, parts } };
+  const coverage = createCoastalPartWeatherCoverage(full);
+  const report = coverage.result();
+  assert.equal(report.status, 'UNKNOWN');
+  assert.equal(report.counts.allFive.unknown, 79414);
+  assert.equal(report.counts.allFive.availablePercent, null);
+  assert.equal(report.perLocalCalendarDay[0].date, '2026-10-25');
+  assert.equal(report.perLocalCalendarDay[0].hourCount, 25);
+  assert.equal(report.perLocalCalendarDay[0].counts.wind.expected, 16825);
+  assert.equal(report.perLocalCalendarDay.reduce((sum, day) => sum + day.hourCount, 0), 118);
+
+  function hour(i) {
+    const time = new Date(start + i * HOUR).toISOString();
+    const publicParts = Object.fromEntries(Object.keys(parts).map(id => [id, {
+      id, zoneId: 'Z', current: { time, weather: weather() },
+    }]));
+    return { time, publicParts };
+  }
+
+  const wrongPart = hour(0);
+  wrongPart.publicParts['part-0'].zoneId = 'WRONG_ZONE';
+  coverage.observeAuthenticatedHour(wrongPart.time, wrongPart.publicParts);
+  assert.equal(coverage.result().authenticatedHours, 0);
+
+  const observed = hour(0);
+  observed.publicParts['part-0'].current.weather.waterTemperatureC = null;
+  delete observed.publicParts['part-1'].current;
+  const before = JSON.stringify(observed);
+  coverage.observeAuthenticatedHour(observed.time, observed.publicParts);
+  coverage.observeAuthenticatedHour(observed.time, observed.publicParts);
+  assert.equal(JSON.stringify(observed), before, 'authenticated public documents remain immutable');
+  const partial = coverage.result();
+  assert.equal(partial.status, 'PARTIAL');
+  assert.equal(partial.authenticatedHours, 1);
+  assert.equal(partial.counts.current.available, 672);
+  assert.equal(partial.counts.waterTemperature.missing, 1);
+  assert.equal(partial.counts.waterTemperature.unknown, 79414 - 672);
+  assert.equal(partial.counts.allFive.available, 671);
+  assert.equal(partial.counts.allFive.availablePercent, null);
+  const summary = formatCoastalPartWeatherCoverageSummary(partial);
+  assert.match(summary, /\| 2026-10-25 \| 25 \|/);
+  assert.match(summary, /Hele prognosen \| 118 \| 672\/79\.414 \(78\.742 ukendte\)/);
+  assert.doesNotMatch(summary, /part-0|\(0 %\)/);
+  assert.equal(JSON.stringify(partial).includes('"part-0"'), false);
+
+  const complete = createCoastalPartWeatherCoverage(full);
+  for (let offset = 0; offset < 118; offset++) {
+    const { time, publicParts } = hour(offset);
+    complete.observeAuthenticatedHour(time, publicParts);
+  }
+  const done = complete.result();
+  assert.equal(done.status, 'OBSERVED');
+  assert.equal(done.authenticatedHours, 118);
+  for (const component of COMPONENTS) {
+    assert.deepEqual(done.counts[component], {
+      expected: 79414, available: 79414, missing: 0, unknown: 0, availablePercent: 100,
+    });
   }
 });

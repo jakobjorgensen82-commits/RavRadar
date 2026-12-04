@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalPrivateRuntimeJson } from './private-production-runtime-bundle.mjs';
+import { canonicalPrivateRuntimeJson, privateRuntimeBundleContentSha256, PRIVATE_PRODUCTION_RUNTIME_BUNDLE_POLICY }
+  from './private-production-runtime-bundle.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createPrivateWeatherUploadReservationR2, PRIVATE_WEATHER_PUBLICATION_POLICY,
   PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES, ARCHIVE_UPLOAD_JOURNAL_KIND, RESERVED_ARCHIVE_UPLOAD_MAXIMUM_ENTRIES,
@@ -478,12 +479,45 @@ export async function publishPrivateWeatherRuntime(options, storageOptions) {
   // The frozen publisher has verified B. Keep ownership for a later run if
   // the authenticated transfer cannot be durably recorded now.
   try { await reservation.finish(lastRead, freshPointer); } catch {}
-  const observed = { ...result, bucketUsageBeforeArchiveUpload, bucketUsageBeforeRetirementMarker };
+  const archiveMetrics = await readPublishedArchiveMetrics(options.bundlePath, result, lastRead?.payload.current);
+  const observed = { ...result, bucketUsageBeforeArchiveUpload, bucketUsageBeforeRetirementMarker,
+    ...(archiveMetrics ? { archiveMetrics } : {}) };
   try {
     await retirement.settle(lastRead, freshPointer);
     return observed;
   } catch {
     return { ...observed, retentionCleanupComplete: false, retentionCleanupFailureCount: 1 };
+  }
+}
+
+async function readPublishedArchiveMetrics(bundlePath, result, current) {
+  if (result.published !== true || !current
+    || current.bundleContentSha256 !== result.bundleContentSha256
+    || current.objectSha256 !== result.objectSha256) return null;
+  try {
+    const file = path.join(bundlePath, PRIVATE_PRODUCTION_RUNTIME_BUNDLE_POLICY.manifestName);
+    const details = await fs.lstat(file);
+    const size = details.size;
+    if (!details.isFile() || size < 1 || size > 64 * 1024) return null;
+    const reader = await fs.open(file, 'r');
+    let bytes;
+    try {
+      const buffer = Buffer.alloc(size + 1);
+      const { bytesRead } = await reader.read(buffer, 0, buffer.length, 0);
+      if (bytesRead !== size) return null;
+      bytes = buffer.subarray(0, bytesRead);
+    } finally {
+      await reader.close();
+    }
+    const manifest = JSON.parse(bytes.toString('utf8'));
+    if (manifest.bundleContentSha256 !== result.bundleContentSha256
+      || privateRuntimeBundleContentSha256(manifest) !== result.bundleContentSha256
+      || !bytes.equals(Buffer.from(canonicalPrivateRuntimeJson(manifest) + '\n'))) return null;
+    const rawPayloadBytes = manifest.files.reduce((total, entry) => total + entry.bytes, bytes.length);
+    return { rawPayloadBytes, objectBytes: current.objectBytes };
+  } catch {
+    // Archive publication is already verified. Missing metrics must not fail it.
+    return null;
   }
 }
 
@@ -563,13 +597,23 @@ export async function appendPrivateWeatherPublicationSummary(result, env = proce
   let retirement = 'The publisher reported no retirement result.';
   if (cleanup === true) retirement = 'The retirement check completed.';
   if (cleanup === false) retirement = 'Retirement cleanup remains unresolved.';
+  const { rawPayloadBytes, objectBytes } = result.published === true ? result.archiveMetrics ?? {} : {};
+  const measuredArchive = Number.isSafeInteger(rawPayloadBytes) && rawPayloadBytes > 0
+    && Number.isSafeInteger(objectBytes) && objectBytes > 0;
   try {
+    if (measuredArchive) {
+      console.log('::notice title=RavRadar private weather archive size::'
+        + JSON.stringify({ rawPayloadBytes, storedArchiveBytes: objectBytes }));
+    }
     const stock = {
       bucketUsageBeforeArchiveUpload: openingUsage,
       bucketUsageBeforeRetirementMarker: usage,
     };
     console.log('::notice title=RavRadar R2 archive stock::' + JSON.stringify(stock));
-    await fs.appendFile(summaryPath, `\n### Private weather archive storage\n\n${openingStock}\n\n${storage}\n\n${retirement}\n`);
+    const sizes = measuredArchive
+      ? `\nThe verified archive contains ${rawPayloadBytes} raw payload bytes and ${objectBytes} stored archive bytes.\n`
+      : '';
+    await fs.appendFile(summaryPath, `\n### Private weather archive storage\n\n${openingStock}\n\n${storage}\n\n${retirement}\n${sizes}`);
   } catch {
     console.warn('PRIVATE_WEATHER_PUBLICATION_SUMMARY_UNAVAILABLE');
   }

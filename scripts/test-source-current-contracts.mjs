@@ -152,9 +152,26 @@ function assertPlannerControlCommandSelection(){
     assert.strictEqual(sourceControlCommandsForChangedInputs([...consumerChanges,modified(file)]),broad);
     passed++;
   }
+  const producer='scripts/source-targeted-producer.mjs';
+  const producerChanges=[modified(producer),modified('scripts/test-source-targeted-producer.mjs'),
+    modified('scripts/test-source-impact-workflow.mjs'),
+    modified('docs/rdks/90_INDEX/IMPLEMENTATION_STATUS.md')];
+  for(const changes of [[modified(producer)],producerChanges]){
+    assert.deepEqual(sourceControlCommandsForChangedInputs(changes),consumerCommands);
+    passed++;
+  }
+  for(const file of [consumer,...planner,'scripts/source-impact-full-baseline.mjs',
+    'scripts/native-postgres-evidence.mjs','scripts/source-current-contract-receipt.mjs',
+    'js/services/own-trip-export.js','.github/workflows/validate-pull-request.yml']){
+    assert.strictEqual(sourceControlCommandsForChangedInputs([...producerChanges,modified(file)]),broad);
+    passed++;
+  }
+  assert.strictEqual(sourceControlCommandsForChangedInputs([
+    {...modified(producer),afterMode:'100755'},
+  ]),broad);passed++;
   for(const file of ['.github/workflows/validate-pull-request.yml',
     'scripts/lib/source-impact-workflow-review.mjs','scripts/test-source-impact-workflow.mjs',
-    'scripts/source-current-contract-receipt.mjs','scripts/source-targeted-producer.mjs',
+    'scripts/source-current-contract-receipt.mjs',
     'scripts/test-source-targeted-producer.mjs','scripts/source-targeted-receipt.mjs',
     'scripts/test-source-targeted-receipt.mjs',
     'scripts/test-source-targeted-consumer.mjs','scripts/native-postgres-evidence.mjs',
