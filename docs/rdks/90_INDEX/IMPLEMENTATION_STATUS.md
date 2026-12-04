@@ -1,3 +1,7 @@
+## 4. december — automatisk nyt forsøg efter ufuldstændig læserliste
+
+Når oplysningerne om aktive GitHub-kørsler er ufuldstændige før DMI, kan den eksisterende vejrvagt bestille én frisk almindelig kørsel efter en bekræftet afgørelse med nul sletninger. Vagten verificerer det afsluttede forløb og det aktuelle vindue. Den friske kørsel skal genopbygge beviset for læserne og råkopierne, før den kan slette eller hente vejr. Et uafklaret sletteudfald udløser fortsat ingen automatisk genstart. GitHub-kontrol og ordinær afprøvning afventer.
+
 ## 4. december — genlæsning af GitHub-job ved oprydning af vejrkopier
 
 Oprydningen kan gentage den samme skrivefri forespørgsel én gang, hvis GitHub bruger for lang tid på at returnere joblisten. Efter to timeouts afbrydes oprydningen. Et afvist eller ugyldigt svar udløser fortsat afslag. Afvent GitHub-kontrol og bevis fra ordinær automatisk oprydning.

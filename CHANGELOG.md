@@ -1,3 +1,7 @@
+## 4.0.603 — genstart efter ufuldstændigt svar om aktive vejrjob
+
+Hvis GitHub giver en ufuldstændig liste over aktive kørsler før vejrhentningen, kan vejrvagten bestille ét nyt almindeligt forsøg efter bekræftet stop med nul sletninger. Det nye forsøg kontrollerer læserne og kopierne på ny.
+
 ## 4.0.603 — genlæsning af GitHub-job ved oprydning af vejrkopier
 
 Hvis opslaget efter GitHub-job overskrider tidsgrænsen under automatisk oprydning, får det ét nyt forsøg. Efter endnu en timeout stopper oprydningen uden yderligere sletning. Hvis en sletning allerede er sendt, kræver udfaldet stadig genlæsning.

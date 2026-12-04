@@ -1,3 +1,7 @@
+## 4. december — #456 stoppede på en ufuldstændig liste over aktive kørsler
+
+Oprydningen modtog en ufuldstændig liste over mulige læsere af råcachen. Alle tre kopier lå fortsat i GitHub, og DMI-hentningen startede aldrig. Det eksisterende automatiske genforsøg dækkede en bekræftet mulig læser. En ufuldstændig liste udløste derfor ingen genstart. Det præcise ufuldstændige GitHub-svar er ikke gemt. [Vejrkørsel #456](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47374946887)
+
 ## 4. december — GitHub svarede for sent ved oprydning efter vejr #455
 
 Prognosen blev udgivet og kontrolleret. Oprydningsjobbet nåede ikke at modtage GitHubs liste over job inden for sin tidsgrænse. Det bevarede de tre DMI-råkopier. Det konkrete opslag kan kategoriseres som en timeout ved læsning af GitHub-job. Loggen fastslår ikke, hvorfor GitHub svarede for sent. [Oprydningsjob #455](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47333490197/job/145162072394)

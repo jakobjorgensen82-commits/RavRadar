@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import { authenticateRawRotationHandoff, authenticateSavedRawRotationHandoff, isAuthenticatedRawRotationHandoff,
   projectPublicRawRotationProof, projectRawRotationDecision, rawRotationPairDigest, requireRawRotationDecision } from './lib/raw-rotation-handoff.mjs';
 import { preparePreDmiRawSuccessorProof } from './prove-pre-dmi-restored-raw-successor.mjs';
-import { readRawRotationGithubMetadata } from './retire-verified-raw-caches.mjs';
+import { canRequestFreshWeatherAfterRawHold, readRawRotationGithubMetadata } from './retire-verified-raw-caches.mjs';
 import {PR_SOURCE_VALIDATION} from './read-weather-cadence-github.mjs';
 import {
   DMI_CACHE_SAVE_STEP,
@@ -70,6 +70,19 @@ import {
     'RAW_CACHE_ROTATION_GITHUB_READ artifact-list unreadable-body',
     'RAW_CACHE_ROTATION_GITHUB_READ cache-usage body-timeout',
   ]);
+}
+
+{
+  const blocked = {status: 'HOLD', reason: 'incomplete-reader-inventory', retiredCount: 0};
+  assert.equal(canRequestFreshWeatherAfterRawHold(blocked), true);
+  assert.equal(canRequestFreshWeatherAfterRawHold({...blocked, reason: 'possible-raw-reader-active-or-queued'}), true);
+  assert.equal(canRequestFreshWeatherAfterRawHold({...blocked, retiredCount: 1}), false);
+  assert.equal(canRequestFreshWeatherAfterRawHold({...blocked, retiredCount: undefined}), false);
+  assert.equal(canRequestFreshWeatherAfterRawHold({...blocked, status: 'READY'}), false);
+  for (const reason of ['rotation-owner-unconfirmed', 'cache-retirement-not-confirmed',
+    'legacy-reader-not-proved-inert', 'raw-cache-count-or-identity-unconfirmed']) {
+    assert.equal(canRequestFreshWeatherAfterRawHold({...blocked, reason}), false);
+  }
 }
 
 const repository = 'owner/repository';

@@ -119,6 +119,11 @@ export async function readRawRotationGithubMetadata(route, token, {request = fet
   return readOnce(resource === 'workflow-jobs');
 }
 
+export function canRequestFreshWeatherAfterRawHold(decision) {
+  return decision?.status === 'HOLD' && decision.retiredCount === 0
+    && (decision.reason === 'possible-raw-reader-active-or-queued' || decision.reason === 'incomplete-reader-inventory');
+}
+
 async function main(mode, env) {
   const savedCoverage = mode === '--close-saved-overlap';
   const writeDecision = mode === '--write-decision';
@@ -216,8 +221,7 @@ async function main(mode, env) {
     const receipt = projectRawRotationDecision(scope, untrusted.privateProofSha256, decision);
     await writeFile(path.join(env.RUNNER_TEMP, 'ravradar-raw-rotation-received', 'decision.json'),
       JSON.stringify(receipt), {mode: 0o600, flag: 'wx'});
-    if (decision.status === 'HOLD' && decision.retiredCount === 0
-      && decision.reason === 'possible-raw-reader-active-or-queued') {
+    if (canRequestFreshWeatherAfterRawHold(decision)) {
       await appendFile(env.GITHUB_OUTPUT, 'raw_reader_hold=true\n');
     }
   }
