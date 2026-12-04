@@ -1397,9 +1397,8 @@ function isRawDecisionWaitLimitChange(before,after){
   }catch{return false;}
 }
 export function dmiBudgetWeatherBuildAreas(before,after){
-  try{assert(before!==after);
-    if(isRawDecisionWaitLimitChange(before,after))return ['rawCacheRotation'];
-    if(isPrivateWeatherPublicationWorkflowChange(before,after))return ['weatherPublication'];
+  if(isRawDecisionWaitLimitChange(before,after))return ['rawCacheRotation'];
+  try{assert(before!==after);if(isPrivateWeatherPublicationWorkflowChange(before,after))return ['weatherPublication'];
     const oldPublication=inversePrivateWeatherPublicationWorkflow(Buffer.from(before)).toString('utf8');
     const nextPublication=inversePrivateWeatherPublicationWorkflow(Buffer.from(after)).toString('utf8');
     const hadPublication=oldPublication!==before,hasPublication=nextPublication!==after;
