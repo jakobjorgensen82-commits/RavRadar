@@ -716,6 +716,8 @@ Kandidaten bruger det eksisterende låste kontojob til først at bekræfte ét f
 
 Hvis første trin er gemt, kan samme job fortsætte fra det præcise, genlæste foreløbige starttidspunkt. Genoptagelsen kræver ét nyt login med aktivt værn. En senere eller uafklaret skrivning skal afklares gennem genlæsning, og et ændret tidspunkt afviser genoptagelsen.
 
+Den isolerede kontoprøve bruger nu den almindelige varslingskode mod SQL93 med syntetisk inaktivitet. Den tjekker grænserne for både aktivitet og dokumenteret dækning, én afsendelse og 30 dages frist efter den signerede leveringskvittering for samme varsel. Mailleverandøren simuleres. PostgreSQL-prøven er bestået lokalt, og prøven med den almindelige Auth-tjeneste afventer GitHub.
+
 ## Drift frem for brede historiske kontrolkrav
 
 Standardkildekontrollen består nu af otte faste kommandoer og de relevante hele prøver for de faktisk ændrede funktioner. Den eksisterende CURRENT-fortegnelse vælger disse fra den faktiske Git-diff; kun bytebeviste rene versionsskift fritages for en særskilt funktionsprøve. Et ukendt testansvar bliver tydeligt afvist frem for automatisk at starte 82 historiske kommandoer. Den store samlede601-ændring kan derfor stadig vælge væsentligt flere end otte mål; en lille delingsændring vælger tre relevante ekstra mål. Der påstås ingen historisk blanketudførelse eller SQL-kvalifikation fra denne kerne. Eksisterende native- og nationalfaser bevarer deres eget faktiske bevis. Den aktuelle pakkelæser kræver relevante entrypoints og bindinger, mens historiske whole-map-prøver bruger deres eget autentiske gamle input.
