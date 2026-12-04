@@ -62,6 +62,8 @@ Den offentlige 4.0.601 har leveret verificerede AI-svar på dansk, tysk og engel
 
 <div class="reader-guide"><p>Registrér aktivitet sikkert, og begynd først et 30-dages varsel på en faktisk leveringskvittering. Installationen aktiverer ingen automatisk sletning.</p></div>
 
+Nye automatiske varsler og sletninger kræver aktiv beskyttelse, der registrerer login. Et allerede registreret varsel kan stadig følges op, og en sletning, der er påbegyndt, kan genoptages. Beskyttelsen afprøves, før RavRadar tager automatisk varsling og sletning i brug.
+
 Kontoformularen sender ét forsøg ad gangen. Hvis du åbner Konto igen, mens et login, en oprettelse eller et loginlink afventer svar, vises den samme ventende formular. Ved fejl kan du prøve igen.
 
 App 602 forbereder registrering af positiv kontoaktivitet og et holdbart varslingsforløb. De to nye kontoappends ændrer ingen RavScore, vejrtal, kildeprioritet, centrale punkter eller geometri. Alle77 tidligere SQL-filer og601-modelfamiliens C/I/T bevares.

@@ -12,11 +12,24 @@ export const ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION = Object.freeze({
   sha256: '74988d2f9096f8106ec130165617257873de91b8a5e2e9a4ddec7e9fc988709b',
 });
 
-export async function readAccountSessionActivityGuardSql(directory = migrations) {
-  const descriptor = ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION;
+export const ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION = Object.freeze({
+  version: '20261204203000',
+  filename: '20261204203000_account_automatic_admission_requires_session_guard.sql',
+  sha256: '8e6e6db56b5682642b5388c6dabfaab45c707292dba7ac50588dee62cd6e2556',
+});
+
+export function readAccountSessionActivityGuardSql(directory = migrations) {
+  return readSql(directory, ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION, 16_384);
+}
+
+export function readAccountAutomaticAdmissionSql(directory = migrations) {
+  return readSql(directory, ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION, 32_768);
+}
+
+async function readSql(directory, descriptor, maxBytes) {
   const file = path.join(directory, descriptor.filename);
   const stat = await fs.lstat(file);
-  assert(stat.isFile() && !stat.isSymbolicLink() && stat.size > 0 && stat.size <= 16_384);
+  assert(stat.isFile() && !stat.isSymbolicLink() && stat.size > 0 && stat.size <= maxBytes);
   const bytes = await fs.readFile(file);
   assert.equal(bytes.length, stat.size);
   const sql = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replaceAll('\r\n', '\n');

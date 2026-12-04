@@ -1,3 +1,7 @@
+## Automatisk kontobehandling kræver aktiv loginbeskyttelse
+
+De installerede funktioner tjekker aktivitetsperioden og de separate kontopolitikker. De tjekker endnu ikke, om værnet, der sammenholder login med registreret aktivitet, er aktivt. Kandidaten afviser nye handlinger ved et deaktiveret værn. Varsling og sletning forbliver slået fra, mens den faktiske loginprøve, databaserettelsen og den løbende dækning efterprøves.
+
 ## 4. december — #456 stoppede på en ufuldstændig liste over aktive kørsler
 
 Oprydningen modtog en ufuldstændig liste over mulige læsere af råcachen. Alle tre kopier lå fortsat i GitHub, og DMI-hentningen startede aldrig. Det eksisterende automatiske genforsøg dækkede en bekræftet mulig læser. En ufuldstændig liste udløste derfor ingen genstart. Det præcise ufuldstændige GitHub-svar er ikke gemt. [Vejrkørsel #456](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47374946887)

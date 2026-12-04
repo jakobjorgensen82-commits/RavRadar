@@ -1254,12 +1254,15 @@ select public.native_checkpoint_attempt(${baseline},${version},(select payload f
       if (files.includes('20261201101600_account_session_activity_guard_off.sql')) {
         nativePhase = 'ACCOUNT_SESSION_ACTIVITY_GUARD_FIXTURE';
         const { exerciseAccountSessionActivityGuard } = await import('./account-session-activity-guard-native-fixture.mjs');
-        const {statisticsPreferenceProfileShare,...accountSessionActivityGuard} = await exerciseAccountSessionActivityGuard({
+        const {ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION} = await import('./account-session-activity-guard-source.mjs');
+        const {statisticsPreferenceProfileShare,automaticAdmission,...accountSessionActivityGuard} = await exerciseAccountSessionActivityGuard({
           psql,runSql,repositoryRoot,
           includeStatisticsPreferenceProfileShare:files.includes('20261201150000_account_statistics_preference_profile_share.sql'),
+          includeAutomaticAdmission:files.includes(ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION.filename),
         });
         assistantAfter601Successor = { ...assistantAfter601Successor, accountSessionActivityGuard,
-          ...(statisticsPreferenceProfileShare?{statisticsPreferenceProfileShare}:{}) };
+          ...(statisticsPreferenceProfileShare?{statisticsPreferenceProfileShare}:{}),
+          ...(automaticAdmission ? {automaticAdmission} : {}) };
       }
       if (files.includes(TRIP_ERASURE_RECOVERY_MIGRATION)) {
         nativePhase = 'TRIP_ERASURE_RECOVERY_FIXTURE';
