@@ -69,7 +69,7 @@ concurrency:
 
 jobs:
   apply-binding:
-    if: inputs.confirmation != 'APPLY-TRIP-RECOVERY-SCHEMA' && inputs.confirmation != 'APPLY-AUTOMATIC-ACCOUNT-OFF' && inputs.confirmation != 'APPLY-ACCOUNT-NOTICE-DELIVERY' && inputs.confirmation != 'APPLY-ACCOUNT-EXPERT-ADDRESS' && inputs.confirmation != 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD' && inputs.confirmation != 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE' && inputs.confirmation != 'APPLY-BACKUP-ADMIN-PRIVACY'
+    if: inputs.confirmation != 'APPLY-TRIP-RECOVERY-SCHEMA' && inputs.confirmation != 'APPLY-AUTOMATIC-ACCOUNT-OFF' && inputs.confirmation != 'APPLY-ACCOUNT-NOTICE-DELIVERY' && inputs.confirmation != 'APPLY-ACCOUNT-EXPERT-ADDRESS' && inputs.confirmation != 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD' && inputs.confirmation != 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE' && inputs.confirmation != 'APPLY-ACCOUNT-AUTOMATIC-ADMISSION' && inputs.confirmation != 'APPLY-BACKUP-ADMIN-PRIVACY'
     name: Apply exact database and assistant bindings without touching saved weather
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -569,7 +569,7 @@ jobs:
           fi
 
   apply-automatic-account-off:
-    if: inputs.confirmation == 'APPLY-AUTOMATIC-ACCOUNT-OFF' || inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY' || inputs.confirmation == 'APPLY-ACCOUNT-EXPERT-ADDRESS' || inputs.confirmation == 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD' || inputs.confirmation == 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE'
+    if: inputs.confirmation == 'APPLY-AUTOMATIC-ACCOUNT-OFF' || inputs.confirmation == 'APPLY-ACCOUNT-NOTICE-DELIVERY' || inputs.confirmation == 'APPLY-ACCOUNT-EXPERT-ADDRESS' || inputs.confirmation == 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD' || inputs.confirmation == 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE' || inputs.confirmation == 'APPLY-ACCOUNT-AUTOMATIC-ADMISSION'
     name: Install automatic account schema with automation off
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -607,6 +607,8 @@ jobs:
             node scripts/verify-code-only-migration-plan.mjs --qualify-account-session-activity-guard-source
           elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE; then
             node scripts/verify-code-only-migration-plan.mjs --qualify-statistics-preference-profile-share-source
+          elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-AUTOMATIC-ADMISSION; then
+            node scripts/verify-code-only-migration-plan.mjs --qualify-automatic-admission-source
           else
             node scripts/verify-code-only-migration-plan.mjs --qualify-automatic-account-off-source
           fi
@@ -641,6 +643,9 @@ jobs:
           elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE; then
             plan_command=statistics-preference-profile-share-plan
             source_option=--statistics-preference-profile-share-source
+          elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-AUTOMATIC-ADMISSION; then
+            plan_command=automatic-admission-plan
+            source_option=--automatic-admission-source
           else
             node scripts/verify-code-only-migration-plan.mjs --read-automatic-account-off-predecessor
             source_option=--automatic-account-off-source
@@ -665,6 +670,8 @@ jobs:
               node scripts/verify-code-only-migration-plan.mjs --read-account-session-activity-guard-before
             elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE; then
               node scripts/verify-code-only-migration-plan.mjs --read-statistics-preference-profile-share-before
+            elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-AUTOMATIC-ADMISSION; then
+              node scripts/verify-code-only-migration-plan.mjs --read-automatic-admission-before
             fi
             if ! (cd "$view" && supabase db push --linked --skip-vault) > "$view/migration-push.txt" 2>&1; then
               echo 'Automatic account migration acknowledgment uncertain; checking installed state.'
@@ -681,6 +688,8 @@ jobs:
             node scripts/verify-code-only-migration-plan.mjs --read-account-session-activity-guard-installed
           elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE; then
             node scripts/verify-code-only-migration-plan.mjs --read-statistics-preference-profile-share-installed
+          elif test "$RAVRADAR_AUTOMATIC_ACCOUNT_OFF_CONFIRMATION" = APPLY-ACCOUNT-AUTOMATIC-ADMISSION; then
+            node scripts/verify-code-only-migration-plan.mjs --read-automatic-admission-installed
           else
             node scripts/verify-code-only-migration-plan.mjs --read-automatic-account-off-installed
           fi

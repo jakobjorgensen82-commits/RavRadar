@@ -554,6 +554,13 @@ test('automatic OFF workflow has one bounded write followed by authoritative rea
    '--read-statistics-preference-profile-share-before','supabase db push --linked --skip-vault',
    '--read-statistics-preference-profile-share-installed'];
  for(let index=1;index<shareOrder.length;index++)assert(migration.indexOf(shareOrder[index])>migration.indexOf(shareOrder[index-1]));
+  const admission='APPLY-ACCOUNT-AUTOMATIC-ADMISSION';
+  assert(section[0].includes("inputs.confirmation != '"+admission+"'"));
+  assert(migration.includes("inputs.confirmation == '"+admission+"'"));
+  assert(!edge.includes(admission));
+  const admissionOrder=['--qualify-automatic-admission-source','--automatic-admission-source',
+    '--read-automatic-admission-before','supabase db push --linked --skip-vault','--read-automatic-admission-installed'];
+  for(let index=1;index<admissionOrder.length;index++)assert(migration.indexOf(admissionOrder[index])>migration.indexOf(admissionOrder[index-1]));
 });
 
 test('account notice SQL alone is installable and the normal ledger admits it only once applied', async () => {
@@ -679,6 +686,29 @@ test('account notice SQL alone is installable and the normal ledger admits it on
       migrationListText:afterGuardHistory+'\n | '+share.version+' | state'});
     assert.equal(await readStatisticsPreferenceProfileShareSql(ordinaryAfterShare.migrationsDirectory),await readStatisticsPreferenceProfileShareSql());
     assertSupabaseMigrationsApplied(guardInstalledBefore+guardInstalled+shareInstalled);
+    const {ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission,readAccountAutomaticAdmissionSql} =
+      await import('./lib/account-session-activity-guard-source.mjs');
+    const {assertAutomaticAdmissionMigrationPlan} = await import('./integrated-cutover-readiness.mjs');
+    const candidate=await prepareTemporarySupabaseCutoverWorkdir({workdir:join(temp,'automatic-admission'),includeAutomaticAdmissionSource:true});
+    const ordinary=await prepareTemporarySupabaseCutoverWorkdir({workdir:join(temp,'after-admission')});
+    const priorHistory=afterGuardHistory+'\n | '+share.version+' | state';
+    const pendingAdmission='\n'+admission.version+' | | pending';
+    const installedAdmission='\n'+admission.version+' | '+admission.version+' | state';
+    const afterShare=guardInstalledBefore+guardInstalled+shareInstalled;
+    await hydrateTemporaryRemoteMigrationHistory({workdir:candidate.workdir,migrationListText:priorHistory+pendingAdmission});
+    const planAdmission=(migrationListText,dryRunText)=>assertAutomaticAdmissionMigrationPlan({
+      migrationListText,dryRunText,migrationsDirectory:candidate.migrationsDirectory,
+    });
+    const admissionDry=dry+'Would push these migrations:\n • '+admission.filename+'\nFinished supabase db push.';
+    assert.deepEqual((await planAdmission(afterShare+pendingAdmission,admissionDry)).pendingVersions,[admission.version]);
+    await assert.rejects(planAdmission(guardInstalledBefore+guardInstalled+sharePending+pendingAdmission,admissionDry));
+    await assert.rejects(planAdmission(afterShare+pendingAdmission,shareDry));
+    assert.throws(()=>assertSupabaseMigrationsApplied(afterShare+pendingAdmission));
+    assert.deepEqual((await planAdmission(afterShare+installedAdmission,noop)).pendingVersions,[]);
+    await assert.rejects(fs.promises.access(join(ordinary.migrationsDirectory,admission.filename)),{code:'ENOENT'});
+    await hydrateTemporaryRemoteMigrationHistory({workdir:ordinary.workdir,migrationListText:priorHistory+'\n | '+admission.version+' | state'});
+    assert.equal(await readAccountAutomaticAdmissionSql(ordinary.migrationsDirectory),await readAccountAutomaticAdmissionSql());
+    assertSupabaseMigrationsApplied(afterShare+installedAdmission);
     await fs.promises.appendFile(join(shareView.migrationsDirectory,share.filename),'-- corrupt SQL');
     await assert.rejects(planShare(guardInstalledBefore+guardInstalled+sharePending,shareDry));
     await fs.promises.appendFile(join(targeted.migrationsDirectory, notice.filename), '-- corrupt SQL');

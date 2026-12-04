@@ -1,3 +1,7 @@
+## 4. december — kræv loginbeskyttelse før ny automatisk kontobehandling
+
+Kandidaten kræver sessionsværnet ved valg af konto, kvittering for at sende og påbegyndelse af automatisk sletning. Databasen kontrollerer værnet på ny under den eksisterende lås. Genlæsning af accepterede varslingskvitteringer og genoptagelse af påbegyndte sletninger er fortsat mulige. Installation kræver, at varsling og sletning er slået fra. En isoleret PostgreSQL 17.5-prøve har kørt det faktiske SQL med syntetiske konti. Normal GitHub-kvalifikation og installation afventer.
+
 ## 4. december — synlig kvittering for en afsluttet ravtur
 
 Status vises under topmenuen. En kvittering efter genforsøg kræver en bekræftelse for den samme tur og den samme konto. Den afgrænsede afprøvning dækker lokal gemning uden net og genforsøg med den oprindelige tur. GitHub-kontrol og offentlig udgivelse afventer.
