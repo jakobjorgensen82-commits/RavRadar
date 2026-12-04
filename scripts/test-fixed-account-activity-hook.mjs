@@ -581,7 +581,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
     assert.ok(job.includes(confirmation));
   }
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-session-guard-login-readback'"));
-  assert.ok(job.includes('test "$HOOK_CONFIRMATION" = OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF'));
+  assert.ok(job.includes('OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF|OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-ON) ;;'));
   assert.ok(job.includes('echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"'));
   const fixedSteps = job.slice(job.indexOf('      - name: Configure the exact hook after catalog and state preconditions'));
   const [writer, prepare, calls] = fixedSteps.split(/(?=      - name: )/).filter(Boolean);
@@ -969,7 +969,7 @@ test('session guard enable readback keeps the initial hook and exact managed log
   };
   const begin = ({before = 'CAPTURING', after = 'CAPTURING', hooks = [true, true],
     observations = ['MANAGED_OWNER_LOGIN_OBSERVED'], observeWindow = false, changedCheck = false,
-    env, stage = 'one-step', observerEnabled = false} = {}) => {
+    env, stage = 'one-step', observerEnabled = false, afterObserverEnabled = observerEnabled} = {}) => {
     const requests = [];
     const read = env ? runFixedSessionGuardLoginReadback
       : observeWindow ? observeFixedSessionGuardEnableReadback : beginFixedSessionGuardEnableReadback;
@@ -995,7 +995,7 @@ test('session guard enable readback keeps the initial hook and exact managed log
           assert.equal(query.includes('MANAGED_OWNER_LOGIN_MULTIPLE_ONE_MATCH'), Boolean(env));
         }
         const rows = structuredClone(installed);
-        rows[0].sessionGuard.observerEnabled = observerEnabled;
+        rows[0].sessionGuard.observerEnabled = stage === 2 ? observerEnabled : afterObserverEnabled;
         if (changedCheck) rows[0].metadata.checks.definitions[0][1] = 'CHECK (true)';
         rows[0].metadata.policy.coverageStatus = stage === 2 ? before : after;
         rows[0].metadata.policy.coverageStartedNull = false;
@@ -1046,6 +1046,20 @@ test('session guard enable readback keeps the initial hook and exact managed log
     assert.deepEqual(wrongOwner.requests,[]);
   }
   assert.equal(isFixedActivityHookWriteOwner(env,'session-guard-login-readback'),false);
+  const guarded = { ...env,
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION:'OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-ON',
+  };
+  assert.equal(isFixedActivityHookWriteOwner(guarded,'session-guard-login-readback'),false);
+  const guardedRead = begin({env:guarded,observerEnabled:true});
+  assert.deepEqual(await guardedRead.prepared,{status:'MANAGED_OWNER_LOGIN_OBSERVED',observerEnabled:true,
+    noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,authHookStatus:'HOOK_ENABLED_EXPECTED'});
+  assert.deepEqual(guardedRead.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST','GET']);
+  const wrongGuard = begin({env:guarded});
+  assert.deepEqual(await wrongGuard.prepared,{status:'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',activationAuthority:false});
+  assert.deepEqual(wrongGuard.requests,['GET','POST']);
+  const guardChanged = begin({env:guarded,observerEnabled:true,afterObserverEnabled:false});
+  assert.deepEqual(await guardChanged.prepared,{status:'MANAGED_OWNER_LOGIN_READ_REFUSED',activationAuthority:false});
+  assert.deepEqual(guardChanged.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST']);
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const runnerTemp = await fs.mkdtemp(join(tmpdir(), 'rr-owner-login-'));
@@ -1063,6 +1077,13 @@ test('session guard enable readback keeps the initial hook and exact managed log
     const replay = begin({ env: hosted, stage: 'observe' });
     assert.equal((await replay.prepared).status, 'MANAGED_OWNER_LOGIN_READ_REFUSED');
     assert.deepEqual(replay.requests, []);
+    const guardedHosted = { ...guarded, RUNNER_TEMP: runnerTemp, GITHUB_RUN_ID: '147' };
+    const beforeGuarded = begin({ env: guardedHosted, stage: 'prepare', observerEnabled:true });
+    assert.equal((await beforeGuarded.prepared).status, 'MANAGED_OWNER_LOGIN_PREPARED');
+    const mismatchedMode = begin({ env: hosted, stage: 'observe' });
+    assert.deepEqual(await mismatchedMode.prepared,{status:'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',activationAuthority:false});
+    assert.deepEqual(mismatchedMode.requests,[]);
+    assert.deepEqual(await fs.readdir(runnerTemp), []);
     const wrongHeadBefore = begin({ env: hosted, stage: 'prepare' });
     assert.equal((await wrongHeadBefore.prepared).status, 'MANAGED_OWNER_LOGIN_PREPARED');
     const wrongHead = begin({ env: { ...hosted, GITHUB_SHA: '9'.repeat(40) }, stage: 'observe' });

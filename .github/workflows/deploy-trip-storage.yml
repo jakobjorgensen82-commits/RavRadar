@@ -1730,7 +1730,10 @@ jobs:
               echo "operation=coverage-start" >> "$GITHUB_OUTPUT"
               ;;
             fixed-account-session-guard-login-readback)
-              test "$HOOK_CONFIRMATION" = OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF
+              case "$HOOK_CONFIRMATION" in
+                OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF|OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-ON) ;;
+                *) exit 1 ;;
+              esac
               echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"
               ;;
             *) exit 1 ;;

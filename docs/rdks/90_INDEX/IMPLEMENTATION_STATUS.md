@@ -20,6 +20,8 @@ Oprydningen kan gentage den samme skrivefri forespørgsel én gang, hvis GitHub 
 
 ## 4. december — klarmelding til den skrivefri loginprøve
 
+Den næste afgrænsede ændring bruger det samme skrivefri job til også at bekræfte et nyt login med sessionsværnet aktivt. Den forventede tilstand skal stemme i begge målinger. Kontrollerne af den samme konto, aktivitet i samme databasetransaktion og inaktiv automatisk varsling og sletning bevares. Den afgrænsede lokale prøve består. Faktisk observation med aktivt værn og fastlæggelse af starttidspunktet for ubrudt dækning afventer.
+
 Loginprøven udløb i drift, før GitHub viste loglinjen om, at forløbet var klar. Forslaget gør klarmeldingen til et selvstændigt GitHub-trin efter gennemført førmåling. Den aktuelle, skrivefri kontrol og de to eksisterende produktionslåse anvendes fortsat. Normal GitHub-kvalifikation, observeret klarmelding og faktisk loginbevis afventer.
 
 ## 4. december — frisk kildekontrol ved bekræftet ufuldstændig trinliste
