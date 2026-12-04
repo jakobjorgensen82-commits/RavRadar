@@ -6,6 +6,7 @@ import {
   verifyAccountErasureCatalogMetadata, verifyAccountErasureCheckReference,
 } from './verify-account-erasure-schema.mjs';
 import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS, readAccountAutomaticOffSql} from './lib/account-automatic-off-source.mjs';
+import {ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION, readAccountAutomaticAdmissionSql} from './lib/account-session-activity-guard-source.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const sqlText = value => "'" + value.replaceAll("'", "''") + "'";
@@ -161,12 +162,7 @@ select (select metadata from manual_catalog) as manual,
 export async function createAutomaticAccountOffSchemaReadback(expectedManualCheckReference) {
   const prior = verifyAccountErasureCheckReference(expectedManualCheckReference);
   assert.deepEqual(prior.definitions.filter(([name]) => name === modeCheckName), [[modeCheckName, oldModeCheck]]);
-  const tripSource = (await readFile(new URL('../supabase/migrations/20261127095500_trip_owner_erasure_intents.sql', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
-  assert.equal(sha256(tripSource), 'a642ed82053544f48be7de53867d846736feb6c8d6e0862c029f0493d7b0c59a');
-  const source = await Promise.all(ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(migration => readAccountAutomaticOffSql(migration)));
-  const functions = [...functionDefinitions(tripSource).filter(({name}) => name === tripGuardName),
-    ...source.flatMap(functionDefinitions)];
-  assert.deepEqual(functions.map(({name}) => name).sort(), Object.keys(executionRoles).sort());
+  const functions = await automaticOffDefinitions();
   const legacySource = readAccountErasureSource();
   for (const {name, legacyHash} of functions) {
     if (Object.hasOwn(legacySource.bodies, name)) legacySource.bodies[name] = legacyHash;
@@ -199,6 +195,16 @@ export async function createAutomaticAccountOffSchemaReadback(expectedManualChec
         activationAuthority:false});
     },
   };
+}
+
+async function automaticOffDefinitions() {
+  const tripSource = (await readFile(new URL('../supabase/migrations/20261127095500_trip_owner_erasure_intents.sql', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  assert.equal(sha256(tripSource), 'a642ed82053544f48be7de53867d846736feb6c8d6e0862c029f0493d7b0c59a');
+  const source = await Promise.all(ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.map(migration => readAccountAutomaticOffSql(migration)));
+  const functions = [...functionDefinitions(tripSource).filter(({name}) => name === tripGuardName),
+    ...source.flatMap(functionDefinitions)];
+  assert.deepEqual(functions.map(({name}) => name).sort(), Object.keys(executionRoles).sort());
+  return functions;
 }
 
 // The fixed catalogue transport is private to the historical module. Keep
@@ -250,4 +256,31 @@ export async function verifyInstalledAutomaticAccountOffSchema({
 }) {
   const {query, verifyRows} = await createAutomaticAccountOffSchemaReadback(expectedManualCheckReference);
   return verifyRows(await readCatalog(query, accessToken, fetchImpl));
+}
+
+export async function verifyAutomaticAdmissionSchema({phase, accessToken, fetchImpl = globalThis.fetch}) {
+  assert(phase === 'before' || phase === 'installed');
+  let functions = await automaticOffDefinitions();
+  if (phase === 'installed') {
+    const changed = functionDefinitions(await readAccountAutomaticAdmissionSql());
+    const signatures = functions.filter(({name}) => executionRoles[name] === 'service_role').map(({signature}) => signature);
+    assert.deepEqual(changed.map(({signature}) => signature).sort(), signatures.sort());
+    const replacements = new Map(changed.map(f => [f.signature, f]));
+    functions = functions.map(f => replacements.get(f.signature) ?? f);
+  }
+  const {version, filename, sha256: migrationSha256} = ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION;
+  const name = filename.slice(version.length + 1, -4);
+  const query = `with account_setup as (${subquery(catalogQuery(functions))})
+      select trip_ok,functions_ok,tables_ok,triggers_ok,erasure_off,notices_off,
+        (select count(*)=1 and bool_and(singleton and not notices_enabled and not session_guard_enabled)
+          from public.account_inactivity_policy) as lifecycle_off,
+        (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)}) as migration_rows,
+        (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)} and name=${sqlText(name)}) as named_rows
+      from account_setup;`;
+  const count = phase === 'installed' ? 1 : 0;
+  const rows = await readCatalog(query, accessToken, fetchImpl);
+  assert.deepEqual(rows, [{trip_ok:true,functions_ok:true,tables_ok:true,triggers_ok:true,erasure_off:true,
+    notices_off:true,lifecycle_off:true,migration_rows:count,named_rows:count}], 'ACCOUNT_AUTOMATIC_ADMISSION_CATALOG_MISMATCH');
+  return Object.freeze({kind:'ACCOUNT_AUTOMATIC_ADMISSION_SCHEMA', phase, catalogVerified:true,
+    migrationSha256, activationAuthority:false});
 }

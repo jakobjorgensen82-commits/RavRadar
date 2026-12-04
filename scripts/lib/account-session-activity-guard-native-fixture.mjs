@@ -6,7 +6,8 @@ import {accountErasureNativeFixtureSql} from './account-erasure-outbox-native-fi
 import {readFixedNativeActivityReceiptSource} from './account-native-activity-receipt-source.mjs';
 import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS, readAccountAutomaticOffSql} from './account-automatic-off-source.mjs';
 import {TRIP_ERASURE_RECOVERY_MIGRATION} from './trip-erasure-recovery-native-fixture.mjs';
-import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION, readAccountSessionActivityGuardSql} from './account-session-activity-guard-source.mjs';
+import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION, readAccountSessionActivityGuardSql,
+  ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION, readAccountAutomaticAdmissionSql} from './account-session-activity-guard-source.mjs';
 
 const DATABASE = 'rr_account_session_activity_guard';
 const OWNER = 'postgres';
@@ -19,7 +20,8 @@ const ABORTED = '70b2cf68-7b08-4dd1-8906-000000000004';
 // SQL qualification on the existing owned PostgreSQL socket. The Auth table
 // models the checked vendor columns and grants. Actual GoTrue is qualified
 // separately by the isolated Auth fixture, never by these SQL calls.
-export async function exerciseAccountSessionActivityGuard({psql, runSql, repositoryRoot, includeStatisticsPreferenceProfileShare=false}) {
+export async function exerciseAccountSessionActivityGuard({psql, runSql, repositoryRoot,
+  includeStatisticsPreferenceProfileShare=false, includeAutomaticAdmission=false}) {
   assert.equal(await psql("select current_setting('listen_addresses');"), '');
   assert.equal(await psql('select inet_server_addr() is null;'), 't');
   assert.equal(await psql('select current_user;'), 'rr_native_test');
@@ -118,11 +120,14 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
     assert.deepEqual(JSON.parse(await activityState()), ['INVALID', revision, transaction]);
     assert.equal(await owner(`select state='CANCELLED' and hold_reason='ACTIVITY_OBSERVED' and delete_not_before is null
       from public.account_inactivity_notices where notice_id='${SESSION}';`), 't');
+    const automaticAdmission = includeAutomaticAdmission
+      ? await qualifyAutomaticAdmission({owner, asRole, runSql, psql, migrations}) : undefined;
     return {
       migrationSha256: ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.sha256,
       sqlExecuted: true, actualPostgres: true, defaultOff: true, legacyHookBodyAndAclPreserved: true,
       roleGuardsVerified: true, sessionBindingVerified: true, rollbackVerified: true,
       ...(statisticsPreferenceProfileShare?{statisticsPreferenceProfileShare}:{}),
+      ...(automaticAdmission ? {automaticAdmission} : {}),
     };
   } catch (error) {
     firstError = error;
@@ -135,6 +140,91 @@ export async function exerciseAccountSessionActivityGuard({psql, runSql, reposit
       if (!firstError) throw error;
     }
   }
+}
+
+async function qualifyAutomaticAdmission({owner, asRole, runSql, psql, migrations}) {
+  const createdAt = '2022-01-02T03:04:05Z';
+  const email = 'owned-session@example.invalid';
+  const serviceSql = statement => asRole('service_role', `set request.jwt.claim.role = 'service_role';\n${statement}`);
+  const rpc = async call => JSON.parse(await psql(serviceSql(`select public.${call};`)));
+  const listNotices = async () => (await rpc('prepare_account_automatic_notice_work()')).rows;
+  const erasureWork = async () => (await rpc('list_account_automatic_erasure_work()')).rows;
+  const setGuard = enabled => owner(`update public.account_inactivity_policy set session_guard_enabled=${enabled} where singleton;`);
+
+  const sql = await readAccountAutomaticAdmissionSql(migrations);
+  const noticePolicy = enabled => owner(`update public.account_automatic_notice_policy set enabled=${enabled} where singleton;`);
+  await noticePolicy(true);
+  const blockedInstall = await runSql(asRole(OWNER, sql));
+  assert.equal(blockedInstall.code, 3);
+  assert.equal(blockedInstall.sqlState, 'P0001');
+  await noticePolicy(false);
+  await owner(sql);
+  // This is a disposable database. Do not treat its dated rows as activity or delivery proof.
+  await owner(`insert into auth.users(id) values ('${ACTOR}');
+    insert into public.profiles(id,email,role) values ('${ACTOR}','owned-operator@example.invalid','owner');
+    update auth.users set email='${email}',created_at='${createdAt}',email_confirmed_at='${createdAt}' where id='${USER}';
+    update public.account_inactivity_policy set session_guard_enabled=false, notices_enabled=true,
+      delivery_qualified=true, coverage_status='CAPTURING', coverage_started_at=clock_timestamp()-interval '3 years',
+      coverage_epoch=pg_catalog.gen_random_uuid() where singleton;
+    update public.account_automatic_notice_policy set enabled=true where singleton;
+    update public.account_automatic_erasure_policy set enabled=true,recovery_qualified=true where singleton;
+    update public.account_activity_journal set first_observed_at=clock_timestamp()-interval '3 years',
+      last_activity_at=clock_timestamp()-interval '3 years' where user_id='${USER}';
+    update public.account_lifecycle_activity set first_observed_at=clock_timestamp()-interval '3 years',
+      last_activity_at=clock_timestamp()-interval '3 years',
+      coverage_epoch=(select coverage_epoch from public.account_inactivity_policy) where user_id='${USER}';`);
+  assert.deepEqual(await listNotices(), []);
+  assert.equal(await owner('select count(*) from public.account_automatic_notice_dispatches;'), '0');
+
+  await setGuard(true);
+  const work = await listNotices();
+  assert.equal(work.length, 1);
+  assert.equal(work[0].kind, 'SEND');
+  assert.equal(work[0].targetUserId, USER);
+  const notice = work[0].noticeId;
+  const digest = await owner(`select public.account_automatic_erasure_recipient_digest('${email}');`);
+  const claim = () => rpc(`claim_account_automatic_notice('${notice}','${ACTOR}',1,'${SESSION}','${digest}','${createdAt}')`);
+  const ack = (entry, outcome) => rpc(`acknowledge_account_inactivity_notice('${notice}','${ACTOR}',
+    ${BigInt(entry.revision)},'${SESSION}','${outcome}','${ABORTED}')`);
+  await setGuard(false);
+  assert.equal((await claim()).shouldSend, false);
+  assert.equal(await owner(`select state='READY' and revision=1 and attempt_id is null
+    from public.account_inactivity_notices where notice_id='${notice}';`), 't');
+
+  await setGuard(true);
+  const sent = await claim();
+  assert.equal(sent.shouldSend, true);
+  const accepted = await ack(sent, 'accepted');
+  assert.equal(accepted.state, 'ACCEPTED');
+  assert.equal(accepted.deleteNotBefore, null);
+  await setGuard(false);
+  assert.deepEqual((await listNotices()).map(({noticeId, kind}) => [noticeId, kind]), [[notice, 'POLL']]);
+  const delivered = await ack(accepted, 'delivered');
+  assert.equal(delivered.state, 'DELIVERED');
+  await owner(`update public.account_inactivity_notices set created_at=created_at-interval '31 days',
+    claimed_at=claimed_at-interval '31 days',accepted_at=accepted_at-interval '31 days',
+    delivered_at=delivered_at-interval '31 days',delete_not_before=delete_not_before-interval '31 days'
+    where notice_id='${notice}';
+    insert into public.observations(id,user_id) values (1,'${USER}');`);
+  const stage = `stage_account_automatic_erasure('${notice}',${BigInt(delivered.revision)},'${createdAt}','${digest}')`;
+  assert.deepEqual(await erasureWork(), []);
+  const refused = await runSql(serviceSql(`select public.${stage};`));
+  assert.equal(refused.code, 3);
+  assert.equal(refused.sqlState, '22023');
+  assert.equal(await owner(`select not exists(select 1 from public.account_automatic_erasure_admissions)
+    and exists(select 1 from auth.users where id='${USER}')
+    and exists(select 1 from public.observations where id=1 and user_id='${USER}');`), 't');
+
+  await setGuard(true);
+  assert.deepEqual((await erasureWork()).map(({noticeId, kind}) => [noticeId, kind]), [[notice, 'STAGE']]);
+  const staged = await rpc(stage);
+  assert.equal(staged.state, 'PG_STAGED_AUTH_PENDING');
+  assert.equal(staged.pgRowsRemoved, 1);
+  await setGuard(false);
+  assert.deepEqual((await erasureWork()).map(({noticeId, kind}) => [noticeId, kind]), [[notice, 'RESUME']]);
+  return {migrationSha256: ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION.sha256, sqlExecuted: true, actualPostgres: true,
+    installRequiresOff: true, newSendAndStageRequireGuard: true,
+    offAfterSelectionCannotClaim: true, acceptedPollAndResumePreserved: true};
 }
 
 async function qualifyStatisticsPreferenceProfileShare({owner,asRole,runSql,psql,migrations}) {

@@ -3378,13 +3378,15 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const expertAddress=readGit(['ls-tree',realHead,'--','supabase/migrations/'+expert.filename]).length!==0;
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
   const backupPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+backup.filename]).length!==0;
-  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard}=await import('./lib/account-session-activity-guard-source.mjs');
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard, ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission}=
+    await import('./lib/account-session-activity-guard-source.mjs');
   const sessionGuard=readGit(['ls-tree',realHead,'--','supabase/migrations/'+guard.filename]).length!==0;
+  const hasAdmission=readGit(['ls-tree',realHead,'--','supabase/migrations/'+admission.filename]).length!==0;
   const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share}=await import('./lib/statistics-preference-profile-share-source.mjs');
   const statisticsShare=readGit(['ls-tree',realHead,'--','supabase/migrations/'+share.filename]).length!==0;
   assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount
     +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy)
-    +Number(sessionGuard)+Number(statisticsShare));
+    +Number(sessionGuard)+Number(statisticsShare)+Number(hasAdmission));
   const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
     migrationSha256:hasTripErasure?cryptoHash('sha256').update(readGit(['cat-file','blob',realHead+':'+tripSql])).digest('hex'):null,
     actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,accountClaimCommitRefusesHold:true,
@@ -3416,6 +3418,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const statisticsPreferenceProfileShare={migrationSha256:share.sha256,setterBodySha256:share.setterBodySha256,
     sqlExecuted:true,actualPostgres:true,catalogIdentityPreserved:true,predecessorRefusalVerified:true,
     roleAndRevisionSemanticsVerified:true,automationOff:true,ledgerRollbackVerified:true};
+  const automaticAdmission={migrationSha256:admission.sha256,sqlExecuted:true,actualPostgres:true,
+    installRequiresOff:true,newSendAndStageRequireGuard:true,offAfterSelectionCannotClaim:true,acceptedPollAndResumePreserved:true};
   const issued={...receipt,current:exactCurrent};
   const v2={...issued,schemaVersion:2,kind:native.ASSISTANT_AFTER601_EXECUTED_V2_KIND,
     nativeInput:input,report:{...report,...(scalarWalk?{checkpointScalarWalk}:{}),
@@ -3424,8 +3428,20 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       ...(noticeDelivery?{accountNoticeWebhookDelivery}:{}),
       ...(expertAddress?{accountErasureExpertAddress}:{}),
       ...(backupPrivacy?{backupAdminPrivacy}:{}),...(sessionGuard?{accountSessionActivityGuard}:{}),
-      ...(statisticsShare?{statisticsPreferenceProfileShare}:{})}};
+      ...(statisticsShare?{statisticsPreferenceProfileShare}:{}),...(hasAdmission?{automaticAdmission}:{})}};
   assert.equal(await native.verifyAssistantAfter601ExecutedV2Receipt(v2,exactCurrent,readGit),v2);
+
+  if(hasAdmission){
+    for(const mutate of [value=>delete value.report.automaticAdmission,
+      value=>value.report.automaticAdmission.offAfterSelectionCannotClaim=false]){
+      const changed=copy(v2);mutate(changed);
+      await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(changed,exactCurrent,readGit),
+        /automatic account admission execution proof/);
+    }
+    const changed=copy(v2);
+    delete changed.nativeInput.automaticAdmissionMigrationSha256;
+    assert.throws(()=>native.verifyAssistantAfter601PgInput(changed.nativeInput));
+  }
   if(statisticsShare){
     for(const mutate of [value=>delete value.report.statisticsPreferenceProfileShare,
       value=>value.report.statisticsPreferenceProfileShare.setterBodySha256='0'.repeat(64),
@@ -3890,15 +3906,18 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
   const backupFile='supabase/migrations/'+backup.filename;
   const backupPrivacy=treeFor(head).paths.has(backupFile);
-  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard}=await import('./lib/account-session-activity-guard-source.mjs');
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard, ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission}=
+    await import('./lib/account-session-activity-guard-source.mjs');
   const guardFile='supabase/migrations/'+guard.filename;
   const sessionGuard=treeFor(head).paths.has(guardFile);
   const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share}=await import('./lib/statistics-preference-profile-share-source.mjs');
   const shareFile='supabase/migrations/'+share.filename;
   const statisticsShare=treeFor(head).paths.has(shareFile);
+  const admissionFile='supabase/migrations/'+admission.filename;
+  const automaticAdmission=treeFor(head).paths.has(admissionFile);
   assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount
     +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy)
-    +Number(sessionGuard)+Number(statisticsShare));
+    +Number(sessionGuard)+Number(statisticsShare)+Number(automaticAdmission));
   assert.equal(current.complete,true);
   assert.ok(current.frozenGitTrees.some(({head,tree})=>head===SOURCE601_ORIGINAL_DATA_PROFILE.head
     &&tree===SOURCE601_ORIGINAL_DATA_PROFILE.tree));
@@ -4030,9 +4049,22 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
       /Statistics preference profile SHARE SQL input changed/);
     await assert.rejects(capture(variant('scripts/lib/statistics-preference-profile-share-source.mjs',null)),
       /requires the exact SQL91 source and source helper/);
-    const previous=await capture(variant(shareFile,null));
-    assert.equal(previous.sqlFiles,91);
-    assert.equal(previous.statisticsPreferenceProfileShareMigrationSha256,undefined);
+    const predecessor=capture(variant(shareFile,null));
+    if(automaticAdmission)await assert.rejects(predecessor,/Automatic account admission requires the exact SQL92 source/);
+    else{
+      const previous=await predecessor;
+      assert.equal(previous.sqlFiles,91);
+      assert.equal(previous.statisticsPreferenceProfileShareMigrationSha256,undefined);
+      assert.throws(()=>verifyAssistantAfter601PgInput(current,previous),/Actual SQL/);
+    }
+  }
+  if(automaticAdmission){
+    assert.equal(current.automaticAdmissionMigrationSha256,admission.sha256);
+    await assert.rejects(capture(variant(admissionFile,appendTo(admissionFile,'\n-- changed admission SQL\n'))),
+      /Automatic account admission SQL input changed/);
+    const previous=await capture(variant(admissionFile,null));
+    assert.equal(previous.sqlFiles,92);
+    assert.equal(previous.automaticAdmissionMigrationSha256,undefined);
     assert.throws(()=>verifyAssistantAfter601PgInput(current,previous),/Actual SQL/);
   }
 
