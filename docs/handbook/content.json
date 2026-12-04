@@ -9,7 +9,7 @@
       "chapter": "89.360",
       "title": "Håndbogens lokale nødkladder",
       "summary": "En lokal nødkladde gemmes til den konto, der startede gemningen.",
-      "body": "<div class=\"reader-guide\"><p>Åbn håndbogen eller administrationen fra den konto, du brugte, da du skrev forslaget.</p></div><p>Når du sender et forslag til håndbogen, gemmes en lokal nødkladde til din konto, hvis den centrale gemning fejler. Log ind med samme konto på samme enhed for at se, hente eller sende kladden igen. Ved kontoskift lukkes det åbne formularvindue. Ældre nødkladder med ukendt ejer bevares i browseren.</p>"
+      "body": "<div class=\"reader-guide\"><p>Åbn håndbogen eller administrationen fra den konto, du brugte, da du skrev forslaget.</p></div><p>Når du sender et forslag til håndbogen, gemmes en lokal nødkladde til din konto, hvis den centrale gemning fejler. Log ind med samme konto på samme enhed for at se, hente eller sende kladden igen. Ved kontoskift lukkes det åbne formularvindue. Ældre nødkladder med ukendt ejer bevares i browseren. Når du sender nødkladden igen, undersøger RavRadar først, om forslaget allerede er gemt. Hvis det gemte forslag matcher din konto og kladdens indhold, fjerner RavRadar kun den lokale kopi. Kladden bevares, hvis gemningen fortsat er uafklaret.</p>"
     },
     {
       "id": "point-readiness-partial-dmi-2026-11-30",

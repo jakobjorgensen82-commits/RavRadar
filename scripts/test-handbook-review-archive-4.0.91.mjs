@@ -15,6 +15,10 @@ let account=null,epoch=0,request=async()=>{throw new Error('Afbrudt forbindelse'
 let refresh=async()=>{}, serial=0, exported=null;
 function signIn(id){account=id;epoch++;}
 const calls=[];
+const validDraft={handbookVersion:'test',sectionId:'chapter',sectionTitle:'Testafsnit',expertise:'Test',issue:'Kun A',
+ proposal:'Forslag',reasoning:'Begrundelse',expertName:'Testforfatter',organization:'Testgruppe'};
+const rows=body=>({response:{ok:true},body});
+const methodsSince=start=>calls.slice(start).map(call=>call.method);
 const api=vm.runInNewContext(src.replace(/^import .+$/gm,'').replace(/^export /gm,'')+
  '\n({submitHandbookReview,listLocalHandbookDrafts,deleteLocalHandbookDraft,retryLocalHandbookDraft,exportLocalHandbookDrafts})',{
   PUBLIC_CONFIG:{supabaseUrl:'https://synthetic.invalid',supabasePublishableKey:'synthetic'},
@@ -38,7 +42,7 @@ function reviewIds(){return Array.from(api.listLocalHandbookDrafts(),review=>rev
 assert.deepEqual(reviewIds(),[]);
 await assert.rejects(api.submitHandbookReview({issue:'Uden konto'}),/logget ind/);
 signIn('a');
-const saved=await api.submitHandbookReview({issue:'Kun A'});
+const saved=await api.submitHandbookReview(validDraft);
 assert.equal(saved.central,false);
 const firstId=saved.review.id;
 assert.deepEqual(reviewIds(),[firstId]);
@@ -70,34 +74,96 @@ signIn('a');
 refresh=async()=>{};
 assert.deepEqual(reviewIds(),[interrupted.review.id,firstId]);
 
-request=async(url,options,payload)=>{
- if(options.method==='POST'){
-  assert.equal(payload.created_by,'a');
-  assert.equal(payload.client_payload.localOnly,undefined);
-  assert.equal(payload.client_payload.lastError,undefined);
-  return {response:{ok:true},body:[{id:firstId,created_by:'a'}]};
- }
- return {response:{ok:true},body:[{id:firstId,created_by:'b'}]};
-};
+request=async()=>rows([{id:firstId,created_by:'b'}]);
 await assert.rejects(api.retryLocalHandbookDraft(firstId),/rigtige ejer/);
 assert.ok(reviewIds().includes(firstId));
-const uninterruptedRequest=request;
-request=async (...args)=>{
- const response=await uninterruptedRequest(...args);
- if(args[1].method==='POST')signIn('b');
- return response;
+request=async(url,options)=>{
+ if(options.method!=='POST')return rows([]);
+ signIn('b');
+ return rows([]);
 };
 await assert.rejects(api.retryLocalHandbookDraft(firstId),/Kontoen blev ændret/);
 assert.equal(calls.at(-1).method,'POST');
 assert.deepEqual(reviewIds(),[]);
 signIn('a');
 assert.ok(reviewIds().includes(firstId));
-request=async (...args)=>args[1].method==='POST'?uninterruptedRequest(...args)
- :{response:{ok:true},body:[{id:firstId,created_by:'a'}]};
+let committed=null;
+request=async(url,options,payload)=>{
+ if(options.method==='POST'){
+  assert.equal(payload.created_by,'a');
+  assert.equal(payload.client_payload.localOnly,undefined);
+  assert.equal(payload.client_payload.lastError,undefined);
+  committed=payload;
+ }
+ return rows(committed?[committed]:[]);
+};
+const normalRetryStart=calls.length;
 await api.retryLocalHandbookDraft(firstId);
+assert.deepEqual(methodsSince(normalRetryStart),['GET','POST','GET']);
 assert.deepEqual(reviewIds(),[interrupted.review.id]);
 assert.equal(storage.get(oldKey),oldBytes);
 console.log('Nødkladder kan kun læses, eksporteres og sendes fra den oprindelige konto.');
+
+request=async(url,options,payload)=>{
+ assert.equal(options.method,'POST');
+ committed=payload;
+ throw new Error('Afbrudt efter gemning');
+};
+const lostReceipt=await api.submitHandbookReview(validDraft);
+assert.equal(lostReceipt.central,false);
+const retryId=lostReceipt.review.id;
+for(const row of [{...committed,issue:'Andet indhold'},{...committed,organization:'Anden forening'}]){
+ request=async()=>rows([row]);
+ const start=calls.length;
+ await assert.rejects(api.retryLocalHandbookDraft(retryId),/afviger fra nødkladden/);
+ assert.deepEqual(methodsSince(start),['GET']);
+ assert.ok(reviewIds().includes(retryId));
+}
+request=async()=>({response:{ok:false,status:503},errorText:'Afbrudt genlæsning'});
+const unknownReadStart=calls.length;
+await assert.rejects(api.retryLocalHandbookDraft(retryId),/ikke genlæses/);
+assert.deepEqual(methodsSince(unknownReadStart),['GET']);
+assert.ok(reviewIds().includes(retryId));
+request=async()=>rows([{...committed,status:'reviewing'}]);
+const confirmedStart=calls.length;
+assert.equal((await api.retryLocalHandbookDraft(retryId)).status,'reviewing');
+assert.deepEqual(methodsSince(confirmedStart),['GET']);
+assert.match(calls.at(-1).url,/created_by=eq\.a(?:&|$)/);
+assert.ok(!reviewIds().includes(retryId));
+
+request=async()=>{throw new Error('Før gemning');};
+const concurrent=await api.submitHandbookReview(validDraft);
+let otherAttempt=null;
+request=async(url,options,payload)=>{
+ if(options.method!=='POST')return rows(otherAttempt?[otherAttempt]:[]);
+ otherAttempt=payload;
+ return {response:{ok:false,status:409},errorText:'{"code":"23505","message":"duplicate key"}'};
+};
+const concurrentStart=calls.length;
+await api.retryLocalHandbookDraft(concurrent.review.id);
+assert.deepEqual(methodsSince(concurrentStart),['GET','POST','GET']);
+assert.ok(!reviewIds().includes(concurrent.review.id));
+
+request=async()=>{throw new Error('Før gemning');};
+const legacy=await api.submitHandbookReview(validDraft);
+let savedLegacy=null;
+request=async(url,options,payload)=>{
+ if(options.method!=='POST')return rows(savedLegacy?[savedLegacy]:[]);
+ if(Object.hasOwn(payload,'client_payload')){
+  return {response:{ok:false,status:400},errorText:JSON.stringify({
+   code:'PGRST204',message:"Could not find the 'client_payload' column of 'handbook_reviews' in the schema cache"
+  })};
+ }
+ assert.equal(payload.expert_name,validDraft.expertName);
+ assert.equal(payload.organization,validDraft.organization);
+ savedLegacy=payload;
+ return rows([payload]);
+};
+const legacyStart=calls.length;
+await api.retryLocalHandbookDraft(legacy.review.id);
+assert.deepEqual(methodsSince(legacyStart),['GET','POST','POST','GET']);
+assert.ok(!reviewIds().includes(legacy.review.id));
+console.log('Genforsøg genlæser tidligere gemte rettelser og bevarer kladder ved ukendt eller afvigende resultat.');
 
 // The rendered form and the store must agree on the account even if local
 // session storage changes after the form has read its fields.
