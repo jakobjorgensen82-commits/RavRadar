@@ -741,6 +741,22 @@ try{
     const state={conditions:{available:false,zones:{}},selectedZone:zone,mode:'waders',currentScores:new Map(),
       zones:{features:[{properties:zone}],coastalParts:{zones:{Z1:[{partId:'P1',name:'Testkyst'}]}}}};
     const observations=[],activity=[];
+    const tripUiElement = () => {
+      const classes = new Set();
+      return {
+        textContent: '', disabled: false,
+        classList: {
+          contains: name => classes.has(name),
+          toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
+        },
+        setAttribute() {},
+      };
+    };
+    const tripButton = Object.assign(tripUiElement(), {
+      addEventListener(_event, handler) { this.click = handler; },
+    });
+    const tripStatus = tripUiElement();
+    tripStatus.classList.toggle('visually-hidden', true);
     let active=null,weatherReads=0,zoneReads=0,finishFull,loginEpoch=0;
     const ctx=vm.createContext({
       state,coreViewReady:true,activeManifest:{detailDelivery:{mapHoursLandingSchema:1}},activeLandingView:{generation:'g1',time,
@@ -760,14 +776,16 @@ try{
       loadConditions(){weatherReads++;return new Promise(resolve=>{finishFull=()=>resolve(full);});},
       ensureLandingZoneDetails:async()=>{zoneReads++;return null;},
       authIdentityEpoch:()=>loginEpoch,currentSession:()=>({user:{id:loginEpoch?'second-owner':'first-owner'}}),
-      tripButton:{addEventListener(_event,handler){this.click=handler;}},
-      publicTripEvidenceRuntime:{active:()=>active,stop:async()=>{activity.push(['stop',ctx.publicTripEvidenceContext()]);return {status:'submitted'};},
+      tripButton,tripStatus,
+      publicTripEvidenceRuntime:{active:()=>active,stop:async()=>{activity.push(['stop',ctx.publicTripEvidenceContext()]);return {status:'submitted',tripId:active.tripId};},
         resume:async()=>{activity.push(['resume',ctx.publicTripEvidenceContext()]);return {status:'started'};},
         startWithPrompt:async()=>{activity.push(['start',ctx.publicTripEvidenceContext()]);return {status:'started'};}},
-      updateTripUi:()=>{},
+      runtimeSnapshotText:kind=>kind,
     });
     vm.runInContext([
       fragment('let completeInitialDataReady;','let selectedZonePartsVisible='),
+      fragment('let tripFeedback =','const assistantDialog='),
+      fragment('function tripFeedbackIdentity()','function enableDialogClose('),
       fragment('function currentDisplayFor(zone)','function resultFor(zone)'),
       fragment('function currentScoreFor(zone)','function nationalRankingRow(row)'),
       fragment('function ensureFullEvidence()','function ensureConditionDetails('),
@@ -790,6 +808,8 @@ try{
     await ctx.tripButton.click();
     assert.equal(weatherReads,0);
     assert.equal(activity[0][0],'stop');
+    assert.equal(tripStatus.textContent, 'trip.status.submitted');
+    assert.equal(tripStatus.classList.contains('visually-hidden'), false);
     assert.deepEqual(Object.keys(activity[0][1]).sort(),['coastalParts','zones']);
     active={tripId:'already-stopped',stoppedAt:time};
     await ctx.tripButton.click();
@@ -799,10 +819,14 @@ try{
     active=null;
     const question=ctx.submitAssistantQuestion('vandstand');
     const trip=ctx.tripButton.click();
+    assert.equal(tripButton.disabled, true, 'Disable the button during the original trip action');
+    const duplicateTrip = ctx.tripButton.click();
     assert.equal(weatherReads,1,'Weather question and starting a trip share original hour admission');
     assert.equal(observations.length,1,'No contextual assistant answer before verified original evidence');
     assert.equal(activity.length,2,'No trip start before verified original evidence');
-    finishFull();await Promise.all([question,trip]);
+    finishFull();
+    await Promise.all([question, trip, duplicateTrip]);
+    assert.equal(activity.length, 3, 'A duplicate click cannot start a second trip');
     assert.equal(observations.at(-1).context.conditions,full);
     assert.equal(observations.at(-1).context.result.available,true,'Original-hour admission invalidates the earlier unavailable result');
     assert.equal(observations.at(-1).context.result.score,73);
@@ -817,10 +841,15 @@ try{
     const starts=activity.length;
     const staleClick=ctx.tripButton.click();
     assert.equal(weatherReads,2);
+    assert.equal(tripStatus.textContent, 'trip.status.started');
+    assert.equal(tripStatus.classList.contains('visually-hidden'), false);
     loginEpoch++;
     finishFull();
     await staleClick;
     assert.equal(activity.length,starts,'A click waiting for weather must not start a trip under the new login');
+    assert.equal(tripButton.disabled, false);
+    assert.equal(tripStatus.textContent, '');
+    assert.equal(tripStatus.classList.contains('visually-hidden'), true);
     await ctx.tripButton.click();
     assert.equal(activity.length,starts+1,'A new click belongs to the current login');
     cases++;
