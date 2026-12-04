@@ -131,11 +131,21 @@ function finalProofHash(zip){
   ].join(';')],{input:zip,maxBuffer:32768,timeout:10000,stdio:['pipe','pipe','pipe']});
   assert(raw.length>0&&raw.length<=32768);return sha(raw);
 }
-async function selectImpactPlan(baselineCommit,head){
+export function formatSourcePlanFallback(scope,plan){
+  assert(scope==='change'||scope==='cumulative','SOURCE_TARGETED_REFUSAL_SCOPE');
+  const [reason]=plan.reasonCodes;
+  const category=plan.reasonCodes.length===1&&typeof reason==='string'&&/^CURRENT_[A-Z_]{1,65}$/.test(reason)
+    ?reason:'CURRENT_PLAN_REFUSED';
+  return 'SOURCE_PLAN_FALLBACK '+JSON.stringify({scope,reason:category});
+}
+
+async function selectImpactPlan(baselineCommit,head,refusalScope){
   const {planSourceCurrentContractsFromGit}=await import('./source-current-contract-plan.mjs');
   const plan=planSourceCurrentContractsFromGit({baselineCommit,candidateCommit:head,expectedHead:head});
   if(plan.status==='PLANNED'&&plan.selection==='CURRENT_CONTRACTS')
     return {mode:'CURRENT_V3',plan,commands:plan.commands};
+  // Keep the existing workflow decision. Expose only the planner's bounded category.
+  if(refusalScope)console.log(formatSourcePlanFallback(refusalScope,plan));
   return null;
 }
 function currentJob(result,current){
@@ -239,7 +249,7 @@ export async function coordinateTargetedSourceProducer(){
     preflightStage='CURRENT_SOURCE_PLAN';
     const mergeBase=text(['merge-base','--all',pullBaseCommit,head]);assert(oid(mergeBase));
     changeBase={commit:mergeBase,gitTree:text(['rev-parse',mergeBase+'^{tree}']),pullBaseCommit};
-    impactPlan=await selectImpactPlan(mergeBase,head);
+    impactPlan=await selectImpactPlan(mergeBase,head,'change');
     if(!impactPlan)return full('COMPLETE_DIFF_REQUIRES_FULL');
     let baselineHint=null;
     try{
@@ -290,7 +300,7 @@ export async function coordinateTargetedSourceProducer(){
     const candidates=[...new Set([...(baselineHint?[baselineHint]:[]),
       ...(originReference?[originReference.mergeCommit]:[]),...fallback])];
     for(const candidate of candidates){
-      const plan=await selectImpactPlan(candidate,head);
+      const plan=await selectImpactPlan(candidate,head,'cumulative');
       // Older ancestry can only add paths. Unknown/shared cumulative impact
       // needs the existing full workflow, without downloading private blobs.
       if(!plan)return full('CUMULATIVE_DIFF_REQUIRES_FULL');

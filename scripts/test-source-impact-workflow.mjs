@@ -16,6 +16,7 @@ import {inverseSourceImpactDmiPython,SOURCE_IMPACT_DMI_PYTHON_REVIEW,SOURCE_IMPA
 import {verifyWorkflow,inverseSourceBeforePostgresWorkflow,inverseCandidatePublicSourceRunLine,
   CURRENT_JOB,AFTER_JOB,verifyReviewed90Workflow} from './national584-source-evidence.mjs';
 import {inverseCurrent586PhaseUpload} from './native-postgres-evidence.mjs';
+import {formatSourcePlanFallback} from './source-targeted-producer.mjs';
 
 // Read-only normal caller/contract target. No source suite, SQL, API or provider.
 const liveSource=fs.readFileSync(new URL('../.github/workflows/validate-pull-request.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
@@ -288,6 +289,19 @@ for(const reason of ['COMPLETE_DIFF_REQUIRES_FULL','CUMULATIVE_DIFF_REQUIRES_FUL
   'FULL_BASELINE_NOT_QUALIFIED','NO_QUALIFIED_FULL_ANCESTOR','TARGETED_PRECONDITION_UNAVAILABLE',
   'TARGETED_BASE_STEP_PROJECTION_INCOMPLETE'])assert(bridge.includes("'"+reason+"'"));
 assert(!bridge.includes('JSON.stringify(impact)'));passed++;
+
+for(const scope of ['change','cumulative']){
+  const reason='CURRENT_FIXED_ASSISTANT_DIAGNOSTIC_WORKFLOW_REQUIRES_FULL';
+  const plan={reasonCodes:[reason],unclassifiedPaths:['private-fixture-input']};
+  assert.equal(formatSourcePlanFallback(scope,plan),
+    'SOURCE_PLAN_FALLBACK '+JSON.stringify({scope,reason}));
+  for(const reasonCodes of [[],[reason,'CURRENT_PLAN_REFUSED'],['CURRENT_PRIVATE_PATH\nother output'],['CURRENT_'+ 'A'.repeat(66)]]){
+    assert.equal(formatSourcePlanFallback(scope,{...plan,reasonCodes}),
+      'SOURCE_PLAN_FALLBACK '+JSON.stringify({scope,reason:'CURRENT_PLAN_REFUSED'}));
+  }
+}
+assert.throws(()=>formatSourcePlanFallback('SYNTHETIC_PRIVATE_SCOPE',{reasonCodes:[]}),/SOURCE_TARGETED_REFUSAL_SCOPE/);
+passed++;
 
 const once=(from,to)=>{assert.equal(source.split(from).length,2);return source.replace(from,()=>to);};
 const mutations=[

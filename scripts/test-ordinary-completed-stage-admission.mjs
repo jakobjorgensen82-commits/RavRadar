@@ -636,11 +636,14 @@ export async function assertNormalStagePublication(t) {
   const lateCommitted = await publishPrivateWeatherRuntime({ ...normalPublication, request: late.documentRequest },
     r2OptionsFor(late, beforeRemoteArchiveRetry));
   assert.equal(lateCommitted.published, false, 'The frozen publisher recognizes the already committed runtime');
+  assert.equal(lateCommitted.archiveMetrics, undefined);
   assert.equal(beforeRemoteArchiveRetry.includes('PUT'), false);
   assert.deepEqual(journal(late), { objects: [], intents: [] }, 'Exact newer B takes over journal-owned bytes');
   const beforeSuccessfulPublicationCalls = r2Calls.length;
   const publication = await publishChild();
   assert.equal(publication.published, true);
+  assert.ok(publication.archiveMetrics.rawPayloadBytes > 0);
+  assert.ok(publication.archiveMetrics.objectBytes > 0);
   assert.deepEqual(publication.bucketUsageBeforeArchiveUpload, { usedBytes: virtualUsed, objectCount: 1 });
   assert.deepEqual(publication.bucketUsageBeforeRetirementMarker, { usedBytes: virtualUsed, objectCount: 1 });
   const successfulListPositions = r2ListPositions.filter(position => position >= beforeSuccessfulPublicationCalls);
@@ -656,13 +659,19 @@ export async function assertNormalStagePublication(t) {
   const summaryEnvironment = { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summaryPath };
   const stockNotice = t.mock.method(console, 'log', () => {});
   const noticePrefix = '::notice title=RavRadar R2 archive stock::';
+  const sizeNoticePrefix = '::notice title=RavRadar private weather archive size::';
   await appendPrivateWeatherPublicationSummary(publication, { GITHUB_STEP_SUMMARY: summaryPath });
   await assert.rejects(fs.stat(summaryPath), { code: 'ENOENT' });
   assert.equal(stockNotice.mock.callCount(), 0);
   await appendPrivateWeatherPublicationSummary({
     ...publication,
     bucketUsageBeforeArchiveUpload: { ...publication.bucketUsageBeforeArchiveUpload, extra: 'private' },
+    archiveMetrics: { ...publication.archiveMetrics, unexpected: 'private' },
   }, summaryEnvironment);
+  assert.deepEqual(stockNotice.mock.calls.at(-2).arguments, [sizeNoticePrefix + JSON.stringify({
+    rawPayloadBytes: publication.archiveMetrics.rawPayloadBytes,
+    storedArchiveBytes: publication.archiveMetrics.objectBytes,
+  })]);
   assert.deepEqual(stockNotice.mock.calls.at(-1).arguments, [noticePrefix + JSON.stringify({
     bucketUsageBeforeArchiveUpload: { usedBytes: virtualUsed, objectCount: 1 },
     bucketUsageBeforeRetirementMarker: { usedBytes: virtualUsed, objectCount: 1 },
@@ -673,10 +682,14 @@ export async function assertNormalStagePublication(t) {
   assert.match(publicationSummary,
     /R2 reported 1734856529 bytes before the first new archive object, following any retirement from earlier runs\. The object count was 1\./);
   assert.match(publicationSummary, /The retirement check completed\./);
+  assert.ok(publicationSummary.includes(
+    `The verified archive contains ${publication.archiveMetrics.rawPayloadBytes} raw payload bytes`
+    + ` and ${publication.archiveMetrics.objectBytes} stored archive bytes.`));
   await assert.doesNotReject(() => appendPrivateWeatherPublicationSummary(publication,
     { ...summaryEnvironment, GITHUB_STEP_SUMMARY: path.join(own, 'missing', 'summary') }));
   const row = transport.documents.get('ravscore-private-production-runtime-pointer');
   assert.equal(row.version, 2);
+  assert.equal(publication.archiveMetrics.objectBytes, row.payload.current.objectBytes);
   assert.equal(row.payload.current.sourceHead, identity.sourceHead);
   assert.deepEqual(row.payload.previous, pin.descriptor);
   const saves = transport.events.filter(value => value === 'OBJECT_SAVE').length;

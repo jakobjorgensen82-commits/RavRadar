@@ -1,6 +1,8 @@
 // Read-only diagnostic of already admitted local public weather. This is not
 // source admission, a native/provenance verifier, or a score/history validator.
 import { RAVSCORE_PUBLIC_FORECAST_HOURS, assertRavScoreModelBinding } from '../../js/core/ravscore-model-contract.js';
+import { RAVSCORE_PUBLIC_COASTAL_PART_COUNT } from '../../js/core/ravscore-public-runtime-contract.js';
+import { canonicalRavScoreTime } from '../../js/core/ravscore-time.js';
 import { hasValue } from './weather-component-needs.mjs';
 
 const HOUR = 3_600_000;
@@ -140,4 +142,110 @@ export function buildZoneModeWeatherCoverage({ conditions, zonesDocument } = {})
   for (const window of Object.values(perForecastWindow)) finish(window.modes);
   report.perLocalCalendarDay = [...days.values()].map(day => ({ ...day, modes: finish(day.modes) }));
   return report;
+}
+
+// Consumes the final local weather from the same authenticated public-hour
+// stream as the runtime audit. Its counters have no admission authority.
+export function createCoastalPartWeatherCoverage(full) {
+  const referenceAt = canonicalRavScoreTime(full?.productionReferenceAt);
+  const reference = exactHour(referenceAt);
+  const partCount = RAVSCORE_PUBLIC_COASTAL_PART_COUNT;
+  const expected = partCount * RAVSCORE_PUBLIC_FORECAST_HOURS;
+  const parts = full?.coastalParts?.parts;
+  const expectedParts = object(parts) ? Object.entries(parts) : [];
+  const exactPartDomain = full?.coastalParts?.enabled === true && expectedParts.length === partCount
+    && expectedParts.every(([id, part]) => typeof part?.zoneId === 'string'
+      && Object.hasOwn(full.zones ?? {}, part.zoneId) && id.length > 0);
+  const hours = new Map(), days = new Map(), observedHours = new Set();
+  const total = bucket(expected);
+  if (reference !== null) for (let offset = 0; offset < RAVSCORE_PUBLIC_FORECAST_HOURS; offset++) {
+    const ms = reference + offset * HOUR;
+    const date = dateKey(ms);
+    if (!days.has(date)) days.set(date, { date, hourCount: 0, counts: bucket(0) });
+    const day = days.get(date);
+    day.hourCount++;
+    hours.set(new Date(ms).toISOString(), day);
+  }
+
+  function observeAuthenticatedHour(time, publicParts) {
+    const day = hours.get(time);
+    if (!day || !exactPartDomain || observedHours.has(time) || !object(publicParts)
+      || Object.keys(publicParts).length !== partCount) return;
+    if (!expectedParts.every(([id, part]) => Object.hasOwn(publicParts, id)
+      && publicParts[id]?.id === id && publicParts[id].zoneId === part.zoneId)) return;
+    observedHours.add(time);
+    for (const [id] of expectedParts) {
+      const row = publicParts[id].current;
+      const weather = row?.weather;
+      if (row?.time !== time || !object(weather) || (weather.time !== undefined && weather.time !== time)) continue;
+      let allFive = true;
+      for (const component of COMPONENTS) {
+        const present = hasValue(weather, component);
+        const state = present ? 'available' : 'missing';
+        total[component][state]++;
+        day.counts[component][state]++;
+        allFive = allFive && present;
+      }
+      const state = allFive ? 'available' : 'missing';
+      total.allFive[state]++;
+      day.counts.allFive[state]++;
+    }
+  }
+
+  function finishCounts(counts, denominator) {
+    return Object.fromEntries(Object.entries(counts).map(([field, { available, missing }]) => {
+      const unknown = denominator - available - missing;
+      return [field, { expected: denominator, available, missing, unknown,
+        availablePercent: unknown === 0 ? Number((available / denominator * 100).toFixed(3)) : null }];
+    }));
+  }
+
+  function result() {
+    const counts = finishCounts(total, expected);
+    const knownRows = counts.allFive.available + counts.allFive.missing;
+    return {
+      schemaVersion: 1,
+      scope: 'FINAL_PUBLIC_WEATHER_PER_COASTAL_PART_AND_FORECAST_HOUR',
+      status: knownRows === expected ? 'OBSERVED' : knownRows > 0 ? 'PARTIAL' : 'UNKNOWN',
+      productionReferenceAt: reference === null ? null : referenceAt,
+      timeZone: 'Europe/Copenhagen',
+      expectedParts: partCount,
+      expectedHours: RAVSCORE_PUBLIC_FORECAST_HOURS,
+      authenticatedHours: observedHours.size,
+      counts,
+      perLocalCalendarDay: [...days.values()].map(({ date, hourCount, counts }) => ({
+        date, hourCount, counts: finishCounts(counts, hourCount * partCount),
+      })),
+      rawValuesIncluded: false,
+    };
+  }
+  return { observeAuthenticatedHour, result };
+}
+
+export function formatCoastalPartWeatherCoverageSummary(report) {
+  const components = [...COMPONENTS, 'allFive'];
+  const dateLabels = new Intl.DateTimeFormat('da-DK', { dateStyle: 'short',
+    timeStyle: 'short', timeZone: report.timeZone });
+  const numberLabels = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 3 });
+  const print = number => numberLabels.format(number);
+  const scope = `${print(report.expectedParts)} kystdele · ${report.expectedHours} timer pr. kystdel`;
+  const reference = report.productionReferenceAt
+    ? ` · Prognosestart ${dateLabels.format(new Date(report.productionReferenceAt))}` : '';
+  const row = (label, hours, counts) => {
+    const cells = components.map(component => {
+      const { expected, available, unknown, availablePercent } = counts[component];
+      const count = `${print(available)}/${print(expected)}`;
+      return unknown > 0 ? `${count} (${print(unknown)} ukendte)`
+        : `${count} (${print(availablePercent)} %)`;
+    });
+    return `| ${[label, hours, ...cells].join(' | ')} |`;
+  };
+  return [
+    '', '### Vejrdækning for alle kystdele', '', scope + reference, '',
+    '| Dansk dato | Timer | Vind | Bølger | Strøm | Vandstand | Vandtemperatur | Alle fem samtidig |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...report.perLocalCalendarDay.map(day => row(day.date, day.hourCount, day.counts)),
+    row('Hele prognosen', report.expectedHours, report.counts),
+    '',
+  ].join('\n');
 }

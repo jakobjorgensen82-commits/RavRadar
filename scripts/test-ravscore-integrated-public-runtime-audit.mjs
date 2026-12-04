@@ -2176,6 +2176,22 @@ async function assertLf7CompactedPublicHourAcceptance(projectFromFiles) {
     const read = (value = compact, meta = diagnostics, config = routing, selected = manifest) =>
       projectFromFiles(value,meta,config,{ manifest: selected, liveDirectory: temporary });
     assert.equal((await read(compact,null)).reason,'NOT_RECORDED');
+    const authenticatedTimes = [];
+    const coverageContext = { ...context, coastalWeatherCoverage: {
+      observeAuthenticatedHour(time) { authenticatedTimes.push(time); },
+    } };
+    const unrecorded = await projectFromFiles(compact, null, routing, coverageContext);
+    assert.equal(unrecorded.reason, 'NOT_RECORDED');
+    assert.deepEqual(authenticatedTimes, [], 'an absent LF7 record must not start reading time files');
+    const observed = await projectFromFiles(compact, diagnostics, routing, coverageContext);
+    assert.deepEqual(observed, report, 'observing the existing scan preserves the LF7 result');
+    assert.deepEqual(authenticatedTimes, Array.from({ length: 118 }, (_, offset) => time(offset)));
+    let failedObservations = 0;
+    const brokenObserver = { ...context, coastalWeatherCoverage: {
+      observeAuthenticatedHour() { failedObservations++; throw new Error('test observer failure'); },
+    } };
+    assert.deepEqual(await projectFromFiles(compact, diagnostics, routing, brokenObserver), report);
+    assert.equal(failedObservations, 1, 'a faulty observer must stop without interrupting LF7');
     assert.equal((await read(compact,{})).reason,'NOT_RECORDED');
     const otherDiagnostics = structuredClone(diagnostics); otherDiagnostics.datasetId = 'other-generation';
     assert.equal((await read(compact,otherDiagnostics)).reason,'GENERATION_MISMATCH');
@@ -2223,6 +2239,10 @@ async function assertLf7CompactedPublicHourAcceptance(projectFromFiles) {
       const corrupted = Buffer.from(originalBytes); corrupted[0] ^= 1;
       await observationFs.writeFile(damagedFile,corrupted);
       assert.equal((await read(full)).reason,'PUBLIC_HOUR_UNQUALIFIED','Outer SHA mismatch cannot fall back');
+      authenticatedTimes.length = 0;
+      const corruptedCoverage = await projectFromFiles(compact, diagnostics, routing, coverageContext);
+      assert.equal(corruptedCoverage.reason, 'PUBLIC_HOUR_UNQUALIFIED');
+      assert.deepEqual(authenticatedTimes, [], 'an invalid hash cannot contribute to coastal coverage');
     } finally { await observationFs.writeFile(damagedFile,originalBytes); }
     // Projection equivalence includes fractional/negative/zero and nullish values.
     for (const value of [-12.345678901,0,0.123456789,null,undefined]) {

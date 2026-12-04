@@ -1,3 +1,7 @@
+## 4. december — afgrænset kontrol af kildeproducenten
+
+En lokal ændring genbruger den eksisterende kontrolvej for afgrænsede ændringer af kildebevisets producerende eller læsende kode. En rettelse af producenten og dens egne prøver beholder seks normale mål, inklusive den gennemgående prøve af begge ender og valideringen af den kvalificerede baseline. Ændringer af den fælles integrationsprøve sammen med producenten, andre fælles filer, PostgreSQL, baseline, begge ender eller workflowet vælger fortsat otte mål. Beskyttede input og uafhængig gennemgang vurderes som før. Den præcise kvalifikation og målte tidsbesparelse i GitHub afventer.
+
 ## 4. december — genlæsning af GitHub-job ved oprydning af vejrkopier
 
 Oprydningen kan gentage den samme skrivefri forespørgsel én gang, hvis GitHub bruger for lang tid på at returnere joblisten. Efter to timeouts afbrydes oprydningen. Et afvist eller ugyldigt svar udløser fortsat afslag. Afvent GitHub-kontrol og bevis fra ordinær automatisk oprydning.
@@ -17,6 +21,10 @@ Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHu
 ## 4. december — ventetid for råcacheoprydning før DMI
 
 Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Rettelse #1241 ligger på hovedgrenen efter bestået kildekontrol #1962. Virkningen i en ordinær vejrkørsel afventer.
+
+## 4. december — størrelser i den almindelige private vejrkvittering
+
+Den verificerede udgivelse af den private vejrpakke kan nu vise pakkens rå indholdsstørrelse og de faktisk gemte arkivbytes. Udgiveren læser kun det lille kanoniske manifest og matcher det med den genlæste arkivbeskrivelse. Målingen pakker ikke indholdet igen. GitHub-kvalifikation og aflæsning fra en almindelig kørsel afventer.
 
 ## 3. december — genlæsning af håndbogens nødkladder
 
