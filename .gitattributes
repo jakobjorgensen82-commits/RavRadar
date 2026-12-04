@@ -60,6 +60,9 @@ supabase/migrations/20261017140000_established_native_current_origin_bound_succe
 supabase/migrations/20261019060000_last_mile_enclosure_original_bound_successor.sql text eol=lf
 supabase/migrations/20261019100000_account_statistics_assistant_original_bound_successor.sql text eol=lf
 # Exact reviewed JSON operands must retain their canonical source bytes on fresh checkouts.
+scripts/lib/source-impact-domain-inputs-594.json text eol=lf
+scripts/lib/source-impact-domain-inputs-597.json text eol=lf
+scripts/lib/source-impact-domain-inputs-598.json text eol=lf
 scripts/lib/archived-production-gate-review.json text eol=lf
 scripts/lib/archived-weather-restart-workflow-review.json text eol=lf
 scripts/lib/account-statistics-assistant-package-review.json text eol=lf

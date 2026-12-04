@@ -1,3 +1,7 @@
+## 4. december — bevar de tre kildeprofiler ved Windows-checkout
+
+Windows med automatisk CRLF ændrede de tre versionsbundne kildeprofiler, selv om Git viste et rent checkout. Den eksisterende hashkontrol afviste filerne og kunne derfor ikke klassificere den næste kontoleverance lokalt. Git skal nu levere de tre navngivne filer med de originale LF-linjeskift. Filernes indhold og hashkontrollen er uændrede. GitHub-kvalifikation afventer.
+
 ## 4. december — kræv loginbeskyttelse før ny automatisk kontobehandling
 
 Kandidaten kræver sessionsværnet ved valg af konto, kvittering for at sende og påbegyndelse af automatisk sletning. Databasen kontrollerer værnet på ny under den eksisterende lås. Genlæsning af accepterede varslingskvitteringer og genoptagelse af påbegyndte sletninger er fortsat mulige. Installation kræver, at varsling og sletning er slået fra. En isoleret PostgreSQL 17.5-prøve har kørt det faktiske SQL med syntetiske konti. Normal GitHub-kvalifikation og installation afventer.
