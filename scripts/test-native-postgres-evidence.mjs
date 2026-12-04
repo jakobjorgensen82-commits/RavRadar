@@ -3890,15 +3890,18 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
   const backupFile='supabase/migrations/'+backup.filename;
   const backupPrivacy=treeFor(head).paths.has(backupFile);
-  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard}=await import('./lib/account-session-activity-guard-source.mjs');
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard, ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission}=
+    await import('./lib/account-session-activity-guard-source.mjs');
   const guardFile='supabase/migrations/'+guard.filename;
   const sessionGuard=treeFor(head).paths.has(guardFile);
   const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share}=await import('./lib/statistics-preference-profile-share-source.mjs');
   const shareFile='supabase/migrations/'+share.filename;
   const statisticsShare=treeFor(head).paths.has(shareFile);
+  const admissionFile='supabase/migrations/'+admission.filename;
+  const automaticAdmission=treeFor(head).paths.has(admissionFile);
   assert.equal(current.sqlFiles,(scalarWalk?82:81)+Number(tripErasure)+automaticOffCount
     +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy)
-    +Number(sessionGuard)+Number(statisticsShare));
+    +Number(sessionGuard)+Number(statisticsShare)+Number(automaticAdmission));
   assert.equal(current.complete,true);
   assert.ok(current.frozenGitTrees.some(({head,tree})=>head===SOURCE601_ORIGINAL_DATA_PROFILE.head
     &&tree===SOURCE601_ORIGINAL_DATA_PROFILE.tree));
@@ -4030,9 +4033,22 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
       /Statistics preference profile SHARE SQL input changed/);
     await assert.rejects(capture(variant('scripts/lib/statistics-preference-profile-share-source.mjs',null)),
       /requires the exact SQL91 source and source helper/);
-    const previous=await capture(variant(shareFile,null));
-    assert.equal(previous.sqlFiles,91);
-    assert.equal(previous.statisticsPreferenceProfileShareMigrationSha256,undefined);
+    const predecessor=capture(variant(shareFile,null));
+    if(automaticAdmission)await assert.rejects(predecessor,/Automatic account admission requires the exact SQL92 source/);
+    else{
+      const previous=await predecessor;
+      assert.equal(previous.sqlFiles,91);
+      assert.equal(previous.statisticsPreferenceProfileShareMigrationSha256,undefined);
+      assert.throws(()=>verifyAssistantAfter601PgInput(current,previous),/Actual SQL/);
+    }
+  }
+  if(automaticAdmission){
+    assert.equal(current.automaticAdmissionMigrationSha256,admission.sha256);
+    await assert.rejects(capture(variant(admissionFile,appendTo(admissionFile,'\n-- changed admission SQL\n'))),
+      /Automatic account admission SQL input changed/);
+    const previous=await capture(variant(admissionFile,null));
+    assert.equal(previous.sqlFiles,92);
+    assert.equal(previous.automaticAdmissionMigrationSha256,undefined);
     assert.throws(()=>verifyAssistantAfter601PgInput(current,previous),/Actual SQL/);
   }
 
