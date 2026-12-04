@@ -1,3 +1,7 @@
+## 4. december — mål temperaturens normale DMI-læsning
+
+Hennedal og Sølyst manglede vandtemperatur i #455 også ved H+24. Bøsbæk Hage havde samtidig en verificeret DMI-værdi. Den lokale måling bruger den samme time og højst én færdig, autentificeret læsning pr. samling. Rapporten oplyser, om temperatur indgik i læsningen, og markerer et accepteret overfladefelt, en egnet celle og en gemt værdi. Et uaflæst input er uafklaret. Diagnostikken følger den eksisterende transaktionsrulning og fjernes inden den færdige cache gemmes. Den lille loglinje indeholder ingen rå værdier eller koordinater. GitHub-kontrol og almindelig driftsmåling afventer.
+
 ## 4. december — synlig kvittering for en afsluttet ravtur
 
 Status vises under topmenuen. En kvittering efter genforsøg kræver en bekræftelse for den samme tur og den samme konto. Den afgrænsede afprøvning dækker lokal gemning uden net og genforsøg med den oprindelige tur. GitHub-kontrol og offentlig udgivelse afventer.

@@ -8584,6 +8584,13 @@ def prefer_marine_component_hour_candidate(
     return False
 
 
+WATER_TEMPERATURE_READ_PARTS = (
+    "PART::dk-b05-24-national-part-03",
+    "PART::dk-b05-24-national-part-06",
+    "PART::dk-b12-05-national-part-02",
+)
+
+
 def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time: str,
                  zones: list[dict[str, Any]], output: dict[str, Any], diagnostics: dict[str, Any],
                  current_shadow: dict[str, Any] | None = None,
@@ -8631,6 +8638,27 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
     if current_part_outcomes is not None:
         current_part_outcomes.clear()
     source_capture = _owned_read.capture
+    temperature_read = None
+    if (
+        source_capture is not None
+        and collection in MARINE_COLLECTIONS
+        and locked_operational_reference
+        and epoch(valid_time) - epoch(locked_operational_reference) == 24 * 3600
+        and not warm_scalar_grid_only
+    ):
+        temperature_requested = allowed_parameters is None or "water-temperature" in allowed_parameters
+        prior_read = diagnostics.get("nativeWaterTemperatureRead", {}).get(collection)
+        if prior_read is None or (temperature_requested and not prior_read["temperatureRequested"]):
+            temperature_read = {
+                "time": valid_time,
+                "temperatureRequested": temperature_requested,
+                "surfaceFieldSeen": False,
+                "parts": {
+                    part_id: {"routed": False, "validCell": False, "distanceAccepted": False, "rowWritten": False}
+                    for part_id in WATER_TEMPERATURE_READ_PARTS
+                    if part_id in operational_part_zone_ids
+                },
+            }
     shadow_source_asset = canonical_current_source_asset({
         "collection": collection,
         "modelRun": model_run,
@@ -8696,6 +8724,13 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
                     if not wanted:
                         continue
                 zone_lookups += len(wanted)
+                temperature_parts = None
+                if temperature_read is not None and parameter == "water-temperature":
+                    temperature_read["surfaceFieldSeen"] = True
+                    temperature_parts = temperature_read["parts"]
+                    for zone in wanted:
+                        if zone["id"] in temperature_parts:
+                            temperature_parts[zone["id"]]["routed"] = True
                 if parameter in VECTOR_PAIRS:
                     candidates = valid_candidates_batch(gid, collection, wanted)
                     diagnostics["batchedGridReads"] = int(diagnostics.get("batchedGridReads") or 0) + 1
@@ -8954,6 +8989,9 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
                     nearest = resolved.get(zone["id"])
                     if not nearest:
                         continue
+                    temperature_part = temperature_parts.get(zone["id"]) if temperature_parts else None
+                    if temperature_part is not None:
+                        temperature_part["validCell"] = True
                     destination = private_stage_output if zone.get("privateStage") else output
                     if destination is None:
                         continue
@@ -8975,6 +9013,8 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
                             search["rejectedReason"] = "VALID_POINT_TOO_FAR"
                             continue
                     component = PARAMETER_COMPONENT[parameter]
+                    if temperature_part is not None:
+                        temperature_part["distanceAccepted"] = True
                     source_extra = {}
                     point_extra = {}
                     if parameter == "water-temperature" and scalar_layer is not None:
@@ -9017,6 +9057,8 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
                         **point_extra,
                     }
                     point["collections"][parameter] = collection
+                    if temperature_part is not None and source is not None:
+                        temperature_part["rowWritten"] = True
                 if interrupted:
                     break
             except BaseException as exc:
@@ -9181,6 +9223,8 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
             ),
         })
     _owned_read.check()
+    if not interrupted and messages_seen and temperature_read is not None and temperature_read["parts"]:
+        diagnostics.setdefault("nativeWaterTemperatureRead", {})[collection] = temperature_read
     return found, touched, interrupted, messages_seen, zone_lookups
 
 
@@ -14545,6 +14589,12 @@ def atomic_write_bulk_cache(
 ) -> int:
     """Write one bounded, lossless source-dictionary cache atomically."""
     destination = OUTPUT_PATH if path is None else path
+    diagnostics = document.get("diagnostics")
+    if isinstance(diagnostics, dict) and "nativeWaterTemperatureRead" in diagnostics:
+        # Keep the observation in this invocation, out of all saved checkpoints.
+        saved_diagnostics = dict(diagnostics)
+        saved_diagnostics.pop("nativeWaterTemperatureRead")
+        document = {**document, "diagnostics": saved_diagnostics}
     return write_dmi_bulk_document(destination, document)
 
 
@@ -14585,10 +14635,16 @@ def write_finalized_cache(result: dict[str, Any], status: str) -> int:
     """Persist the already-cleaned terminal cache and diagnostics exactly once."""
     result["refreshStatus"] = status
     result["checkpointedAt"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    result.setdefault("diagnostics", {}).pop("progressCheckpoint", None)
+    diagnostics = result.setdefault("diagnostics", {})
+    diagnostics.pop("progressCheckpoint", None)
+    temperature_read = diagnostics.pop("nativeWaterTemperatureRead", None)
     raw_bytes = atomic_write_bulk_cache(result)
     write_final_cache_size_telemetry(raw_bytes)
     write_ocean_diagnostics(result)
+    if temperature_read:
+        # Fixed part IDs from one authenticated read per collection and hour.
+        # A read that requested temperature takes precedence over one that did not.
+        print("DMI_NATIVE_WATER_TEMPERATURE_READ " + json.dumps(temperature_read, sort_keys=True))
     return raw_bytes
 
 

@@ -1,3 +1,7 @@
+## 4.0.603 — spor manglende vandtemperatur i DMI-læsningen
+
+Den almindelige vejrhentning kan registrere, om DMI-læseren bad om vandtemperatur og fandt et gyldigt overfladefelt, en celle inden for den gældende afstand og en godkendt værdi ved tre kendte kystdele. Det kræver ingen ekstra hentning.
+
 ## 4.0.603 — synlig kvittering for en afsluttet ravtur
 
 Når du afslutter en ravtur, vises beskeden under topmenuen. Hvis turen endnu kun er gemt på enheden, står der, at den venter på at blive sendt. Når RavRadar har bekræftet modtagelsen, vises en kvittering.
