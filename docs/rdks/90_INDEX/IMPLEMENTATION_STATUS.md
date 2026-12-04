@@ -2,6 +2,10 @@
 
 Status vises under topmenuen. En kvittering efter genforsøg kræver en bekræftelse for den samme tur og den samme konto. Den afgrænsede afprøvning dækker lokal gemning uden net og genforsøg med den oprindelige tur. GitHub-kontrol og offentlig udgivelse afventer.
 
+## 4. december — statusskift i GitHubs læserliste
+
+Råcacheoprydningen kan lokalt genlæse alle statuslister én gang, når en verificeret kildekontrol uden cacheadgang ses både i kø og aktiv med samme identitet. Den nye læsning skal selv bekræfte ejeren og en fuldstændig oversigt uden modstrid, før de eksisterende kontroller fortsætter. Samme status gentaget, en mulig råcachelæser, flere forsøg eller ændret kørselsidentitet giver ingen adgang til oprydning. Den lokale prøve reproducerer stoppet. Det oprindelige GitHub-svar for #456 er ukendt. GitHub-kontrol og drift afventer.
+
 ## 4. december — automatisk nyt forsøg efter ufuldstændig læserliste
 
 Når oplysningerne om aktive GitHub-kørsler er ufuldstændige før DMI, kan den eksisterende vejrvagt bestille én frisk almindelig kørsel efter en bekræftet afgørelse med nul sletninger. Vagten verificerer det afsluttede forløb og det aktuelle vindue. Den friske kørsel skal genopbygge beviset for læserne og råkopierne, før den kan slette eller hente vejr. Et uafklaret sletteudfald udløser fortsat ingen automatisk genstart. GitHub-kontrol og ordinær afprøvning afventer.
@@ -9,6 +13,10 @@ Når oplysningerne om aktive GitHub-kørsler er ufuldstændige før DMI, kan den
 ## 4. december — afgrænset kontrol af kildeproducenten
 
 En lokal ændring genbruger den eksisterende kontrolvej for afgrænsede ændringer af kildebevisets producerende eller læsende kode. En rettelse af producenten og dens egne prøver beholder seks normale mål, inklusive den gennemgående prøve af begge ender og valideringen af den kvalificerede baseline. Ændringer af den fælles integrationsprøve sammen med producenten, andre fælles filer, PostgreSQL, baseline, begge ender eller workflowet vælger fortsat otte mål. Beskyttede input og uafhængig gennemgang vurderes som før. Den præcise kvalifikation og målte tidsbesparelse i GitHub afventer.
+
+## 4. december — separat oprydning af arbejdskopier til vejrhentning
+
+I #429 var alle 7.111 filer fra det ældste kompakte checkpoint bekræftet bevaret. Oprydningen afventede resultatet fra sletningen af den rå DMI-kopi. Den lokale rettelse starter med kontrollen af den krypterede kopi efter samme verificerede udgivelse og med fuld bevaringskvittering og genlæste kopier og læsere. DMI-oprydningen fortsætter efter et afklaret udfald. Den afgrænsede prøve dækker de tre råkopier og et uafklaret sletteudfald. Den historiske kopi kræver fortsat et nyt fuldt bevaringsbevis. GitHub og drift afventer.
 
 ## 4. december — genlæsning af GitHub-job ved oprydning af vejrkopier
 

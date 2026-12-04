@@ -246,6 +246,14 @@ function activeOrdinaryOwner(run, repository, sourceHead, ownerRunId) {
     && run.triggering_actor?.login === 'github-actions[bot]';
 }
 
+function sameQueuedSourceValidation(queued, active) {
+  // GitHub builds these status pages separately. All non-lifecycle fields
+  // must still describe the same invocation of the exact source workflow.
+  const identity = ({status, updated_at, run_started_at, ...run}) => run;
+  return queued.status === 'queued' && active.status === 'in_progress'
+    && queued.path === PR_SOURCE_VALIDATION && isDeepStrictEqual(identity(queued), identity(active));
+}
+
 async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, getJson}) {
   const hold = reason => ({status: 'HOLD', reason});
   const actions = '/repos/' + repository + '/actions';
@@ -253,22 +261,27 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
     status, data: await getJson(actions + '/runs?status=' + status + '&per_page=100'),
   })));
   const runs = new Map();
-  let countMismatch = false;
+  let censusChanged = false;
   let ownerPageIncomplete = false;
   for (const {status, data} of requests) {
     if (!Array.isArray(data?.workflow_runs) || !Number.isSafeInteger(data.total_count)
         || data.total_count < 0 || data.total_count > 100 || data.workflow_runs.length > 100) {
       return hold('incomplete-reader-inventory');
     }
-    if (data.total_count !== data.workflow_runs.length) countMismatch = true;
+    if (data.total_count !== data.workflow_runs.length) censusChanged = true;
     if (status === 'in_progress') ownerPageIncomplete = data.total_count > data.workflow_runs.length;
     for (const run of data.workflow_runs) {
-      if (!Number.isSafeInteger(run?.id) || run.id < 1 || runs.has(run.id) || run.status !== status
+      if (!Number.isSafeInteger(run?.id) || run.id < 1 || run.status !== status
           || run.conclusion !== null || run.repository?.full_name !== repository
           || typeof run.path !== 'string' || !/^\.github\/workflows\/[a-zA-Z0-9_.-]+\.ya?ml$/.test(run.path)
           || typeof run.head_branch !== 'string' || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')
           || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) {
         return hold('incomplete-reader-inventory');
+      }
+      const existing = runs.get(run.id);
+      if (existing) {
+        if (!sameQueuedSourceValidation(existing, run)) return hold('incomplete-reader-inventory');
+        censusChanged = true;
       }
       runs.set(run.id, run);
     }
@@ -300,12 +313,12 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
   if (legacyJobs.some(jobs => jobs?.total_count !== 0 || !Array.isArray(jobs.jobs) || jobs.jobs.length !== 0)) {
     return hold('legacy-reader-not-proved-inert');
   }
-  if (countMismatch) return {status: 'COUNT_MISMATCH'};
+  if (censusChanged) return {status: 'CENSUS_CHANGED'};
   return {status: 'CLEAR', checkedRuns: runs.size, inertLegacy: potentialLegacy.length};
 }
 
-// The caller holds the production queue. A count/page race can be reread once
-// only when the rows already seen contain no separate reason to hold.
+// Under the production lock, only a fully clear new census can resolve a
+// transient count or status-page inconsistency with no known reader conflict.
 export async function readRawCacheReaderActivity({repository, sourceHead, ownerRunId, getJson}) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? '')
       || !/^[a-f0-9]{40}$/.test(sourceHead ?? '')
@@ -314,9 +327,9 @@ export async function readRawCacheReaderActivity({repository, sourceHead, ownerR
   }
   const scope = {repository, sourceHead, ownerRunId, getJson};
   const first = await readRawCacheReaderCensus(scope);
-  if (first.status !== 'COUNT_MISMATCH') return first;
+  if (first.status !== 'CENSUS_CHANGED') return first;
   const updated = await readRawCacheReaderCensus(scope);
-  return updated.status === 'COUNT_MISMATCH'
+  return updated.status === 'CENSUS_CHANGED'
     ? {status: 'HOLD', reason: 'incomplete-reader-inventory'}
     : updated;
 }

@@ -2,9 +2,17 @@
 
 Når du afslutter en ravtur, vises beskeden under topmenuen. Hvis turen endnu kun er gemt på enheden, står der, at den venter på at blive sendt. Når RavRadar har bekræftet modtagelsen, vises en kvittering.
 
+## 4.0.603 — genlæsning ved statusskift i GitHub
+
+Hvis GitHub viser den samme verificerede kildekontrol både i kø og aktiv, læser råcacheoprydningen hele oversigten én gang mere. Oprydningen kræver en fuldstændig ny oversigt. En mulig læser af råkopierne stopper fortsat oprydningen.
+
 ## 4.0.603 — genstart efter ufuldstændigt svar om aktive vejrjob
 
 Hvis GitHub giver en ufuldstændig liste over aktive kørsler før vejrhentningen, kan vejrvagten bestille ét nyt almindeligt forsøg efter bekræftet stop med nul sletninger. Det nye forsøg kontrollerer læserne og kopierne på ny.
+
+## 4.0.603 — separat oprydning af arbejdskopier til vejrhentning
+
+Efter verificeret udgivelse kommer den ældre krypterede arbejdskopi først i oprydningen, når alle dens filer er bekræftet bevaret. Oprydningen af de rå DMI-kopier fortsætter efter bekræftet sletning af arbejdskopien, eller når kontrollen viser, at dens sletning aldrig blev sendt.
 
 ## 4.0.603 — genlæsning af GitHub-job ved oprydning af vejrkopier
 

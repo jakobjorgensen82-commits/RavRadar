@@ -124,6 +124,21 @@ export function canRequestFreshWeatherAfterRawHold(decision) {
     && (decision.reason === 'possible-raw-reader-active-or-queued' || decision.reason === 'incomplete-reader-inventory');
 }
 
+export async function closeWeatherCacheCopies({ closeCompact, closeRaw }) {
+  if (closeCompact) {
+    const held = { status: 'HOLD', reason: 'compact-progress-delete-outcome-unconfirmed', retiredCount: 0 };
+    try {
+      const result = await closeCompact();
+      const settled = result?.status === 'RETIRED' || result?.status === 'ABSENCE_VERIFIED'
+        || (result?.status === 'HOLD' && result.writeOutcome === 'not-sent');
+      if (!settled) return held;
+    } catch {
+      return held;
+    }
+  }
+  return closeRaw();
+}
+
 async function main(mode, env) {
   const savedCoverage = mode === '--close-saved-overlap';
   const writeDecision = mode === '--write-decision';
@@ -195,27 +210,33 @@ async function main(mode, env) {
     requireScope(result.status === 'FOUND');
   };
   const protectedReaders = createRawRotationProtectedMetadataReaders();
-  const decision = await closeRawCacheOverlapFromHandoff({bytes, scope, githubToken, getJson,
-    verifyArtifactProducer, savedCoverage, ...protectedReaders});
-  if (savedCoverage && decision.status === 'READY' && env.RAVRADAR_COMPACT_RETIRE_PROOF) {
+  const closeCompact = savedCoverage && env.RAVRADAR_COMPACT_RETIRE_PROOF ? async () => {
+    let receipt, successor;
     try {
       requireScope(Buffer.byteLength(env.RAVRADAR_COMPACT_RETIRE_PROOF) <= 2048);
-      const receipt = JSON.parse(env.RAVRADAR_COMPACT_RETIRE_PROOF);
-      const successor = await authenticateSavedRawRotationHandoff({ bytes, scope, verifyArtifactProducer, ...protectedReaders });
-      const { boundary, published } = successor;
-      const verifyOwner = async () => {
-        await verifyArtifactProducer();
-        await verifyRawCacheRotationOwner({ sourceHead: scope.sourceHead, ownerRunId: Number(scope.runId),
-          publishedSourceHead: published.bSourceHead, boundary, bVersion: published.bVersion, sVersion: published.sVersion,
-          restoredSuccessor: successor, getJson, ...protectedReaders });
-      };
-      const compact = await retireVerifiedCompactProgress({ receipt, scope,
-        pairSha256: successor.receipt.protectedPairSha256, githubToken, getJson, verifyOwner });
-      console.log('COMPACT_PROGRESS_ROTATION_' + compact.status + (compact.reason ? ' ' + compact.reason : ''));
+      receipt = JSON.parse(env.RAVRADAR_COMPACT_RETIRE_PROOF);
+      successor = await authenticateSavedRawRotationHandoff({ bytes, scope, verifyArtifactProducer, ...protectedReaders });
     } catch {
       console.log('COMPACT_PROGRESS_ROTATION_EVIDENCE_UNAVAILABLE');
+      return { status: 'HOLD', writeOutcome: 'not-sent' };
     }
-  }
+    const { boundary, published } = successor;
+    const verifyOwner = async () => {
+      await verifyArtifactProducer();
+      await verifyRawCacheRotationOwner({ sourceHead: scope.sourceHead, ownerRunId: Number(scope.runId),
+        publishedSourceHead: published.bSourceHead, boundary, bVersion: published.bVersion, sVersion: published.sVersion,
+        restoredSuccessor: successor, getJson, ...protectedReaders });
+    };
+    const compact = await retireVerifiedCompactProgress({ receipt, scope,
+      pairSha256: successor.receipt.protectedPairSha256, githubToken, getJson, verifyOwner });
+    console.log('COMPACT_PROGRESS_ROTATION_' + compact.status + (compact.reason ? ' ' + compact.reason : ''));
+    return compact;
+  } : null;
+  const decision = await closeWeatherCacheCopies({
+    closeCompact,
+    closeRaw: () => closeRawCacheOverlapFromHandoff({ bytes, scope, githubToken, getJson,
+      verifyArtifactProducer, savedCoverage, ...protectedReaders }),
+  });
   if (writeDecision) {
     const untrusted = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     const receipt = projectRawRotationDecision(scope, untrusted.privateProofSha256, decision);

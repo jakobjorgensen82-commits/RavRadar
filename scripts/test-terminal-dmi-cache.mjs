@@ -472,6 +472,39 @@ assert.deepEqual(await readActivity([ordinaryOwner, isolatedReview], reviewedFil
   {status: 'CLEAR', checkedRuns: 2, inertLegacy: 0});
 assert.deepEqual(workflowReads, [headSha, isolatedReview.head_sha].map(ref =>
   '/repos/' + repository + '/contents/' + PR_SOURCE_VALIDATION + '?ref=' + ref));
+const activeReview = {
+  ...isolatedReview, status: 'in_progress',
+  run_started_at: '2026-09-11T14:56:01Z', updated_at: '2026-09-11T14:56:02Z',
+};
+function readReviewDuringQueueTransition({
+  active = activeReview, nextQueued = [], nextActive = [ordinaryOwner, activeReview], readWorkflow = reviewedFile,
+} = {}) {
+  let censusReads = 0;
+  let changed = false;
+  return readActivity([], route => {
+    if (route.includes('/contents/')) return readWorkflow(route);
+    const status = new URL(route, 'https://example.invalid').searchParams.get('status');
+    if (status === 'queued') changed = censusReads++ > 0;
+    const matches = status === 'queued' ? (changed ? nextQueued : [isolatedReview])
+      : status === 'in_progress' ? (changed ? nextActive : [ordinaryOwner, active]) : [];
+    return {total_count: matches.length, workflow_runs: matches};
+  }).then(activity => ({activity, censusReads}));
+}
+assert.deepEqual(await readReviewDuringQueueTransition(), {
+  activity: {status: 'CLEAR', checkedRuns: 2, inertLegacy: 0}, censusReads: 2,
+});
+assert.deepEqual(await readReviewDuringQueueTransition({active: {...activeReview, head_sha: '7'.repeat(40)}}), {
+  activity: {status: 'HOLD', reason: 'incomplete-reader-inventory'}, censusReads: 1,
+});
+assert.deepEqual(await readReviewDuringQueueTransition({readWorkflow: () => undefined}), {
+  activity: {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'}, censusReads: 1,
+});
+assert.deepEqual(await readReviewDuringQueueTransition({nextQueued: [queuedAudit]}), {
+  activity: {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'}, censusReads: 2,
+});
+assert.deepEqual(await readReviewDuringQueueTransition({nextQueued: [isolatedReview]}), {
+  activity: {status: 'HOLD', reason: 'incomplete-reader-inventory'}, censusReads: 2,
+});
 assert.deepEqual(await readActivity([ordinaryOwner, isolatedReview, queuedAudit], reviewedFile),
   {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'});
 for (const review of [
