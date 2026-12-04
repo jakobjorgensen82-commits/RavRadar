@@ -1,3 +1,7 @@
+## 4. december — automatisk nyt forsøg efter ufuldstændig læserliste
+
+Når oplysningerne om aktive GitHub-kørsler er ufuldstændige før DMI, kan den eksisterende vejrvagt bestille én frisk almindelig kørsel efter en bekræftet afgørelse med nul sletninger. Vagten verificerer det afsluttede forløb og det aktuelle vindue. Den friske kørsel skal genopbygge beviset for læserne og råkopierne, før den kan slette eller hente vejr. Et uafklaret sletteudfald udløser fortsat ingen automatisk genstart. GitHub-kontrol og ordinær afprøvning afventer.
+
 ## 4. december — afgrænset kontrol af kildeproducenten
 
 En lokal ændring genbruger den eksisterende kontrolvej for afgrænsede ændringer af kildebevisets producerende eller læsende kode. En rettelse af producenten og dens egne prøver beholder seks normale mål, inklusive den gennemgående prøve af begge ender og valideringen af den kvalificerede baseline. Ændringer af den fælles integrationsprøve sammen med producenten, andre fælles filer, PostgreSQL, baseline, begge ender eller workflowet vælger fortsat otte mål. Beskyttede input og uafhængig gennemgang vurderes som før. Den præcise kvalifikation og målte tidsbesparelse i GitHub afventer.
