@@ -10,6 +10,10 @@ Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHu
 
 Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Rettelse #1241 ligger på hovedgrenen efter bestået kildekontrol #1962. Virkningen i en ordinær vejrkørsel afventer.
 
+## 4. december — størrelser i den almindelige private vejrkvittering
+
+Den verificerede udgivelse af den private vejrpakke kan nu vise pakkens rå indholdsstørrelse og de faktisk gemte arkivbytes. Udgiveren læser kun det lille kanoniske manifest og matcher det med den genlæste arkivbeskrivelse. Målingen pakker ikke indholdet igen. GitHub-kvalifikation og aflæsning fra en almindelig kørsel afventer.
+
 ## 3. december — genlæsning af håndbogens nødkladder
 
 Et afbrudt svar efter central gemning kunne efterlade en kladde, selv om forslaget allerede lå i databasen. Det normale genforsøg genlæser først kladdens præcise ID for den fangede konto. Den lokale kopi fjernes efter match af ejer og indhold. En ukendt genlæsning eller et indholdsafvigende svar bevarer kladden. Lokal målprøve består. Hosted kvalifikation og offentlig levering afventer.
