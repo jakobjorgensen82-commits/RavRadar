@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
+import { createCoastalPartWeatherCoverage, formatCoastalPartWeatherCoverageSummary } from './lib/zone-mode-weather-coverage.mjs';
 import { auditForecastShareProjectionFiles } from './build-forecast-share-projection.mjs';
 import path from 'node:path';
 import { publicDeliveryTransportEntries } from '../js/services/public-delivery-transport-binding.js';
@@ -1236,15 +1237,16 @@ export function projectLf7WaterRoutingAcceptance(full, diagnostics, routing) {
   return finishLf7WaterRoutingAcceptance(values, observation);
 }
 
-// The normal CLI audits the persisted compact format. Qualify one existing
-// public hour at a time, retaining only LF7 water scalars, never rehydrating PARTs.
+// Qualify one persisted public hour at a time. Observing the accepted files
+// is optional and never controls which files are read or accepted.
 export async function projectLf7WaterRoutingAcceptanceFromPublicHours(full, diagnostics, routing, {
-  manifest, liveDirectory,
+  manifest, liveDirectory, coastalWeatherCoverage,
 } = {}) {
   const prepared = prepareLf7WaterRoutingAcceptance(full, diagnostics, routing);
   if (prepared.status === 'UNKNOWN') return prepared;
   const { parts, observation } = prepared;
   const values = [];
+  let coverage = coastalWeatherCoverage;
   try {
     assertRavScoreModelBinding(manifest?.ravScoreModelBinding);
     if (manifest.datasetId !== full.datasetId || manifest.generatedAt !== full.generatedAt
@@ -1279,6 +1281,11 @@ export async function projectLf7WaterRoutingAcceptanceFromPublicHours(full, diag
         // The normal projection copies these scalars without rounding. Its
         // omitted/undefined and explicit-null values share the producer's ?? null.
         values.push([partId, entry.key, weather.waterLevelCm ?? null, weather.waterLevelTrendCm3h ?? null]);
+      }
+      try {
+        coverage?.observeAuthenticatedHour(entry.key, publicParts);
+      } catch {
+        coverage = undefined; // Only the optional diagnostic stops.
       }
     }
   } catch { return lf7Unknown('PUBLIC_HOUR_UNQUALIFIED'); }
@@ -2440,15 +2447,30 @@ async function main() {
     startup, startupText, details, detailsText, coastalPartsText, zoneRegistryText, manifest,
     lf7WaterRoutingDiagnostics, waterRoutingConfiguration,
   });
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  let coastalWeatherCoverage;
+  if (process.env.GITHUB_ACTIONS === 'true' && process.env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE === 'true'
+    && summaryPath && path.isAbsolute(summaryPath)) {
+    try {
+      coastalWeatherCoverage = createCoastalPartWeatherCoverage(full);
+    } catch { /* Optional reporting must preserve the actual audit outcome. */ }
+  }
   report.lf7WaterRoutingAcceptance = await projectLf7WaterRoutingAcceptanceFromPublicHours(
     full, lf7WaterRoutingDiagnostics, waterRoutingConfiguration,
-    { manifest, liveDirectory: path.dirname(manifestPath) },
+    { manifest, liveDirectory: path.dirname(manifestPath), coastalWeatherCoverage },
   );
   cliFailureState.phase = 'CREATE_OUTPUT_DIRECTORY';
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   cliFailureState.phase = 'WRITE_REPORT';
   await fs.writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`);
   cliFailureState.reportWritten = true;
+  if (coastalWeatherCoverage) {
+    // The audit JSON is sealed for deployment/reentry and can be compared to
+    // older exact hashes. Keep only the optional measurements in the summary.
+    try {
+      await fs.appendFile(summaryPath, formatCoastalPartWeatherCoverageSummary(coastalWeatherCoverage.result()));
+    } catch { /* Optional reporting must preserve the actual audit outcome. */ }
+  }
   console.log([
     `Integreret RavScore public runtime: ${report.status}`,
     `${report.coverage.zoneCount}/${report.coverage.expectedZoneCount} zoner`,
