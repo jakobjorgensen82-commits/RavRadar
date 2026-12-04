@@ -716,6 +716,10 @@ De konkrete controller-/kildeejere får naturligt sourceControls-ansvar med begg
 
 <!-- RAVRADAR_ACTIVE_ENTRY_START -->
 
+## 4. december — kildekategori i de syv kystzoners historikrapport
+
+Den afgrænsede kandidat optæller strømfortidens kildekategori, mens de valgte kilder stadig har deres oprindelige oplysninger. Optællingen bruger kun de fortidstimer, hvor beregningen faktisk bekræfter en strømværdi. Manglende og modstridende oplysninger vises som ukendte. De lokale prøver dækker rapport og almindelig beregning. Faktiske kategorital afventer en ordinær vejrkørsel med kandidaten.
+
 ## Drift frem for brede historiske kontrolkrav
 
 Standardkildekontrollen består nu af otte faste kommandoer og de relevante hele prøver for de faktisk ændrede funktioner. Den eksisterende CURRENT-fortegnelse vælger disse fra den faktiske Git-diff; kun bytebeviste rene versionsskift fritages for en særskilt funktionsprøve. Et ukendt testansvar bliver tydeligt afvist frem for automatisk at starte 82 historiske kommandoer. Den store samlede601-ændring kan derfor stadig vælge væsentligt flere end otte mål; en lille delingsændring vælger tre relevante ekstra mål. Der påstås ingen historisk blanketudførelse eller SQL-kvalifikation fra denne kerne. Eksisterende native- og nationalfaser bevarer deres eget faktiske bevis. Den aktuelle pakkelæser kræver relevante entrypoints og bindinger, mens historiske whole-map-prøver bruger deres eget autentiske gamle input.

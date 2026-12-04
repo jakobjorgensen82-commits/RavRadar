@@ -16,7 +16,7 @@ import { mergeActiveNativeLiveCurrentPilotIntoRecord } from './lib/protected-liv
 import { copernicusLiveRecordProjectionSha256 } from './lib/live-current-pilot.mjs';
 import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
 import {
-  safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
+  observeLf7ReplayCurrentCollections, safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
   safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { buildPublicWeatherSourceAge } from '../js/core/ravscore-public-weather-source-age.js';
@@ -1054,6 +1054,40 @@ test('normal current history comparison uses the same UTC hour and reports only 
   assert.equal(heldHistory.replayedVerifiedRows, 1, 'Only the observed interval may contribute replay rows');
   assert.equal(heldHistory.replayedNamedOtherCollectionReferences, 1);
   assert.equal(heldHistory.replayedForbiddenCollectionReferences, undefined);
+
+  const vector = (offset, collection) => ({ time: time(offset), currentSpeedMps: 0.123456789,
+    currentDirectionDeg: 90, currentUMps: 0.123456789, currentVMps: 0,
+    currentProvenance: { status: 'verified', collection, nativeCell: 'private-point' } });
+  const fallbackTuple = vector(-26, 'dkss_idw');
+  fallbackTuple.sources = { current: fallbackTuple.currentProvenance };
+  fallbackTuple.currentProvenance = { status: 'unverified' };
+  const priorityProjected = [{ record: { hourly: [fallbackTuple, vector(-25, 'dkss_lf'),
+    vector(-24, 'dkss_idw'), vector(-23, undefined), vector(-22, 'dkss_lf'), vector(0, 'dkss_lf')] } },
+  { record: { hourly: [vector(-24, 'dkss_lf'), { time: time(-26),
+    currentProvenance: { status: 'verified', collection: 'dkss_lf' } }] } }];
+  const compacted = { ravScoreState: { rows }, recovery: { hourly: [
+    ...[-26, -25, -24, -23, 0].map(offset => ({ time: time(offset), currentProvenance: { status: 'verified' } })),
+    { time: time(-21), currentProvenance: { status: 'unverified' } },
+  ] } };
+  const inputAt = source.indexOf('observeLf7ReplayCurrentCollections(recoverySources, partForecastStartAt)');
+  const scoreAt = source.indexOf('productionSeries = buildRavScoreProductionPartSeries(', inputAt);
+  const traceAt = source.lastIndexOf('if (traceLf7History) {');
+  const traceEnd = source.indexOf('const sanitizedTraceHour', traceAt);
+  assert.ok(inputAt > 0 && scoreAt > inputAt && traceAt > scoreAt && traceEnd > traceAt);
+  const lf7ObservedHistoryParts = new Map();
+  vm.runInNewContext(source.slice(traceAt, traceEnd), {
+    traceLf7History: true, safeLf7CurrentHistoryPart, lf7ObservedHistoryParts, part,
+    partForecastStartAt: reference, productionSeries: compacted, initialSelection: { source: 'EXISTING_INTEGRATED' },
+    establishedNativeCurrentOrigin: {}, lf7ReplayCollections: observeLf7ReplayCurrentCollections(priorityProjected, reference),
+  });
+  const compactReport = summarizeLf7CurrentHistory(new Set([part.partId]), lf7ObservedHistoryParts);
+  assert.equal(compactReport.replayedVerifiedRows, 4);
+  assert.equal(compactReport.replayedUnverifiedRows, 1);
+  assert.equal(compactReport.replayedNamedOtherCollectionReferences, 1);
+  assert.equal(compactReport.replayedForbiddenCollectionReferences, 1);
+  assert.equal(compactReport.replayedUnresolvedCollectionReferences, 2);
+  assert.doesNotMatch(JSON.stringify(compactReport), /private-point|0\.123456789|dkss_idw|dkss_lf|2026-/);
+
   const corrupt = state(0, 9, 48);
   assert.deepEqual(safeCurrentHistoryComparison({ ...data, stateRows: [corrupt] }), [
     { validAt: time(0), status: 'UNOBSERVED' },
