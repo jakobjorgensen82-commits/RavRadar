@@ -220,6 +220,50 @@ const ordinaryContract = {
   job: ordinaryName[1] + ' / build-and-prepare',
   step: SOURCE_GATE_STEP,
 };
+{
+  const run = makeMainRun(ordinaryContract, {
+    id: 352, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure',
+    head_repository: { full_name: env.GITHUB_REPOSITORY }, updated_at: '2026-09-12T02:00:00Z',
+  });
+  const root = '/repos/' + env.GITHUB_REPOSITORY + '/actions/runs/' + run.id;
+  for (const [mode, reason] of [
+    ['skipped', null],
+    ['failed-source', 'later-source-not-green'],
+    ['rerun', 'incomplete-later-jobs'],
+    ['duplicate', 'incomplete-later-jobs'],
+    ['wrong-attempt', 'incomplete-later-jobs'],
+    ['short-page', 'incomplete-later-jobs'],
+  ]) {
+    const jobs = Array.from({ length: 19 }, (_, index) => makeMainJob(ordinaryContract, {
+      id: 500 + index, run_id: run.id, head_branch: 'main', name: 'other-job-' + index, steps: [],
+    }));
+    jobs[18].name = ordinaryContract.job;
+    jobs[18].conclusion = 'failure';
+    jobs[18].steps = [{ name: ordinaryContract.step, status: 'completed',
+      conclusion: mode === 'failed-source' ? 'failure' : 'skipped', completed_at: run.updated_at }];
+    if (mode === 'duplicate') jobs[18].id = jobs[0].id;
+    if (mode === 'wrong-attempt') jobs[18].run_attempt = 2;
+    const requests = [];
+    const decision = await inspectLaterMainEvidence({ env, proofTime: Date.parse(proofTime), record: proof,
+      getJson: async route => {
+        if (route.includes('/actions/workflows/')) {
+          const current = route.includes('/' + ordinaryContract.workflowId + '/runs');
+          return { total_count: current ? 1 : 0, workflow_runs: current ? [run] : [] };
+        }
+        requests.push(route.slice(root.length));
+        if (route === root) {
+          return mode === 'rerun' && requests.length > 1 ? { ...run, run_attempt: 2 } : run;
+        }
+        if (route === root + '/jobs?filter=latest&per_page=10&page=1') return { total_count: 19, jobs: jobs.slice(0, 10) };
+        assert.equal(route, root + '/jobs?filter=latest&per_page=10&page=2');
+        return { total_count: 19, jobs: jobs.slice(10, mode === 'short-page' ? 18 : 19) };
+      },
+    });
+    assert.equal(decision?.reason ?? null, reason, mode);
+    if (reason === null) assert.deepEqual(requests, ['', '/jobs?filter=latest&per_page=10&page=1',
+      '/jobs?filter=latest&per_page=10&page=2', '']);
+  }
+}
 for (const [stepStatus, stepConclusion, expectedReason, wrongJob] of [
   ['completed', 'failure', 'later-source-not-green', false],
   ['in_progress', null, 'later-source-unresolved', false],
@@ -464,10 +508,12 @@ for (const oldLocator of [null,{contractId:'weather-source-current-change-v4',ex
 for (const [main, renewalState, later, expected] of [
   [{required:true,mainAvailability:'MISSING'},'EXPIRED',null,'source-proof-renewal-required'],
   [{required:true,mainAvailability:'MISSING'},'MISSING',null,'source-proof-renewal-required'],
+  [{required:true,mainAvailability:'MISSING'},'INCOMPLETE_JOB_PROJECTION',null,'source-proof-renewal-required'],
   [{required:true,mainAvailability:'MISSING'},'UNPROVED',null,'targeted-source-proof-unavailable'],
   [{required:true,mainAvailability:'UNPROVED',reason:'main-source-proof-discovery-unavailable'},'EXPIRED',null,'main-source-proof-discovery-unavailable'],
   [{required:true,mainAvailability:'UNPROVED',reason:'later-source-not-green'},'EXPIRED',null,'later-source-not-green'],
   [{required:true,mainAvailability:'UNPROVED',reason:'later-source-unresolved'},'EXPIRED',null,'later-source-unresolved'],
+  [{required:true,mainAvailability:'UNPROVED',reason:'later-source-unresolved'},'INCOMPLETE_JOB_PROJECTION',null,'later-source-unresolved'],
 ]) {
   const current={...env,GITHUB_OUTPUT:'synthetic-source-renewal-output'};let writes=0;
   const result=await runNormalCheck(null,current,digest,pullApi({artifacts:[]}),

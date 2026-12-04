@@ -462,6 +462,38 @@ test('Recovery metadata reads only the exact first attempt and rejects a partial
   readCode('WEATHER_CADENCE_READ_ARGUMENT_REJECTED'));
 });
 
+test('A terminal owner order uses small pages of the pinned first attempt only', async () => {
+  const run = {
+    id: 41123456789, run_attempt: 1, head_sha: 'a'.repeat(40), head_branch: 'main',
+    path: '.github/workflows/watch-missed-weather-schedule.yml', event: 'workflow_dispatch',
+    status: 'completed', conclusion: 'failure', updated_at: '2026-12-04T00:40:04Z',
+    repository: { full_name: readOptions.repository }, head_repository: { full_name: readOptions.repository },
+  };
+  const jobs = { total_count: 1, jobs: [{
+    id: 1, run_id: run.id, run_attempt: 1, head_sha: run.head_sha, head_branch: 'main',
+    name: 'dispatch', status: 'completed', conclusion: 'skipped', steps: [],
+  }] };
+  const root = 'https://api.github.com/repos/' + readOptions.repository + '/actions/runs/' + run.id;
+  for (const rerun of [false, true]) {
+    const calls = [];
+    const response = readWeatherCadenceGithub({
+      ...readOptions, kind: 'recovery-jobs', recoveryRunId: String(run.id), terminalRecoveryRun: run,
+      request: async (url, request) => {
+        assert.equal(request.method, 'GET');
+        calls.push(url.slice(root.length));
+        if (url === root) {
+          return readResponse(200, rerun && calls.length > 1 ? { ...run, run_attempt: 2 } : run);
+        }
+        assert.equal(url, root + '/jobs?filter=latest&per_page=10&page=1');
+        return readResponse(200, jobs);
+      },
+    });
+    if (rerun) await assert.rejects(response, readCode('WEATHER_CADENCE_READ_METADATA_REJECTED'));
+    else assert.deepEqual(await response, jobs);
+    assert.deepEqual(calls, ['', '/jobs?filter=latest&per_page=10&page=1', '']);
+  }
+});
+
 test('Cadence metadata retries only 502/503/504 with bounded delays and unchanged GET scope', async () => {
   for (const status of [502, 503, 504]) {
     const calls = [], waits = [];

@@ -4,6 +4,7 @@ import {
   decideSourceGate,
   discoverPullRequestSourceGate,
   discoverMainSourceGate,
+  finishLaterMainSourceInspection,
   inspectSourceProofRenewalMetadata,
   sourceGateRecord,
   SOURCE_GATE_CONTRACT,
@@ -27,6 +28,14 @@ async function writeJson(path, value) {
   await fs.writeFile(path, `${JSON.stringify(value)}\n`);
 }
 
+async function renewIncompleteJobProjection(context, access) {
+  const { sourceImpactEvidenceBudget } = await import('./native-postgres-evidence.mjs');
+  const { remaining } = sourceImpactEvidenceBudget(access.getJson, access.getArtifactZip);
+  const history = await finishLaterMainSourceInspection({ env: context, proofTime: 0,
+    record: { runId: String(context.GITHUB_RUN_ID) }, getJson: access.getJson, remaining });
+  return history ? { decision: history } : { renewalState: 'INCOMPLETE_JOB_PROJECTION' };
+}
+
 async function verifiedTargetedSourceProof(record, context, sourceTreeSha256, access) {
   try {
     const { decideTargetedSourceGate, discoverTargetedSourceGate } = await import('./source-targeted-consumer.mjs');
@@ -42,6 +51,8 @@ async function verifiedTargetedSourceProof(record, context, sourceTreeSha256, ac
     let found;
     if (!locator) {
       found = await discoverTargetedSourceGate(context, sourceTreeSha256, { ...access, readGit });
+      if (found.frontierAvailability === 'INCOMPLETE_JOB_PROJECTION')
+        return await renewIncompleteJobProjection(context, access);
       if (!found.locator || found.requiresVerification !== true)
         return { renewalState: ['MISSING','EXPIRED'].includes(found.frontierAvailability) ? found.frontierAvailability : 'UNPROVED' };
       locator = found.locator;
@@ -54,6 +65,8 @@ async function verifiedTargetedSourceProof(record, context, sourceTreeSha256, ac
     if (!decision.required) return { decision, record: locator };
     if (decision.reason !== 'targeted-source-proof-unavailable') return { decision, record: locator };
     found ??= await discoverTargetedSourceGate(context, sourceTreeSha256, { ...access, readGit });
+    if (found.frontierAvailability === 'INCOMPLETE_JOB_PROJECTION')
+      return await renewIncompleteJobProjection(context, access);
     if (['MISSING','EXPIRED'].includes(found.frontierAvailability))
       return { decision, renewalState: found.frontierAvailability };
     if (!found.receipt || found.requiresVerification !== true) return { decision };
@@ -105,6 +118,7 @@ if (mode === 'digest' || mode === 'impact-digest') {
     if (mode === 'impact-digest' && ![
       'COMPLETE_DIFF_REQUIRES_FULL', 'CUMULATIVE_DIFF_REQUIRES_FULL',
       'FULL_BASELINE_NOT_QUALIFIED', 'NO_QUALIFIED_FULL_ANCESTOR', 'TARGETED_PRECONDITION_UNAVAILABLE',
+      'TARGETED_BASE_STEP_PROJECTION_INCOMPLETE',
     ].includes(reasonCode)) throw new Error('Source impact FULL reason differs from the fixed contract');
     const sourceTreeSha256 = sourceTreeContentSha256('HEAD');
     const artifactName = sourceTreeProofArtifactName({
@@ -185,7 +199,7 @@ if (mode === 'digest' || mode === 'impact-digest') {
         await writeJson(locatorPath, record);
       }
     }
-    if (decision.required && ['MISSING','EXPIRED'].includes(renewalState)
+    if (decision.required && ['MISSING','EXPIRED','INCOMPLETE_JOB_PROJECTION'].includes(renewalState)
         && (!targeted?.decision || ['targeted-source-proof-unavailable',
           'source-history-inspection-limit'].includes(decision.reason))) {
       // Permission to RUN a new complete source validation, never permission
