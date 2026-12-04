@@ -3378,13 +3378,15 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const expertAddress=readGit(['ls-tree',realHead,'--','supabase/migrations/'+expert.filename]).length!==0;
   const {BACKUP_ADMIN_PRIVACY_MIGRATION:backup}=await import('./lib/backup-admin-privacy-source.mjs');
   const backupPrivacy=readGit(['ls-tree',realHead,'--','supabase/migrations/'+backup.filename]).length!==0;
-  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard}=await import('./lib/account-session-activity-guard-source.mjs');
+  const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard, ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission}=
+    await import('./lib/account-session-activity-guard-source.mjs');
   const sessionGuard=readGit(['ls-tree',realHead,'--','supabase/migrations/'+guard.filename]).length!==0;
+  const hasAdmission=readGit(['ls-tree',realHead,'--','supabase/migrations/'+admission.filename]).length!==0;
   const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share}=await import('./lib/statistics-preference-profile-share-source.mjs');
   const statisticsShare=readGit(['ls-tree',realHead,'--','supabase/migrations/'+share.filename]).length!==0;
   assert.equal(input.sqlFiles,(scalarWalk?82:81)+Number(hasTripErasure)+automaticOffCount
     +Number(distinctPrivacy)+Number(boundedPrivacy)+Number(noticeDelivery)+Number(expertAddress)+Number(backupPrivacy)
-    +Number(sessionGuard)+Number(statisticsShare));
+    +Number(sessionGuard)+Number(statisticsShare)+Number(hasAdmission));
   const tripErasureRecovery={migration:TRIP_ERASURE_RECOVERY_MIGRATION,
     migrationSha256:hasTripErasure?cryptoHash('sha256').update(readGit(['cat-file','blob',realHead+':'+tripSql])).digest('hex'):null,
     actualPostgres:true,syntheticSqlHost:true,realGoTrue:false,accountClaimCommitRefusesHold:true,
@@ -3416,6 +3418,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   const statisticsPreferenceProfileShare={migrationSha256:share.sha256,setterBodySha256:share.setterBodySha256,
     sqlExecuted:true,actualPostgres:true,catalogIdentityPreserved:true,predecessorRefusalVerified:true,
     roleAndRevisionSemanticsVerified:true,automationOff:true,ledgerRollbackVerified:true};
+  const automaticAdmission={migrationSha256:admission.sha256,sqlExecuted:true,actualPostgres:true,
+    installRequiresOff:true,newSendAndStageRequireGuard:true,offAfterSelectionCannotClaim:true,acceptedPollAndResumePreserved:true};
   const issued={...receipt,current:exactCurrent};
   const v2={...issued,schemaVersion:2,kind:native.ASSISTANT_AFTER601_EXECUTED_V2_KIND,
     nativeInput:input,report:{...report,...(scalarWalk?{checkpointScalarWalk}:{}),
@@ -3424,8 +3428,20 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       ...(noticeDelivery?{accountNoticeWebhookDelivery}:{}),
       ...(expertAddress?{accountErasureExpertAddress}:{}),
       ...(backupPrivacy?{backupAdminPrivacy}:{}),...(sessionGuard?{accountSessionActivityGuard}:{}),
-      ...(statisticsShare?{statisticsPreferenceProfileShare}:{})}};
+      ...(statisticsShare?{statisticsPreferenceProfileShare}:{}),...(hasAdmission?{automaticAdmission}:{})}};
   assert.equal(await native.verifyAssistantAfter601ExecutedV2Receipt(v2,exactCurrent,readGit),v2);
+
+  if(hasAdmission){
+    for(const mutate of [value=>delete value.report.automaticAdmission,
+      value=>value.report.automaticAdmission.offAfterSelectionCannotClaim=false]){
+      const changed=copy(v2);mutate(changed);
+      await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(changed,exactCurrent,readGit),
+        /automatic account admission execution proof/);
+    }
+    const changed=copy(v2);
+    delete changed.nativeInput.automaticAdmissionMigrationSha256;
+    assert.throws(()=>native.verifyAssistantAfter601PgInput(changed.nativeInput));
+  }
   if(statisticsShare){
     for(const mutate of [value=>delete value.report.statisticsPreferenceProfileShare,
       value=>value.report.statisticsPreferenceProfileShare.setterBodySha256='0'.repeat(64),
