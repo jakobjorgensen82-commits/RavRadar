@@ -70,7 +70,7 @@ export async function uploadPendingTripEvidence({ persist, storage = null } = {}
   }
   const priorRetries = new Set([...priorCandidates.values()].filter(Boolean));
   candidates.push(...priorRetries);
-  const result = { attempted: 0, submitted: 0, failed: 0, failures: [] };
+  const result = { attempted: 0, submitted: 0, failed: 0, failures: [], confirmedTripIds: [] };
   if (!candidates.length) return result;
 
   const session = currentSession();
@@ -104,11 +104,13 @@ export async function uploadPendingTripEvidence({ persist, storage = null } = {}
           throw new Error('Turen er gemt på enheden og afventer afsendelse.');
         }
         requireSameTripDraftIdentity(identity);
+        const confirmed = exactRemoteTripReceipt(receipt, payload, identity.ownerId);
         if ((prior || !markTripEvidenceSubmitted(tripId, storage, evidence))
-          && !(persist === submitTripEvidenceObservation && exactRemoteTripReceipt(receipt, payload, identity.ownerId))) {
+          && !(persist === submitTripEvidenceObservation && confirmed)) {
           throw new Error('Den bekræftede tur fandtes ikke længere i den lokale kø.');
         }
         result.submitted += 1;
+        if (confirmed) result.confirmedTripIds.push(tripId);
       } catch (error) {
         result.failed += 1;
         result.failures.push({ tripId, message: String(error?.message || error) });

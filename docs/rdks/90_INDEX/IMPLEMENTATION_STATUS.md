@@ -1,3 +1,7 @@
+## 4. december — synlig kvittering for en afsluttet ravtur
+
+Status vises under topmenuen. En kvittering efter genforsøg kræver en bekræftelse for den samme tur og den samme konto. Den afgrænsede afprøvning dækker lokal gemning uden net og genforsøg med den oprindelige tur. GitHub-kontrol og offentlig udgivelse afventer.
+
 ## 4. december — automatisk nyt forsøg efter ufuldstændig læserliste
 
 Når oplysningerne om aktive GitHub-kørsler er ufuldstændige før DMI, kan den eksisterende vejrvagt bestille én frisk almindelig kørsel efter en bekræftet afgørelse med nul sletninger. Vagten verificerer det afsluttede forløb og det aktuelle vindue. Den friske kørsel skal genopbygge beviset for læserne og råkopierne, før den kan slette eller hente vejr. Et uafklaret sletteudfald udløser fortsat ingen automatisk genstart. GitHub-kontrol og ordinær afprøvning afventer.

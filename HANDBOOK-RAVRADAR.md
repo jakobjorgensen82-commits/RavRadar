@@ -20,6 +20,8 @@ RavRadar knytter turen til kystdelen og timen. Turen kan gemmes i historikken. V
 
 Hvis startdialogen står åben hen over et timeskifte, bruger turen den verificerede prognosetime, når turen startes.
 
+Når du afslutter en ravtur, vises beskeden under topmenuen. Hvis turen endnu kun er gemt på enheden, står der, at den venter på at blive sendt. Når RavRadar har bekræftet modtagelsen, vises en kvittering.
+
 Vælg **Testtur**, hvis du afprøver turloggen. Markeringen kan bruges ved turstart og ved efterregistrering. Turen kan ses i turloggen og udelades fra den samlede statistik.
 
 Hvis du logger ud eller skifter konto, lukkes åbne turformularer i de opdaterede RavRadar-faner. Nye turkladder bliver i browseren og kan fortsættes med den konto, der startede turen. Fortsæt en anonym tur, mens du er logget ud. En gammel kladde med ukendt ejer bliver liggende i browseren.
