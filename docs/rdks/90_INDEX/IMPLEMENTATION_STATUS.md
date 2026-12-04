@@ -1,6 +1,6 @@
 ## 4. december — bevar de tre kildeprofiler ved Windows-checkout
 
-Windows med automatisk CRLF ændrede de tre versionsbundne kildeprofiler, selv om Git viste et rent checkout. Den eksisterende hashkontrol afviste filerne og kunne derfor ikke klassificere den næste kontoleverance lokalt. Git skal nu levere de tre navngivne filer med de originale LF-linjeskift. Filernes indhold og hashkontrollen er uændrede. GitHub-kvalifikation afventer.
+Windows med automatisk CRLF ændrede de tre versionsbundne kildeprofiler, selv om Git viste et rent checkout. Den eksisterende hashkontrol afviste filerne og kunne derfor ikke klassificere den næste kontoleverance lokalt. Git skal nu levere de tre navngivne filer med de originale LF-linjeskift. Filernes indhold og hashkontrollen er uændrede. Den eksisterende kildeprøve kontrollerer Git-indstillingen og vælger kontoprøven, når den skrivefri kontrol af aktive job ændres. Hosted kvalifikation afventer.
 
 ## 4. december — kræv loginbeskyttelse før ny automatisk kontobehandling
 
