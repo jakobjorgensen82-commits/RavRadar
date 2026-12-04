@@ -1,3 +1,7 @@
+## 4.0.603 — synlig kvittering for en afsluttet ravtur
+
+Når du afslutter en ravtur, vises beskeden under topmenuen. Hvis turen endnu kun er gemt på enheden, står der, at den venter på at blive sendt. Når RavRadar har bekræftet modtagelsen, vises en kvittering.
+
 ## 4.0.603 — genstart efter ufuldstændigt svar om aktive vejrjob
 
 Hvis GitHub giver en ufuldstændig liste over aktive kørsler før vejrhentningen, kan vejrvagten bestille ét nyt almindeligt forsøg efter bekræftet stop med nul sletninger. Det nye forsøg kontrollerer læserne og kopierne på ny.

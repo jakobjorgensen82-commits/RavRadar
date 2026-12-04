@@ -703,7 +703,7 @@ const uploadSuccess = await uploadPendingTripEvidence({
     persisted.push(payload);
   }
 });
-assert.deepEqual({ ...uploadSuccess, failures: [] }, { attempted: 1, submitted: 1, failed: 0, failures: [] });
+assert.deepEqual({ ...uploadSuccess, failures: [] }, { attempted: 1, submitted: 1, failed: 0, failures: [], confirmedTripIds: [] });
 assert.equal(persisted[0].trip_id, '22222222-2222-4222-8222-222222222222');
 assert.equal(listPendingTripEvidence(storage).length, 0);
 
@@ -913,7 +913,7 @@ const delayedWarmupUpload = await uploadPendingTripEvidence({
   storage: delayedWarmupStorage,
   persist: async payload => delayedWarmupPayloads.push(payload),
 });
-assert.deepEqual(delayedWarmupUpload, { attempted: 1, submitted: 1, failed: 0, failures: [] });
+assert.deepEqual(delayedWarmupUpload, { attempted: 1, submitted: 1, failed: 0, failures: [], confirmedTripIds: [] });
 assert.equal(delayedWarmupPayloads[0].calibration_eligible, false);
 assert.deepEqual(delayedWarmupPayloads[0].data_quality_flags, []);
 assert.ok(delayedWarmupPayloads[0].calibration_features.reasonCodes

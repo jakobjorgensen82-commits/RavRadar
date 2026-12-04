@@ -120,6 +120,7 @@ const previousStatisticsConfirmationSuffix = previousZoneLinkSuffix + statistics
 const top20ZoneDayTag = '&top20-zone-day=20261201';
 const ownTripExportTag = '&own-trip-export=20261203';
 const accountAuthSubmitTag = '&account-auth-submit=20261203';
+const tripFeedbackTag = '&trip-feedback=20261204';
 const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
 assert.ok(suffix, 'The public page must load a versioned bootstrap.');
 const startupCacheParams = new URLSearchParams(suffix);
@@ -129,6 +130,7 @@ assert.equal(startupCacheParams.get('trip-statistics-confirmation'), '20261201')
 assert.equal(startupCacheParams.get('top20-zone-day'), '20261201');
 assert.equal(startupCacheParams.get('own-trip-export'), '20261203');
 assert.equal(startupCacheParams.get('account-auth-submit'), '20261203');
+assert.equal(startupCacheParams.get('trip-feedback'), '20261204');
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
@@ -140,8 +142,8 @@ const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', impo
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
 assert.ok(app.includes(`"./js/ui/account-panel.js${accountPanelSuffix}"`));
-assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag}'`));
-assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag}'`));
+assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag + tripFeedbackTag}'`));
+assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag + tripFeedbackTag}'`));
 assert.ok(accountPanel.includes(`"./trip-evidence-dialog.js${tripModuleSuffix}"`));
 for (const caller of [tripRuntime, tripController]) {
   assert.ok(caller.includes(`'../ui/trip-evidence-dialog.js${tripModuleSuffix}'`),
@@ -273,7 +275,8 @@ const previousDeliveredAssets = [
   [previousTripForecastSuffix, 'previous-trip-forecast'],
   [previousZoneLinkSuffix, 'previous-zone-link'],
   [previousStatisticsConfirmationSuffix, 'previous-statistics-confirmation'],
-  [suffix.replace(accountAuthSubmitTag, ''), 'previous-account-auth-submit'],
+  [suffix.replace(accountAuthSubmitTag + tripFeedbackTag, ''), 'previous-account-auth-submit'],
+  [suffix.replace(tripFeedbackTag, ''), 'previous-trip-feedback'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));

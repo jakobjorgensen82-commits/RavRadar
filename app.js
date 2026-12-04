@@ -15,13 +15,19 @@ import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.603&ui=account
 import { openDeveloperDialog } from "./js/ui/developer-panel.js?v=4.0.603&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
 import { askRavRadar, quickQuestions, ravQuestionNeedsConditionDetails, classifyRavQuestion, assistantTopicForQuestion, assistantLocalFollowupAnswer, assistantPublicFollowupQuestion } from "./js/services/rav-assistant.js?v=4.0.603&locale=topic-tab-raman-20261127";
 import { publicRavAssistantHelp, publicRavAssistantFindTopic, publicRavAssistantFindFollowup, publicRavAssistantDaylightFollowup, publicRavAssistantEquipmentFollowup } from "./js/services/rav-assistant-public-help.js?v=4.0.603&ui=public-help-20261127-beach-signs&followup=daylight-20261122&locale=topic-tab-raman-20261127";
-import { formatDateTime, formatNumber, getLanguage, getLocale, t, setLanguage, applyDocumentTranslations } from "./js/i18n.js?v=4.0.603";
+import { formatDateTime, formatNumber, getLanguage, getLocale, t, setLanguage, applyDocumentTranslations, registerI18nMessages } from "./js/i18n.js?v=4.0.603";
 import { buildLocalZoneScore, isCurrentForecastHour, selectLocalBestForDay } from "./js/core/local-zone-score.js?v=4.0.603";
 import { addNationalRanking, compareNationalRankingRows } from "./js/core/zone-ranking.js?v=4.0.603";
-import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.603&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
 import { createPublicPageResumeHandler } from './js/core/public-page-resume.js?v=4.0.603';
 import { forecastDateKeyInTimeZone, visibleForecastDays } from './js/core/forecast-calendar.js?v=4.0.603';
 import { assertRavScoreModelBinding } from './js/core/ravscore-model-contract.js?v=4.0.603';
+
+registerI18nMessages({
+  da: { 'trip.status.submitted': 'Tak. RavRadar har modtaget turen.' },
+  de: { 'trip.status.submitted': 'Danke. RavRadar hat die Tour erhalten.' },
+  en: { 'trip.status.submitted': 'Thank you. RavRadar has received your trip.' }
+});
 
 const incomingForecastShare=readForecastShare(location.href);
 if(incomingForecastShare.status==='valid'){
@@ -65,6 +71,7 @@ performance.mark?.('ravradar:map-shell-ready');
 const infoPanel = document.querySelector("#infoPanel"), dataStatus = document.querySelector("#dataStatus"), ranking = document.querySelector("#ranking");
 const nationalForecast = document.querySelector("#nationalForecastContent");
 const tripButton = document.querySelector("#tripButton");
+const tripStatus = document.querySelector("#tripStatus");
 let conditionDetailsPromise=null,conditionRuntimePromise=null,conditionRuntimeTimer=null,activeManifest;
 let runtimeGeneration=0;
 let activeLandingView=null,fullEvidencePending=null;
@@ -158,6 +165,8 @@ function refreshMapDisplay(){
   if(selectedZonePartsVisible)showSelectedZoneParts({preserveView:true,scroll:false});
 }
 let publicTripEvidenceRuntime=null;
+let tripFeedback = null;
+let tripActionPending = false;
 const assistantDialog=document.querySelector("#assistantDialog"), accountDialog=document.querySelector("#accountDialog"), developerDialog=document.querySelector("#developerDialog"), pinDialog=document.querySelector("#pinDialog");
 
 function emergencySnapshotReferenceAt(){
@@ -640,16 +649,29 @@ const handlePublicPageShow=createPublicPageResumeHandler({
 addEventListener('pageshow',event=>{if(event.persisted)void handlePublicPageShow(event);});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&coreViewReady)void reevaluateConditionRuntime();});
 
-function updateTripUi(message=''){
-  const trip=publicTripEvidenceRuntime?.active();
-  const stopped=Boolean(trip?.stoppedAt);
-  const snapshotOnly=Boolean(state.conditions?.emergencyDetailsDeferred);
-  tripButton.disabled=snapshotOnly;
-  tripButton.title=snapshotOnly?runtimeSnapshotText('trip'):'';
-  tripButton.textContent=t(stopped?'header.trip.complete':trip?'header.trip.finish':'header.trip.start');
-  tripButton.classList.toggle('trip-active',Boolean(trip));
-  tripButton.setAttribute('aria-pressed',String(Boolean(trip)));
-  document.querySelector('#tripStatus').textContent=message||(snapshotOnly?runtimeSnapshotText('trip'):stopped?t('trip.status.stopped'):trip?t('trip.status.active'):'');
+function tripFeedbackIdentity() {
+  return { epoch: authIdentityEpoch(), ownerId: currentSession()?.user?.id ?? null };
+}
+
+function isCurrentTripFeedbackIdentity({ epoch, ownerId }) {
+  return epoch === authIdentityEpoch() && ownerId === (currentSession()?.user?.id ?? null);
+}
+
+function updateTripUi() {
+  const trip = publicTripEvidenceRuntime?.active();
+  const stopped = Boolean(trip?.stoppedAt);
+  const snapshotOnly = Boolean(state.conditions?.emergencyDetailsDeferred);
+  if (tripFeedback && !isCurrentTripFeedbackIdentity(tripFeedback.identity)) tripFeedback = null;
+  tripButton.disabled = snapshotOnly || tripActionPending;
+  tripButton.title = snapshotOnly ? runtimeSnapshotText('trip') : '';
+  tripButton.textContent = t(stopped ? 'header.trip.complete' : trip ? 'header.trip.finish' : 'header.trip.start');
+  tripButton.classList.toggle('trip-active', Boolean(trip));
+  tripButton.setAttribute('aria-pressed', String(Boolean(trip)));
+  const message = tripFeedback ? t(tripFeedback.key)
+    : snapshotOnly ? runtimeSnapshotText('trip')
+    : stopped ? t('trip.status.stopped') : trip ? t('trip.status.active') : '';
+  if (tripStatus.textContent !== message) tripStatus.textContent = message;
+  tripStatus.classList.toggle('visually-hidden', !message);
 }
 function enableDialogClose(dialog){dialog.querySelector(".dialog-close")?.addEventListener("click",()=>dialog.close());dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close();});}
 [assistantDialog,accountDialog,developerDialog,pinDialog].forEach(enableDialogClose);
@@ -785,24 +807,29 @@ document.querySelector("#assistantForm").addEventListener("submit",async event=>
 document.querySelectorAll(".mode-button").forEach(button=>button.addEventListener("click",()=>{noteForecastShareUserIntent();setMode(button.dataset.mode);}));
 document.querySelector("#accountButton").addEventListener("click",async()=>{if(!activeLandingView)await ensureConditionDetails().catch(()=>{});openAccountDialog(accountDialog,userDataContext());});
 tripButton.addEventListener('click',async()=>{
-  if(!publicTripEvidenceRuntime)return;
-  const epoch=authIdentityEpoch();
-  const ownerId=currentSession()?.user?.id??null;
-  const sameLogin=()=>authIdentityEpoch()===epoch&&(currentSession()?.user?.id??null)===ownerId;
-  tripButton.disabled=true;
-  try{
-    const active=publicTripEvidenceRuntime.active();
-    if(!active||activeManifest?.detailDelivery?.mapHoursLandingSchema!==1)await ensureFullEvidence();
-    if(!sameLogin())return;
-    const result=active?.stoppedAt?await publicTripEvidenceRuntime.resume():active?await publicTripEvidenceRuntime.stop():await publicTripEvidenceRuntime.startWithPrompt({observationOrigin:'self-reported'});
-    if(!sameLogin())return;
-    if(result?.status==='started')updateTripUi(t('trip.status.started'));
-    else if(result?.status==='submitted')updateTripUi(t('trip.status.submitted'));
-    else if(result?.status==='queued')updateTripUi(t('trip.status.queued'));
-    else if(result?.status==='discarded')updateTripUi(t('trip.status.discarded'));
-    else updateTripUi();
-  }catch(error){if(sameLogin())updateTripUi(error?.message||t('trip.status.failed'));}
-  finally{tripButton.disabled=false;}
+  if (!publicTripEvidenceRuntime || tripActionPending) return;
+  const identity = tripFeedbackIdentity();
+  tripActionPending = true;
+  tripButton.disabled = true;
+  try {
+    const active = publicTripEvidenceRuntime.active();
+    if (!active || activeManifest?.detailDelivery?.mapHoursLandingSchema !== 1) await ensureFullEvidence();
+    if (!isCurrentTripFeedbackIdentity(identity)) return;
+    const result = active?.stoppedAt ? await publicTripEvidenceRuntime.resume()
+      : active ? await publicTripEvidenceRuntime.stop()
+      : await publicTripEvidenceRuntime.startWithPrompt({ observationOrigin: 'self-reported' });
+    if (!isCurrentTripFeedbackIdentity(identity)) return;
+    if (['started', 'submitted', 'queued', 'discarded'].includes(result?.status)) {
+      tripFeedback = { identity, key: 'trip.status.' + result.status, tripId: result.tripId };
+    } else if (active) {
+      tripFeedback = null;
+    }
+  } catch {
+    if (isCurrentTripFeedbackIdentity(identity)) tripFeedback = { identity, key: 'trip.status.failed' };
+  } finally {
+    tripActionPending = false;
+    updateTripUi();
+  }
 });
 let logoTaps=0,tapTimer=null;document.querySelector("#logoButton").addEventListener("click",()=>{logoTaps+=1;clearTimeout(tapTimer);tapTimer=setTimeout(()=>{logoTaps=0;},5000);if(logoTaps>=10){logoTaps=0;pinDialog.showModal();pinDialog.querySelector("input").focus();}});
 document.querySelector("#pinForm").addEventListener("submit",event=>{event.preventDefault();const pin=new FormData(event.currentTarget).get("pin");if(pin!=="1931"){document.querySelector("#pinStatus").textContent="Forkert PIN.";return;}pinDialog.close();event.currentTarget.reset();document.querySelector("#pinStatus").textContent="";openDeveloperDialog(developerDialog,state);});
@@ -996,8 +1023,25 @@ publicTripEvidenceRuntime = createPublicTripEvidenceRuntime({
   prepareStart: preparePublicTripStart,
   persist: submitTripEvidenceObservation
 });
-function recoverTripEvidence() {
-  if (navigator.onLine !== false) void publicTripEvidenceRuntime.flush().catch(() => {});
+async function recoverTripEvidence() {
+  if (navigator.onLine === false) return;
+  const identity = tripFeedbackIdentity();
+  const feedback = tripFeedback;
+  let result;
+  try {
+    result = await publicTripEvidenceRuntime.flush();
+  } catch {
+    return;
+  }
+  if (!isCurrentTripFeedbackIdentity(identity) || tripFeedback !== feedback) return;
+  const confirmed = result.confirmedTripIds;
+  const received = feedback?.key === 'trip.status.queued'
+    ? confirmed.includes(feedback.tripId)
+    : !feedback && !tripActionPending && !publicTripEvidenceRuntime.active() && confirmed.length === 1 && result.failed === 0;
+  if (received) {
+    tripFeedback = { identity, key: 'trip.status.submitted' };
+    updateTripUi();
+  }
 }
 window.addEventListener('online', recoverTripEvidence);
 let tripDialogIdentity = authIdentityEpoch();
