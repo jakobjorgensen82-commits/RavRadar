@@ -7,7 +7,7 @@ const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const SHA = /^[a-f0-9]{64}$/;
 const HEAD = /^[a-f0-9]{40}$/;
 const MAX_CIPHER_BYTES = 384 * 1024 * 1024;
-const hold = reason => ({ status: 'HOLD', reason });
+const hold = (reason, writeOutcome = 'not-sent') => ({ status: 'HOLD', reason, writeOutcome });
 const identity = row => ({ id: row.id, key: row.key, ref: row.ref, version: row.version,
   archiveBytes: row.size_in_bytes, createdAt: row.created_at });
 
@@ -73,11 +73,15 @@ export async function retireVerifiedCompactProgress({
     || !Number.isSafeInteger(receipt.cipherBytes) || receipt.cipherBytes < 1 || receipt.cipherBytes > MAX_CIPHER_BYTES
     || !SHA.test(receipt.cipherSha256 ?? '') || !githubToken) return hold('progress-preservation-unproved');
   const expected = { status: 'READ_EXACT', older: receipt.older, keeper: receipt.keeper };
-  const [stock, activity] = await Promise.all([readStock(),
-    readActivity({ repository: REPOSITORY, sourceHead: scope.sourceHead, ownerRunId, getJson }), verifyOwner()]);
-  if (activity.status !== 'CLEAR') return hold('possible-progress-reader-active-or-queued');
-  if (!isDeepStrictEqual(planCompactProgressReadback(stock), expected) || !timeAvailable()) {
-    return hold('compact-progress-stock-moved');
+  try {
+    const [stock, activity] = await Promise.all([readStock(),
+      readActivity({ repository: REPOSITORY, sourceHead: scope.sourceHead, ownerRunId, getJson }), verifyOwner()]);
+    if (activity.status !== 'CLEAR') return hold('possible-progress-reader-active-or-queued');
+    if (!isDeepStrictEqual(planCompactProgressReadback(stock), expected) || !timeAvailable()) {
+      return hold('compact-progress-stock-moved');
+    }
+  } catch {
+    return hold('compact-progress-prewrite-evidence-unavailable');
   }
 
   let acknowledged = false;
@@ -101,5 +105,5 @@ export async function retireVerifiedCompactProgress({
   } catch {
     // Preserve uncertainty. Never repeat DELETE or move to another cache.
   }
-  return hold('compact-progress-delete-outcome-unconfirmed');
+  return hold('compact-progress-delete-outcome-unconfirmed', 'unknown');
 }

@@ -4,6 +4,7 @@ import {calculateRawCacheUploadBudget, planRawCacheUpload, planCompactProgressUp
 
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
 import {projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
+import {closeWeatherCacheCopies} from './retire-verified-raw-caches.mjs';
 
 const repo = 'example/RavRadar';
 const cache = (id, size, ref = 'refs/heads/main') => ({
@@ -148,13 +149,41 @@ test('compact progress admission uses fresh repository stock and keeps at most t
   assert.equal(planCompactProgressUpload(await stockForPlan([foreign]), key, reserve).reason, 'progress-identity-unconfirmed');
 });
 
-test('compact retirement needs preserved bytes, exact stock, the live owner and one verified deletion', async () => {
+test('RAW retirement follows a settled compact deletion or an explicit pre-write hold', async () => {
+  for (const example of [
+    { compact: { status: 'RETIRED' }, rawAllowed: true },
+    { compact: { status: 'ABSENCE_VERIFIED' }, rawAllowed: true },
+    { compact: { status: 'HOLD', writeOutcome: 'not-sent' }, rawAllowed: true },
+    { compact: { status: 'HOLD', writeOutcome: 'unknown' }, rawAllowed: false },
+    { compact: { status: 'HOLD' }, rawAllowed: false },
+    { compact: new Error('synthetic ambiguous operation'), rawAllowed: false },
+  ]) {
+    const calls = [];
+    const result = await closeWeatherCacheCopies({
+      closeCompact: async () => {
+        calls.push('compact');
+        if (example.compact instanceof Error) throw example.compact;
+        return example.compact;
+      },
+      closeRaw: async () => {
+        calls.push('raw');
+        return { status: 'READY' };
+      },
+    });
+    assert.deepEqual(calls, example.rawAllowed ? ['compact', 'raw'] : ['compact']);
+    assert.equal(result.status, example.rawAllowed ? 'READY' : 'HOLD');
+    if (!example.rawAllowed) assert.equal(result.reason, 'compact-progress-delete-outcome-unconfirmed');
+  }
+});
+
+test('compact retirement needs preserved bytes and one verified deletion while RAW overlap remains', async () => {
   const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
   const older = {...cache(1, 40_000), key: prefix + '140-1'};
   const keeper = {...cache(2, 99_000), key: prefix + '141-2', created_at: '2026-11-20T01:00:00.000Z'};
   const legacy = {...cache(3, 100), key: 'weather-private-progress-encrypted-v2-Linux-main-121-1'};
-  const initial = await stockForPlan([older, keeper, legacy]);
-  const final = await stockForPlan([keeper, legacy]);
+  const rawOverlap = [rawCache(11, 25), rawCache(12, 26), rawCache(13, 27)];
+  const initial = await stockForPlan([older, keeper, legacy, ...rawOverlap]);
+  const final = await stockForPlan([keeper, legacy, ...rawOverlap]);
   const plan = planCompactProgressReadback(initial);
   const scope = {runId: '142', runAttempt: '1', sourceHead: 'a'.repeat(40), targetReferenceAt: '2026-11-27T18:00:00Z'};
   const pairSha256 = 'b'.repeat(64);
@@ -171,12 +200,16 @@ test('compact retirement needs preserved bytes, exact stock, the live owner and 
     {result: 'HOLD', activeReader: true, writes: 0},
     {result: 'HOLD', movedStock: true, writes: 0},
     {result: 'HOLD', wrongPair: true, writes: 0},
+    {result: 'HOLD', unavailableStock: true, writes: 0},
   ];
   for (const example of cases) {
     let writes = 0, owners = 0;
     const result = await retireVerifiedCompactProgress({ receipt, scope,
       pairSha256: example.wrongPair ? 'e'.repeat(64) : pairSha256, githubToken: 'synthetic',
-      readStock: async () => (example.movedStock || (writes && example.disappears)) ? final : initial,
+      readStock: async () => {
+        if (example.unavailableStock) throw new Error('synthetic unavailable stock');
+        return (example.movedStock || (writes && example.disappears)) ? final : initial;
+      },
       verifyOwner: async () => { owners += 1; },
       readActivity: async () => ({status: example.activeReader ? 'HOLD' : 'CLEAR'}),
       request: async (uri, options) => {
@@ -189,6 +222,7 @@ test('compact retirement needs preserved bytes, exact stock, the live owner and 
       },
     });
     assert.equal(result.status, example.result);
+    if (result.status === 'HOLD') assert.equal(result.writeOutcome, example.writes ? 'unknown' : 'not-sent');
     assert.equal(writes, example.writes);
     if (writes) assert.equal(owners, 2);
   }
