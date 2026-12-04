@@ -27,7 +27,7 @@ export function assertPublicAppForecastLoading(app) {
     'The deferred national forecast must discard already elapsed forecast rows.',
   );
   assert.match(app,
-    /tripButton\.disabled=snapshotOnly[\s\S]{0,180}runtimeSnapshotText\('trip'\)/,
+    /tripButton\.disabled\s*=\s*snapshotOnly(?:\s*\|\|\s*tripActionPending)?[\s\S]{0,180}runtimeSnapshotText\('trip'\)/,
     'Trip capture must remain closed when displayed score time is older than the selected runtime hour.',
   );
   assert.match(app,

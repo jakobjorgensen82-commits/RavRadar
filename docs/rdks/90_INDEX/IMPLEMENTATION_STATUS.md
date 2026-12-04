@@ -1,3 +1,7 @@
+## 4. december — synlig kvittering for en afsluttet ravtur
+
+Status vises under topmenuen. En kvittering efter genforsøg kræver en bekræftelse for den samme tur og den samme konto. Den afgrænsede afprøvning dækker lokal gemning uden net og genforsøg med den oprindelige tur. GitHub-kontrol og offentlig udgivelse afventer.
+
 ## 4. december — genlæsning af GitHub-job ved oprydning af vejrkopier
 
 Oprydningen kan gentage den samme skrivefri forespørgsel én gang, hvis GitHub bruger for lang tid på at returnere joblisten. Efter to timeouts afbrydes oprydningen. Et afvist eller ugyldigt svar udløser fortsat afslag. Afvent GitHub-kontrol og bevis fra ordinær automatisk oprydning.

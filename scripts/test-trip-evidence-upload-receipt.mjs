@@ -141,6 +141,7 @@ for (const asynchronous of [false, true]) test(`normal ${asynchronous ? 'rejecti
     const before = h.storage.getItem(tripEvidenceStorageKeys.pending);
     const retried = await controller.flush();
     assert.equal(retried.failures[0].message, error.message);
+    assert.deepEqual(Array.from(retried.confirmedTripIds), []);
     assert.equal(h.storage.getItem(tripEvidenceStorageKeys.pending), before);
   } finally { h.finish(); }
 });
@@ -155,6 +156,7 @@ test('actual503 service receipt stays queued; same-owner200 retry preserves exac
     assert.equal(h.service.getLocalObservations().length, 1); assert.equal(h.service.getObservationSyncStatus().pending, 1);
     h.state.failSubmit = false;
     const retried = await controller.flush(); assert.equal(retried.submitted, 1); assert.equal(retried.failed, 0);
+    assert.deepEqual(Array.from(retried.confirmedTripIds), [firstTrip]);
     assert.equal(listPendingTripEvidence(h.storage).length, 0);
     assert.equal(h.service.getObservationSyncStatus().pending, 0);
     assert.equal(h.service.getLocalObservations()[0].submitted_at, original.submitted_at);
