@@ -1,6 +1,6 @@
 ## 4.0.603 — genlæsning af GitHub-job ved oprydning af vejrkopier
 
-Hvis opslaget efter GitHub-job overskrider tidsgrænsen under automatisk oprydning, får det ét nyt forsøg. Efter endnu en timeout bevares kopierne.
+Hvis opslaget efter GitHub-job overskrider tidsgrænsen under automatisk oprydning, får det ét nyt forsøg. Efter endnu en timeout stopper oprydningen uden yderligere sletning. Hvis en sletning allerede er sendt, kræver udfaldet stadig genlæsning.
 
 ## 4.0.603 — tydelig klarmelding til loginprøven
 
