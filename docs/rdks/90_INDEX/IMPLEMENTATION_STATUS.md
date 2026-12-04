@@ -710,6 +710,12 @@ De konkrete controller-/kildeejere får naturligt sourceControls-ansvar med begg
 
 <!-- RAVRADAR_ACTIVE_ENTRY_START -->
 
+## 4. december — start af kontobeskyttelsens måleperiode
+
+Kandidaten bruger det eksisterende låste kontojob til først at bekræfte ét frisk login med sessionsværnet slået fra og derefter ét med værnet aktivt. Den endelige periode begynder på databaseurets tidspunkt efter den sidste positive prøve. Jobbet kræver den forventede Auth-hook, samme aktivitetskvittering og uændret, ledig main lige før hver skrivning. En ældre åben eller utilgængelig Auth-transaktion kan stoppe den endelige start. Det samme gælder et åbent varsel, igangværende automatisk sletning eller et uafklaret skriveudfald. Varsling og sletning holdes slået fra under hele prøven. Koden og den faktiske SQL er afprøvet isoleret. Installation og bekræftet login i drift afventer.
+
+Hvis første trin er gemt, kan samme job fortsætte fra det præcise, genlæste foreløbige starttidspunkt. Genoptagelsen kræver ét nyt login med aktivt værn. En senere eller uafklaret skrivning skal afklares gennem genlæsning, og et ændret tidspunkt afviser genoptagelsen.
+
 ## Drift frem for brede historiske kontrolkrav
 
 Standardkildekontrollen består nu af otte faste kommandoer og de relevante hele prøver for de faktisk ændrede funktioner. Den eksisterende CURRENT-fortegnelse vælger disse fra den faktiske Git-diff; kun bytebeviste rene versionsskift fritages for en særskilt funktionsprøve. Et ukendt testansvar bliver tydeligt afvist frem for automatisk at starte 82 historiske kommandoer. Den store samlede601-ændring kan derfor stadig vælge væsentligt flere end otte mål; en lille delingsændring vælger tre relevante ekstra mål. Der påstås ingen historisk blanketudførelse eller SQL-kvalifikation fra denne kerne. Eksisterende native- og nationalfaser bevarer deres eget faktiske bevis. Den aktuelle pakkelæser kræver relevante entrypoints og bindinger, mens historiske whole-map-prøver bruger deres eget autentiske gamle input.

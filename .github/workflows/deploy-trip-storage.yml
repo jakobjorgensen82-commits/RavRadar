@@ -22,6 +22,7 @@ on:
           - fixed-account-activity-receipt-arm
           - fixed-account-activity-coverage-start
           - fixed-account-session-guard-login-readback
+          - fixed-account-guarded-coverage-start
           - fixed-public-rate-log-read
           - fixed-public-rate-log-read-20261013
           - fixed-public-rate-console-read-20261015
@@ -42,7 +43,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ${{ contains(fromJSON('["fixed-account-activity-hook-enable","fixed-account-activity-hook-disable","fixed-account-activity-receipt-arm","fixed-account-activity-coverage-start","fixed-account-session-guard-login-readback","existing-worker-repair","existing-owner-export-upgrade","existing-owner-erasure-guard"]'), inputs.operation) && 'ravradar-weather-production-v2' || 'ravradar-trip-storage-production' }}
+  group: ${{ contains(fromJSON('["fixed-account-activity-hook-enable","fixed-account-activity-hook-disable","fixed-account-activity-receipt-arm","fixed-account-activity-coverage-start","fixed-account-session-guard-login-readback","fixed-account-guarded-coverage-start","existing-worker-repair","existing-owner-export-upgrade","existing-owner-erasure-guard"]'), inputs.operation) && 'ravradar-weather-production-v2' || 'ravradar-trip-storage-production' }}
   queue: max
   cancel-in-progress: false
 
@@ -1156,7 +1157,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
 
   reject-unknown-operation:
-    if: ${{ inputs.operation != '' && inputs.operation != 'full-install' && inputs.operation != 'existing-worker-repair' && inputs.operation != 'existing-owner-export-upgrade' && inputs.operation != 'existing-owner-erasure-guard' && inputs.operation != 'typed-trip-catalog-read' && inputs.operation != 'fixed-account-activity-hook-read' && inputs.operation != 'fixed-account-activity-hook-catalog-read' && inputs.operation != 'fixed-account-erasure-catalog-diagnose' && inputs.operation != 'fixed-account-activity-hook-enable' && inputs.operation != 'fixed-account-activity-hook-disable' && inputs.operation != 'fixed-account-activity-receipt-arm' && inputs.operation != 'fixed-account-activity-coverage-start' && inputs.operation != 'fixed-account-session-guard-login-readback' && inputs.operation != 'fixed-public-rate-log-read' && inputs.operation != 'fixed-public-rate-log-read-20261013' && inputs.operation != 'fixed-public-rate-console-read-20261015' && inputs.operation != 'fixed-assistant-failure-log-read-20261101' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-1712' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-2344' && inputs.operation != 'fixed-storage-upload-log-read-20261013' }}
+    if: ${{ inputs.operation != '' && inputs.operation != 'full-install' && inputs.operation != 'existing-worker-repair' && inputs.operation != 'existing-owner-export-upgrade' && inputs.operation != 'existing-owner-erasure-guard' && inputs.operation != 'typed-trip-catalog-read' && inputs.operation != 'fixed-account-activity-hook-read' && inputs.operation != 'fixed-account-activity-hook-catalog-read' && inputs.operation != 'fixed-account-erasure-catalog-diagnose' && inputs.operation != 'fixed-account-activity-hook-enable' && inputs.operation != 'fixed-account-activity-hook-disable' && inputs.operation != 'fixed-account-activity-receipt-arm' && inputs.operation != 'fixed-account-activity-coverage-start' && inputs.operation != 'fixed-account-session-guard-login-readback' && inputs.operation != 'fixed-account-guarded-coverage-start' && inputs.operation != 'fixed-public-rate-log-read' && inputs.operation != 'fixed-public-rate-log-read-20261013' && inputs.operation != 'fixed-public-rate-console-read-20261015' && inputs.operation != 'fixed-assistant-failure-log-read-20261101' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-1712' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-2344' && inputs.operation != 'fixed-storage-upload-log-read-20261013' }}
     runs-on: ubuntu-latest
     steps:
       - run: exit 1
@@ -1691,10 +1692,10 @@ jobs:
           REPAIR_NODE
 
   configure-fixed-account-activity-hook:
-    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' }}
+    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' || inputs.operation == 'fixed-account-guarded-coverage-start' }}
     name: Configure only the fixed account activity token hook
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
+    timeout-minutes: ${{ inputs.operation == 'fixed-account-guarded-coverage-start' && 13 || inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
     concurrency:
       group: ravradar-trip-storage-production
       queue: max
@@ -1736,6 +1737,12 @@ jobs:
               esac
               echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"
               ;;
+            fixed-account-guarded-coverage-start)
+              if [[ "$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE ]]; then
+                [[ "$HOOK_CONFIRMATION" =~ ^RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$ ]]
+              fi
+              echo "operation=guarded-coverage-start" >> "$GITHUB_OUTPUT"
+              ;;
             *) exit 1 ;;
           esac
 
@@ -1776,10 +1783,11 @@ jobs:
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
       - name: Configure the exact hook after catalog and state preconditions
-        if: ${{ steps.fixed_hook_purpose.outputs.operation != 'session-guard-login-readback' }}
+        if: ${{ steps.fixed_hook_purpose.outputs.operation != 'session-guard-login-readback' && steps.fixed_hook_purpose.outputs.operation != 'guarded-coverage-start' }}
         timeout-minutes: 1
         env: &fixed-account-hook-env
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: ${{ inputs.activity_hook_confirmation }}
           RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' }}
@@ -1806,3 +1814,21 @@ jobs:
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
+
+      - name: Capture the fixed owner login baseline for start or resume
+        if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' }}
+        timeout-minutes: 1
+        env: *fixed-account-hook-env
+        run: node scripts/read-fixed-account-activity-hook.mjs --prepare-guarded-coverage-start
+
+      - name: Owner login window is open with the session guard off
+        if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' && !startsWith(inputs.activity_hook_confirmation, 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@') }}
+        timeout-minutes: 4
+        env: *fixed-account-hook-env
+        run: node scripts/read-fixed-account-activity-hook.mjs --arm-guarded-coverage-start
+
+      - name: Owner login window is open with the session guard on
+        if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' }}
+        timeout-minutes: 4
+        env: *fixed-account-hook-env
+        run: node scripts/read-fixed-account-activity-hook.mjs --guarded-coverage-start

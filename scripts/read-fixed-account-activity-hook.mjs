@@ -524,7 +524,8 @@ export async function runFixedAccountActivityHookOperation({ operation, env, acc
 // Operational metadata readback only. The installed OFF verifier keeps its exact
 // UNKNOWN/OFF oracle; this projection never qualifies Auth acceptance or starts
 // coverage. All dates come from this fixed database query, not caller arguments.
-export const fixedAccountActivityCoverageQuery = `select
+function accountActivityCoverageQuery(observeGuard) {
+  return `select
   pg_catalog.to_char(pg_catalog.clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "observedAt",
   (select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
     'coverageStatus', coverage_status,
@@ -532,8 +533,11 @@ export const fixedAccountActivityCoverageQuery = `select
     'coverageStartedAt', case when coverage_started_at is null then null else
       pg_catalog.to_char(coverage_started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') end,
     'noticesEnabled', notices_enabled,
-    'deliveryQualified', delivery_qualified))
+    'deliveryQualified', delivery_qualified${observeGuard ? ", 'observerEnabled', session_guard_enabled" : ''}))
    from public.account_inactivity_policy) as "policy";`;
+}
+
+export const fixedAccountActivityCoverageQuery = accountActivityCoverageQuery(false);
 
 function coverageTime(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(value)) return false;
@@ -542,7 +546,7 @@ function coverageTime(value) {
   return Number.isFinite(parsed) && new Date(parsed).toISOString() === milliseconds;
 }
 
-export async function readFixedAccountActivityCoverage({ accessToken, fetchImpl = globalThis.fetch }) {
+export async function readFixedAccountActivityCoverage({ accessToken, fetchImpl = globalThis.fetch, observeGuard = false }) {
   if (typeof accessToken !== 'string' || !accessToken.trim()) return { status: 'CREDENTIAL_UNAVAILABLE' };
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -550,7 +554,7 @@ export async function readFixedAccountActivityCoverage({ accessToken, fetchImpl 
     const response = await fetchImpl('https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query', {
       method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
       headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: fixedAccountActivityCoverageQuery, read_only: true }),
+      body: JSON.stringify({ query: accountActivityCoverageQuery(observeGuard), read_only: true }),
     });
     if (response.redirected) return { status: 'COVERAGE_UNAVAILABLE' };
     if (response.status === 401 || response.status === 403) return { status: 'COVERAGE_PERMISSION_REFUSED' };
@@ -562,7 +566,9 @@ export async function readFixedAccountActivityCoverage({ accessToken, fetchImpl 
       || !coverageTime(rows[0].observedAt) || !Array.isArray(rows[0].policy) || rows[0].policy.length !== 1)
       return { status: 'COVERAGE_STATE_REFUSED' };
     const policy = rows[0].policy[0];
-    if (!onlyKeys(policy, ['coverageStatus', 'coverageEpoch', 'coverageStartedAt', 'noticesEnabled', 'deliveryQualified'])
+    const policyKeys = ['coverageStatus', 'coverageEpoch', 'coverageStartedAt', 'noticesEnabled', 'deliveryQualified'];
+    if (observeGuard) policyKeys.push('observerEnabled');
+    if (!onlyKeys(policy, policyKeys) || (observeGuard && typeof policy.observerEnabled !== 'boolean')
       || typeof policy.coverageEpoch !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(policy.coverageEpoch)
       || policy.coverageEpoch === '00000000-0000-0000-0000-000000000000'
       || policy.noticesEnabled !== false || policy.deliveryQualified !== false
@@ -580,6 +586,7 @@ export async function readFixedAccountActivityCoverage({ accessToken, fetchImpl 
       coverageEpochSha256: createHash('sha256').update(policy.coverageEpoch, 'utf8').digest('hex'),
       activityEligibility: 'HOLD', noticesEnabled: false, deliveryQualified: false,
       automaticDeletionEnabled: false, authAcceptanceProved: false, activationAuthority: false,
+      ...(observeGuard ? { observerEnabled: policy.observerEnabled } : {}),
     };
   } catch {
     return { status: 'COVERAGE_UNAVAILABLE' };
@@ -617,6 +624,11 @@ function validManagedOwnerLoginAnchor(anchor) {
     && /^[1-9][0-9]{0,19}$/.test(anchor.snapshotUpperXid)
     && BigInt(anchor.snapshotUpperXid) >= 3n && BigInt(anchor.snapshotUpperXid) < 2n ** 64n;
 }
+
+const coverageFingerprint = `pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_array(
+      p.coverage_epoch, p.coverage_status, pg_catalog.to_char(p.coverage_started_at at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), p.xmin::text
+    )::text, 'UTF8')), 'hex')`;
 
 function managedOwnerLoginQuery(catalogQuery, anchor, waitForOwner, diagnoseMultiple) {
   const transactionMatch = anchor === null ? '' : `
@@ -671,10 +683,7 @@ function managedOwnerLoginQuery(catalogQuery, anchor, waitForOwner, diagnoseMult
   return `with observation_clock as materialized (
     select pg_catalog.clock_timestamp() as observed_at, pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot()) as upper_xid
   ), coverage_binding as materialized (
-    select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_array(
-      p.coverage_epoch, p.coverage_status, pg_catalog.to_char(p.coverage_started_at at time zone 'UTC',
-        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), p.xmin::text
-    )::text, 'UTF8')), 'hex') as coverage_hash
+    select ${coverageFingerprint} as coverage_hash
     from public.account_inactivity_policy p where p.singleton
   ), existing_owner as materialized (
     select p.id, pg_catalog.encode(pg_catalog.sha256(pg_catalog.uuid_send(p.id)), 'hex') as owner_hash
@@ -707,6 +716,14 @@ async function beginManagedOwnerLoginReadback({ accessToken, expectedCheckRefere
     if (!managedOwnerLoginStatuses.has(after.managedOwnerLogin)
       && !(diagnoseMultiple && managedOwnerLoginDiagnosticStatuses.has(after.managedOwnerLogin))) {
       return { status: 'MANAGED_OWNER_LOGIN_READ_REFUSED', activationAuthority: false };
+    }
+    if (after.managedOwnerLogin === 'MANAGED_OWNER_LOGIN_OBSERVED' && window.captureProof) {
+      window.captureProof({
+        ownerHash: anchor.ownerHash, coverageHash: anchor.coverageHash,
+        observedAt: after.observedAt, epochSha256: after.policyEpochSha256,
+        armEpochSha256: after.armEpochSha256, armedAt: after.armedAt,
+        nativeStartedAt: after.nativeStartedAt, nativeCapturedAt: after.nativeCapturedAt,
+      });
     }
     return {
       status: after.managedOwnerLogin, observerEnabled, noticesEnabled: false,
@@ -796,6 +813,11 @@ function readOwnerLoginAnchor(env, observerEnabled) {
   }
 }
 
+function saveOwnerLoginAnchor(env, observerEnabled, anchor) {
+  writeFileSync(ownerLoginAnchorFile(env), JSON.stringify({ head: env.GITHUB_SHA, anchor, observerEnabled }),
+    { flag: 'wx', mode: 0o600 });
+}
+
 // The owner login observation uses the same fixed job as hook configuration,
 // but never reaches the hook writer or changes the inactivity policy.
 export async function runFixedSessionGuardLoginReadback({ env, accessToken, onReady, fetchImpl = globalThis.fetch, stage = 'one-step' }) {
@@ -809,9 +831,8 @@ export async function runFixedSessionGuardLoginReadback({ env, accessToken, onRe
   try {
     const options = { accessToken, onReady, fetchImpl, observerEnabled };
     if (stage === 'prepare') {
-      const path = ownerLoginAnchorFile(env);
       await beginCapturingManagedOwnerLoginReadback(options, true, {
-        save: anchor => writeFileSync(path, JSON.stringify({ head: env.GITHUB_SHA, anchor, observerEnabled }), { flag: 'wx', mode: 0o600 }),
+        save: anchor => saveOwnerLoginAnchor(env, observerEnabled, anchor),
       });
       return { status: 'MANAGED_OWNER_LOGIN_PREPARED', activationAuthority: false };
     }
@@ -824,6 +845,177 @@ export async function runFixedSessionGuardLoginReadback({ env, accessToken, onRe
     const knownStatus = ['MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED', 'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',
       'FIXED_INACTIVITY_SQL_PREFIX_CHANGED'].includes(error?.message) ? error.message : 'MANAGED_OWNER_LOGIN_READ_REFUSED';
     return { status: knownStatus, activationAuthority: false };
+  }
+}
+
+const GUARDED_COVERAGE_STATUS = Object.freeze({
+  prepare: 'GUARDED_COVERAGE_BASELINE_READY',
+  arm: 'GUARDED_COVERAGE_PILOT_READY',
+  start: 'GUARDED_COVERAGE_STARTED',
+});
+const GUARDED_COVERAGE_START = 'START-FIRST-GUARDED-ACCOUNT-COVERAGE';
+const GUARDED_COVERAGE_RESUME = 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@';
+
+function firstGuardedCoverageQuery(proof, observerEnabled, expectedProvisionalStart) {
+  if (!coverageTime(proof?.observedAt) || ![proof.armedAt, proof.nativeStartedAt, proof.nativeCapturedAt].every(coverageTime)
+    || ![proof.ownerHash, proof.coverageHash, proof.epochSha256, proof.armEpochSha256]
+      .every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)))
+    throw new Error('GUARDED_COVERAGE_PROOF_REQUIRED');
+  // Match the database observation under the policy lock. Neither a previous
+  // pilot clock nor a failed/wrong-owner login supplies the new start time.
+  // The table lock drains session DML. At finalization also exclude an open
+  // Auth transaction that could already hold a pre-guard snapshot without
+  // having touched auth.sessions yet. The proof time is after guard enable.
+  const authTransactionCheck = observerEnabled ? `
+  perform pg_catalog.pg_stat_clear_snapshot();
+  if exists (
+    select 1 from pg_catalog.pg_stat_activity a
+    where a.datname = pg_catalog.current_database() and a.usename = 'supabase_auth_admin'
+      and (a.state is null or a.state = 'disabled'
+        or a.xact_start <= '${proof.observedAt}'::timestamptz
+        or (a.state <> 'idle' and a.xact_start is null))
+  ) then raise exception 'GUARDED_COVERAGE_AUTH_TRANSACTION_OPEN'; end if;` : '';
+  if (expectedProvisionalStart !== undefined && (!observerEnabled || !coverageTime(expectedProvisionalStart)))
+    throw new Error('GUARDED_COVERAGE_PROOF_REQUIRED');
+  const provisionalStart = expectedProvisionalStart === undefined ? ''
+    : `\n    and p.coverage_started_at = '${expectedProvisionalStart}'::timestamptz`;
+  return `begin isolation level read committed;
+set local lock_timeout = '250ms';
+set local statement_timeout = '5s';
+do $guarded_coverage$
+begin
+  perform 1 from public.trip_erasure_recovery_gate where singleton and hold_id is null for share nowait;
+  if not found then raise exception 'GUARDED_COVERAGE_RECOVERY_HELD'; end if;
+  perform 1 from public.account_automatic_notice_policy where singleton and not enabled for share nowait;
+  if not found then raise exception 'GUARDED_COVERAGE_AUTOMATION_NOT_OFF'; end if;
+  perform 1 from public.account_automatic_erasure_policy where singleton and not enabled and not recovery_qualified for share nowait;
+  if not found then raise exception 'GUARDED_COVERAGE_AUTOMATION_NOT_OFF'; end if;
+  lock table auth.sessions in share mode nowait;${authTransactionCheck}
+  perform 1 from public.account_inactivity_policy where singleton for update nowait;
+  lock table public.account_inactivity_notices in share row exclusive mode nowait;
+  perform 1 from public.account_native_activity_receipt where singleton for share nowait;
+
+  update public.account_inactivity_policy p
+  set session_guard_enabled = true, coverage_started_at = pg_catalog.clock_timestamp()
+  where p.singleton and p.session_guard_enabled = ${observerEnabled} and p.coverage_status = 'CAPTURING'
+    and not p.notices_enabled and not p.delivery_qualified
+    and p.coverage_started_at < '${proof.observedAt}'::timestamptz${provisionalStart}
+    and pg_catalog.clock_timestamp() > '${proof.observedAt}'::timestamptz
+    and pg_catalog.clock_timestamp() <= '${proof.observedAt}'::timestamptz + interval '5 minutes'
+    and ${coverageFingerprint} = '${proof.coverageHash}'
+    and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.coverage_epoch::text, 'UTF8')), 'hex') = '${proof.epochSha256}'
+    and (select count(*) from public.profiles where role = 'owner') = 1
+    and exists (select 1 from public.profiles o join auth.users u on u.id = o.id
+      where o.role = 'owner' and o.is_active and u.deleted_at is null
+        and pg_catalog.encode(pg_catalog.sha256(pg_catalog.uuid_send(o.id)), 'hex') = '${proof.ownerHash}')
+    and exists (select 1 from public.account_native_activity_receipt r
+      where r.singleton and r.coverage_epoch = p.coverage_epoch
+        and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.arm_epoch::text, 'UTF8')), 'hex') = '${proof.armEpochSha256}'
+        and r.armed_at = '${proof.armedAt}'::timestamptz and r.native_started_at = '${proof.nativeStartedAt}'::timestamptz
+        and r.native_captured_at = '${proof.nativeCapturedAt}'::timestamptz)
+    and not exists (select 1 from public.account_inactivity_notices where state <> 'CANCELLED')
+    and not exists (select 1 from public.account_erasure_operations
+      where mode = 'AUTOMATIC_INACTIVITY' and pg_staged_at is not null and state <> 'COMPLETE');
+  if not found then raise exception 'GUARDED_COVERAGE_STATE_CHANGED'; end if;
+end;
+$guarded_coverage$;
+commit;`;
+}
+
+async function writeFirstGuardedCoverage({ accessToken, fetchImpl, observerEnabled, expectedProvisionalStart }, proof) {
+  const query = firstGuardedCoverageQuery(proof, observerEnabled, expectedProvisionalStart);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let acknowledged = false;
+  try {
+    const response = await fetchImpl(DATABASE_QUERY_URL, {
+      method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, read_only: false }),
+    });
+    if (!response.redirected && (response.status === 401 || response.status === 403))
+      return { status: 'GUARDED_COVERAGE_PERMISSION_REFUSED' };
+    acknowledged = !response.redirected && response.status === 201;
+  } catch {
+    // A transport error can follow a committed write. Read back once and stop.
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+  const options = { accessToken, fetchImpl };
+  const after = await readFixedAccountActivityCoverage({ ...options, observeGuard: true });
+  const liveHook = await readFixedAccountActivityHookProjection(options);
+  if (!acknowledged || after.status !== 'COVERAGE_CAPTURING_OBSERVED' || after.observerEnabled !== true
+    || after.coverageEpochSha256 !== proof.epochSha256 || after.coverageStartedAt <= proof.observedAt
+    || liveHook.status !== 'HOOK_ENABLED_EXPECTED')
+    return { status: 'GUARDED_COVERAGE_WRITE_UNRESOLVED', coverageStatus: after.status, observerEnabled: after.observerEnabled };
+  const { readFixedAccountInactivityCheckReference } = await import('./verify-account-erasure-schema.mjs');
+  const receipt = await readFixedNativeActivityReceiptState({
+    ...options, expectedCheckReference: readFixedAccountInactivityCheckReference(), sessionGuardPhase: 'installed-on',
+  });
+  if (receipt.status !== 'NATIVE_CAPTURE_OBSERVED' || receipt.coverageEpochSha256 !== proof.epochSha256
+    || !['armEpochSha256', 'armedAt', 'nativeStartedAt', 'nativeCapturedAt'].every(key => receipt[key] === proof[key]))
+    return { status: 'GUARDED_COVERAGE_WRITE_UNRESOLVED', coverageStatus: after.status, observerEnabled: after.observerEnabled };
+  return { status: 'GUARDED_COVERAGE_WRITE_VERIFIED', coverageStartedAt: after.coverageStartedAt };
+}
+
+export async function runFixedGuardedCoverageStart({ env, accessToken, stage, onReady, fetchImpl = globalThis.fetch }) {
+  const confirmation = env?.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION;
+  const expectedProvisionalStart = typeof confirmation === 'string' && confirmation.startsWith(GUARDED_COVERAGE_RESUME)
+    ? confirmation.slice(GUARDED_COVERAGE_RESUME.length) : undefined;
+  const resuming = expectedProvisionalStart !== undefined && coverageTime(expectedProvisionalStart);
+  if (!isFixedActivityHookConfigurationOwner(env) || !Object.hasOwn(GUARDED_COVERAGE_STATUS, stage)
+    || env.RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED !== 'false'
+    || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'guarded-coverage-start'
+    || (confirmation !== GUARDED_COVERAGE_START && (!resuming || stage === 'arm')))
+    return { status: 'OWNER_REQUIRED', activationAuthority: false };
+
+  const options = { accessToken, fetchImpl, onReady, observerEnabled: stage === 'start' || resuming, expectedProvisionalStart };
+  try {
+    if (stage === 'prepare') {
+      const { verifyAutomaticAdmissionSchema } = await import('./verify-account-automatic-off-schema.mjs');
+      await verifyAutomaticAdmissionSchema({
+        phase: 'installed', accessToken, fetchImpl, requireSessionFence: true, expectedObserverEnabled: resuming,
+      });
+      if (resuming) {
+        const current = await readFixedAccountActivityCoverage({ ...options, observeGuard: true });
+        if (current.status !== 'COVERAGE_CAPTURING_OBSERVED' || current.observerEnabled !== true
+          || current.coverageStartedAt !== expectedProvisionalStart)
+          return { status: 'GUARDED_COVERAGE_PROVISIONAL_START_CHANGED', activationAuthority: false };
+      }
+      await beginCapturingManagedOwnerLoginReadback(options, false, {
+        save: anchor => saveOwnerLoginAnchor(env, resuming, anchor),
+      });
+      return { status: GUARDED_COVERAGE_STATUS.prepare, activationAuthority: false };
+    }
+
+    let proof;
+    const observed = await observeCapturingManagedOwnerLogin(options, false, {
+      anchor: readOwnerLoginAnchor(env, options.observerEnabled),
+      captureProof: value => { proof = value; },
+    });
+    if (observed.status !== 'MANAGED_OWNER_LOGIN_OBSERVED') return observed;
+
+    const { checkFixedSupabaseAccountReadIdle } = await import('./check-fixed-supabase-account-read-idle.mjs');
+    await checkFixedSupabaseAccountReadIdle({
+      repository: env.GITHUB_REPOSITORY, runId: Number(env.GITHUB_RUN_ID), githubToken: env.GITHUB_TOKEN,
+      expectedMain: env.GITHUB_SHA, fetchImpl,
+    });
+    const result = await writeFirstGuardedCoverage(options, proof);
+    if (result.status !== 'GUARDED_COVERAGE_WRITE_VERIFIED') return { ...result, activationAuthority: false };
+    if (stage === 'arm') {
+      await beginCapturingManagedOwnerLoginReadback({ ...options, observerEnabled: true }, false, {
+        save: anchor => saveOwnerLoginAnchor(env, true, anchor),
+      });
+    }
+    return { ...result, status: GUARDED_COVERAGE_STATUS[stage],
+      noticesEnabled: false, automaticDeletionEnabled: false, activationAuthority: false };
+  } catch (error) {
+    const status = ['FIXED_READ_MAIN_NOT_IDLE', 'FIXED_READ_MAIN_CHANGED', 'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED',
+      'ACCOUNT_AUTOMATIC_ADMISSION_CATALOG_MISMATCH', 'GUARDED_COVERAGE_PROOF_REQUIRED',
+      'GUARDED_COVERAGE_SESSION_FENCE_UNAVAILABLE', 'GUARDED_COVERAGE_AUTH_TRANSACTIONS_UNAVAILABLE'].includes(error?.message)
+      ? error.message : 'GUARDED_COVERAGE_PRECONDITION_REFUSED';
+    return { status, activationAuthority: false };
   }
 }
 
@@ -1039,6 +1231,15 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     });
     console.log(JSON.stringify(result));
     if (result.status !== (preparing ? 'MANAGED_OWNER_LOGIN_PREPARED' : 'MANAGED_OWNER_LOGIN_OBSERVED')) process.exitCode = 1;
+  } else if (process.argv.length === 3 && ['--prepare-guarded-coverage-start', '--arm-guarded-coverage-start', '--guarded-coverage-start'].includes(process.argv[2])) {
+    const stage = process.argv[2] === '--prepare-guarded-coverage-start' ? 'prepare'
+      : process.argv[2] === '--arm-guarded-coverage-start' ? 'arm' : 'start';
+    const result = await runFixedGuardedCoverageStart({
+      env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN, stage,
+      onReady: status => console.log(JSON.stringify({ status })),
+    });
+    console.log(JSON.stringify(result));
+    if (result.status !== GUARDED_COVERAGE_STATUS[stage]) process.exitCode = 1;
   } else if (operation !== null) {
     const result = await runFixedAccountActivityHookOperation({ operation, env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));
