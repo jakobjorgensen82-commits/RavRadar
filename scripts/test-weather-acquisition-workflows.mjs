@@ -253,6 +253,7 @@ test('ordinary continuation verifies restored RAW and requires a local or cache-
   const localPair = step(actualNormalWorkflow, 'Confirm the two existing RAW copies with read access');
   const upload = step(actualNormalWorkflow, 'Publish the bounded RAW rotation handoff before DMI');
   const wait = step(actualNormalWorkflow, 'Wait for the RAW rotation decision before DMI');
+  assert.match(wait, /^        timeout-minutes: 9$/m);
   const requireDecision = step(actualNormalWorkflow, 'Require successful RAW rotation for this exact target');
   const savedProof = step(actualNormalWorkflow, 'Prove that this run saved the required DMI originals');
   const run = {
