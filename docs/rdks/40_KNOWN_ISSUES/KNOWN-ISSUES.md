@@ -1,3 +1,7 @@
+## 4. december — GitHub svarede for sent ved oprydning efter vejr #455
+
+Prognosen blev udgivet og kontrolleret. Oprydningsjobbet nåede ikke at modtage GitHubs liste over job inden for sin tidsgrænse. Det bevarede de tre DMI-råkopier. Det konkrete opslag kan kategoriseres som en timeout ved læsning af GitHub-job. Loggen fastslår ikke, hvorfor GitHub svarede for sent. [Oprydningsjob #455](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47333490197/job/145162072394)
+
 ## 4. december — klarmelding til den skrivefri loginprøve
 
 RavRadars skrivefri loginprøve #83 åbnede før dens klarmelding kunne aflæses og sluttede uden et registreret nyt login. Det efterlader brugerlogin som beskyttelse mod inaktivitetssletning ubekræftet i den aktuelle prøve. Førmåling og klarmelding afgrænses nu til to trin i samme job. Automatisk kontosletning kan først sættes i drift efter de separate beviser for aktivitet, varsling og sikker sletning.

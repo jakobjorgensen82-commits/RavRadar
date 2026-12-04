@@ -83,31 +83,40 @@ export async function readRawRotationGithubMetadata(route, token, {request = fet
   const prefix = '/repos/' + REPOSITORY + '/';
   requireScope(route.startsWith(prefix) && !route.includes('..'));
   // The job's log is public. Describe fixed resources and failure categories only.
-  const report = category => reportFailure('RAW_CACHE_ROTATION_GITHUB_READ ' +
-    metadataResource(route.slice(prefix.length).split('?', 1)[0]) + ' ' + category);
-  const signal = AbortSignal.timeout(8_000);
-  let response;
-  try {
-    response = await request('https://api.github.com' + route, {
-      method: 'GET', redirect: 'error', cache: 'no-store', signal,
-      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2026-03-10'},
-    });
-  } catch (error) {
-    report(signal.aborted || error?.name === 'TimeoutError' ? 'request-timeout' : 'transport-unavailable');
-    throw error;
+  const resource = metadataResource(route.slice(prefix.length).split('?', 1)[0]);
+  const report = category => reportFailure('RAW_CACHE_ROTATION_GITHUB_READ ' + resource + ' ' + category);
+
+  async function readOnce(retryTimeout) {
+    const signal = AbortSignal.timeout(8_000);
+    let response;
+    try {
+      response = await request('https://api.github.com' + route, {
+        method: 'GET', redirect: 'error', cache: 'no-store', signal,
+        headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2026-03-10'},
+      });
+    } catch (error) {
+      const timedOut = signal.aborted || error?.name === 'TimeoutError';
+      report(timedOut ? 'request-timeout' : 'transport-unavailable');
+      if (timedOut && retryTimeout) return readOnce(false);
+      throw error;
+    }
+    if (!response.ok) {
+      const status = response.status;
+      report(Number.isInteger(status) && status >= 100 && status <= 599 ? 'http-' + status : 'http-unknown');
+      requireScope(false);
+    }
+    try {
+      return await response.json();
+    } catch (error) {
+      const timedOut = signal.aborted || error?.name === 'TimeoutError';
+      report(timedOut ? 'body-timeout' : 'unreadable-body');
+      if (timedOut && retryTimeout) return readOnce(false);
+      throw error;
+    }
   }
-  if (!response.ok) {
-    const status = response.status;
-    report(Number.isInteger(status) && status >= 100 && status <= 599 ? 'http-' + status : 'http-unknown');
-    requireScope(false);
-  }
-  try {
-    return await response.json();
-  } catch (error) {
-    report(signal.aborted || error?.name === 'TimeoutError' ? 'body-timeout' : 'unreadable-body');
-    throw error;
-  }
+
+  return readOnce(resource === 'workflow-jobs');
 }
 
 async function main(mode, env) {

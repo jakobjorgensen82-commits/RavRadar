@@ -1,3 +1,7 @@
+## 4. december — genlæsning af GitHub-job ved oprydning af vejrkopier
+
+Oprydningen kan gentage den samme skrivefri forespørgsel én gang, hvis GitHub bruger for lang tid på at returnere joblisten. Efter to timeouts afbrydes oprydningen. Et afvist eller ugyldigt svar udløser fortsat afslag. Afvent GitHub-kontrol og bevis fra ordinær automatisk oprydning.
+
 ## 4. december — klarmelding til den skrivefri loginprøve
 
 Loginprøven udløb i drift, før GitHub viste loglinjen om, at forløbet var klar. Forslaget gør klarmeldingen til et selvstændigt GitHub-trin efter gennemført førmåling. Den aktuelle, skrivefri kontrol og de to eksisterende produktionslåse anvendes fortsat. Normal GitHub-kvalifikation, observeret klarmelding og faktisk loginbevis afventer.
