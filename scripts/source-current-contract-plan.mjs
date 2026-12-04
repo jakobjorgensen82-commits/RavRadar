@@ -1382,8 +1382,24 @@ function restoreOwnedDmiBudgetSteps(before,after){
     'steps.dmi-recovery-budget.outputs.cache_path'),oldPlan.body);
   return after.slice(0,snapshot.start)+before.slice(oldBudget.start,oldPlan.end)+after.slice(budget.end);
 }
+function isRawDecisionWaitLimitChange(before,after){
+  try{
+    const name='Wait for the RAW rotation decision before DMI';
+    const previous=dmiStep(before,name), current=dmiStep(after,name);
+    const limit=/^        timeout-minutes: (?:[1-9]|10)$/gm;
+    assert.match(previous.body,/^        run: node scripts\/find-raw-rotation-artifact\.mjs --result$/m);
+    assert.equal([...previous.body.matchAll(limit)].length,1);
+    assert.equal([...current.body.matchAll(limit)].length,1);
+    return previous.body!==current.body
+      && previous.body.replace(limit,'')===current.body.replace(limit,'')
+      && before.slice(0,previous.start)===after.slice(0,current.start)
+      && before.slice(previous.end)===after.slice(current.end);
+  }catch{return false;}
+}
 export function dmiBudgetWeatherBuildAreas(before,after){
-  try{assert(before!==after);if(isPrivateWeatherPublicationWorkflowChange(before,after))return ['weatherPublication'];
+  try{assert(before!==after);
+    if(isRawDecisionWaitLimitChange(before,after))return ['rawCacheRotation'];
+    if(isPrivateWeatherPublicationWorkflowChange(before,after))return ['weatherPublication'];
     const oldPublication=inversePrivateWeatherPublicationWorkflow(Buffer.from(before)).toString('utf8');
     const nextPublication=inversePrivateWeatherPublicationWorkflow(Buffer.from(after)).toString('utf8');
     const hadPublication=oldPublication!==before,hasPublication=nextPublication!==after;
