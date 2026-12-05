@@ -38,6 +38,10 @@ const PAGES_PUBLIC_VERIFICATION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --public-veri
 const PAGES_OWNER_COMPLETION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --owner-completion-only';
 const OPERATIONAL_EVIDENCE_SOURCE_TEST='node --test scripts/test-protected-operational-reentry-evidence.mjs';
 const PRIVATE_R2_RUNTIME_SOURCE_TEST='node scripts/test-r2-private-runtime-storage.mjs';
+const OPERATIONAL_EVIDENCE_SOURCE_TARGETS=freeze({
+  'scripts/lib/operational-evidence-r2-slots.mjs':[OPERATIONAL_EVIDENCE_SOURCE_TEST,PRIVATE_R2_RUNTIME_SOURCE_TEST],
+  'scripts/test-protected-operational-reentry-evidence.mjs':[OPERATIONAL_EVIDENCE_SOURCE_TEST],
+});
 const LOCAL_RESTORE_FIXTURE='scripts/test-supabase-cli-local-restore.mjs';
 const LOCAL_RESTORE_SELF_TEST='node '+LOCAL_RESTORE_FIXTURE+' --self-test';
 const LOCAL_RESTORE_WORKFLOW='.github/workflows/verify-supabase-cli-local-restore.yml';
@@ -817,8 +821,7 @@ const SOURCE_EXECUTION_TARGETS=freeze({
     TRIP_R2_PROBE_SOURCE_TEST,
   ],
   'scripts/test-r2-private-runtime-storage.mjs':[PRIVATE_R2_RUNTIME_SOURCE_TEST],
-  'scripts/lib/operational-evidence-r2-slots.mjs':[OPERATIONAL_EVIDENCE_SOURCE_TEST,PRIVATE_R2_RUNTIME_SOURCE_TEST],
-  'scripts/test-protected-operational-reentry-evidence.mjs':[OPERATIONAL_EVIDENCE_SOURCE_TEST],
+  ...OPERATIONAL_EVIDENCE_SOURCE_TARGETS,
   'scripts/lib/merge-protected-handbook.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
   'scripts/sync-protected-admin-assets.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
   'scripts/release-gate.mjs':['node --test scripts/test-release-gate-error-aggregation.mjs'],
@@ -965,9 +968,14 @@ export function pagesContractCommandsForChangedInputs(changes){
   if(!Array.isArray(changes)||!changes.length
     ||changes.some(row=>!row||typeof row.path!=='string')
     ||new Set(changes.map(row=>row.path)).size!==changes.length)return COMMANDS.pages;
+  const documentation=row=>(pathAreas.get(row.path)?.every(area=>area==='documentation')
+    &&!row.path.endsWith('.mjs'))||/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(row.path);
+  const operationalStorage=row=>Object.hasOwn(OPERATIONAL_EVIDENCE_SOURCE_TARGETS,row.path);
+  if(changes.some(operationalStorage)&&changes.every(row=>regular(row)
+    &&(operationalStorage(row)||PAGES_SCOPE_CONTROLS.has(row.path)||documentation(row))))
+    return freeze([...new Set(changes.filter(operationalStorage)
+      .flatMap(row=>OPERATIONAL_EVIDENCE_SOURCE_TARGETS[row.path]))]);
   if(changes.some(transport)){
-    const documentation=row=>(pathAreas.get(row.path)?.every(area=>area==='documentation')
-      &&!row.path.endsWith('.mjs'))||/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(row.path);
     if(changes.every(row=>regular(row)&&(transport(row)
       ||PAGES_SCOPE_CONTROLS.has(row.path)||documentation(row))))
       return freeze(COMMANDS.pages.filter(command=>!command.startsWith(PAGES_DEPLOYMENT_COMMAND)));

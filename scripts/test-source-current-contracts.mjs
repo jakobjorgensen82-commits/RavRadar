@@ -255,8 +255,21 @@ for(const inputs of [[],null,[modified('CHANGELOG.md')],[modified('scripts/sourc
 assert.deepEqual(currentSourceTargets('scripts/verify-ravscore-operational-pages-deployment.mjs').owners,
   [{area:'sourceExecution',commands:[deploymentCommand,'node scripts/test-forecast-share-projection.mjs']}]);
 for(const path of ['scripts/test-ravscore-operational-pages-deployment.mjs',
-  '.github/workflows/resume-operational-checkpoint.yml', 'scripts/lib/operational-evidence-r2-slots.mjs'])
+  '.github/workflows/resume-operational-checkpoint.yml'])
   assert.deepEqual(currentSourceTargets(path).owners,[{area:'pages',commands:CURRENT_CONTRACT_COMMANDS.pages}]);
+const evidenceStorage='scripts/lib/operational-evidence-r2-slots.mjs';
+const evidenceStorageTest='scripts/test-protected-operational-reentry-evidence.mjs';
+const reentryCommand='node --test '+evidenceStorageTest;
+const storageCommands=[reentryCommand,'node scripts/test-r2-private-runtime-storage.mjs'];
+assert.deepEqual(currentSourceTargets(evidenceStorage).owners,[{area:'sourceExecution',commands:storageCommands}]);
+assert.deepEqual(currentSourceTargets(evidenceStorageTest).owners,[{area:'sourceExecution',commands:[reentryCommand]}]);
+assert.deepEqual(pagesContractCommandsForChangedInputs([modified(evidenceStorageTest)]),[reentryCommand]);
+assert.deepEqual(pagesContractCommandsForChangedInputs([modified(evidenceStorage),modified(evidenceStorageTest),
+  modified('scripts/source-current-contract-plan.mjs'),modified('scripts/test-source-current-contracts.mjs'),
+  modified('docs/rdks/90_INDEX/IMPLEMENTATION_STATUS.md')]),storageCommands);
+for(const unsafe of [modified('.github/workflows/reusable-weather-build.yml'),
+  modified('scripts/lib/pages-sealed-retry-decision.mjs'),{...modified(evidenceStorageTest),afterMode:'100755'}])
+  assert.deepEqual(pagesContractCommandsForChangedInputs([modified(evidenceStorage),unsafe]),CURRENT_CONTRACT_COMMANDS.pages);
 assert.equal(CURRENT_CONTRACT_COMMANDS.pages.filter(command=>command.startsWith(deploymentEntry)).length,2);
 if(pagesCommandSelectionOnly){
   console.log('Pages command selection: public verification, complete owner cases and unchanged narrow refusals passed.');
