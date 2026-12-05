@@ -112,7 +112,7 @@ import { OPEN_METEO_PART_COMPONENTS, OPEN_METEO_NATIVE_NEAREST_POLICIES, openMet
 import { preferQualifiedDmiComponentSource } from './lib/weather-component-selection.mjs';
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
 import {
-  safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
+  observeLf7ReplayCurrentCollections, safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
   safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
@@ -2658,6 +2658,13 @@ function scoreCoastalPartsRuntime(
       });
       let productionSeries;
       let admittedCurrentAtTarget;
+      const traceLf7History = lf7HistoryScopeKnown && lf7ExpectedHistoryParts.has(part.partId);
+      let lf7ReplayCollections = null;
+      if (traceLf7History) {
+        try {
+          lf7ReplayCollections = observeLf7ReplayCurrentCollections(recoverySources, partForecastStartAt);
+        } catch { /* Keep unavailable evidence unknown. */ }
+      }
       savedCurrentForwardOriginalPlan?.observe({ part: { ...part, zoneId }, initialSelection,
         targetReferenceAt: generatedAt, recoverySources, liveCurrentPilot });
       try {
@@ -2848,7 +2855,7 @@ function scoreCoastalPartsRuntime(
           });
         } catch { /* Omit an invalid optional observation. */ }
       }
-      if (lf7HistoryScopeKnown && lf7ExpectedHistoryParts.has(part.partId)) {
+      if (traceLf7History) {
         let observation = null;
         try {
           observation = safeLf7CurrentHistoryPart({
@@ -2856,6 +2863,7 @@ function scoreCoastalPartsRuntime(
             productionSeries,
             priorSelection: initialSelection.source,
             hasOrigin: establishedNativeCurrentOrigin !== null,
+            replayCollections: lf7ReplayCollections,
           });
         } catch { /* An optional observation does not control forecast delivery. */ }
         lf7ObservedHistoryParts.set(part.partId, observation);

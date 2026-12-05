@@ -14,6 +14,7 @@ import sys
 import tempfile
 import types
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -60,6 +61,13 @@ SECOND_TIME = "2026-01-01T02:00:00Z"
 PUBLIC_ID = "PUBLIC::SYNTHETIC"
 PRIVATE_ID = "PRIVATE::SYNTHETIC"
 RESEARCH_ID = "RESEARCH::SYNTHETIC"
+
+
+def synthetic_grib(test: unittest.TestCase) -> Path:
+    directory = test.enterContext(tempfile.TemporaryDirectory())
+    path = Path(directory) / "synthetic.grib"
+    path.write_bytes(b"synthetic GRIB payload")
+    return path
 
 
 def zones() -> list[dict]:
@@ -123,9 +131,10 @@ def mutate_stages(
     staged_private,
     staged_outcomes,
     *,
+    _owned_read,
     allowed_parameters=None,
 ):
-    del allowed_parameters
+    del allowed_parameters, _owned_read
     public = staged_result["zones"][PUBLIC_ID]
     public["hourly"][valid_time]["sample"] = "mutated"
     public["gridPoints"]["sample"]["identity"] = "mutated"
@@ -143,6 +152,48 @@ def mutate_stages(
 
 
 class TransactionalAssetTests(unittest.TestCase):
+    def test_native_temperature_read_distinguishes_missing_cell_and_admitted_row(self):
+        admitted, missing, distant = producer.WATER_TEMPERATURE_READ_PARTS
+        part_zones = [
+            {"id": part_id, "coastalPart": True, "coastType": "east"}
+            for part_id in (admitted, missing, distant)
+        ]
+        point = {"distanceKm": 2.0, "value": 4.0}
+        candidates = {admitted: point, distant: {**point, "distanceKm": 100.0}}
+        reader = Mock(capture={})
+        for layer, allow_temperature in (("surface", True), ("depthBelowSea", True), ("surface", False)):
+            with self.subTest(layer=layer, allow_temperature=allow_temperature):
+                asset_time = "2026-01-02T00:00:00Z"
+                output = {"generatedAt": MODEL_RUN, "zones": {}}
+                diagnostics = {}
+                with (
+                    patch.object(producer, "_grib_read_scope", return_value=nullcontext(reader)),
+                    patch.object(producer, "codes_grib_new_from_file", side_effect=[object(), None]),
+                    patch.object(producer, "_record_grib_field_inventory", return_value={}),
+                    patch.object(producer, "classify_parameter", return_value="water-temperature"),
+                    patch.object(producer, "safe_get", side_effect=lambda _gid, key: {"typeOfLevel": layer, "level": 0}[key]),
+                    patch.object(producer, "nearest_valid_batch", return_value=candidates),
+                    patch.object(producer, "native_component_source", return_value={"verticalLayer": "surface:0"}),
+                    patch.object(producer, "prefer_marine_component_hour_candidate", return_value=True),
+                    patch.object(producer, "should_stop_work", return_value=False),
+                ):
+                    producer.process_grib(
+                        Path("synthetic.grib"), COLLECTION, MODEL_RUN, asset_time,
+                        part_zones, output, diagnostics,
+                        allowed_parameters=None if allow_temperature else {"current-u"},
+                        locked_operational_reference=MODEL_RUN, _owned_read=reader,
+                    )
+                report = diagnostics["nativeWaterTemperatureRead"][COLLECTION]
+                self.assertEqual(report["time"], asset_time)
+                self.assertEqual(report["temperatureRequested"], allow_temperature)
+                seen = allow_temperature and layer == "surface"
+                self.assertEqual(report["surfaceFieldSeen"], seen)
+                self.assertEqual(report["parts"], {
+                    admitted: {"routed": seen, "validCell": seen, "distanceAccepted": seen, "rowWritten": seen},
+                    missing: {"routed": seen, "validCell": False, "distanceAccepted": False, "rowWritten": False},
+                    distant: {"routed": seen, "validCell": seen, "distanceAccepted": False, "rowWritten": False},
+                })
+
     def test_retained_current_winner_closes_real_main_stage_without_mutation(self) -> None:
         """Actual main AST/proof/selection boundary; not a Linux decoder test."""
         import ast
@@ -779,7 +830,7 @@ class TransactionalAssetTests(unittest.TestCase):
             return outcome
 
         call = lambda: producer.process_grib_transactionally(
-            Path("synthetic.grib"),
+            synthetic_grib(self),
             COLLECTION,
             MODEL_RUN,
             FIRST_TIME,
@@ -829,7 +880,7 @@ class TransactionalAssetTests(unittest.TestCase):
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             with self.assertRaisesRegex(RuntimeError, "current proof rejected"):
                 producer.process_grib_transactionally(
-                    Path("synthetic.grib"),
+                    synthetic_grib(self),
                     COLLECTION,
                     MODEL_RUN,
                     FIRST_TIME,
@@ -889,15 +940,16 @@ class TransactionalAssetTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             self.assertNotIn(RESEARCH_ID, staged_result["zones"])
             return {"synthetic-field"}, {PUBLIC_ID}, False, 1, 1
 
         with patch.object(producer, "process_grib", side_effect=successful_process):
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                 zones(), result, diagnostics, shadow, private, outcomes,
             )
 
@@ -918,7 +970,7 @@ class TransactionalAssetTests(unittest.TestCase):
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             with self.assertRaisesRegex(RuntimeError, "synthetic regional proof failure"):
                 producer.process_grib_transactionally(
-                    Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                    synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                     zones(), result, diagnostics, shadow, private, outcomes,
                     finalize_shadow_stage=finalize, failure_flush=failure_flush,
                 )
@@ -947,7 +999,7 @@ class TransactionalAssetTests(unittest.TestCase):
 
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                 zones(), result, diagnostics, shadow, private, outcomes,
                 stage_validator=validate_wave, current_stage_validator=validate_current,
                 finalize_shadow_stage=finalize,
@@ -961,7 +1013,7 @@ class TransactionalAssetTests(unittest.TestCase):
 
         with patch.object(producer, "process_grib", side_effect=mutate_stages):
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"),
+                synthetic_grib(self),
                 COLLECTION,
                 MODEL_RUN,
                 FIRST_TIME,
@@ -1002,7 +1054,7 @@ class TransactionalAssetTests(unittest.TestCase):
             return mutate_stages(*args, **kwargs)
         with patch.object(producer, "process_grib", side_effect=parse):
             producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, FIRST_TIME,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, FIRST_TIME,
                 zones(), result, diagnostics, shadow, private, outcomes,
                 locked_operational_reference=MODEL_RUN,
             )
@@ -1031,9 +1083,10 @@ class TransactionalAssetTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             point = staged_result["zones"][PUBLIC_ID]
             point["gridPoints"]["synthetic"] = {"identity": "committed"}
             point["collections"]["synthetic"] = COLLECTION
@@ -1047,7 +1100,7 @@ class TransactionalAssetTests(unittest.TestCase):
             side_effect=process_incomplete_zone,
         ):
             producer.process_grib_transactionally(
-                Path("synthetic.grib"),
+                synthetic_grib(self),
                 COLLECTION,
                 MODEL_RUN,
                 FIRST_TIME,
@@ -1089,9 +1142,10 @@ class TransactionalAssetTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             staged_point = staged_result["zones"][PUBLIC_ID]
             if isinstance(staged_point, producer.AssetStagedZone):
                 staged_point.detach_all_hourly_rows()
@@ -1113,7 +1167,7 @@ class TransactionalAssetTests(unittest.TestCase):
             side_effect=mutate_staged_hours_then_interrupt,
         ):
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"),
+                synthetic_grib(self),
                 COLLECTION,
                 MODEL_RUN,
                 FIRST_TIME,
@@ -1511,9 +1565,10 @@ class CheckpointTests(unittest.TestCase):
             _staged_private,
             _staged_outcomes,
             *,
+            _owned_read,
             allowed_parameters=None,
         ):
-            del allowed_parameters
+            del allowed_parameters, _owned_read
             point = staged_result["zones"][PUBLIC_ID]
             point["hourly"][valid_time] = {
                 "time": valid_time,
@@ -1524,7 +1579,7 @@ class CheckpointTests(unittest.TestCase):
 
         def apply_asset(document: dict, valid_time: str) -> None:
             outcome = producer.process_grib_transactionally(
-                Path("synthetic.grib"), COLLECTION, MODEL_RUN, valid_time,
+                synthetic_grib(self), COLLECTION, MODEL_RUN, valid_time,
                 [{"id": PUBLIC_ID}], document, document["diagnostics"],
             )
             run = document["runs"][COLLECTION]
@@ -1672,7 +1727,19 @@ class CheckpointTests(unittest.TestCase):
             producer.write_finalized_cache(result, "failed")
         self.assertEqual(calls, ["cache", "telemetry"])
 
-    def test_final_writer_removes_pending_marker_and_orders_diagnostics_last(self) -> None:
+    def test_progress_writer_keeps_temperature_read_only_in_memory(self) -> None:
+        sample = {COLLECTION: {"surfaceFieldSeen": False, "parts": {}}}
+        result = {"diagnostics": {"nativeWaterTemperatureRead": sample}}
+        with patch.object(producer, "write_dmi_bulk_document", return_value=123) as write_cache:
+            producer.write_checkpoint(result, set(), {"bytes": 0})
+
+        _, stored = write_cache.call_args.args
+        self.assertIn("progressCheckpoint", stored["diagnostics"])
+        self.assertNotIn("nativeWaterTemperatureRead", stored["diagnostics"])
+        self.assertIs(result["diagnostics"]["nativeWaterTemperatureRead"], sample)
+
+    def test_final_writer_removes_pending_marker_and_reports_temperature_without_serializing(self) -> None:
+        sample = {COLLECTION: {"surfaceFieldSeen": False, "parts": {}}}
         result = {
             "refreshStatus": "partial",
             "diagnostics": {
@@ -1682,11 +1749,13 @@ class CheckpointTests(unittest.TestCase):
                 },
             },
         }
+        result["diagnostics"]["nativeWaterTemperatureRead"] = sample
         calls: list[tuple[str, object]] = []
 
         def record_cache(document, *, path=None):
             calls.append(("cache", path))
             self.assertNotIn("progressCheckpoint", document["diagnostics"])
+            self.assertNotIn("nativeWaterTemperatureRead", document["diagnostics"])
             return 123
 
         def record_telemetry(raw_bytes):
@@ -1703,8 +1772,13 @@ class CheckpointTests(unittest.TestCase):
                 side_effect=record_telemetry,
             ),
             patch.object(producer, "write_ocean_diagnostics", side_effect=record_diagnostics),
+            patch("builtins.print") as print_line,
         ):
             raw_bytes = producer.write_finalized_cache(result, "ok")
+
+        print_line.assert_called_once_with(
+            "DMI_NATIVE_WATER_TEMPERATURE_READ " + json.dumps(sample, sort_keys=True),
+        )
 
         self.assertEqual(
             calls,

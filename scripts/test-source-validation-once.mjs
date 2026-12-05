@@ -45,6 +45,8 @@ assert(!sharing.some(c=>/native-postgres|test-source-current-contracts/.test(c))
 const pythonContracts='node --test scripts/test-current-operational-python-contracts.mjs';
 const dmiFixture='scripts/test-dmi-native-provenance.py';
 assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
+assert.deepEqual(sourceCommandsForChangedPaths(['scripts/test-dmi-transactional-checkpoint.py']),
+  ['python -B scripts/test-dmi-transactional-checkpoint.py']);
 const weatherUpdater='scripts/update-weather.mjs';
 const weatherOnly=sourceCommandsForChangedPaths([weatherUpdater]);
 assert(weatherOnly.includes(pythonContracts));

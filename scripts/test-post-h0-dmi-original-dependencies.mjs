@@ -811,6 +811,7 @@ const POST_H0_FIXED_CLI_SOURCES=[
   'scripts/native-sampling-identity-successor-readiness.mjs',
   'scripts/migrate-post-cutover-private-runtime.mjs',
   'scripts/audit-ravscore-integrated-public-runtime.mjs',
+  'scripts/lib/zone-mode-weather-coverage.mjs',
   'scripts/lib/public-delivery-json-transport.mjs',
   'js/services/public-delivery-transport-binding.js',
   'js/services/public-json-transport.js',
