@@ -268,11 +268,11 @@ Diagnostikken er under kildeforberedelse. Den opretter ingen ny prøve, åbner i
 
 ## 89.347 — Databasebackup med sikker, løbende oprydning
 
-**Ugentlig backup er aktiveret.** Første automatiske gendannelse med en varig kvittering skal stadig bekræftes.
+**Ugentlig backup er aktiveret.** Den 29. november 2026 gendannede det automatiske job en krypteret databasebackup i en isoleret database og gemte en kvittering. Det efterfølgende job fjernede én ældre backupgruppe, efter at den aktuelle kopi og reservekopien var verificeret. [Automatisk gendannelse](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/46276742114/job/141391952156) · [Automatisk oprydning](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/46300592167/job/141466142206)
 
 Den skrivefri lagerkontrol måler nu også den fysiske databasestørrelse. Den viser det samlede antal bytes for alle databaser i klyngen og størrelsen på den aktuelle database. Den viser særskilt plads til aktuelle administrationsdokumenter og deres historik. Historikkens store værdier ligger i et særskilt lager i PostgreSQL, som allerede er medregnet i historiktallet. Målingen viser derfor, om oprydning af gamle versioner har frigivet fysisk plads. Free kræver også, at forbrug og gendannelse er verificeret.
 
-Ny optagelse, isoleret gendannelse og rotation er tre forskellige handlinger. Den forberedte automatik udfører højst én af dem i et almindeligt vedligeholdelsesvindue. Den starter ikke en ekstra vejrhentning og ændrer hverken RavScore eller de indsamlede vejrdata.
+Ny optagelse, isoleret gendannelse og rotation er tre forskellige handlinger. Automatikken udfører højst én af dem i et almindeligt vedligeholdelsesvindue. Den starter ikke en ekstra vejrhentning og ændrer hverken RavScore eller de indsamlede vejrdata.
 
 Efter en faktisk godkendt almindelig vejrudgivelse bruges den eksisterende bestilling til adminvedligeholdelsen. Backupjobbet følger efter dette job i samme workflow og tager de normale låse i den samme rækkefølge. Det skal fortsat være den præcise botbestilte modtager på den verificerede main-kode. Der oprettes ingen ny tidsplan, tjeneste, bucket eller nøgle.
 

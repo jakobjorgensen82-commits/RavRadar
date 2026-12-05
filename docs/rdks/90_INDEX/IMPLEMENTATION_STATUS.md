@@ -1,3 +1,7 @@
+## 5. december — læs hele backuphistorikken efter en længere afbrydelse
+
+Backupjobbet gennemgår kørsler efter den aktuelle backup, før det må fortsætte med en ny handling. Ved mere end 100 kørsler læser den lokale rettelse de efterfølgende GitHub-sider og kontrollerer, at alle kørsler er med præcis én gang. En ufuldstændig liste og en tidligere skrivning med uafklaret resultat stopper fortsat backupjobbet. Det lokale forløb er prøvet med 101 kørsler. GitHub-kvalifikation og tidsmåling efter en lang afbrydelse afventer.
+
 ## 4. december — mål temperaturens normale DMI-læsning
 
 Hennedal og Sølyst manglede vandtemperatur i #455 også ved H+24. Bøsbæk Hage havde samtidig en verificeret DMI-værdi. Den lokale måling bruger den samme time og højst én færdig, autentificeret læsning pr. samling. Rapporten oplyser, om temperatur indgik i læsningen, og markerer et accepteret overfladefelt, en egnet celle og en gemt værdi. Et uaflæst input er uafklaret. Diagnostikken følger den eksisterende transaktionsrulning og fjernes inden den færdige cache gemmes. Den lille loglinje indeholder ingen rå værdier eller koordinater. Den normale kildekontrol kører nu Python-prøven på Linux, når prøvefilen ændres. Hosted kvalifikation og almindelig driftsmåling afventer.

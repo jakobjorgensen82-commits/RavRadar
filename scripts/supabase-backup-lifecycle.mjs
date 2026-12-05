@@ -182,16 +182,35 @@ function manualBackupMayHaveWritten(run, jobList) {
     && (preflight.conclusion !== 'skipped' || cli.conclusion !== 'skipped');
 }
 
+function listDatabaseBackupRuns(read,workflow,since) {
+  const pageSize=100;
+  const query='workflows/'+workflow+'/runs?per_page='+pageSize+'&created='+since;
+  const runs=new Map();
+  let total;
+  for(let page=1; ; page++){
+    const result=read(page===1?query:query+'&page='+page);
+    total??=result?.total_count;
+    // GitHub limits filtered run searches to 1,000 results. A result at
+    // that ceiling cannot prove that the date window is complete.
+    need(Number.isSafeInteger(total)&&total>=0&&total<1000&&result?.total_count===total
+      &&Array.isArray(result.workflow_runs)
+      &&result.workflow_runs.length===Math.min(pageSize,total-runs.size),'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND');
+    for(const run of result.workflow_runs){
+      need(id(run?.id)&&run.path==='.github/workflows/'+workflow
+        &&run.repository?.id===repositoryId&&run.head_repository?.id===repositoryId,'DATABASE_BACKUP_CAPTURE_HISTORY');
+      const runId=String(run.id);
+      need(!runs.has(runId),'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND');
+      runs.set(runId,run);
+    }
+    if(runs.size===total)return runs.values();
+  }
+}
+
 export function requireNoUnresolvedDatabaseCapture(current,{env=process.env,read=backupGithubReader(env)}={}){
-  // This bound uses workflow creation time and does not cover older queued runs.
+  // This window uses workflow creation time and does not cover older queued runs.
   const since=encodeURIComponent('>='+current.completedAt);
   for(const workflow of ['maintain-admin-document-history.yml','backup-supabase-database.yml']){
-    const result=read('workflows/'+workflow+'/runs?per_page=100&created='+since);
-    need(Array.isArray(result?.workflow_runs)&&result.total_count===result.workflow_runs.length
-      &&result.workflow_runs.length<=100,'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND');
-    for(const run of result.workflow_runs){
-      need(id(run.id)&&run.path==='.github/workflows/'+workflow
-        &&run.repository?.id===repositoryId&&run.head_repository?.id===repositoryId,'DATABASE_BACKUP_CAPTURE_HISTORY');
+    for(const run of listDatabaseBackupRuns(read,workflow,since)){
       if(String(run.id)===env.GITHUB_RUN_ID||String(run.id)===current.context.runId
         ||current.restoreRunIds?.includes(String(run.id)))continue;
       need(run.run_attempt===1,'DATABASE_BACKUP_CAPTURE_ATTEMPT_UNKNOWN');
