@@ -70,10 +70,14 @@ async function readFixedGithub(route,token,fetchImpl) {
 
 export async function checkFixedSupabaseAccountReadIdle(options) {
   need(keys(options,['repository','runId','githubToken'])
-    ||keys(options,['repository','runId','githubToken','fetchImpl']),'FIXED_READ_GITHUB_SCOPE');
-  const {repository,runId,githubToken,fetchImpl=globalThis.fetch}=options;
+    ||keys(options,['repository','runId','githubToken','fetchImpl'])
+    ||keys(options,['repository','runId','githubToken','expectedMain'])
+    ||keys(options,['repository','runId','githubToken','expectedMain','fetchImpl']),'FIXED_READ_GITHUB_SCOPE');
+  const {repository,runId,githubToken,expectedMain,fetchImpl=globalThis.fetch}=options;
   need(repository===REPOSITORY&&Number.isSafeInteger(runId)&&runId>0
-    &&typeof githubToken==='string'&&githubToken.trim()&&typeof fetchImpl==='function','FIXED_READ_GITHUB_SCOPE');
+    &&typeof githubToken==='string'&&githubToken.trim()&&typeof fetchImpl==='function'
+    &&(expectedMain===undefined||typeof expectedMain==='string'&&/^[a-f0-9]{40}$/.test(expectedMain)),
+  'FIXED_READ_GITHUB_SCOPE');
   let requests=0,inertQueuedRuns=0;
   const get=async route=>{requests++;return readFixedGithub(route,githubToken,fetchImpl);};
   for(const status of ['in_progress','queued','waiting','pending','requested']) {
@@ -100,6 +104,10 @@ export async function checkFixedSupabaseAccountReadIdle(options) {
       need(value.total_count===1&&value.workflow_runs[0]?.id===runId
         &&value.workflow_runs[0].status==='in_progress'&&value.workflow_runs[0].head_branch==='main','FIXED_READ_MAIN_NOT_IDLE');
     } else need(value.total_count===0,'FIXED_READ_MAIN_NOT_IDLE');
+  }
+  if(expectedMain!==undefined) {
+    const ref=await get('/git/ref/heads/main');
+    need(ref?.ref==='refs/heads/main'&&ref.object?.type==='commit'&&ref.object.sha===expectedMain,'FIXED_READ_MAIN_CHANGED');
   }
   return Object.freeze({schemaVersion:1,status:'FIXED_READ_MAIN_IDLE',requests,inertQueuedRuns,
     emptyJobInventories:inertQueuedRuns,atomicWriterLease:false});

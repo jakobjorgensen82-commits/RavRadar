@@ -28,8 +28,11 @@ import {
   beginFixedSessionGuardEnableReadback,
   observeFixedSessionGuardEnableReadback,
   runFixedSessionGuardLoginReadback,
+  runFixedGuardedCoverageStart,
+  runFixedGuardedNoticeActivation,
   verifyFixedRuntimeAccountSessionActivityGuard,
 } from './read-fixed-account-activity-hook.mjs';
+import './test-account-guarded-coverage-proof.mjs';
 
 const expectedUri = 'pg-functions://postgres/public/account_native_activity_token_hook';
 const syntheticSecret = 'SYNTHETIC_PRIVATE_CONFIG_VALUE';
@@ -551,6 +554,9 @@ test('actual workflow preserves old operations and gates the fixed job with weat
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-weather-production-v2');
   }
   assert.equal(group('fixed-account-session-guard-login-readback'), 'ravradar-weather-production-v2');
+  assert.ok(header.includes('          - fixed-account-guarded-coverage-start\n'));
+  assert.equal(group('fixed-account-guarded-coverage-start'), 'ravradar-weather-production-v2');
+  assert.equal(group('fixed-account-notice-activation'), 'ravradar-weather-production-v2');
   for (const suffix of ['hook-read', 'hook-catalog-read']) {
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-trip-storage-production');
   }
@@ -560,7 +566,13 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(start > 0 && workflow.indexOf('\n  configure-fixed-account-activity-hook:\n', start + 1) < 0);
   const next = workflow.slice(start + 1).search(/\n  [a-zA-Z0-9_-]+:\n/);
   const job = next < 0 ? workflow.slice(start) : workflow.slice(start, start + next + 1);
-  assert.ok(job.includes("    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' }}\n"));
+  const admittedOperations = /^    if: [$][{][{] (.+) [}][}]$/m.exec(job)?.[1];
+  assert.ok(admittedOperations);
+  const admit = Function('inputs', 'return ' + admittedOperations);
+  for (const operation of ['fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable',
+    'fixed-account-activity-receipt-arm', 'fixed-account-activity-coverage-start', 'fixed-account-session-guard-login-readback',
+    'fixed-account-guarded-coverage-start', 'fixed-account-notice-activation']) assert.equal(admit({ operation }), true);
+  assert.equal(admit({ operation: 'full-install' }), false);
   assert.match(job, /concurrency:\n      group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
   const positions = [
     'Require the exact hook purpose before any credential', 'actions/checkout@v7',
@@ -570,7 +582,8 @@ test('actual workflow preserves old operations and gates the fixed job with weat
     'SUPABASE_ACCESS_TOKEN:', 'node scripts/read-fixed-account-activity-hook.mjs --"$RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION"',
   ].map(text => {
     const at = job.indexOf(text); assert.ok(at >= 0, text);
-    assert.equal(job.indexOf(text, at + text.length), -1, text + ' must be unique'); return at;
+    if (text !== 'SUPABASE_ACCESS_TOKEN:') assert.equal(job.indexOf(text, at + text.length), -1, text + ' must be unique');
+    return at;
   });
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
   assert.ok(job.includes('test "${{ steps.fixed_hook_source.outputs.required }}" = false'));
@@ -581,11 +594,12 @@ test('actual workflow preserves old operations and gates the fixed job with weat
     assert.ok(job.includes(confirmation));
   }
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-session-guard-login-readback'"));
-  assert.ok(job.includes('test "$HOOK_CONFIRMATION" = OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF'));
+  assert.ok(job.includes('OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-OFF|OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-ON) ;;'));
   assert.ok(job.includes('echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"'));
   const fixedSteps = job.slice(job.indexOf('      - name: Configure the exact hook after catalog and state preconditions'));
-  const [writer, prepare, calls] = fixedSteps.split(/(?=      - name: )/).filter(Boolean);
+  const [writer, prepare, calls, ...guardedSteps] = fixedSteps.split(/(?=      - name: )/).filter(Boolean);
   assert.match(writer,/outputs\.operation != 'session-guard-login-readback'/);
+  assert.match(writer,/outputs\.operation != 'guarded-coverage-start'/);
   assert.match(prepare,/Capture the fixed owner login baseline[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
   assert.match(prepare,/--prepare-session-guard-login-readback/);
   assert.match(calls,/Owner login window is open[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
@@ -593,7 +607,30 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.match(calls,/timeout-minutes: 4/);
   assert.match(calls,/unset SUPABASE_ACCESS_TOKEN\n\s+git fetch --no-tags/);
   assert.ok(calls.includes('test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"'));
-  assert.equal((job.match(/secrets\./g) ?? []).length, 1);
+  assert.equal(guardedSteps.length, 5);
+  for (const [index, command] of ['prepare-guarded-coverage-start', 'arm-guarded-coverage-start', 'guarded-coverage-start'].entries()) {
+    assert.ok(guardedSteps[index].includes("outputs.operation == 'guarded-coverage-start'"));
+    assert.ok(guardedSteps[index].includes('run: node scripts/read-fixed-account-activity-hook.mjs --' + command + '\n'));
+  }
+  const timeoutSeconds = step => Number(/timeout-minutes: (\d+)/.exec(step)?.[1]) * 60;
+  const loginAndReadbackSeconds = 12 + 150 + 9 * 5 + 4 * 12;
+  assert.ok(timeoutSeconds(guardedSteps[1]) > loginAndReadbackSeconds + 2 * 12,
+    'After login, arming needs time for an idle check, write verification and the next anchor');
+  assert.ok(timeoutSeconds(guardedSteps[2]) > loginAndReadbackSeconds,
+    'After login, finalization needs time for an idle check and write verification');
+  const [saveProof, enableNotices] = guardedSteps.slice(3);
+  assert.match(saveProof, /Save the guarded account coverage proof[\s\S]+final_guarded_coverage.outcome == 'success'/);
+  assert.match(saveProof, /--save-guarded-coverage-proof/);
+  assert.doesNotMatch(saveProof, /secrets\.|SUPABASE_ACCESS_TOKEN/);
+  assert.match(enableNotices, /'notice-activation'[\s\S]+save_guarded_coverage.outcome == 'success'/);
+  assert.match(enableNotices, /--activate-verified-notices/);
+  assert.ok(timeoutSeconds(enableNotices) > 9 * 5 + 6 * 12,
+    'Enabling notices has a separate time budget for its verification');
+  assert.ok(guardedSteps[1].includes("!startsWith(inputs.activity_hook_confirmation, 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@')"));
+  assert.ok(workflow.includes("inputs.operation != 'fixed-account-guarded-coverage-start'"));
+  assert.match(job,/\[\[ "\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE &&\s+"\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY \]\]/);
+  assert.ok(job.includes('[[ "$HOOK_CONFIRMATION" =~ ^RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@'));
+  assert.deepEqual(job.match(/secrets\.[A-Z_]+/g), ['secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN']);
   assert.equal(/db push|functions deploy|wrangler|curl|notices_enabled|coverage_status\s*=|auth\.users/.test(job), false);
 });
 
@@ -969,7 +1006,7 @@ test('session guard enable readback keeps the initial hook and exact managed log
   };
   const begin = ({before = 'CAPTURING', after = 'CAPTURING', hooks = [true, true],
     observations = ['MANAGED_OWNER_LOGIN_OBSERVED'], observeWindow = false, changedCheck = false,
-    env, stage = 'one-step', observerEnabled = false} = {}) => {
+    env, stage = 'one-step', observerEnabled = false, afterObserverEnabled = observerEnabled} = {}) => {
     const requests = [];
     const read = env ? runFixedSessionGuardLoginReadback
       : observeWindow ? observeFixedSessionGuardEnableReadback : beginFixedSessionGuardEnableReadback;
@@ -995,7 +1032,7 @@ test('session guard enable readback keeps the initial hook and exact managed log
           assert.equal(query.includes('MANAGED_OWNER_LOGIN_MULTIPLE_ONE_MATCH'), Boolean(env));
         }
         const rows = structuredClone(installed);
-        rows[0].sessionGuard.observerEnabled = observerEnabled;
+        rows[0].sessionGuard.observerEnabled = stage === 2 ? observerEnabled : afterObserverEnabled;
         if (changedCheck) rows[0].metadata.checks.definitions[0][1] = 'CHECK (true)';
         rows[0].metadata.policy.coverageStatus = stage === 2 ? before : after;
         rows[0].metadata.policy.coverageStartedNull = false;
@@ -1046,6 +1083,20 @@ test('session guard enable readback keeps the initial hook and exact managed log
     assert.deepEqual(wrongOwner.requests,[]);
   }
   assert.equal(isFixedActivityHookWriteOwner(env,'session-guard-login-readback'),false);
+  const guarded = { ...env,
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION:'OBSERVE-FRESH-OWNER-LOGIN-WITH-SESSION-GUARD-ON',
+  };
+  assert.equal(isFixedActivityHookWriteOwner(guarded,'session-guard-login-readback'),false);
+  const guardedRead = begin({env:guarded,observerEnabled:true});
+  assert.deepEqual(await guardedRead.prepared,{status:'MANAGED_OWNER_LOGIN_OBSERVED',observerEnabled:true,
+    noticesEnabled:false,automaticDeletionEnabled:false,activationAuthority:false,authHookStatus:'HOOK_ENABLED_EXPECTED'});
+  assert.deepEqual(guardedRead.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST','GET']);
+  const wrongGuard = begin({env:guarded});
+  assert.deepEqual(await wrongGuard.prepared,{status:'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',activationAuthority:false});
+  assert.deepEqual(wrongGuard.requests,['GET','POST']);
+  const guardChanged = begin({env:guarded,observerEnabled:true,afterObserverEnabled:false});
+  assert.deepEqual(await guardChanged.prepared,{status:'MANAGED_OWNER_LOGIN_READ_REFUSED',activationAuthority:false});
+  assert.deepEqual(guardChanged.requests,['GET','POST','MANAGED_OWNER_LOGIN_READY','POST']);
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const runnerTemp = await fs.mkdtemp(join(tmpdir(), 'rr-owner-login-'));
@@ -1063,6 +1114,13 @@ test('session guard enable readback keeps the initial hook and exact managed log
     const replay = begin({ env: hosted, stage: 'observe' });
     assert.equal((await replay.prepared).status, 'MANAGED_OWNER_LOGIN_READ_REFUSED');
     assert.deepEqual(replay.requests, []);
+    const guardedHosted = { ...guarded, RUNNER_TEMP: runnerTemp, GITHUB_RUN_ID: '147' };
+    const beforeGuarded = begin({ env: guardedHosted, stage: 'prepare', observerEnabled:true });
+    assert.equal((await beforeGuarded.prepared).status, 'MANAGED_OWNER_LOGIN_PREPARED');
+    const mismatchedMode = begin({ env: hosted, stage: 'observe' });
+    assert.deepEqual(await mismatchedMode.prepared,{status:'MANAGED_OWNER_LOGIN_BASELINE_REFUSED',activationAuthority:false});
+    assert.deepEqual(mismatchedMode.requests,[]);
+    assert.deepEqual(await fs.readdir(runnerTemp), []);
     const wrongHeadBefore = begin({ env: hosted, stage: 'prepare' });
     assert.equal((await wrongHeadBefore.prepared).status, 'MANAGED_OWNER_LOGIN_PREPARED');
     const wrongHead = begin({ env: { ...hosted, GITHUB_SHA: '9'.repeat(40) }, stage: 'observe' });
@@ -1093,6 +1151,224 @@ test('session guard enable readback keeps the initial hook and exact managed log
     const refused = begin({env,...options});
     assert.deepEqual(await refused.prepared,{status,activationAuthority:false});
     assert.deepEqual(refused.requests,requests);
+  }
+});
+
+test('guarded coverage starts at a fresh guarded login after two isolated proofs and stops on uncertain evidence', async () => {
+  const { installed } = sessionGuardCatalogRows({ fixedChecks: true });
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const runnerTemp = await fs.mkdtemp(join(tmpdir(), 'rr-guarded-coverage-'));
+  const env = {
+    ...hostedHookOwner('enable'), RUNNER_TEMP: runnerTemp, GITHUB_RUN_ID: '147', GITHUB_TOKEN: 'SYNTHETIC_GITHUB',
+    RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: 'guarded-coverage-start',
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'START-FIRST-GUARDED-ACCOUNT-COVERAGE',
+    RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: 'false',
+  };
+  const anchorFile = join(runnerTemp, 'ravradar-owner-login-147-1.json');
+  try {
+    for (const scenario of ['positive', 'wrong-hook', 'ambiguous', 'queued-weather', 'changed-main', 'lost-ack',
+      'changed-receipt', 'missing-fence', 'hidden-auth-transactions', 'resumed', 'resume-stale', 'resume-changed-at-write',
+      'notices-verified', 'notices-readback-changed', 'notices-lost-ack', 'notices-main-changed',
+      'notices-resume-already-enabled', 'notices-resume-partial', 'notices-resume-stale', 'notices-resume-off']) {
+      const resume = scenario.startsWith('resume');
+      const notices = scenario.startsWith('notices-');
+      const time = (second, wholeMinute = false) => '2026-12-01T11:' + (wholeMinute ? '01:' : '00:') + second + '.123456Z';
+      const provisional = time('03');
+      const recoveringNotices = scenario.startsWith('notices-resume');
+      const state = { enabled: resume, writes: [], command: 'prepare', hookReads: 0, resumedAt: null };
+      let savedProof;
+      const runEnv = { ...env, RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: resume ?
+        'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@' + (scenario === 'resume-stale' ? time('00') : provisional)
+        : notices ? 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY'
+          : env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION };
+      const fetchImpl = async (url, request) => {
+        if (url.startsWith('https://api.github.com/')) {
+          assert.equal(request.method, 'GET');
+          assert.equal(request.headers.authorization, 'Bearer SYNTHETIC_GITHUB');
+          if (url.endsWith('/git/ref/heads/main')) {
+            const changed = scenario === 'changed-main' || (scenario === 'notices-main-changed' && state.command === 'activate');
+            return Response.json({ ref: 'refs/heads/main', object: { type: 'commit', sha: changed ? 'f'.repeat(40) : env.GITHUB_SHA } });
+          }
+          if (url.endsWith('status=in_progress')) return Response.json({
+            total_count: 1, workflow_runs: [{ id: 147, status: 'in_progress', head_branch: 'main' }],
+          });
+          if (url.endsWith('status=queued') && scenario === 'queued-weather')
+            return Response.json({ total_count: 1, workflow_runs: [{ id: 148 }] });
+          return Response.json({ total_count: 0, workflow_runs: [] });
+        }
+        if (request.method === 'GET') {
+          state.hookReads += 1;
+          return configResponse(!(scenario === 'wrong-hook' && state.command === 'arm' && state.hookReads === 2), expectedUri);
+        }
+        const { query, read_only } = JSON.parse(request.body);
+        if (query.includes('session_fence_ok')) {
+          assert.equal(read_only, true);
+          assert.ok(query.includes('singleton and not notices_enabled and ' + (resume || state.command === 'activate' ? '' : 'not ') + 'session_guard_enabled'));
+          return Response.json([{
+            trip_ok: true, functions_ok: true, tables_ok: true, triggers_ok: true, erasure_off: true,
+            notices_off: true, lifecycle_off: true, migration_rows: 1, named_rows: 1, session_fence_ok: scenario !== 'missing-fence',
+            auth_transactions_visible: scenario !== 'hidden-auth-transactions',
+          }], { status: 201 });
+        }
+        if (query.includes('$enable_verified_notices$')) {
+          assert.equal(read_only, false);
+          assert.equal(notices, true);
+          assert.equal(state.command, 'activate');
+          assert.deepEqual(state.writes, ['arm', 'start']);
+          assert.match(query, /hold_id is null for share nowait/);
+          assert.match(query, /account_automatic_erasure_policy where singleton and not enabled and not recovery_qualified/);
+          assert.match(query, /set notices_enabled = true, delivery_qualified = true/);
+          assert.match(query, /p\.coverage_started_at = '2026-12-01T11:01:03\.123456Z'::timestamptz/);
+          assert.match(query, /r\.native_captured_at = /);
+          assert.doesNotMatch(query, /update public\.account_automatic_erasure_policy|set coverage_started_at/);
+          state.writes.push('notice');
+          if (scenario === 'notices-lost-ack') throw new DOMException('Synthetic lost acknowledgement', 'AbortError');
+          return Response.json(null, { status: 201 });
+        }
+        if (query.includes('as coverage_verified')) {
+          assert.equal(read_only, true);
+          const enabled = state.writes.includes('notice') || scenario === 'notices-resume-already-enabled';
+          return Response.json([{
+            coverage_verified: enabled && scenario !== 'notices-readback-changed',
+            notices_enabled: enabled, erasure_off: true, recovery_clear: true,
+          }], { status: 201 });
+        }
+        if (query.includes('as ready_to_enable')) {
+          assert.equal(read_only, true);
+          return Response.json([{ ready_to_enable: scenario !== 'notices-resume-partial' }], { status: 201 });
+        }
+        if (!read_only) {
+          assert.match(query, new RegExp('p\\.session_guard_enabled = ' + state.enabled));
+          assert.match(query, /coverage_started_at = pg_catalog\.clock_timestamp\(\)/);
+          assert.match(query, /lock table auth\.sessions in share mode nowait/);
+          if (state.command === 'start') {
+            assert.match(query, /lock table auth\.sessions in share mode nowait;[\s\S]+from pg_catalog\.pg_stat_activity a/);
+            assert.match(query, /a\.usename = 'supabase_auth_admin'[\s\S]+a\.state is null[\s\S]+a\.xact_start <= '2026-12-01T11:01:02.123456Z'/);
+          } else {
+            assert.doesNotMatch(query, /pg_stat_activity/);
+          }
+          assert.match(query, /where state <> 'CANCELLED'/);
+          assert.match(query, /r\.native_captured_at = /);
+          assert.match(query, /if not found then raise exception 'GUARDED_COVERAGE_STATE_CHANGED'/);
+          if (resume) {
+            assert.ok(query.includes("p.coverage_started_at = '" + provisional + "'::timestamptz"));
+            if (scenario === 'resume-changed-at-write') {
+              state.resumedAt = time('03', true);
+              return Response.json(null, { status: 400 });
+            }
+            state.resumedAt = time('03', true);
+          }
+          state.writes.push(state.command);
+          state.enabled = true;
+          if (scenario === 'lost-ack') throw new DOMException('Synthetic lost acknowledgement', 'AbortError');
+          return Response.json(null, { status: 201 });
+        }
+        if (query.includes("'observerEnabled', session_guard_enabled")) {
+          const rows = coverageRows('CAPTURING', resume ? (state.resumedAt ?? provisional) : time('03', state.command === 'start'));
+          rows[0].observedAt = time('04', resume || state.command === 'start');
+          rows[0].policy[0].coverageEpoch = installed[0].policyEpoch;
+          rows[0].policy[0].observerEnabled = state.enabled;
+          return Response.json(rows, { status: 201 });
+        }
+        const rows = structuredClone(installed);
+        rows[0].sessionGuard.observerEnabled = state.enabled;
+        rows[0].metadata.policy.coverageStatus = 'CAPTURING';
+        rows[0].metadata.policy.coverageStartedNull = false;
+        rows[0].observedAt = time('02', state.command === 'start');
+        if (query.includes('as "managedOwnerLogin"')) {
+          rows[0].managedOwnerLogin = query.includes('fresh_sessions') ?
+            (scenario === 'ambiguous' ? 'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED' : 'MANAGED_OWNER_LOGIN_OBSERVED')
+            : { ownerHash: 'a'.repeat(64), coverageHash: (state.enabled ? 'c' : 'b').repeat(64),
+              observedAt: time('01', state.enabled), snapshotUpperXid: '4295067296' };
+        } else if (scenario === 'changed-receipt') {
+          rows[0].receipt[0].armEpoch = '60000000-0000-4000-8000-000000000033';
+        }
+        return Response.json(rows, { status: 201 });
+      };
+      const run = stage => {
+        state.command = stage;
+        state.hookReads = 0;
+        return runFixedGuardedCoverageStart({
+          env: runEnv, accessToken: 'SYNTHETIC', stage, onReady() {}, onFinalProof: proof => { savedProof = proof; }, fetchImpl,
+        });
+      };
+      const preflightRefusal = {
+        'missing-fence': 'GUARDED_COVERAGE_SESSION_FENCE_UNAVAILABLE',
+        'hidden-auth-transactions': 'GUARDED_COVERAGE_AUTH_TRANSACTIONS_UNAVAILABLE',
+        'resume-stale': 'GUARDED_COVERAGE_PROVISIONAL_START_CHANGED',
+      }[scenario];
+      assert.equal((await run('prepare')).status, preflightRefusal ?? 'GUARDED_COVERAGE_BASELINE_READY', scenario);
+      if (preflightRefusal) {
+        assert.deepEqual(state.writes, []);
+        continue;
+      }
+      const arm = await run('arm');
+      if (resume) {
+        assert.deepEqual(arm, { status: 'OWNER_REQUIRED', activationAuthority: false });
+        assert.deepEqual(state.writes, []);
+        const result = await run('start');
+        if (scenario === 'resume-changed-at-write') {
+          assert.equal(result.status, 'GUARDED_COVERAGE_WRITE_UNRESOLVED');
+          assert.deepEqual(state.writes, []);
+        } else {
+          assert.equal(result.status, 'GUARDED_COVERAGE_STARTED');
+          assert.deepEqual(state.writes, ['start']);
+          assert.equal((await run('prepare')).status, 'GUARDED_COVERAGE_PROVISIONAL_START_CHANGED');
+        }
+        await assert.rejects(fs.access(anchorFile), { code: 'ENOENT' });
+        continue;
+      }
+      const refusal = {
+        'wrong-hook': 'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED', ambiguous: 'MANAGED_OWNER_LOGIN_SESSION_UNVERIFIED',
+        'queued-weather': 'FIXED_READ_MAIN_NOT_IDLE', 'changed-main': 'FIXED_READ_MAIN_CHANGED',
+        'lost-ack': 'GUARDED_COVERAGE_WRITE_UNRESOLVED', 'changed-receipt': 'GUARDED_COVERAGE_WRITE_UNRESOLVED',
+      }[scenario];
+      assert.equal(arm.status, refusal ?? 'GUARDED_COVERAGE_PILOT_READY', scenario);
+      assert.equal(arm.activationAuthority, false);
+      if (refusal) {
+        assert.deepEqual(state.writes, ['lost-ack', 'changed-receipt'].includes(scenario) ? ['arm'] : [], scenario);
+      } else {
+        const result = await run('start');
+        assert.deepEqual(result, {
+          status: 'GUARDED_COVERAGE_STARTED', coverageStartedAt: time('03', true),
+          noticesEnabled: false, automaticDeletionEnabled: false, activationAuthority: false,
+        }, scenario);
+        assert.deepEqual(state.writes, ['arm', 'start']);
+        assert.equal(savedProof.coverageStartedAt, result.coverageStartedAt);
+        assert.equal(savedProof.runId, 147);
+        if (notices) {
+          state.command = 'activate';
+          const activationEnv = recoveringNotices ? { ...env,
+            RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: 'notice-activation',
+            RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'ENABLE-VERIFIED-ACCOUNT-NOTICES@146',
+          } : { ...runEnv, RAVRADAR_GUARDED_COVERAGE_PROOF: JSON.stringify(savedProof) };
+          const activation = await runFixedGuardedNoticeActivation({
+            env: activationEnv, accessToken: 'SYNTHETIC', fetchImpl,
+            readProof: async args => {
+              assert.equal(args.runId, 146);
+              assert.equal(args.githubToken, 'SYNTHETIC_GITHUB');
+              return { ...savedProof, runId: scenario === 'notices-resume-stale' ? 145 : 146 };
+            },
+          });
+          const verified = ['notices-verified', 'notices-resume-off', 'notices-resume-already-enabled'].includes(scenario);
+          const expectedStatus = verified ? 'ACCOUNT_NOTICE_ACTIVATION_VERIFIED' : ({
+            'notices-main-changed': 'FIXED_READ_MAIN_CHANGED',
+            'notices-resume-partial': 'ACCOUNT_NOTICE_ACTIVATION_PRECONDITION_REFUSED',
+            'notices-resume-stale': 'ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED',
+          }[scenario] ?? 'ACCOUNT_NOTICE_ACTIVATION_UNCONFIRMED');
+          assert.deepEqual(activation, verified ? { status: expectedStatus, noticesEnabled: true, automaticDeletionEnabled: false }
+            : { status: expectedStatus }, scenario);
+          const wrote = ['notices-verified', 'notices-resume-off', 'notices-readback-changed', 'notices-lost-ack'].includes(scenario);
+          assert.deepEqual(state.writes, wrote ? ['arm', 'start', 'notice'] : ['arm', 'start'], scenario);
+        }
+      }
+      await assert.rejects(fs.access(anchorFile), { code: 'ENOENT' });
+    }
+  } finally {
+    try { await fs.unlink(anchorFile); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await fs.rmdir(runnerTemp);
   }
 });
 

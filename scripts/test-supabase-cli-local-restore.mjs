@@ -1098,7 +1098,7 @@ function qualifyArchiveReplayAuthAbsence(status,bytes){
   try{detail=JSON.parse(bytes.toString('utf8'));}catch{}
   need(detail?.code===404&&detail?.error_code==='user_not_found','ARCHIVE_REPLAY_AUTH_ABSENCE_UNQUALIFIED');
 }
-async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
+async function auth(c,p,route,{body=null,token=null,status=200,method=null,fetchImpl=fetch}={}){
   const shape=authRequestShape(c,p,route,body,method,status);
   if(shape.archiveReplay)need(token===p.service&&typeof token==='string'&&token.length>0,'ARCHIVE_REPLAY_AUTH_SERVICE');
   c.stage=p.side+'_AUTH_'+shape.kind;
@@ -1108,7 +1108,7 @@ async function auth(c,p,route,{body=null,token=null,status=200,method=null}={}){
     const endpoint=c.archive?await archiveAuthEndpoint(c,p):null;
     const url=new URL('/auth/v1'+route,endpoint?'http://'+endpoint.address+':8000':p.api),headers={apikey:shape.admin?p.service:p.anon};
     if(token)headers.Authorization='Bearer '+token;if(body)headers['Content-Type']='application/json';
-    const response=await fetch(url,{method:shape.method,headers,body:body?JSON.stringify(body):undefined,
+    const response=await fetchImpl(url,{method:shape.method,headers,body:body?JSON.stringify(body):undefined,
       redirect:'error',signal:controller.signal});
     const reader=response.body?.getReader(),emptyLogout=shape.kind==='LOGOUT'&&response.status===204;
     need(reader||emptyLogout&&response.body===null,'AUTH_BODY');const chunks=[];let n=0;
@@ -1499,6 +1499,203 @@ async function deliverSignedSyntheticNativeNotice({email,provider,digest,rpc}){
   }
 }
 
+const SYNTHETIC_NOTICE_RPC_ARGUMENTS = Object.freeze({
+  prepare_account_automatic_notice_work: [],
+  get_account_inactivity_notice_service_status: ['p_notice', 'p_actor'],
+  claim_account_automatic_notice: ['p_notice', 'p_actor', 'p_expected_revision', 'p_attempt',
+    'p_recipient_digest', 'p_auth_created_at'],
+  acknowledge_account_inactivity_notice: ['p_notice', 'p_actor', 'p_expected_revision', 'p_attempt',
+    'p_outcome', 'p_provider'],
+  confirm_account_notice_webhook_delivery: ['p_provider', 'p_recipient_digest', 'p_recipient_address_sha256'],
+});
+
+function syntheticNoticeRpcExpression(method, inputs) {
+  assert(Object.hasOwn(SYNTHETIC_NOTICE_RPC_ARGUMENTS, method));
+  const keys = SYNTHETIC_NOTICE_RPC_ARGUMENTS[method];
+  assert.deepEqual(Object.keys(inputs).sort(), [...keys].sort());
+  const args = keys.map(key => {
+    const value = inputs[key];
+    assert.equal(typeof value, 'string');
+    return key === 'p_expected_revision' ? BigInt(value).toString() : sqlString(value);
+  });
+  return 'pg_catalog.to_jsonb(public.' + method + '(' + args.join(',') + '))';
+}
+
+// This fixture receives only owned disposable SQL/Auth adapters. Every URL in
+// the controller is intercepted, including the one synthetic provider POST.
+export async function exerciseIsolatedScheduledNotice({ target, sql, value, rpc, readAuthUser }) {
+  const { receiveInactivityNoticeDelivery, runScheduledAccountNotices } =
+    await import('../supabase/functions/_shared/account-inactivity-notice.js');
+  const { AUTOMATIC_ACCOUNT_ERASURE_HEADER } = await import('../supabase/functions/_shared/account-lifecycle.js');
+  assert(uuid(target.id));
+  assert.match(target.email, /^owned-native-[a-f0-9]{32}@example.invalid$/);
+  const targetId = sqlString(target.id);
+  const origin = 'https://scheduled-notice-fixture.supabase.co';
+  const provider = crypto.randomUUID();
+  const signingKey = crypto.randomBytes(32);
+  const service = 'sb_secret_synthetic_only_' + crypto.randomBytes(16).toString('hex');
+  const sendKey = 're_synthetic_only';
+  const env = {
+    SUPABASE_URL: origin, SUPABASE_ANON_KEY: 'synthetic-only', SUPABASE_SERVICE_ROLE_KEY: service,
+    RAVRADAR_RESEND_NOTICE_SEND_KEY: sendKey,
+    RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET: 'whsec_' + signingKey.toString('base64'),
+  };
+  const path = origin + '/functions/v1/trip-log';
+  const schedule = () => runScheduledAccountNotices(new Request(path, {
+    method: 'POST', headers: { [AUTOMATIC_ACCOUNT_ERASURE_HEADER]: 'notice-v1', apikey: service },
+  }));
+  const body = inactivityNoticeBody(target.email, false);
+  const digest = sha(JSON.stringify(body));
+  const erasureOff = () => value(`select pg_catalog.to_jsonb(not enabled and not recovery_qualified)
+    from public.account_automatic_erasure_policy where singleton;`);
+  const readNotice = () => value(`select coalesce((select pg_catalog.jsonb_build_object(
+    'noticeId', notice_id, 'state', state, 'revision', revision::text,
+    'provider', provider_id, 'digest', recipient_digest, 'generation', auth_user_created_at,
+    'deadlineStarted', delete_not_before is not null,
+    'exact720Hours', delete_not_before = delivered_at + interval '720 hours')
+    from public.account_inactivity_notices where target_user_id=${targetId}), 'null'::jsonb);`);
+  const deliver = id => {
+    const raw = JSON.stringify({ type: 'email.delivered',
+      data: { email_id: id, from: body.from, to: body.to, subject: body.subject } });
+    const message = 'msg_synthetic_scheduled';
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = crypto.createHmac('sha256', signingKey).update(message + '.' + timestamp + '.' + raw).digest('base64');
+    return receiveInactivityNoticeDelivery(new Request(path, { method: 'POST', body: raw,
+      headers: { 'svix-id': message, 'svix-timestamp': timestamp, 'svix-signature': 'v1,' + signature } }));
+  };
+  const previousFetch = globalThis.fetch;
+  const previousDeno = globalThis.Deno;
+  let providerPosts = 0;
+  let authReads = 0;
+  let noticeId;
+  let transportError;
+  try {
+    assert.equal(await erasureOff(), true);
+    // Fixture-only timestamps bracket the calendar threshold independently for
+    // account activity and coverage. The epoch excludes earlier test users.
+    await sql(`update public.account_inactivity_policy set coverage_epoch=pg_catalog.gen_random_uuid(),
+      coverage_status='CAPTURING', session_guard_enabled=true, notices_enabled=false,
+      delivery_qualified=false, coverage_started_at=clock_timestamp()-interval '2 years 1 day' where singleton;
+      update public.account_native_activity_receipt receipt
+      set coverage_epoch=policy.coverage_epoch, arm_epoch=pg_catalog.gen_random_uuid(),
+        armed_at=policy.coverage_started_at-interval '2 seconds', native_started_at=policy.coverage_started_at-interval '1 second',
+        native_captured_at=policy.coverage_started_at-interval '1 second'
+      from public.account_inactivity_policy policy where policy.singleton and receipt.singleton;
+      insert into public.account_activity_journal(user_id,first_observed_at,last_activity_at)
+        values(${targetId},clock_timestamp()-interval '3 years',clock_timestamp()-interval '2 years'+interval '1 day');
+      insert into public.account_lifecycle_activity(user_id,revision,first_observed_at,last_activity_at,coverage_epoch)
+        select ${targetId},1,clock_timestamp()-interval '3 years',clock_timestamp()-interval '2 years'+interval '1 day',
+          coverage_epoch from public.account_inactivity_policy where singleton;`);
+    const { verifiedNoticeActivationQueries } = await import('./read-fixed-account-activity-hook.mjs');
+    const proof = await value(`select pg_catalog.jsonb_build_object(
+      'coverageStartedAt',pg_catalog.to_char(p.coverage_started_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'nativeCapturedAt',pg_catalog.to_char(r.native_captured_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'epochSha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.coverage_epoch::text,'UTF8')),'hex'),
+      'armEpochSha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.arm_epoch::text,'UTF8')),'hex'))
+      from public.account_inactivity_policy p cross join public.account_native_activity_receipt r where p.singleton and r.singleton;`);
+    const activation = verifiedNoticeActivationQueries(proof.coverageStartedAt, proof);
+    const stale = verifiedNoticeActivationQueries(proof.nativeCapturedAt, proof);
+    const activationState = () => value(`select pg_catalog.to_jsonb(state) from (${activation.read.replace(/;$/, '')}) state;`);
+    const readyToEnable = queries => value(`select pg_catalog.to_jsonb(state) from (${queries.readOff.replace(/;$/, '')}) state;`);
+    assert.deepEqual(await readyToEnable(stale), { ready_to_enable: false });
+    assert.deepEqual(await readyToEnable(activation), { ready_to_enable: true });
+    await assert.rejects(() => sql(stale.write), { code: 'SQLSTATE_P0001' });
+    assert.deepEqual(await activationState(), {
+      coverage_verified: false, notices_enabled: false, erasure_off: true, recovery_clear: true,
+    });
+    await sql(activation.write);
+    assert.deepEqual(await activationState(), {
+      coverage_verified: true, notices_enabled: true, erasure_off: true, recovery_clear: true,
+    });
+    assert.deepEqual(await readyToEnable(activation), { ready_to_enable: false });
+    globalThis.Deno = { env: { get: name => Object.hasOwn(env, name) ? env[name] : undefined } };
+    globalThis.fetch = async (url, options) => {
+      try {
+        if (url === 'https://api.resend.com/emails') {
+          providerPosts++;
+          assert.equal(providerPosts, 1);
+          assert.equal(options.method, 'POST');
+          assert.equal(options.headers.Authorization, 'Bearer ' + sendKey);
+          assert(uuid(noticeId));
+          assert.equal(options.headers['Idempotency-Key'], 'rr-inactivity/' + noticeId);
+          assert.deepEqual(JSON.parse(options.body), body);
+          return Response.json({ id: provider });
+        }
+        assert.equal(options.headers.apikey, service);
+        if (url === origin + '/auth/v1/admin/users/' + target.id) {
+          authReads++;
+          assert.equal(options.method, 'GET');
+          return Response.json(await readAuthUser(previousFetch));
+        }
+        const prefix = origin + '/rest/v1/rpc/';
+        assert(url.startsWith(prefix), 'Unexpected offline fixture route');
+        assert.equal(options.method, 'POST');
+        const method = url.slice(prefix.length);
+        const parameters = JSON.parse(options.body);
+        const result = await rpc('service_role', syntheticNoticeRpcExpression(method, parameters));
+        if (method === 'prepare_account_automatic_notice_work') {
+          for (const row of result.rows) {
+            assert.equal(row.targetUserId, target.id);
+            if (row.kind === 'SEND') noticeId = row.noticeId;
+            else assert.equal(row.noticeId, noticeId);
+          }
+        }
+        return Response.json(result);
+      } catch (error) {
+        transportError ??= error;
+        throw error;
+      }
+    };
+    const empty = { selected: 0, completed: 0, pending: 0, failed: 0 };
+    assert.deepEqual(await schedule(), empty, 'Recent account activity must prevent admission');
+    await sql(`update public.account_activity_journal set last_activity_at=clock_timestamp()-interval '2 years 1 day'
+      where user_id=${targetId};
+      update public.account_lifecycle_activity set last_activity_at=clock_timestamp()-interval '2 years 1 day'
+      where user_id=${targetId};
+      update public.account_inactivity_policy set coverage_started_at=clock_timestamp()-interval '2 years'+interval '1 day'
+      where singleton;`);
+    assert.deepEqual(await schedule(), empty, 'Recent coverage must prevent admission');
+    assert.equal(await readNotice(), null);
+    assert.deepEqual([providerPosts, authReads], [0, 0]);
+    await sql("update public.account_inactivity_policy set coverage_started_at=clock_timestamp()-interval '2 years 1 day' where singleton;");
+    const pending = { selected: 1, completed: 0, pending: 1, failed: 0 };
+    assert.deepEqual(await schedule(), pending);
+    const accepted = await readNotice();
+    assert.deepEqual(accepted, { noticeId, state: 'ACCEPTED', revision: accepted.revision,
+      provider, digest, generation: target.createdAt, deadlineStarted: false, exact720Hours: null });
+    assert.deepEqual(await schedule(), pending, 'The same accepted notice can be read without another send');
+    assert.equal((await deliver(crypto.randomUUID())).status, 503, 'A different provider receipt must not advance the notice');
+    assert.deepEqual(await readNotice(), accepted);
+    assert.equal((await deliver(provider)).status, 200);
+    const delivered = await readNotice();
+    assert.deepEqual(delivered, { ...accepted, state: 'DELIVERED', revision: delivered.revision,
+      deadlineStarted: true, exact720Hours: true });
+    assert(BigInt(delivered.revision) > BigInt(accepted.revision));
+    assert.equal((await deliver(provider)).status, 200);
+    assert.deepEqual(await readNotice(), delivered);
+    assert.deepEqual(await schedule(), empty);
+    assert.deepEqual([providerPosts, authReads], [1, 2]);
+    assert.deepEqual((await rpc('service_role', 'public.list_account_automatic_erasure_work()')).rows, []);
+    await assert.rejects(() => rpc('service_role', `public.stage_account_automatic_erasure(
+      ${sqlString(noticeId)},${BigInt(delivered.revision)},${sqlString(target.createdAt)},${sqlString(digest)})`),
+    { code: 'SQLSTATE_22023' });
+    assert.equal(await erasureOff(), true);
+    assert.equal(await value(`select pg_catalog.to_jsonb(
+      exists(select 1 from auth.users where id=${targetId})
+      and not exists(select 1 from public.account_erasure_operations where target_user_id=${targetId}));`), true);
+    return { selectedOnlyAfterTwoYears: true, syntheticProviderPosts: providerPosts, noticePolicyActivationVerified: true,
+      signedReceiptForSameNotice: true, exact720HourDeadline: true, automaticErasureOff: true };
+  } catch (error) {
+    throw transportError ?? error;
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousDeno === undefined) delete globalThis.Deno;
+    else globalThis.Deno = previousDeno;
+    await sql(`update public.account_automatic_notice_policy set enabled=false where singleton;
+      update public.account_inactivity_policy set notices_enabled=false,delivery_qualified=false where singleton;`);
+  }
+}
+
 async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
   need(c.archive===false&&p.side==='B'&&uuid(fixtureActorId),'NATIVE_ACTIVITY_SYNTHETIC_B_ONLY');
   need(p.nativeStorageBootstrap===true,'NATIVE_ACTIVITY_STORAGE_BOOTSTRAP_REQUIRED');
@@ -1743,6 +1940,19 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     const {readAccountNoticeDeliverySql}=await import('./integrated-cutover-readiness.mjs');
     const deliverySql=await readAccountNoticeDeliverySql(path.join(source.root,'supabase/migrations'));
     await psql(c,p,'NATIVE_AUTOMATIC_NOTICE_DELIVERY_INSTALL',Buffer.from(deliverySql));
+    // Run the existing Auth and trip deletion cases with the installed guard
+    // and automatic admission SQL, using only the disposable B database.
+    const disableFixtureAutomation=()=>sql(`update public.account_automatic_erasure_policy set enabled=false,recovery_qualified=false where singleton;
+      update public.account_automatic_notice_policy set enabled=false where singleton;
+      update public.account_inactivity_policy set notices_enabled=false,delivery_qualified=false where singleton;`);
+    await disableFixtureAutomation();
+    const {readAccountSessionActivityGuardSql,readAccountAutomaticAdmissionSql}=
+      await import('./lib/account-session-activity-guard-source.mjs');
+    const migrations=path.join(source.root,'supabase/migrations');
+    await psql(c,p,'NATIVE_SESSION_GUARD_INSTALL',Buffer.from(await readAccountSessionActivityGuardSql(migrations)));
+    await psql(c,p,'NATIVE_AUTOMATIC_ADMISSION_INSTALL',Buffer.from(await readAccountAutomaticAdmissionSql(migrations)));
+    const setFixtureSessionGuard=enabled=>sql(`update public.account_inactivity_policy set session_guard_enabled=${enabled} where singleton;`);
+    await setFixtureSessionGuard(true);
     const chooseNotices=()=>rpc('service_role','public.prepare_account_automatic_notice_work()');
     const automaticWork=()=>rpc('service_role','public.list_account_automatic_erasure_work()');
     const prepareAutomatic=async testUser=>{
@@ -1811,6 +2021,12 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(await remains(toErase),true);
     automaticCases.push('NOT_DUE_PRESERVES_AUTH');
     await advanceNotice(ready);
+    await setFixtureSessionGuard(false);
+    assert.deepEqual((await automaticWork()).rows,[]);
+    await assert.rejects(()=>stageAutomatic(ready,toErase),{code:'SQLSTATE_22023'});
+    assert.equal(await remains(toErase),true);
+    automaticCases.push('SESSION_GUARD_OFF_PRESERVES_DUE_AUTH');
+    await setFixtureSessionGuard(true);
     assert.deepEqual((await automaticWork()).rows.map(row=>[row.noticeId,row.kind]),[[ready.receipt.noticeId,'STAGE']]);
     await assert.rejects(()=>stageAutomatic({...ready,digest:'0'.repeat(64)},toErase),{code:'SQLSTATE_40001'});
     const toKeep=await fresh();
@@ -1840,6 +2056,7 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     }finally{releaseAutomaticLogin();await automaticLoginHolder.catch(()=>{});}
     await flags(toKeep.id);
     assert.equal((await status(cancelledWork.receipt)).state,'CANCELLED');
+    assert.equal((await snapshot(toKeep.id)).coverage,'CAPTURING');
     await assert.rejects(()=>stageAutomatic(cancelledWork,toKeep),{code:'SQLSTATE_22023'});
     assert.equal(await remains(toKeep),true);
     automaticCases.push('CURRENT_AUTH_BINDING_AND_LOGIN_FIRST_RACE');
@@ -1943,17 +2160,29 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       {code:'SQLSTATE_55000'});
     assert.equal((await status(secondNotice)).state,'READY');
     noticeCases.push('RECOVERY_HOLD_REFUSES_NEW_AUTOMATIC_NOTICE');
+    // Run the scheduled notice controller with automatic erasure OFF.
+    const released=await value(`with released as (
+      update public.trip_erasure_recovery_gate set hold_id=null,held_at=null
+      where singleton and hold_id='${recoveryHold}' returning 1)
+      select to_jsonb(count(*)=1) from released;`);
+    assert.equal(released,true);
+    await disableFixtureAutomation();
+    const { readFixedNativeActivityReceiptSource } = await import('./lib/account-native-activity-receipt-source.mjs');
+    await psql(c,p,'NATIVE_ACTIVITY_RECEIPT_INSTALL',Buffer.from(readFixedNativeActivityReceiptSource().sql));
+    const scheduledTarget=await fresh();
+    const scheduledNotice=await exerciseIsolatedScheduledNotice({target:scheduledTarget,sql,value,rpc,
+      readAuthUser:fetchImpl=>auth(c,p,'/admin/users/'+scheduledTarget.id,{token:p.service,fetchImpl})});
     return Object.freeze({kind:'SYNTHETIC_B_GENUINE_AUTH198_POSITIVE_NATIVE_CAPTURE',authImage:IMAGES.auth,
       sourceSha256:source.sha256,noticeSourceSha256:source.noticeSha256,manualSourceSha256:manual.sha256,
       exactFunctionBodiesVerified:true,appScaffoldingSynthetic:true,realTwoYearHistoryVerified:false,
       storageImagePin:ARCHIVE_VENDOR_IMAGES.storage,storageBootstrap:'OWNED_CLI_FRESH_B_ONE_SHOT',persistentStorageService:false,
-      providerDeliverySynthetic:true,mailPostExecuted:false,controllerNoPostProof:'SQL_AUTHORITY_FALSE_ONLY',
+      providerDeliverySynthetic:true,mailPostExecuted:false,
       automaticErasureEnabled:false,hostedHookConfigured:false,productionAuthVerified:false,
       rejectedReuseBranch:branch.v2?'V2_SESSION_LOGOUT':'LEGACY_TOKEN_FAMILY',otherReuseBranch:'UNRUN',cases,
       isolatedAutomaticOffInstallation:installed,
       isolatedAutomaticErasure:{cases:automaticCases,realAuthDelete:true,tripStorage,
-        syntheticDelivery:true,productionActivation:false},
-      isolatedAutomaticNotice:{cases:noticeCases,syntheticDelivery:true,realMailSent:false,productionActivation:false}});
+        installedSessionGuardAndAdmission:true,syntheticDelivery:true,productionActivation:false},
+      isolatedAutomaticNotice:{cases:noticeCases,syntheticDelivery:true,realMailSent:false,productionActivation:false,scheduledNotice}});
   }catch(error){firstError=error;throw error;}
   finally{
     const settled=await Promise.allSettled(pending);
