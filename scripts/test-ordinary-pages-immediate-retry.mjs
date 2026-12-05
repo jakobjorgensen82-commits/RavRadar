@@ -264,14 +264,19 @@ test('a late public target, lost writer fence or unknown create cannot make a du
 });
 
 
-test('the real Node transport submits one physical POST on HTTP 421', async () => {
+test('the real Node transport submits one POST and logs only a valid GitHub request ID on HTTP 421', async t => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const githubRequestId = 'ABCD:1234:112233:112244:674B305B';
   let calls = 0;
   const server = createServer((request, response) => {
     calls++;
     request.resume();
     request.once('end', () => {
-      response.writeHead(421, { Connection: 'close' });
-      response.end();
+      response.writeHead(421, {
+        Connection: 'close',
+        'x-github-request-id': calls === 1 ? githubRequestId : 'invalid header fixture',
+      });
+      response.end('private response body fixture');
     });
   });
   await new Promise((resolve, reject) => {
@@ -284,6 +289,14 @@ test('the real Node transport submits one physical POST on HTTP 421', async () =
     assert.equal(response.status, 421);
     assert.equal(response.data, null);
     assert.equal(calls, 1);
+    assert.deepEqual(logged.mock.calls.map(call => call.arguments), [[
+      'PAGES_CREATE_GITHUB_REQUEST ' + JSON.stringify({ status: 421, githubRequestId }),
+    ]]);
+
+    const invalid = await postJsonOnce(url, {}, '{}', 1024, httpRequest);
+    assert.equal(invalid.status, 421);
+    assert.equal(calls, 2);
+    assert.equal(logged.mock.callCount(), 1);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
