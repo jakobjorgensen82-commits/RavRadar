@@ -12,6 +12,13 @@ export const SOURCE_BINDING_PREFLIGHT = Object.freeze([
   'node scripts/sync-ravscore-model-binding.mjs --check',
 ]);
 
+// These isolated fixtures run their entire file when it changes in the normal
+// source driver. Grouped and targeted checks keep their existing owners.
+const DIRECT_PYTHON_SOURCE_TESTS = new Set([
+  'scripts/test-dmi-transactional-checkpoint.py',
+  'scripts/test_dmi_wave_bootstrap_update_integration.py',
+]);
+
 export function expandSourceCommands(scripts, name, parents = []) {
   assert.ok(!parents.includes(name), `Cyclic source test script: ${name}`);
   assert.ok(typeof scripts[name] === 'string' && scripts[name].trim(), `Missing test script: ${name}`);
@@ -43,6 +50,10 @@ export function sourceCommandsForChangedPaths(paths,{includeNativeEvidenceFixtur
   assert(Array.isArray(paths)&&paths.every(relative=>typeof relative==='string'));
   const commands=new Set();
   for(const relative of paths){
+    if(DIRECT_PYTHON_SOURCE_TESTS.has(relative)){
+      commands.add('python -B '+relative);
+      continue;
+    }
     const target=currentSourceTargets(relative);
     assert(target,'SOURCE_CHANGED_OWNER_REQUIRED: '+relative);
     for(const owner of target.owners)for(const command of owner.commands)commands.add(command);
