@@ -6574,7 +6574,7 @@ def nearest_candidates(
     )
 
 
-def _nearest_candidates_for_message(message, zone, nearest_lookup=None):
+def _nearest_candidates_for_message(message, zone, nearest_lookup=None, *, index_cache=None):
     """Find flere mulige havpunkter uden at antage, at de fire nærmeste er gyldige.
 
     ecCodes returnerer højst fire punkter pr. opslag på flere grids. Derfor probes
@@ -6589,7 +6589,8 @@ def _nearest_candidates_for_message(message, zone, nearest_lookup=None):
     candidate_target = grid_candidate_target(collection, zone)
     cache_key = _current_grid_cache_key(message, zone)
     coordinate_interpretation = message.interpretation
-    cached = GRID_INDEX_CACHE.get(cache_key)
+    index_cache = GRID_INDEX_CACHE if index_cache is None else index_cache
+    cached = index_cache.get(cache_key)
     if cached is not None:
         return cached
     if nearest_lookup is None and message.geometry is not None:
@@ -6624,7 +6625,7 @@ def _nearest_candidates_for_message(message, zone, nearest_lookup=None):
             except (TypeError, ValueError):
                 continue
         normalized = sorted(direct, key=lambda item: item["distanceKm"])[:candidate_target]
-        GRID_INDEX_CACHE[cache_key] = normalized
+        index_cache[cache_key] = normalized
         return normalized
     probes = [(0.0, 0.0)]
     # Limfjorden har smalle løb og landmasker, hvor et gyldigt fælles U/V-havpunkt
@@ -6692,7 +6693,7 @@ def _nearest_candidates_for_message(message, zone, nearest_lookup=None):
                                    **({"_gridCoordinateInterpretation": coordinate_interpretation}
                                       if cache_key[0] == "current-native-grid-sampling-v1" else {})}
     normalized = sorted(by_index.values(), key=lambda item: item["distanceKm"])[:candidate_target]
-    GRID_INDEX_CACHE[cache_key] = normalized
+    index_cache[cache_key] = normalized
     return normalized
 
 
@@ -6946,7 +6947,51 @@ def valid_candidates_batch(gid: int, collection: str, zones: list[dict[str, Any]
     return resolved
 
 
-def nearest_valid_batch(gid: int, collection: str, zones: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+def _water_temperature_candidate_counts(candidates, values, missing, maximum_distance):
+    within_limit = [
+        int(candidate["index"]) for candidate in candidates
+        if float(candidate["distanceKm"]) <= maximum_distance
+    ]
+    return {
+        "candidateCount": len(candidates),
+        "withinDistance": len(within_limit),
+        "validWithinDistance": sum(
+            valid_value(values[index], missing) is not None for index in within_limit if index in values
+        ),
+        "unreadWithinDistance": sum(index not in values for index in within_limit),
+    }
+
+
+def _compare_water_temperature_grid(message, zones, candidates_by_zone, values, missing, comparison):
+    """Compare one actual temperature field using only the ordinary batch's decoded values."""
+    geometry = _dkss_header_geometry_for_current(message.gid, message.collection, message.signature)
+    comparison["headerGeometry"] = "verified" if geometry is not None else "unsupported"
+    header_message = message._replace(
+        geometry=geometry, interpretation="dmi-dkss-grib1-header-endpoints-v1",
+    ) if geometry is not None else None
+    comparison_cache = {}
+    for zone in zones:
+        zone_id = zone["id"]
+        if zone_id not in comparison["parts"]:
+            continue
+        maximum_distance = MAX_GRID_DISTANCE_KM.get(zone.get("coastType") or "east", 32.0)
+        part = comparison["parts"][zone_id]
+        part["legacy"] = _water_temperature_candidate_counts(
+            candidates_by_zone[zone_id], values, missing, maximum_distance,
+        )
+        if header_message is None:
+            continue
+        header_candidates = _nearest_candidates_for_message(
+            header_message, zone, index_cache=comparison_cache,
+        )
+        part["header"] = _water_temperature_candidate_counts(
+            header_candidates, values, missing, maximum_distance,
+        )
+
+
+def nearest_valid_batch(
+    gid: int, collection: str, zones: list[dict[str, Any]], *, temperature_comparison=None,
+) -> dict[str, dict[str, float]]:
     """Resolve all zone values with one ecCodes array lookup per GRIB message.
 
     Candidate indices remain tied to the current zone-registry hash through the
@@ -6972,10 +7017,18 @@ def nearest_valid_batch(gid: int, collection: str, zones: list[dict[str, Any]]) 
             if index not in seen:
                 seen.add(index)
                 unique_indices.append(index)
+    raw_values = batched_element_values(gid, unique_indices, "scalar") if unique_indices else []
+    values = {index: raw_values[pos] for pos, index in enumerate(unique_indices)}
+    if temperature_comparison is not None:
+        try:
+            _compare_water_temperature_grid(message, zones, candidates_by_zone, values, missing, temperature_comparison)
+        except (AssetDownloadRuntimeBudget, AssetDownloadCleanupUnproven):
+            raise
+        except Exception:
+            temperature_comparison.clear()
+            temperature_comparison["status"] = "failed"
     if not unique_indices:
         return {}
-    raw_values = batched_element_values(gid, unique_indices, "scalar")
-    values = {index: raw_values[pos] for pos, index in enumerate(unique_indices)}
     resolved: dict[str, dict[str, float]] = {}
     for zone_id, candidates in candidates_by_zone.items():
         for candidate in candidates:
@@ -8588,6 +8641,7 @@ WATER_TEMPERATURE_READ_PARTS = (
     "PART::dk-b05-24-national-part-03",
     "PART::dk-b05-24-national-part-06",
     "PART::dk-b12-05-national-part-02",
+    "PART::dk-b12-05-national-part-03",
 )
 
 
@@ -8983,7 +9037,12 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
                             ]
                     continue
 
-                resolved = nearest_valid_batch(gid, collection, wanted)
+                if temperature_parts and collection == "dkss_nsbs" and "gridComparison" not in temperature_read:
+                    comparison = {"parts": {part_id: {} for part_id in temperature_parts}}
+                    resolved = nearest_valid_batch(gid, collection, wanted, temperature_comparison=comparison)
+                    temperature_read["gridComparison"] = comparison
+                else:
+                    resolved = nearest_valid_batch(gid, collection, wanted)
                 diagnostics["batchedGridReads"] = int(diagnostics.get("batchedGridReads") or 0) + 1
                 for zone in wanted:
                     nearest = resolved.get(zone["id"])
