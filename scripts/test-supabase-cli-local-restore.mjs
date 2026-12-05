@@ -2163,6 +2163,8 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       select to_jsonb(count(*)=1) from released;`);
     assert.equal(released,true);
     await disableFixtureAutomation();
+    const { readFixedNativeActivityReceiptSource } = await import('./lib/account-native-activity-receipt-source.mjs');
+    await psql(c,p,'NATIVE_ACTIVITY_RECEIPT_INSTALL',Buffer.from(readFixedNativeActivityReceiptSource().sql));
     const scheduledTarget=await fresh();
     const scheduledNotice=await exerciseIsolatedScheduledNotice({target:scheduledTarget,sql,value,rpc,
       readAuthUser:fetchImpl=>auth(c,p,'/admin/users/'+scheduledTarget.id,{token:p.service,fetchImpl})});
