@@ -1533,7 +1533,8 @@ try{
   if(!dmiBudgetScopeOnly&&!dmiRecoveryScopeOnly&&!adminHistoryScopeOnly){
     const started=performance.now(),build='.github/workflows/reusable-weather-build.yml',repair='.github/workflows/deploy-code-only-repair.yml';
     const publicationCaseStart=cases;
-    const actual=new Map([build,repair].map(file=>[file,fs.readFileSync(path.join(SOURCE,file))]));
+    // The planner reads committed Git blobs, even when a Windows checkout uses CRLF.
+    const actual=new Map([build,repair].map(file=>[file,git(SOURCE,['cat-file','blob','HEAD:'+file])]));
     const old=new Map([...actual].map(([file,bytes])=>[file,inversePrivateWeatherPublicationWorkflow(bytes)]));
     const priorTree=rewrite(baselineTree,[...old]),prior=commit(priorTree,[base],'synthetic private weather publication predecessor');
     const check=(file,body,label,expected=true)=>{
