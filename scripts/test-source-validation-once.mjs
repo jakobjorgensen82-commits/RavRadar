@@ -26,6 +26,11 @@ assert.deepEqual(sourceProfileLineEndings,sourceProfiles.flatMap(file=>[file,'eo
 assert.deepEqual(sourceCommandsForChangedPaths(['.gitattributes']),['node scripts/test-source-validation-once.mjs']);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/check-fixed-supabase-account-read-idle.mjs']),
   ['node --test scripts/test-fixed-account-activity-hook.mjs']);
+assert.deepEqual(sourceCommandsForChangedPaths(['scripts/lib/r2-private-read-denial-storage.mjs',
+  'scripts/test-r2-private-runtime-storage.mjs']),['node scripts/test-r2-private-runtime-storage.mjs',
+  'node --test scripts/test-admin-document-history-maintenance.mjs',
+  'node --test scripts/test-archive-supabase-database-backup.mjs',
+  'node --test scripts/test-portable-trip-r2-probe.mjs']);
 const calls=[];
 assert.equal(runSourceValidation(plan,{execute(c){calls.push(c);return 0;},log(){}}),0);
 assert.deepEqual(calls,[...plan.preflight,...expected,plan.gate]);

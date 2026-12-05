@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { planCompactProgressReadback, readGithubActionsCacheStock } from './github-actions-cache-stock.mjs';
 import { readRawCacheReaderActivity } from './verified-raw-cache-rotation.mjs';
 import { DMI_PRODUCER_JOB, successfulStep } from './terminal-dmi-cache.mjs';
+import { LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY }
+  from './legacy-compact-weather-progress.mjs';
 
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const SHA = /^[a-f0-9]{64}$/;
@@ -41,14 +43,21 @@ export async function proveCompactProgressProducer(copy, getJson) {
 }
 // A receipt transfers a private comparison result between the existing
 // builder and the same run's verified-publication cache-write job.
-export function projectCompactProgressPreservation({ scope, plan, comparison, pairSha256 }) {
+export function projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, archived }) {
   if (plan?.status !== 'READ_EXACT' || plan.older?.key !== comparison?.snapshotKey
     || !SHA.test(pairSha256 ?? '') || !SHA.test(comparison?.cipherSha256 ?? '')
     || !SHA.test(comparison?.originalBaselineBundle ?? '')
     || !Number.isSafeInteger(comparison?.cipherBytes) || comparison.cipherBytes < 1
     || comparison.cipherBytes > MAX_CIPHER_BYTES || !Number.isSafeInteger(comparison.members)
-    || comparison.members < 1 || comparison.members > 65_536 || comparison.members !== comparison.identical
-    || comparison.different !== 0 || comparison.absent !== 0) return null;
+    || comparison.members < 1 || comparison.members > 65_536) return null;
+  const protectedCopiesMatch = comparison.members === comparison.identical
+    && comparison.different === 0 && comparison.absent === 0;
+  const archiveMatches = archived && plan.older.id === LEGACY_COMPACT_PROGRESS_CACHE_ID
+    && archived.snapshotKey === LEGACY_COMPACT_PROGRESS_KEY && archived.snapshotKey === comparison.snapshotKey
+    && comparison.cipherBytes === LEGACY_COMPACT_PROGRESS_CIPHER_BYTES
+    && archived.cipherBytes === comparison.cipherBytes && archived.cipherSha256 === comparison.cipherSha256
+    && archived.originalBaselineBundle === comparison.originalBaselineBundle && archived.members === comparison.members;
+  if (!protectedCopiesMatch && !archiveMatches) return null;
   const exact = ({ id, key, ref, version, archiveBytes, createdAt }) => ({ id, key, ref, version, archiveBytes, createdAt });
   return {
     schemaVersion: 1, kind: 'COMPACT_WEATHER_PROGRESS_PRESERVED',

@@ -2,8 +2,10 @@
 // The conditional transports have fixed keys and expose no delete or mutation retry.
 import crypto from 'node:crypto';
 import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs';
+import { classifyR2AnonymousReadDenial } from './r2-private-read-denial-storage.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
 import { RETIREMENT_MARKER_BYTES } from './private-weather-runtime-retirement.mjs';
+import { legacyCompactProgressReservedBytes } from './legacy-compact-weather-progress.mjs';
 
 export const OPERATIONAL_EVIDENCE_SLOT_LIMIT = 6;
 export const OPERATIONAL_EVIDENCE_SLOT_BYTES = 10 * 1024 * 1024 + 16 * 1024;
@@ -203,6 +205,45 @@ export function createPrivateWeatherUploadReservationR2({
   return { read: () => record.read(), compareAndSwap: (bytes, etag) => record.compareAndSwap(undefined, bytes, etag) };
 }
 
+export function createLegacyCompactProgressR2({
+  accountId = process.env.RAVRADAR_R2_ACCOUNT_ID,
+  accessKeyId = process.env.RAVRADAR_R2_ACCESS_KEY_ID,
+  secretAccessKey = process.env.RAVRADAR_R2_SECRET_ACCESS_KEY,
+  fetchImpl = globalThis.fetch, now = () => new Date(),
+} = {}) {
+  const { bucketId, maximumArchivePartBytes: maximumBytes, maximumArchiveObjectCount } = PROTECTED_PRIVATE_RUNTIME_POLICY;
+  const bucketCeilingBytes = PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes;
+  const scopedFetch = (url, request) => fetchImpl(url, { ...request, cache: 'no-store', signal: AbortSignal.timeout(30_000) });
+  const normal = createR2PrivateRuntimeStorage({ accountId, accessKeyId, secretAccessKey, fetchImpl: scopedFetch, now,
+    bucketId, maximumObjectBytes: maximumBytes, bucketCeilingBytes });
+  const prefix = `/${bucketId}/operational-evidence/compact-progress-preservation/v1`;
+  const partPath = index => {
+    if (!Number.isInteger(index) || index < 0 || index >= maximumArchiveObjectCount) throw new Error('OPERATIONAL_SLOT_ID_INVALID');
+    return `${prefix}/part-${index}.bin`;
+  };
+  const options = { accountId, accessKeyId, secretAccessKey, now, fetchImpl: scopedFetch, typedAbsence: true };
+  const catalog = fixedR2ConditionalObject({ ...options, objectPath: () => `${prefix}/catalog.json`,
+    fetchImpl: (url, request) => fetchImpl(url, { ...request, cache: 'no-store', signal: AbortSignal.timeout(8_000) }),
+    maximumBytes: PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES });
+  const parts = fixedR2ConditionalObject({ ...options, objectPath: partPath, maximumBytes });
+  return {
+    readCatalog: () => catalog.read(),
+    writeCatalog: (bytes, etag) => catalog.compareAndSwap(undefined, bytes, etag),
+    readPart: index => parts.read(index),
+    createPart: (index, bytes) => parts.compareAndSwap(index, bytes, null),
+    async anonymousPartDenied(index) {
+      const response = await scopedFetch(`https://${accountId}.eu.r2.cloudflarestorage.com${partPath(index)}`,
+        { method: 'GET', headers: { range: 'bytes=0-0' }, redirect: 'manual' });
+      try {
+        return (await classifyR2AnonymousReadDenial(response)).denied;
+      } finally {
+        await response.body?.cancel?.().catch(() => {});
+      }
+    },
+    bucketUsage: normal.bucketUsage,
+  };
+}
+
 export function createOperationalEvidenceR2Slots({
   accountId = process.env.RAVRADAR_R2_ACCOUNT_ID,
   accessKeyId = process.env.RAVRADAR_R2_ACCESS_KEY_ID,
@@ -228,9 +269,11 @@ export function createOperationalEvidenceR2Slots({
     return found === null ? null : { slot, ...found };
   };
   const reservation = createPrivateWeatherUploadReservationR2({ accountId, accessKeyId, secretAccessKey, fetchImpl, now });
+  const compact = createLegacyCompactProgressR2({ accountId, accessKeyId, secretAccessKey, fetchImpl, now });
   return Object.freeze({ read, compareAndSwap: transport.compareAndSwap, ensurePrivateBucket: normal.ensurePrivateBucket,
     bucketUsage: normal.bucketUsage,
-    archiveUploadReservationBytes: () => readPrivateWeatherArchiveUploadReservationBytes(reservation),
+    archiveUploadReservationBytes: async () => await readPrivateWeatherArchiveUploadReservationBytes(reservation)
+      + await legacyCompactProgressReservedBytes(compact.readCatalog),
     // Preserve the normal next-generation admission, including its marker.
     maximumBucketBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes - PRIVATE_WEATHER_PUBLICATION_POLICY.reserveBytes
       - PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes - RETIREMENT_MARKER_BYTES

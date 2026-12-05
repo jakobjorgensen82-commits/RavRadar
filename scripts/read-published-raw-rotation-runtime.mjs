@@ -436,7 +436,7 @@ export async function readPublishedProgressPreservationInputs() {
   const { files: packed } = await readComponentPackInventory(verified, conditions.data);
   const topLevel = new Map(verified.files.map(file => [file.relativePath, file]));
   return Object.freeze({
-    boundary, published,
+    boundary, published, verify,
     compareProgressMembers: async (members, observe) => {
       await verify();
       await conditions.verify();

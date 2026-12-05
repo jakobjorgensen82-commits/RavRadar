@@ -5227,6 +5227,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
           RAVRADAR_COMPACT_READBACK_PLAN: ${{ steps.compact-retirement-plan.outputs.compact_readback_plan }}
           RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
           RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}

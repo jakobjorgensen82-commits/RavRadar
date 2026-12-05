@@ -654,7 +654,7 @@ export async function assertNormalStagePublication(t) {
   assert.equal(successfulListPositions.length, successfulPuts.length + 2,
     'The observation adds no R2 listing to archive or retirement marker admission.');
   assert.deepEqual(r2Calls.slice(successfulListPositions.at(-2), successfulListPositions.at(-1) + 2),
-    ['GET', 'HEAD', 'GET', 'PUT'], 'The sampled listing stays before the retirement marker upload.');
+    ['GET', 'GET', 'HEAD', 'GET', 'PUT'], 'The legacy reservation is read between the archive and retirement marker stock samples.');
   const summaryPath = path.join(own, 'weather-r2-summary');
   const summaryEnvironment = { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summaryPath };
   const stockNotice = t.mock.method(console, 'log', () => {});
