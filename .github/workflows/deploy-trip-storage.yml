@@ -23,6 +23,7 @@ on:
           - fixed-account-activity-coverage-start
           - fixed-account-session-guard-login-readback
           - fixed-account-guarded-coverage-start
+          - fixed-account-notice-activation
           - fixed-public-rate-log-read
           - fixed-public-rate-log-read-20261013
           - fixed-public-rate-console-read-20261015
@@ -43,7 +44,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ${{ contains(fromJSON('["fixed-account-activity-hook-enable","fixed-account-activity-hook-disable","fixed-account-activity-receipt-arm","fixed-account-activity-coverage-start","fixed-account-session-guard-login-readback","fixed-account-guarded-coverage-start","existing-worker-repair","existing-owner-export-upgrade","existing-owner-erasure-guard"]'), inputs.operation) && 'ravradar-weather-production-v2' || 'ravradar-trip-storage-production' }}
+  group: ${{ contains(fromJSON('["fixed-account-activity-hook-enable","fixed-account-activity-hook-disable","fixed-account-activity-receipt-arm","fixed-account-activity-coverage-start","fixed-account-session-guard-login-readback","fixed-account-guarded-coverage-start","fixed-account-notice-activation","existing-worker-repair","existing-owner-export-upgrade","existing-owner-erasure-guard"]'), inputs.operation) && 'ravradar-weather-production-v2' || 'ravradar-trip-storage-production' }}
   queue: max
   cancel-in-progress: false
 
@@ -1157,7 +1158,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
 
   reject-unknown-operation:
-    if: ${{ inputs.operation != '' && inputs.operation != 'full-install' && inputs.operation != 'existing-worker-repair' && inputs.operation != 'existing-owner-export-upgrade' && inputs.operation != 'existing-owner-erasure-guard' && inputs.operation != 'typed-trip-catalog-read' && inputs.operation != 'fixed-account-activity-hook-read' && inputs.operation != 'fixed-account-activity-hook-catalog-read' && inputs.operation != 'fixed-account-erasure-catalog-diagnose' && inputs.operation != 'fixed-account-activity-hook-enable' && inputs.operation != 'fixed-account-activity-hook-disable' && inputs.operation != 'fixed-account-activity-receipt-arm' && inputs.operation != 'fixed-account-activity-coverage-start' && inputs.operation != 'fixed-account-session-guard-login-readback' && inputs.operation != 'fixed-account-guarded-coverage-start' && inputs.operation != 'fixed-public-rate-log-read' && inputs.operation != 'fixed-public-rate-log-read-20261013' && inputs.operation != 'fixed-public-rate-console-read-20261015' && inputs.operation != 'fixed-assistant-failure-log-read-20261101' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-1712' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-2344' && inputs.operation != 'fixed-storage-upload-log-read-20261013' }}
+    if: ${{ inputs.operation != '' && inputs.operation != 'full-install' && inputs.operation != 'existing-worker-repair' && inputs.operation != 'existing-owner-export-upgrade' && inputs.operation != 'existing-owner-erasure-guard' && inputs.operation != 'typed-trip-catalog-read' && inputs.operation != 'fixed-account-activity-hook-read' && inputs.operation != 'fixed-account-activity-hook-catalog-read' && inputs.operation != 'fixed-account-erasure-catalog-diagnose' && inputs.operation != 'fixed-account-activity-hook-enable' && inputs.operation != 'fixed-account-activity-hook-disable' && inputs.operation != 'fixed-account-activity-receipt-arm' && inputs.operation != 'fixed-account-activity-coverage-start' && inputs.operation != 'fixed-account-session-guard-login-readback' && inputs.operation != 'fixed-account-guarded-coverage-start' && inputs.operation != 'fixed-account-notice-activation' && inputs.operation != 'fixed-public-rate-log-read' && inputs.operation != 'fixed-public-rate-log-read-20261013' && inputs.operation != 'fixed-public-rate-console-read-20261015' && inputs.operation != 'fixed-assistant-failure-log-read-20261101' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-1712' && inputs.operation != 'fixed-assistant-failure-log-read-20261121-2344' && inputs.operation != 'fixed-storage-upload-log-read-20261013' }}
     runs-on: ubuntu-latest
     steps:
       - run: exit 1
@@ -1692,10 +1693,10 @@ jobs:
           REPAIR_NODE
 
   configure-fixed-account-activity-hook:
-    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' || inputs.operation == 'fixed-account-guarded-coverage-start' }}
+    if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' || inputs.operation == 'fixed-account-guarded-coverage-start' || inputs.operation == 'fixed-account-notice-activation' }}
     name: Configure only the fixed account activity token hook
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.operation == 'fixed-account-guarded-coverage-start' && 18 || inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
+    timeout-minutes: ${{ inputs.activity_hook_confirmation == 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY' && 20 || inputs.operation == 'fixed-account-guarded-coverage-start' && 18 || inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
     concurrency:
       group: ravradar-trip-storage-production
       queue: max
@@ -1744,6 +1745,10 @@ jobs:
               fi
               echo "operation=guarded-coverage-start" >> "$GITHUB_OUTPUT"
               ;;
+            fixed-account-notice-activation)
+              [[ "$HOOK_CONFIRMATION" =~ ^ENABLE-VERIFIED-ACCOUNT-NOTICES@[1-9][0-9]{0,15}$ ]]
+              echo "operation=notice-activation" >> "$GITHUB_OUTPUT"
+              ;;
             *) exit 1 ;;
           esac
 
@@ -1784,7 +1789,7 @@ jobs:
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
       - name: Configure the exact hook after catalog and state preconditions
-        if: ${{ steps.fixed_hook_purpose.outputs.operation != 'session-guard-login-readback' && steps.fixed_hook_purpose.outputs.operation != 'guarded-coverage-start' }}
+        if: ${{ steps.fixed_hook_purpose.outputs.operation != 'session-guard-login-readback' && steps.fixed_hook_purpose.outputs.operation != 'guarded-coverage-start' && steps.fixed_hook_purpose.outputs.operation != 'notice-activation' }}
         timeout-minutes: 1
         env: &fixed-account-hook-env
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -1831,7 +1836,32 @@ jobs:
         run: node scripts/read-fixed-account-activity-hook.mjs --arm-guarded-coverage-start
 
       - name: Owner login window is open with the session guard on
+        id: final_guarded_coverage
         if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' }}
-        timeout-minutes: ${{ inputs.activity_hook_confirmation == 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY' && 6 || 5 }}
+        timeout-minutes: 5
         env: *fixed-account-hook-env
         run: node scripts/read-fixed-account-activity-hook.mjs --guarded-coverage-start
+
+      - name: Save the guarded account coverage proof
+        id: save_guarded_coverage
+        if: ${{ steps.final_guarded_coverage.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}
+          RAVRADAR_GUARDED_COVERAGE_PROOF: ${{ steps.final_guarded_coverage.outputs.proof }}
+        run: node scripts/read-fixed-account-activity-hook.mjs --save-guarded-coverage-proof
+
+      - name: Enable only the verified account notices
+        if: >-
+          ${{ steps.fixed_hook_purpose.outputs.operation == 'notice-activation' ||
+              (steps.save_guarded_coverage.outcome == 'success' &&
+               inputs.activity_hook_confirmation == 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY') }}
+        timeout-minutes: 3
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}
+          RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: ${{ inputs.activity_hook_confirmation }}
+          RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' }}
+          RAVRADAR_GUARDED_COVERAGE_PROOF: ${{ steps.final_guarded_coverage.outputs.proof }}
+        run: node scripts/read-fixed-account-activity-hook.mjs --activate-verified-notices

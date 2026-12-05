@@ -1,6 +1,6 @@
 ## 5. december — særskilt aktivering af varsling
 
-Den lokale kandidat tilføjer et udtrykkeligt valg i den eksisterende arbejdsgang. Først når det andet login og starttidspunktet er bevist, kan databasen klargøre varsling i en separat transaktion. Den kræver dokumenteret maillevering og den præcise aktive periode. En ukendt skrivning giver én genlæsning. Den daglige variabel sættes efter positiv genlæsning. Automatisk kontosletning er fortsat deaktiveret i denne arbejdsgang. Lokal målprøve består. Hosted kvalifikation og aktivering afventer.
+Den lokale kandidat tilføjer et udtrykkeligt valg i den eksisterende arbejdsgang. Først når det andet login og starttidspunktet er bevist, kan databasen klargøre varsling i en separat transaktion. Den kræver dokumenteret maillevering og den præcise aktive periode. GitHub gemmer det afsluttende loginbevis i sit eget trin. Ved genoptagelse læses beviset fra den afsluttede kørsel. Databasen genlæses før en ny skrivning. Den daglige variabel sættes efter positiv genlæsning. Automatisk kontosletning er fortsat deaktiveret i denne arbejdsgang. Aktivering i produktion afventer.
 
 ## 5. december — tid til at genlæse et gemt loginværn
 

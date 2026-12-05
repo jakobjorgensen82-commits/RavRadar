@@ -1596,6 +1596,9 @@ export async function exerciseIsolatedScheduledNotice({ target, sql, value, rpc,
     const activation = verifiedNoticeActivationQueries(proof.coverageStartedAt, proof);
     const stale = verifiedNoticeActivationQueries(proof.nativeCapturedAt, proof);
     const activationState = () => value(`select pg_catalog.to_jsonb(state) from (${activation.read.replace(/;$/, '')}) state;`);
+    const readyToEnable = queries => value(`select pg_catalog.to_jsonb(state) from (${queries.readOff.replace(/;$/, '')}) state;`);
+    assert.deepEqual(await readyToEnable(stale), { ready_to_enable: false });
+    assert.deepEqual(await readyToEnable(activation), { ready_to_enable: true });
     await assert.rejects(() => sql(stale.write), { code: 'SQLSTATE_P0001' });
     assert.deepEqual(await activationState(), {
       coverage_verified: false, notices_enabled: false, erasure_off: true, recovery_clear: true,
@@ -1604,6 +1607,7 @@ export async function exerciseIsolatedScheduledNotice({ target, sql, value, rpc,
     assert.deepEqual(await activationState(), {
       coverage_verified: true, notices_enabled: true, erasure_off: true, recovery_clear: true,
     });
+    assert.deepEqual(await readyToEnable(activation), { ready_to_enable: false });
     globalThis.Deno = { env: { get: name => Object.hasOwn(env, name) ? env[name] : undefined } };
     globalThis.fetch = async (url, options) => {
       try {
