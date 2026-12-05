@@ -1914,6 +1914,19 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     const {readAccountNoticeDeliverySql}=await import('./integrated-cutover-readiness.mjs');
     const deliverySql=await readAccountNoticeDeliverySql(path.join(source.root,'supabase/migrations'));
     await psql(c,p,'NATIVE_AUTOMATIC_NOTICE_DELIVERY_INSTALL',Buffer.from(deliverySql));
+    // Run the existing Auth and trip deletion cases with the installed guard
+    // and automatic admission SQL, using only the disposable B database.
+    const disableFixtureAutomation=()=>sql(`update public.account_automatic_erasure_policy set enabled=false,recovery_qualified=false where singleton;
+      update public.account_automatic_notice_policy set enabled=false where singleton;
+      update public.account_inactivity_policy set notices_enabled=false,delivery_qualified=false where singleton;`);
+    await disableFixtureAutomation();
+    const {readAccountSessionActivityGuardSql,readAccountAutomaticAdmissionSql}=
+      await import('./lib/account-session-activity-guard-source.mjs');
+    const migrations=path.join(source.root,'supabase/migrations');
+    await psql(c,p,'NATIVE_SESSION_GUARD_INSTALL',Buffer.from(await readAccountSessionActivityGuardSql(migrations)));
+    await psql(c,p,'NATIVE_AUTOMATIC_ADMISSION_INSTALL',Buffer.from(await readAccountAutomaticAdmissionSql(migrations)));
+    const setFixtureSessionGuard=enabled=>sql(`update public.account_inactivity_policy set session_guard_enabled=${enabled} where singleton;`);
+    await setFixtureSessionGuard(true);
     const chooseNotices=()=>rpc('service_role','public.prepare_account_automatic_notice_work()');
     const automaticWork=()=>rpc('service_role','public.list_account_automatic_erasure_work()');
     const prepareAutomatic=async testUser=>{
@@ -1982,6 +1995,12 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     assert.equal(await remains(toErase),true);
     automaticCases.push('NOT_DUE_PRESERVES_AUTH');
     await advanceNotice(ready);
+    await setFixtureSessionGuard(false);
+    assert.deepEqual((await automaticWork()).rows,[]);
+    await assert.rejects(()=>stageAutomatic(ready,toErase),{code:'SQLSTATE_22023'});
+    assert.equal(await remains(toErase),true);
+    automaticCases.push('SESSION_GUARD_OFF_PRESERVES_DUE_AUTH');
+    await setFixtureSessionGuard(true);
     assert.deepEqual((await automaticWork()).rows.map(row=>[row.noticeId,row.kind]),[[ready.receipt.noticeId,'STAGE']]);
     await assert.rejects(()=>stageAutomatic({...ready,digest:'0'.repeat(64)},toErase),{code:'SQLSTATE_40001'});
     const toKeep=await fresh();
@@ -2011,6 +2030,7 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
     }finally{releaseAutomaticLogin();await automaticLoginHolder.catch(()=>{});}
     await flags(toKeep.id);
     assert.equal((await status(cancelledWork.receipt)).state,'CANCELLED');
+    assert.equal((await snapshot(toKeep.id)).coverage,'CAPTURING');
     await assert.rejects(()=>stageAutomatic(cancelledWork,toKeep),{code:'SQLSTATE_22023'});
     assert.equal(await remains(toKeep),true);
     automaticCases.push('CURRENT_AUTH_BINDING_AND_LOGIN_FIRST_RACE');
@@ -2114,21 +2134,13 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       {code:'SQLSTATE_55000'});
     assert.equal((await status(secondNotice)).state,'READY');
     noticeCases.push('RECOVERY_HOLD_REFUSES_NEW_AUTOMATIC_NOTICE');
-    // The earlier proof retains its existing recovery-hold assertions. From
-    // here the owned B is used for the SQL93 scheduler, with erasure OFF.
+    // Run the scheduled notice controller with automatic erasure OFF.
     const released=await value(`with released as (
       update public.trip_erasure_recovery_gate set hold_id=null,held_at=null
       where singleton and hold_id='${recoveryHold}' returning 1)
       select to_jsonb(count(*)=1) from released;`);
     assert.equal(released,true);
-    await sql(`update public.account_automatic_erasure_policy set enabled=false,recovery_qualified=false where singleton;
-      update public.account_automatic_notice_policy set enabled=false where singleton;
-      update public.account_inactivity_policy set notices_enabled=false,delivery_qualified=false where singleton;`);
-    const {readAccountSessionActivityGuardSql,readAccountAutomaticAdmissionSql}=
-      await import('./lib/account-session-activity-guard-source.mjs');
-    const migrations=path.join(source.root,'supabase/migrations');
-    await psql(c,p,'NATIVE_SESSION_GUARD_INSTALL',Buffer.from(await readAccountSessionActivityGuardSql(migrations)));
-    await psql(c,p,'NATIVE_AUTOMATIC_ADMISSION_INSTALL',Buffer.from(await readAccountAutomaticAdmissionSql(migrations)));
+    await disableFixtureAutomation();
     const scheduledTarget=await fresh();
     const scheduledNotice=await exerciseIsolatedScheduledNotice({target:scheduledTarget,sql,value,rpc,
       readAuthUser:fetchImpl=>auth(c,p,'/admin/users/'+scheduledTarget.id,{token:p.service,fetchImpl})});
@@ -2141,7 +2153,7 @@ async function verifySyntheticBNativeActivityCapture(c,p,fixtureActorId){
       rejectedReuseBranch:branch.v2?'V2_SESSION_LOGOUT':'LEGACY_TOKEN_FAMILY',otherReuseBranch:'UNRUN',cases,
       isolatedAutomaticOffInstallation:installed,
       isolatedAutomaticErasure:{cases:automaticCases,realAuthDelete:true,tripStorage,
-        syntheticDelivery:true,productionActivation:false},
+        installedSessionGuardAndAdmission:true,syntheticDelivery:true,productionActivation:false},
       isolatedAutomaticNotice:{cases:noticeCases,syntheticDelivery:true,realMailSent:false,productionActivation:false,scheduledNotice}});
   }catch(error){firstError=error;throw error;}
   finally{
