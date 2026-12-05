@@ -1,3 +1,7 @@
+## 5. december — SQL-filer beholder Git-linjeskift på Windows
+
+En lokal prøve af Pages-jobbets annullering stoppede, fordi Git havde konverteret en udstedt SQL-fil fra LF til CRLF ved checkout. Kontrollen læser filens faktiske bytes. Supabase-migrationer følger nu én fælles checkout-regel, så de bruger samme LF-linjeskift på Windows og Linux. Alle 93 migrationsfiler er sammenlignet byte for byte med de gemte Git-filer under Windows-indstillingen for CRLF. Alle ni prøver for Pages-annullering bestod lokalt, og ingen SQL-filer indgår i ændringen.
+
 ## 5. december — GitHubs sags-id ved afvist Pages-udgivelse
 
 Vejrkørsel #313 afsluttede vejrbearbejdningen, men GitHub svarede HTTP 404, da jobbet bad Pages om at offentliggøre pakken. Den tidligere rettelse sender nu den faktiske Git-commit som byggeversion. Vejrkørsel #314 udgav derefter med den rettede kode. GitHubs interne årsag kan stadig ikke aflæses fra loggen for #313. Ved et nyt afslag logges HTTP-status og GitHubs sags-id, når det har det forventede format. Svarets indhold og øvrige headers gemmes ikke. Reglerne for udgivelse og genforsøg følger fortsat det eksisterende forløb. [Fejlen i #313](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/43336157644/job/131660621931#step:31:1) · [Udgivelsen i #314](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/43379128925/job/131791984230)
