@@ -1,3 +1,7 @@
+## 5. december — tid til at genlæse et gemt loginværn
+
+De to trin, der kan gemme starten på loginregistreringen, får fem minutter hver. Ejerens loginvindue er stadig to et halvt minut. Første trin kan bruge op til fire minutter og 39 sekunder på de eksisterende afgrænsede kald. Den samlede grænse for denne arbejdsgang giver også plads til klargøring og begge trin. Den skrivefri prøve beholder sin tidsgrænse. GitHub-kvalifikation og afprøvning med et rigtigt login afventer.
+
 ## 4. december — mål temperaturens normale DMI-læsning
 
 Hennedal og Sølyst manglede vandtemperatur i #455 også ved H+24. Bøsbæk Hage havde samtidig en verificeret DMI-værdi. Den lokale måling bruger den samme time og højst én færdig, autentificeret læsning pr. samling. Rapporten oplyser, om temperatur indgik i læsningen, og markerer et accepteret overfladefelt, en egnet celle og en gemt værdi. Et uaflæst input er uafklaret. Diagnostikken følger den eksisterende transaktionsrulning og fjernes inden den færdige cache gemmes. Den lille loglinje indeholder ingen rå værdier eller koordinater. Den normale kildekontrol kører nu Python-prøven på Linux, når prøvefilen ændres. Hosted kvalifikation og almindelig driftsmåling afventer.

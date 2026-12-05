@@ -1695,7 +1695,7 @@ jobs:
     if: ${{ inputs.operation == 'fixed-account-activity-hook-enable' || inputs.operation == 'fixed-account-activity-hook-disable' || inputs.operation == 'fixed-account-activity-receipt-arm' || inputs.operation == 'fixed-account-activity-coverage-start' || inputs.operation == 'fixed-account-session-guard-login-readback' || inputs.operation == 'fixed-account-guarded-coverage-start' }}
     name: Configure only the fixed account activity token hook
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.operation == 'fixed-account-guarded-coverage-start' && 13 || inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
+    timeout-minutes: ${{ inputs.operation == 'fixed-account-guarded-coverage-start' && 18 || inputs.operation == 'fixed-account-session-guard-login-readback' && 7 || 5 }}
     concurrency:
       group: ravradar-trip-storage-production
       queue: max
@@ -1821,14 +1821,16 @@ jobs:
         env: *fixed-account-hook-env
         run: node scripts/read-fixed-account-activity-hook.mjs --prepare-guarded-coverage-start
 
+      # The 150-second login window is inside these steps. Leave time to
+      # verify idle state and read back a committed write before releasing locks.
       - name: Owner login window is open with the session guard off
         if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' && !startsWith(inputs.activity_hook_confirmation, 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@') }}
-        timeout-minutes: 4
+        timeout-minutes: 5
         env: *fixed-account-hook-env
         run: node scripts/read-fixed-account-activity-hook.mjs --arm-guarded-coverage-start
 
       - name: Owner login window is open with the session guard on
         if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' }}
-        timeout-minutes: 4
+        timeout-minutes: 5
         env: *fixed-account-hook-env
         run: node scripts/read-fixed-account-activity-hook.mjs --guarded-coverage-start

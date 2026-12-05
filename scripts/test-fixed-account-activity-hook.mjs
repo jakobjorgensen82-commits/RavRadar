@@ -608,6 +608,12 @@ test('actual workflow preserves old operations and gates the fixed job with weat
     assert.ok(guardedSteps[index].includes("outputs.operation == 'guarded-coverage-start'"));
     assert.ok(guardedSteps[index].includes('run: node scripts/read-fixed-account-activity-hook.mjs --' + command + '\n'));
   }
+  const timeoutSeconds = step => Number(/timeout-minutes: (\d+)/.exec(step)?.[1]) * 60;
+  const loginAndReadbackSeconds = 12 + 150 + 9 * 5 + 4 * 12;
+  assert.ok(timeoutSeconds(guardedSteps[1]) > loginAndReadbackSeconds + 2 * 12,
+    'After login, arming needs time for an idle check, write verification and the next anchor');
+  assert.ok(timeoutSeconds(guardedSteps[2]) > loginAndReadbackSeconds,
+    'After login, finalization needs time for an idle check and write verification');
   assert.ok(guardedSteps[1].includes("!startsWith(inputs.activity_hook_confirmation, 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@')"));
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-guarded-coverage-start'"));
   assert.ok(job.includes('[[ "$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE ]]'));
