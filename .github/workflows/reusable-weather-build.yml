@@ -3584,6 +3584,7 @@ jobs:
             .geometry-v2-work/ravscore-integrated-public-runtime-audit.json
             .geometry-v2-work/ravscore-integrated-public-runtime-audit.json.failure.json
             .geometry-v2-work/ravscore-integrated-public-runtime-audit.json.execution.json
+            .geometry-v2-work/ravscore-integrated-public-runtime-audit.json.coastal-part-weather-coverage.json
           retention-days: 30
           if-no-files-found: error
 
