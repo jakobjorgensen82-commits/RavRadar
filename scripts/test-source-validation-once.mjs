@@ -19,10 +19,14 @@ const expected=[
 ];
 assert.deepEqual(plan.remaining,expected);
 assert.equal(plan.preflight.length+plan.remaining.length+1,8);
-const sourceProfiles=[594,597,598].map(release=>'scripts/lib/source-impact-domain-inputs-'+release+'.json');
-const sourceProfileLineEndings=execFileSync('git',['check-attr','-z','eol','--',...sourceProfiles],
+const sourcePlannerFiles=[
+  'scripts/source-current-contract-plan.mjs',
+  'scripts/source-impact-domain-inputs.mjs',
+  ...[594,597,598].map(release=>'scripts/lib/source-impact-domain-inputs-'+release+'.json'),
+];
+const sourcePlannerLineEndings=execFileSync('git',['check-attr','-z','eol','--',...sourcePlannerFiles],
   {encoding:'utf8',timeout:10000}).split('\0').slice(0,-1);
-assert.deepEqual(sourceProfileLineEndings,sourceProfiles.flatMap(file=>[file,'eol','lf']));
+assert.deepEqual(sourcePlannerLineEndings,sourcePlannerFiles.flatMap(file=>[file,'eol','lf']));
 assert.deepEqual(sourceCommandsForChangedPaths(['.gitattributes']),['node scripts/test-source-validation-once.mjs']);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/check-fixed-supabase-account-read-idle.mjs']),
   ['node --test scripts/test-fixed-account-activity-hook.mjs']);
