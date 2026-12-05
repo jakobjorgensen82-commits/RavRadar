@@ -1,3 +1,9 @@
+## 5. december — bevar kildeplanlæggerens Git-bytes på Windows
+
+En ren Windows-kopi af de to planlægningsfiler kunne have andre linjeskift end de tilsvarende Git-filer. Den normale kildekontrol afviste derfor genbrug af det ellers gyldige bevis. Git bevarer nu LF-linjeskift for begge filer og deres tre eksisterende kildeprofiler. Prøven med automatisk CRLF kontrollerer de faktiske bytes fra Git. Sammenligningen før genbrug bevares. GitHub-kvalifikation afventer.
+
+Den fulde kildekontrol læser nu også den eksisterende prøveplan i det tidlige trin, der vælger kontrolvej. En ændret fil uden registreret prøve stopper her, før de tunge native prøver begynder og før der skrives et kildebevis. En gyldig plan fortsætter i det normale fulde forløb. GitHub-kvalifikation afventer.
+
 ## 5. december — bevaring af kompakt mellemcheckpoint fra #428
 
 GitHubs to kompakte cachepladser er fortsat optaget. #459 verificerede en offentlig prognose, mens den særskilte rotationskontrol fandt 61 originale filer uden kildebevis for en byteidentisk kopi i de to beskyttede vejrgenerationer. Den afgrænsede kandidat genbruger den aktuelle arkivkontrol og gemmer hele den allerede krypterede fil i den eksisterende private R2-vejrspand. Kildekvalifikation, målt plads, faktisk R2-genlæsning, verificeret fjernelse af kun den ældste GitHub-kopi og næste ordinære upload er leveringsbeviserne.

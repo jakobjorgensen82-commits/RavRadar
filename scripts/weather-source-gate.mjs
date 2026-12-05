@@ -120,6 +120,14 @@ if (mode === 'digest' || mode === 'impact-digest') {
       'FULL_BASELINE_NOT_QUALIFIED', 'NO_QUALIFIED_FULL_ANCESTOR', 'TARGETED_PRECONDITION_UNAVAILABLE',
       'TARGETED_BASE_STEP_PROJECTION_INCOMPLETE',
     ].includes(reasonCode)) throw new Error('Source impact FULL reason differs from the fixed contract');
+    if (mode === 'impact-digest') {
+      // Reject missing owners before the native test phases and before writing a source receipt.
+      execFileSync(process.execPath, ['scripts/validate-source-once.mjs', '--plan'], {
+        env: { PATH: env.PATH, SystemRoot: env.SystemRoot,
+          GITHUB_EVENT_NAME: env.GITHUB_EVENT_NAME, GITHUB_EVENT_PATH: env.GITHUB_EVENT_PATH },
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+    }
     const sourceTreeSha256 = sourceTreeContentSha256('HEAD');
     const artifactName = sourceTreeProofArtifactName({
       pullRequestNumber,
