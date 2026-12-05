@@ -808,6 +808,13 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   ],
   'scripts/audit-pages-artifact-privacy.mjs':['node scripts/test-pages-artifact-privacy.mjs',SHARE_PROJECTION_SOURCE_TEST],
   'scripts/build-forecast-share-projection.mjs':[SHARE_PROJECTION_SOURCE_TEST],
+  'scripts/lib/r2-private-read-denial-storage.mjs':[
+    'node scripts/test-r2-private-runtime-storage.mjs',
+    'node --test scripts/test-admin-document-history-maintenance.mjs',
+    'node --test scripts/test-archive-supabase-database-backup.mjs',
+    TRIP_R2_PROBE_SOURCE_TEST,
+  ],
+  'scripts/test-r2-private-runtime-storage.mjs':['node scripts/test-r2-private-runtime-storage.mjs'],
   'scripts/lib/merge-protected-handbook.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
   'scripts/sync-protected-admin-assets.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
   'scripts/release-gate.mjs':['node --test scripts/test-release-gate-error-aggregation.mjs'],
