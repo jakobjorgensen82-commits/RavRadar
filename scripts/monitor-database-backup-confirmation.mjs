@@ -85,7 +85,7 @@ export async function inspectRecentBackupConfirmation({fetchMetadata, now = Date
 async function main() {
   const env = process.env;
   if (process.argv.length !== 2 || env.GITHUB_REPOSITORY !== repository || env.GITHUB_REF !== 'refs/heads/main'
-    || env.GITHUB_EVENT_NAME !== 'schedule' || env.GITHUB_RUN_ATTEMPT !== '1'
+    || !['schedule', 'workflow_run'].includes(env.GITHUB_EVENT_NAME) || env.GITHUB_RUN_ATTEMPT !== '1'
     || env.GITHUB_JOB !== 'monitor-database-backup-confirmation' || !env.GITHUB_TOKEN) {
     throw new Error('BACKUP_CONFIRMATION_ENVIRONMENT');
   }

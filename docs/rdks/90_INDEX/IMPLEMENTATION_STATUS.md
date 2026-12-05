@@ -1,3 +1,7 @@
+## 5. december — backupkontrol med den almindelige vejrvagt
+
+GitHubs dagsplan for backupkontrollen den 4. december startede først kl. 16.18 dansk tid mod det forventede tidspunkt kl. 07.37. Den 5. december gennemførte den almindelige vejrvagt dagens D1-måling kl. 09.21, mens GitHub endnu ikke havde startet den planlagte backupkontrol ved eftermiddagens gennemgang. Den eksisterende skrivefri kontrol af backupbekræftelsen kan nu også køre efter den godkendte vejrvagt. D1-målingen og backupkontrollen kræver hver sin gennemførte kontrol. En forsinket tidsplan og vejrvagten genbruger resultatet af samme dags gennemførte backupkontrol. Kontrollen bruger læseadgang til GitHub-metadata efter den eksisterende 48-timersregel. Første ordinære måling gennem vejrvagten afventer levering. [Planlagt kontrol 4. december](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47363353618) · [D1-målingen 5. december](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47498614030)
+
 ## 5. december — genbrug af verificerede GitHub-opslag ved databasekontrol
 
 I #1997 ramte genbrugskontrollen historikken med et behov for mindst 73 GitHub-opslag før slutkontrollen. Den eksisterende grænse er 64. En isoleret prøve reproducerede afslaget ved opslag nummer 65. Den normale PostgreSQL-prøve måtte derfor køre igen, selv om input og køremiljø matchede et tidligere bevis.

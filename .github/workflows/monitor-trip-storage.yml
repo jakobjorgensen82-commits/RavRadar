@@ -60,8 +60,13 @@ jobs:
     name: Check recent database backup confirmation
     if: >-
       github.repository == 'jakobjorgensen82-commits/RavRadar' &&
-      github.ref == 'refs/heads/main' && github.event_name == 'schedule' &&
-      github.run_attempt == 1 && vars.RAVRADAR_SUPABASE_BACKUP_AUTOMATION == 'weekly'
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.RAVRADAR_SUPABASE_BACKUP_AUTOMATION == 'weekly' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.workflow_id == 368678463 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.run_attempt == 1))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -70,13 +75,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
 
+      - name: Check whether today's database backup confirmation already ran
+        id: cadence
+        run: node scripts/monitor-trip-storage-cadence.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Require a recent positive backup confirmation from GitHub
+        if: steps.cadence.outputs.due == 'true'
         run: node scripts/monitor-database-backup-confirmation.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
