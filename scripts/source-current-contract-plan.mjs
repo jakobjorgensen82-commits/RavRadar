@@ -818,6 +818,7 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/test-copernicus-bounded-retry-4.0.289.py':COMMANDS.dmiCollectionRecovery,
   'scripts/test-dmi-bulk-supervised.py':COMMANDS.dmiCollectionRecovery,
   'scripts/test-dmi-supervisor-parent-loss.py':COMMANDS.dmiCollectionRecovery,
+  'scripts/test-dmi-transactional-checkpoint.py':['python -B scripts/test-dmi-transactional-checkpoint.py'],
   'scripts/test-dmi-native-chain-continuity.py':[
     'python -B scripts/test-dmi-native-chain-continuity.py FirstTurnMarineCatalogueTests',
   ],

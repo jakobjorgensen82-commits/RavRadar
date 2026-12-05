@@ -282,9 +282,45 @@ function lf7InitializationPath(productionSeries, priorSelection, hasOrigin) {
   return 'unclassifiedInitialization';
 }
 
-// The scorer has already checked the owner source policy. This observation
-// keeps collection names missing from compact history explicitly unresolved.
-export function safeLf7CurrentHistoryPart({ referenceAt, productionSeries, priorSelection, hasOrigin }) {
+const UNKNOWN_REPLAY_COLLECTION = 'replayedUnresolvedCollectionReferences';
+const FORBIDDEN_REPLAY_COLLECTION = 'replayedForbiddenCollectionReferences';
+const OTHER_REPLAY_COLLECTION = 'replayedNamedOtherCollectionReferences';
+
+function lf7ReplayCollectionCounter(collection) {
+  if (collection === 'dkss_lf') return FORBIDDEN_REPLAY_COLLECTION;
+  return typeof collection === 'string' && collection.length > 0
+    ? OTHER_REPLAY_COLLECTION : UNKNOWN_REPLAY_COLLECTION;
+}
+
+// Observe the exact inputs remaining after normal priority and before replay
+// compacts their provenance. A category is safe only when every possible
+// vector for that hour agrees. The completed replay determines which hours
+// actually contained verified vectors.
+export function observeLf7ReplayCurrentCollections(recoverySources, referenceAt) {
+  const scoreAt = Date.parse(referenceAt);
+  const collections = new Map();
+  if (!Number.isFinite(scoreAt)) return collections;
+  for (const source of recoverySources) {
+    for (const row of source.record.hourly) {
+      if (typeof row.time !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(row.time)) continue;
+      const time = Date.parse(row.time);
+      if (!Number.isFinite(time) || time % HOUR_MS !== 0 || time >= scoreAt
+        || ![row.currentSpeedMps, row.currentDirectionDeg, row.currentUMps, row.currentVMps].every(Number.isFinite)
+        || row.currentSpeedMps < 0) continue;
+      const current = row.currentProvenance?.status === 'verified' ? row.currentProvenance : row.sources?.current;
+      const counter = current?.status === 'verified'
+        ? lf7ReplayCollectionCounter(current.collection) : UNKNOWN_REPLAY_COLLECTION;
+      const previous = collections.get(time);
+      collections.set(time, previous === undefined || previous === counter ? counter : UNKNOWN_REPLAY_COLLECTION);
+    }
+  }
+  return collections;
+}
+
+// The scorer has already checked the owner source policy. Only its verified
+// replay rows may use the categories from the same invocation's inputs.
+export function safeLf7CurrentHistoryPart({ referenceAt, productionSeries, priorSelection, hasOrigin,
+  replayCollections = null }) {
   const counts = { [lf7InitializationPath(productionSeries, priorSelection, hasOrigin)]: 1 };
   const [window] = safeCurrentHistoryComparison({ referenceAt, stateRows: productionSeries.ravScoreState.rows });
   if (window?.status !== 'OBSERVED') return { ...counts, unobservedHistoryParts: 1 };
@@ -304,11 +340,12 @@ export function safeLf7CurrentHistoryPart({ referenceAt, productionSeries, prior
     const kind = hold ? 'replayedHoldRows' : verified ? 'replayedVerifiedRows' : 'replayedUnverifiedRows';
     counts[kind] = (counts[kind] ?? 0) + 1;
     for (const source of [verified, hold].filter(Boolean)) {
-      const key = source.collection === 'dkss_lf' ? 'replayedForbiddenCollectionReferences'
-        : typeof source.collection === 'string' && source.collection.length > 0
-          ? 'replayedNamedOtherCollectionReferences'
-          : 'replayedUnresolvedCollectionReferences';
-      counts[key] = (counts[key] ?? 0) + 1;
+      const compactCounter = lf7ReplayCollectionCounter(source.collection);
+      const observedCounter = source === verified && compactCounter === UNKNOWN_REPLAY_COLLECTION
+        ? replayCollections?.get(time) : null;
+      const counter = observedCounter === FORBIDDEN_REPLAY_COLLECTION || observedCounter === OTHER_REPLAY_COLLECTION
+        ? observedCounter : compactCounter;
+      counts[counter] = (counts[counter] ?? 0) + 1;
     }
   }
   return counts;

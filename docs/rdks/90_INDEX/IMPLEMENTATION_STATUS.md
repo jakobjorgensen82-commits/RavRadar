@@ -1,3 +1,7 @@
+## 4. december — mål temperaturens normale DMI-læsning
+
+Hennedal og Sølyst manglede vandtemperatur i #455 også ved H+24. Bøsbæk Hage havde samtidig en verificeret DMI-værdi. Den lokale måling bruger den samme time og højst én færdig, autentificeret læsning pr. samling. Rapporten oplyser, om temperatur indgik i læsningen, og markerer et accepteret overfladefelt, en egnet celle og en gemt værdi. Et uaflæst input er uafklaret. Diagnostikken følger den eksisterende transaktionsrulning og fjernes inden den færdige cache gemmes. Den lille loglinje indeholder ingen rå værdier eller koordinater. Den normale kildekontrol kører nu Python-prøven på Linux, når prøvefilen ændres. Hosted kvalifikation og almindelig driftsmåling afventer.
+
 ## 4. december — bevar de tre kildeprofiler ved Windows-checkout
 
 Windows med automatisk CRLF ændrede de tre versionsbundne kildeprofiler, selv om Git viste et rent checkout. Den eksisterende hashkontrol afviste filerne og kunne derfor ikke klassificere den næste kontoleverance lokalt. Git skal nu levere de tre navngivne filer med de originale LF-linjeskift. Filernes indhold og hashkontrollen er uændrede. Den eksisterende kildeprøve kontrollerer Git-indstillingen og vælger kontoprøven, når den skrivefri kontrol af aktive job ændres. Hosted kvalifikation afventer.
@@ -721,6 +725,10 @@ En afgrænset kildekandidat lader den eksisterende cadencecontroller kræve en n
 De konkrete controller-/kildeejere får naturligt sourceControls-ansvar med begge eksisterende hele prøver og den almindelige scopeprøve. Workflowets Actions-versioner har deres eksisterende særskilte kontrol. Præcis kilde-CI, uafhængigt kontrolreview og faktisk hosted fornyelse er fortsat særskilte krav. Der påstås ingen ny PostgreSQL-eksekvering, installation eller fuldt selvstændig drift alene fra private syntetiske prøver. Version, model, migrations-SQL, kvoter, vejr- og produktionsgates bevares. Se DEC-0045, DEC-0302 og håndbog 89.342.
 
 <!-- RAVRADAR_ACTIVE_ENTRY_START -->
+
+## 4. december — kildekategori i de syv kystzoners historikrapport
+
+Den afgrænsede kandidat optæller strømfortidens kildekategori, mens de valgte kilder stadig har deres oprindelige oplysninger. Optællingen bruger kun de fortidstimer, hvor beregningen faktisk bekræfter en strømværdi. Manglende og modstridende oplysninger vises som ukendte. De lokale prøver dækker rapport og almindelig beregning. Faktiske kategorital afventer en ordinær vejrkørsel med kandidaten.
 
 ## 4. december — start af kontobeskyttelsens måleperiode
 
