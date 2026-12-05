@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import {inspectRecentBackupConfirmation} from './monitor-database-backup-confirmation.mjs';
-import {tripStorageMeasurementDue} from './monitor-trip-storage-cadence.mjs';
+import {dailyMeasurementDue} from './monitor-trip-storage-cadence.mjs';
 
 const now = Date.parse('2026-11-27T06:37:00Z');
 const past = hours => new Date(now - hours * 3_600_000).toISOString();
@@ -76,10 +76,16 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   const text = fs.readFileSync(new URL('../.github/workflows/monitor-trip-storage.yml', import.meta.url), 'utf8');
   const observer = text.split(/^  monitor-database-backup-confirmation:\r?$/m).at(1);
   assert.ok(observer);
-  assert.match(observer, /github\.event_name == 'schedule'/);
+  assert.match(observer, /github\.event_name == 'schedule' \|\|/);
+  assert.match(observer, /github\.event_name == 'workflow_run' && github\.event\.workflow_run\.workflow_id == 368678463/);
+  assert.match(observer, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  assert.match(observer, /github\.event\.workflow_run\.head_branch == 'main'/);
+  assert.match(observer, /github\.event\.workflow_run\.event == 'workflow_dispatch' && github\.event\.workflow_run\.run_attempt == 1/);
   assert.match(observer, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(observer, /ref: \$\{\{ github\.sha \}\}\s+persist-credentials: false/);
   assert.match(observer, /permissions:\s+contents: read\s+actions: read/);
-  assert.match(observer, /run: node scripts\/monitor-database-backup-confirmation\.mjs/);
+  assert.match(observer, /run: node scripts\/monitor-trip-storage-cadence\.mjs/);
+  assert.match(observer, /if: steps\.cadence\.outputs\.due == 'true'\s+run: node scripts\/monitor-database-backup-confirmation\.mjs/);
   assert.doesNotMatch(observer, /secrets\.|: write|concurrency:|needs:|actions\/cache/);
 });
 
@@ -94,9 +100,11 @@ const d1Job = {
   completed_at: '2026-12-02T06:37:06Z',
 };
 
-function checkD1Cadence({runs = [d1Run], jobs = [d1Job], runCount = runs.length} = {}) {
-  return tripStorageMeasurementDue({
-    now: d1Slot + 3_600_000,
+function checkDailyCadence({
+  jobId = 'monitor-trip-storage', runs = [d1Run], jobs = [d1Job], runCount = runs.length,
+} = {}) {
+  return dailyMeasurementDue({
+    jobId, now: d1Slot + 3_600_000,
     currentRunId: d1Run.id + 1,
     fetchMetadata: async route => {
       if (route.includes('/workflows/')) {
@@ -114,23 +122,37 @@ function checkD1Cadence({runs = [d1Run], jobs = [d1Job], runCount = runs.length}
 }
 
 test('the first external tick after the daily slot can replace a missed measurement', async () => {
-  assert.equal(await tripStorageMeasurementDue({
-    now: d1Slot - 1, currentRunId: 46793760916, fetchMetadata: () => assert.fail('API used before slot'),
+  assert.equal(await dailyMeasurementDue({
+    jobId: 'monitor-trip-storage', now: d1Slot - 1, currentRunId: 46793760916,
+    fetchMetadata: () => assert.fail('API used before slot'),
   }), false);
-  assert.equal(await checkD1Cadence({runs: []}), true);
-  assert.equal(await checkD1Cadence({jobs: [job]}), true);
-  assert.equal(await checkD1Cadence({jobs: [{...d1Job, steps: [{...d1Audit, conclusion: 'skipped'}]}]}), true);
+  assert.equal(await checkDailyCadence({runs: []}), true);
+  assert.equal(await checkDailyCadence({jobs: [job]}), true);
+  assert.equal(await checkDailyCadence({jobs: [{...d1Job, steps: [{...d1Audit, conclusion: 'skipped'}]}]}), true);
   const earlyAudit = {...d1Audit, started_at: '2026-12-02T02:16:33Z', completed_at: '2026-12-02T02:16:38Z'};
-  assert.equal(await checkD1Cadence({jobs: [{...d1Job, steps: [earlyAudit]}]}), true);
+  assert.equal(await checkDailyCadence({jobs: [{...d1Job, steps: [earlyAudit]}]}), true);
 });
 
 test('late native and external starts share the actual measurement proof', async () => {
   for (const event of ['schedule', 'workflow_dispatch', 'workflow_run']) {
-    assert.equal(await checkD1Cadence({runs: [{...d1Run, event}]}), false);
+    assert.equal(await checkDailyCadence({runs: [{...d1Run, event}]}), false);
   }
-  await assert.rejects(checkD1Cadence({runCount: 2}), /INVENTORY_INCOMPLETE/);
-  await assert.rejects(checkD1Cadence({jobs: [{...d1Job, run_id: d1Run.id + 1}]}), /JOB_IDENTITY/);
-  await assert.rejects(checkD1Cadence({jobs: [{...d1Job, completed_at: d1Audit.started_at}]}), /STEP_TIME/);
+  await assert.rejects(checkDailyCadence({runCount: 2}), /INVENTORY_INCOMPLETE/);
+  await assert.rejects(checkDailyCadence({jobs: [{...d1Job, run_id: d1Run.id + 1}]}), /JOB_IDENTITY/);
+  await assert.rejects(checkDailyCadence({jobs: [{...d1Job, completed_at: d1Audit.started_at}]}), /STEP_TIME/);
+});
+
+test('a late native schedule and its external fallback count the same completed backup proof', async () => {
+  const jobId = 'monitor-database-backup-confirmation';
+  const step = {...d1Audit, name: 'Require a recent positive backup confirmation from GitHub'};
+  const observer = {...d1Job, name: 'Check recent database backup confirmation', steps: [step]};
+
+  assert.equal(await checkDailyCadence({jobId, jobs: [d1Job]}), true);
+  assert.equal(await checkDailyCadence({jobs: [observer]}), true);
+  for (const event of ['schedule', 'workflow_run']) {
+    assert.equal(await checkDailyCadence({jobId, runs: [{...d1Run, event}], jobs: [observer]}), false);
+  }
+  assert.equal(await checkDailyCadence({jobId, jobs: [{...observer, conclusion: 'failure'}]}), true);
 });
 
 test('the fallback uses the trusted default source and releases Cloudflare access only for the existing measurement', () => {
