@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createCoastalPartWeatherCoverage, formatCoastalPartWeatherCoverageSummary } from './lib/zone-mode-weather-coverage.mjs';
 import { auditForecastShareProjectionFiles } from './build-forecast-share-projection.mjs';
@@ -2449,8 +2450,7 @@ async function main() {
   });
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   let coastalWeatherCoverage;
-  if (process.env.GITHUB_ACTIONS === 'true' && process.env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE === 'true'
-    && summaryPath && path.isAbsolute(summaryPath)) {
+  if (process.env.GITHUB_ACTIONS === 'true' && process.env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE === 'true') {
     try {
       coastalWeatherCoverage = createCoastalPartWeatherCoverage(full);
     } catch { /* Optional reporting must preserve the actual audit outcome. */ }
@@ -2465,10 +2465,18 @@ async function main() {
   await fs.writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`);
   cliFailureState.reportWritten = true;
   if (coastalWeatherCoverage) {
-    // The audit JSON is sealed for deployment/reentry and can be compared to
-    // older exact hashes. Keep only the optional measurements in the summary.
+    // Keep these optional aggregate counts outside the sealed runtime audit.
     try {
-      await fs.appendFile(summaryPath, formatCoastalPartWeatherCoverageSummary(coastalWeatherCoverage.result()));
+      const coverage = coastalWeatherCoverage.result();
+      const publicManifestSha256 = createHash('sha256').update(manifestText, 'utf8').digest('hex');
+      const coverageReport = { ...coverage, publicManifestSha256 };
+      const writes = [
+        fs.writeFile(outputPath + '.coastal-part-weather-coverage.json', JSON.stringify(coverageReport) + '\n'),
+      ];
+      if (summaryPath && path.isAbsolute(summaryPath)) {
+        writes.push(fs.appendFile(summaryPath, formatCoastalPartWeatherCoverageSummary(coverage)));
+      }
+      await Promise.allSettled(writes);
     } catch { /* Optional reporting must preserve the actual audit outcome. */ }
   }
   console.log([

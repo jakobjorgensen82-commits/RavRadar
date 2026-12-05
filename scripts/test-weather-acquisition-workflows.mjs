@@ -790,11 +790,11 @@ test('runtime audit execution observation keeps actual exit and private-free met
   assert.ok(warnings.includes('Fixed failure/execution observations are uploaded separately; the required-report publication gates remain unchanged.'));
   const upload=step(actualNormalWorkflow,'Upload the payload-free runtime audit for every weather build');
   assert.ok(upload.includes('if: always()'));
-  for(const suffix of ['', '.failure.json', '.execution.json'])
+  for(const suffix of ['', '.failure.json', '.execution.json', '.coastal-part-weather-coverage.json'])
     assert.equal(upload.split('            .geometry-v2-work/ravscore-integrated-public-runtime-audit.json'+suffix+'\n').length,2);
   assert.ok(upload.includes("hashFiles('.geometry-v2-work/ravscore-integrated-public-runtime-audit.json', '.geometry-v2-work/ravscore-integrated-public-runtime-audit.json.failure.json', '.geometry-v2-work/ravscore-integrated-public-runtime-audit.json.execution.json')"));
   const disposition=step(actualNormalWorkflow,'Create and validate exactly one checkpoint disposition before release gate');
-  assert.doesNotMatch(disposition,/execution\.json|failure\.json|observe-runtime-audit/);
+  assert.doesNotMatch(disposition,/execution\.json|failure\.json|coastal-part-weather-coverage\.json|observe-runtime-audit/);
   assert.ok(disposition.includes('select(. == "READY" or . == "BUILDING_MEASURED_ONLY")'));
   const root=fs.mkdtempSync(path.join(tmpdir(),'rr-audit-execution-'));
   const helper=path.resolve('scripts/observe-runtime-audit-execution.mjs');

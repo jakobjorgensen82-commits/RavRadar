@@ -64,6 +64,10 @@ Vejrvagtens genforsøg #311 stoppede før bestilling af en ny vejrkørsel. GitHu
 
 Når en normal vejrkørsel har tre råkopier, skal skrivejobbet først godkende vejrjobbets autentificerede bevis og gemme sin egen beslutning. I #452 udløb vejrjobbets tre minutters læsevindue, inden det andet job kunne afslutte overleveringen. Resultatlæseren får otte minutter i det samme trin og bruger længere mellemrum mellem opslag efter tre minutter. Der kræves fortsat en verificeret afgørelse fra den samme kørsel, før DMI kan starte. Rettelse #1241 ligger på hovedgrenen efter bestået kildekontrol #1962. Virkningen i en ordinær vejrkørsel afventer.
 
+## 5. december — kystdækning i den almindelige auditpakke
+
+Den eksisterende optælling fra autentificerede prognosetimer kan gemmes som en lille JSON-fil sammen med de øvrige auditrapporter. Den viser tilgængelige, manglende og ukendte værdier for de fem vejrtyper enkeltvis og samlet over 673 kystdele og 118 timer. Filen har ingen måleværdier. Den kan knyttes til den udgivne prognose ved at matche det offentlige manifests hash og bekræfte samme kørsels udgivelse. GitHub-kontrol og bevis fra en almindelig kørsel afventer.
+
 ## 4. december — størrelser i den almindelige private vejrkvittering
 
 Den verificerede udgivelse af den private vejrpakke kan nu vise pakkens rå indholdsstørrelse og de faktisk gemte arkivbytes. Udgiveren læser kun det lille kanoniske manifest og matcher det med den genlæste arkivbeskrivelse. Målingen pakker ikke indholdet igen. GitHub-kvalifikation og aflæsning fra en almindelig kørsel afventer.
