@@ -153,10 +153,11 @@ def mutate_stages(
 
 class TransactionalAssetTests(unittest.TestCase):
     def test_native_temperature_read_distinguishes_missing_cell_and_admitted_row(self):
-        admitted, missing, distant = producer.WATER_TEMPERATURE_READ_PARTS
+        collection = "dkss_nsbs"
+        admitted, missing, distant, also_missing = producer.WATER_TEMPERATURE_READ_PARTS
         part_zones = [
             {"id": part_id, "coastalPart": True, "coastType": "east"}
-            for part_id in (admitted, missing, distant)
+            for part_id in (admitted, missing, distant, also_missing)
         ]
         point = {"distanceKm": 2.0, "value": 4.0}
         candidates = {admitted: point, distant: {**point, "distanceKm": 100.0}}
@@ -178,12 +179,12 @@ class TransactionalAssetTests(unittest.TestCase):
                     patch.object(producer, "should_stop_work", return_value=False),
                 ):
                     producer.process_grib(
-                        Path("synthetic.grib"), COLLECTION, MODEL_RUN, asset_time,
+                        Path("synthetic.grib"), collection, MODEL_RUN, asset_time,
                         part_zones, output, diagnostics,
                         allowed_parameters=None if allow_temperature else {"current-u"},
                         locked_operational_reference=MODEL_RUN, _owned_read=reader,
                     )
-                report = diagnostics["nativeWaterTemperatureRead"][COLLECTION]
+                report = diagnostics["nativeWaterTemperatureRead"][collection]
                 self.assertEqual(report["time"], asset_time)
                 self.assertEqual(report["temperatureRequested"], allow_temperature)
                 seen = allow_temperature and layer == "surface"
@@ -192,7 +193,78 @@ class TransactionalAssetTests(unittest.TestCase):
                     admitted: {"routed": seen, "validCell": seen, "distanceAccepted": seen, "rowWritten": seen},
                     missing: {"routed": seen, "validCell": False, "distanceAccepted": False, "rowWritten": False},
                     distant: {"routed": seen, "validCell": seen, "distanceAccepted": False, "rowWritten": False},
+                    also_missing: {"routed": seen, "validCell": False, "distanceAccepted": False, "rowWritten": False},
                 })
+                self.assertEqual("gridComparison" in report, seen)
+
+    def test_temperature_grid_comparison_uses_only_existing_scalar_batch_values(self):
+        missing_part, control_part = producer.WATER_TEMPERATURE_READ_PARTS[:2]
+        zones = [{"id": part_id, "coastType": "limfjord"} for part_id in (missing_part, control_part)]
+        collection = "dkss_nsbs"
+        gid = 42
+        signature = tuple(range(11))
+        message = producer._GridMessageContext(gid, collection, signature, None, None)
+        geometry = {"synthetic": True}
+
+        def candidate(index, distance):
+            return {"index": index, "distanceKm": distance, "latitude": 7.0, "longitude": 8.0}
+
+        legacy = {missing_part: [candidate(0, 5)], control_part: [candidate(1, 4)]}
+        header = [candidate(1, 5), candidate(2, 6), candidate(3, 25)]
+
+        def nearest(context, zone, *, index_cache=None):
+            if context.geometry is None:
+                self.assertIsNone(index_cache)
+                return legacy[zone["id"]]
+            self.assertIs(context.geometry, geometry)
+            self.assertEqual(context.interpretation, "dmi-dkss-grib1-header-endpoints-v1")
+            self.assertIsNotNone(index_cache)
+            self.assertIsNot(index_cache, producer.GRID_INDEX_CACHE)
+            self.assertEqual(zone["id"], missing_part)
+            return header
+
+        comparison = {"parts": {missing_part: {}}}
+        with (
+            patch.object(producer, "_grid_message_context", return_value=message),
+            patch.object(producer, "grid_cache_signature", return_value=signature),
+            patch.object(producer, "grid_definition_sha256_from_signature", return_value="a" * 64),
+            patch.object(producer, "_warm_marine_grid_cache_for_message"),
+            patch.object(producer, "warm_atmospheric_grid_cache"),
+            patch.object(producer, "safe_get", return_value=9999.0),
+            patch.object(producer, "_nearest_candidates_for_message", side_effect=nearest),
+            patch.object(producer, "_dkss_header_geometry_for_current", return_value=geometry) as header_geometry,
+            patch.object(producer, "batched_element_values", return_value=[9999.0, 4.0]) as read_values,
+        ):
+            result = producer.nearest_valid_batch(gid, collection, zones, temperature_comparison=comparison)
+            read_values.assert_called_once_with(gid, [0, 1], "scalar")
+            header_geometry.assert_called_once_with(gid, collection, signature)
+
+            partial = {"parts": {missing_part: {"legacy": {"candidateCount": 1}}}}
+            read_values.reset_mock()
+            with patch.object(producer, "_compare_water_temperature_grid", side_effect=ValueError("synthetic diagnostic failure")):
+                after_failure = producer.nearest_valid_batch(gid, collection, zones, temperature_comparison=partial)
+            self.assertEqual(after_failure, result)
+            self.assertEqual(partial, {"status": "failed"})
+            read_values.assert_called_once_with(gid, [0, 1], "scalar")
+
+            with patch.object(
+                producer, "_compare_water_temperature_grid", side_effect=producer.GribReadUnproven("lease broken"),
+            ), self.assertRaises(producer.GribReadUnproven):
+                producer.nearest_valid_batch(gid, collection, zones, temperature_comparison={"parts": {}})
+
+        self.assertEqual(set(result), {control_part})
+        self.assertEqual(result[control_part]["value"], 4.0)
+        self.assertEqual(comparison, {
+            "headerGeometry": "verified",
+            "parts": {
+                missing_part: {
+                    "legacy": {"candidateCount": 1, "withinDistance": 1,
+                               "validWithinDistance": 0, "unreadWithinDistance": 0},
+                    "header": {"candidateCount": 3, "withinDistance": 2,
+                               "validWithinDistance": 1, "unreadWithinDistance": 1},
+                },
+            },
+        })
 
     def test_retained_current_winner_closes_real_main_stage_without_mutation(self) -> None:
         """Actual main AST/proof/selection boundary; not a Linux decoder test."""
