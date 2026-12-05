@@ -1193,15 +1193,17 @@ function assistantPublic591Transport({env=process.env,fetchImpl=globalThis.fetch
   const cancelUnused=response=>{
     if(response?.body&&!response.bodyUsed)response.body.cancel().catch(()=>{});
   };
-  const read=async(route,{zip=false}={})=>{
+  const read=async(route,{zip=false,revalidate=false}={})=>{
     let api=null,signed=null;
     try{
       assert(typeof route==='string'&&route.startsWith('/repos/'+ORIGIN.repository+'/'));
       assert(typeof env.GITHUB_TOKEN==='string'&&env.GITHUB_TOKEN.length>0);
       api=await request('https://api.github.com'+route,{headers:{Authorization:'Bearer '+env.GITHUB_TOKEN,
-        Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},redirect:'manual'});
+        Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
+        ...(revalidate?{'Cache-Control':'no-cache'}:{})},redirect:'manual'});
       if(!zip){
-        assert(api.response.ok);const raw=await readAssistantPublic591Body(api.response,2*1024*1024,api.signal);
+        assert(revalidate?api.response.status===200:api.response.ok);
+        const raw=await readAssistantPublic591Body(api.response,2*1024*1024,api.signal);
         assert(now()<deadline,'NATIVE591_V2_TOTAL_TIME_LIMIT');
         return JSON.parse(raw.toString('utf8'));
       }
@@ -2639,7 +2641,7 @@ async function decideAssistantNativeReuse(options,after601){
     assert(successful(one(currentJob.steps.filter(row=>row.name==='Validate source contracts and release governance'))));
     refusalStage='ORIGIN_HISTORY';
     const query=new URLSearchParams({event:'pull_request',per_page:'100',created:'>='+new Date(Date.parse(running.created_at)-30*86400000).toISOString()});
-    const listing=await get(base+'/workflows/validate-pull-request.yml/runs?'+query);
+    const listing=await get(base+'/workflows/validate-pull-request.yml/runs?'+query,{revalidate:after601});
     assert(Number.isSafeInteger(listing.total_count)&&listing.total_count>=0);
     assert.equal(listing.workflow_runs.length,Math.min(listing.total_count,100));
     assert.equal(new Set(listing.workflow_runs.map(row=>row.id)).size,listing.workflow_runs.length);
@@ -2681,7 +2683,7 @@ async function decideAssistantNativeReuse(options,after601){
       assert.equal(job.run_id,row.id);assert.equal(job.head_sha,row.head_sha);
       assert.equal(job.run_attempt,1);assert.equal(job.status,'completed');return job;
     };
-    const provedCurrentSkip=async(row,job)=>{
+    const provedCurrentSkip=async(row,job,observedRun)=>{
       const pg=one(job.steps.filter(value=>value.name===STEP));
       if(pg.conclusion!=='skipped')return false;
       // En normal inaktiv PG-fase er ingen ny SQL-origin eller kildekvalifikation.
@@ -2690,7 +2692,7 @@ async function decideAssistantNativeReuse(options,after601){
       const terminalSourceStop=terminalSourceFailure||terminalCancellation;
       assert.equal(row.status,'completed');assert.equal(row.run_attempt,1);
       assert(terminalSourceStop||(successful(row)&&successful(job)));
-      const run=await get(base+'/runs/'+row.id);
+      const run=observedRun??await get(base+'/runs/'+row.id);
       for(const key of ['id','head_sha','head_branch','run_attempt','status','conclusion'])assert.equal(run[key],row[key]);
       assert.equal(run.path,WORKFLOW);assert.equal(run.event,'pull_request');
       assert.equal(run.repository?.full_name,ORIGIN.repository);assert.equal(run.head_repository?.full_name,ORIGIN.repository);
@@ -2704,7 +2706,7 @@ async function decideAssistantNativeReuse(options,after601){
         const currentWorkflow=readGit(['cat-file','blob',head+':'+WORKFLOW]);
         assert(Buffer.from(raw).equals(Buffer.from(currentWorkflow)),'CANCELLED_SETUP_WORKFLOW_CHANGED');
       }
-      if(!terminalSourceStop){verifyTargetedSourceStepShape(job,workflow);return true;}
+      if(!terminalSourceStop){verifyTargetedSourceStepShape(job,workflow);return run;}
       const {stepNames,nativeUploadNumber}=verifyCurrentSourceWorkflow(workflow);
       const steps=job.steps.slice(0,stepNames.length);
       assert.deepEqual(steps.map(step=>[step.name,step.number]),stepNames.map((name,index)=>[name,index+1]));
@@ -2733,10 +2735,10 @@ async function decideAssistantNativeReuse(options,after601){
       const cleanupNames=new Set(['Complete job',...prefix.map(step=>'Post '+step.name)]);
       assert(job.steps.slice(stepNames.length).every(step=>step.number>stepNames.length&&cleanupNames.delete(step.name)
         &&(successful(step)||(step.status==='completed'&&step.conclusion==='skipped'))));
-      return true;
+      return run;
     };
-    const originPr=async(run,number)=>{
-      const pr=await get(repo+'/pulls/'+number);
+    const originPr=async(run,number,revalidate=false)=>{
+      const pr=await get(repo+'/pulls/'+number,{revalidate});
       assert.equal(pr.number,number);assert(['open','closed'].includes(pr.state));assert.equal(pr.base?.ref,'main');
       assert.equal(pr.base?.repo?.full_name,ORIGIN.repository);assert.equal(pr.head?.repo?.full_name,ORIGIN.repository);
       assert.equal(pr.head.ref,run.head_branch);assert.match(pr.head.sha,/^[a-f0-9]{40}$/);
@@ -2744,15 +2746,18 @@ async function decideAssistantNativeReuse(options,after601){
       if(pr.head.sha!==run.head_sha)readGit(['merge-base','--is-ancestor',run.head_sha,pr.head.sha]);
       return pr;
     };
-    const load=async(expected,knownJobs,activeTail=false)=>{
-      const run=await get(base+'/runs/'+expected.id);
+    const readPhaseArtifact=async(run,phase,revalidate=false)=>{
+      const artifacts=await get(base+'/runs/'+run.id+'/artifacts?per_page=100',{revalidate});assert(complete(artifacts,'artifacts'));
+      const metadata=one(artifacts.artifacts.filter(row=>row.name==='native586-phase-'+run.id+'-1-'+run.head_sha));
+      return verifyAssistantPublic591ArtifactMetadata(metadata,run,phase);
+    };
+    const load=async(expected,{knownJobs,activeTail=false,observedRun}={})=>{
+      const run=observedRun??await get(base+'/runs/'+expected.id);
       assert.equal(run.id,expected.id);assert.equal(run.head_sha,expected.head_sha);assert.equal(run.run_attempt,1);
       if(activeTail)assert.equal(run.head_branch,expected.head_branch);
       const jobs=knownJobs??await get(base+'/runs/'+run.id+'/attempts/1/jobs?per_page=100');
       const phase=verifyAssistantPublic591PhaseMetadata(run,jobs,readGit,activeTail);
-      const artifacts=await get(base+'/runs/'+run.id+'/artifacts?per_page=100');assert(complete(artifacts,'artifacts'));
-      const metadata=one(artifacts.artifacts.filter(row=>row.name==='native586-phase-'+run.id+'-1-'+run.head_sha));
-      verifyAssistantPublic591ArtifactMetadata(metadata,run,phase);
+      const metadata=await readPhaseArtifact(run,phase);
       const zip=await get(base+'/artifacts/'+metadata.id+'/zip',{zip:true});assert.equal(zip.length,metadata.size_in_bytes);
       assert.equal('sha256:'+sha(zip),metadata.digest);const raw=decode(zip);assert(raw.length>0&&raw.length<=32768);
       const proof=JSON.parse(raw);assert([1,2].includes(proof.schemaVersion));
@@ -2772,15 +2777,28 @@ async function decideAssistantNativeReuse(options,after601){
     let original=null;
     const otherRunners=new Map();
     const activeHistory=new Map();
+    const verifiedTerminalRuns=new Map();
+    const requireSameHistoryRun=(earlier,later)=>{
+      for(const field of ['id','head_sha','head_branch','run_attempt','status','conclusion','path','event','created_at'])
+        assert.equal(earlier[field],later[field]);
+      assert.equal(earlier.repository?.full_name,later.repository?.full_name);
+      assert.equal(earlier.head_repository?.full_name,later.head_repository?.full_name);
+      assert.deepEqual(earlier.pull_requests?.map(pr=>pr.number),later.pull_requests?.map(pr=>pr.number));
+    };
     for (const row of [...listing.workflow_runs].filter(row=>row.id<current.run).sort((a,b)=>b.id-a.id)) {
       refusalStage='ORIGIN_HISTORY';
       if (!await sameInput(row)) continue;
       // Only the later observation can clear an ongoing run. It cannot be an origin.
       if(row.status==='in_progress'){activeHistory.set(row.id,row);continue;}
       const jobs=await get(base+'/runs/'+row.id+'/attempts/1/jobs?per_page=100');
-      if (await provedCurrentSkip(row,jobFor(row,jobs))) continue;
+      const skipped=await provedCurrentSkip(row,jobFor(row,jobs));
+      if(skipped){
+        if(after601)verifiedTerminalRuns.set(row.id,{run:skipped});
+        continue;
+      }
       refusalStage='ORIGIN_RECEIPT';
-      let candidate=await load(row,jobs);
+      let candidate=await load(row,{knownJobs:jobs});
+      if(after601)verifiedTerminalRuns.set(row.id,candidate);
       const locator=candidate.proof.nativePostgres.kind===reuseKind
         ?candidate.proof.nativePostgres.origin:null;
       if (locator) {
@@ -2809,42 +2827,78 @@ async function decideAssistantNativeReuse(options,after601){
     const prior=original.proof.nativePostgres;
     refusalStage='LATER_HISTORY';
     const laterQuery=new URLSearchParams({event:'pull_request',per_page:'100',created:'>='+original.run.created_at});
-    const later=await get(base+'/workflows/validate-pull-request.yml/runs?'+laterQuery);assert(complete(later,'workflow_runs'));
-    assert.equal(new Set(later.workflow_runs.map(row=>row.id)).size,later.total_count);
-    assert(later.workflow_runs.some(row=>row.id===original.run.id)&&later.workflow_runs.some(row=>row.id===current.run));
+    const observeLaterHistory=async()=>{
+      const history=await get(base+'/workflows/validate-pull-request.yml/runs?'+laterQuery,{revalidate:after601});
+      assert(complete(history,'workflow_runs'));
+      assert(history.workflow_runs.every(row=>Number.isSafeInteger(row?.id)&&row.id>0));
+      const rows=new Map(history.workflow_runs.map(row=>[row.id,row]));
+      assert.equal(rows.size,history.total_count);
+      assert(rows.has(original.run.id)&&rows.has(current.run));
+      return rows;
+    };
+    const later=await observeLaterHistory();
     for(const [id,previous] of activeHistory){
-      const fresh=one(later.workflow_runs.filter(row=>row.id===id));
+      const fresh=later.get(id);assert(fresh);
       for(const key of ['head_sha','head_branch','run_attempt'])assert.equal(fresh[key],previous[key]);
     }
     for (const [id,previous] of otherRunners) {
-      const fresh=one(later.workflow_runs.filter(row=>row.id===id));
+      const fresh=later.get(id);assert(fresh);
       for (const key of ['head_sha','head_branch','run_attempt','status','conclusion']) assert.equal(fresh[key],previous[key]);
     }
-    for(const row of later.workflow_runs.filter(row=>row.id>original.run.id&&row.id!==current.run)){
+    const observedHistory=new Map();
+    for(const row of later.values()){
+      if(row.id<=original.run.id||row.id===current.run)continue;
       if(!await sameInput(row))continue;
       assert.equal(row.run_attempt,1);assert.equal(row.path,WORKFLOW);assert.equal(row.event,'pull_request');
       assert.equal(row.repository?.full_name,ORIGIN.repository);
+      if(after601&&row.status==='completed'){
+        observedHistory.set(row.id,row);
+        const verified=verifiedTerminalRuns.get(row.id);
+        if(verified){
+          requireSameHistoryRun(verified.run,row);
+          if(verified.metadata){
+            assert.deepEqual(await readPhaseArtifact(row,verified.phase,true),verified.metadata);
+            await originPr(row,verified.proof.nativePostgres.current.pullRequest,true);
+          }
+          continue;
+        }
+      }
       const jobs=await get(base+'/runs/'+row.id+'/attempts/1/jobs?per_page=100');
       if(row.status==='in_progress'){
         const workflowBlob=ref=>String(readGit(['rev-parse',ref+':'+WORKFLOW])).trim();
         assert.equal(workflowBlob(row.head_sha),workflowBlob(head),'Same actual workflow required for an active tail');
-        const overlap=await load(row,jobs,true);
+        const overlap=await load(row,{knownJobs:jobs,activeTail:true});
         assert.equal(overlap.proof.nativePostgres.kind,originalKind);
         assert.deepEqual(overlap.proof.nativePostgres.runtime,runtime);
         const fresh=await get(base+'/runs/'+row.id);
         for(const key of ['id','head_sha','head_branch','run_attempt','status','conclusion'])assert.equal(fresh[key],overlap.run[key]);
+        if(after601)observedHistory.set(row.id,fresh);
         continue;
       }
       assert.equal(row.status,'completed');
       const job=jobFor(row,jobs);
-      if(await provedCurrentSkip(row,job))continue;
+      const observedRun=after601?row:undefined;
+      if(await provedCurrentSkip(row,job,observedRun))continue;
       assert(['success','failure'].includes(row.conclusion)&&['success','failure'].includes(job.conclusion));
       assert(successful(one(job.steps.filter(value=>value.name==='Validate source contracts and release governance'))));
       const pg=one(job.steps.filter(value=>value.name===STEP));assert(successful(pg));
       // A newly terminal row is not proved by two green steps. Requalify the
       // same native upload, artifact and typed receipt as in the first walk.
-      const completed=await load(row,jobs);
+      const completed=await load(row,{knownJobs:jobs,observedRun});
       for(const key of ['status','conclusion','head_branch'])assert.equal(completed.run[key],row[key]);
+    }
+    if([...observedHistory.values()].some(row=>row.status==='completed')){
+      // The workflow listing authenticates terminal run metadata in a batch.
+      // Reobserve it after checking the individual jobs and artifact receipts.
+      const fresh=await observeLaterHistory();
+      for(const [id,previous] of observedHistory){
+        const run=fresh.get(id);assert(run);
+        requireSameHistoryRun(previous,run);
+      }
+      for(const row of fresh.values()){
+        if(row.id>original.run.id&&row.id!==current.run&&later.get(row.id)?.head_sha!==row.head_sha)
+          assert(!await sameInput(row));
+      }
     }
     // Fresh identity and independent origin metadata after the history walk.
     refusalStage='FINAL_REOBSERVATION';
