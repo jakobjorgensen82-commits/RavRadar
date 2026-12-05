@@ -1,3 +1,7 @@
+## 5. december — bevaring af kompakt mellemcheckpoint fra #428
+
+GitHubs to kompakte cachepladser er fortsat optaget. #459 verificerede en offentlig prognose, mens den særskilte rotationskontrol fandt 61 originale filer uden kildebevis for en byteidentisk kopi i de to beskyttede vejrgenerationer. Den afgrænsede kandidat genbruger den aktuelle arkivkontrol og gemmer hele den allerede krypterede fil i den eksisterende private R2-vejrspand. Kildekvalifikation, målt plads, faktisk R2-genlæsning, verificeret fjernelse af kun den ældste GitHub-kopi og næste ordinære upload er leveringsbeviserne.
+
 ## 5. december — særskilt aktivering af varsling
 
 Den lokale kandidat tilføjer et udtrykkeligt valg i den eksisterende arbejdsgang. Først når det andet login og starttidspunktet er bevist, kan databasen klargøre varsling i en separat transaktion. Den kræver dokumenteret maillevering og den præcise aktive periode. GitHub gemmer det afsluttende loginbevis i sit eget trin. Ved genoptagelse læses beviset fra den afsluttede kørsel. Databasen genlæses før en ny skrivning. Den daglige variabel sættes efter positiv genlæsning. Automatisk kontosletning er fortsat deaktiveret i denne arbejdsgang. Aktivering i produktion afventer.

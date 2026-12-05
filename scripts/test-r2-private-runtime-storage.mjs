@@ -8,9 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
+import { createLegacyCompactProgressR2 } from './lib/operational-evidence-r2-slots.mjs';
+import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+  legacyCompactProgressNeedsCompletion, legacyCompactProgressReservedBytes, preserveLegacyCompactProgress }
+  from './lib/legacy-compact-weather-progress.mjs';
 import { createPrivateWeatherPublicationStorage, assertPrivateWeatherPublicationPolicy,
   PRIVATE_WEATHER_PUBLICATION_POLICY, assertPrivateWeatherPublicationBackend,
   privateWeatherPublicationArguments } from './publish-private-weather-runtime.mjs';
+
+import { PROTECTED_PRIVATE_RUNTIME_POLICY } from './protected-private-production-runtime.mjs';
 
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const objects = new Map();
@@ -20,6 +26,9 @@ const bucketId = 'ravradar-private-production-runtime';
 const object = Buffer.from('exact private runtime test bytes');
 const digest = sha256(object);
 const objectPath = `bundles/sha256/${digest}/part-000-${digest}.json.gz.part`;
+const legacyPath = 'operational-evidence/compact-progress-preservation/v1';
+const missingObject = () => new Response('<Error><Code>NoSuchKey</Code></Error>',
+  { status: 404, headers: { 'content-type': 'application/xml' } });
 
 function listing() {
   const entries = [...objects].map(([key, bytes]) =>
@@ -206,7 +215,7 @@ test('weather publication has one internal weather-only budget and no override r
 });
 
 test('weather publication admits the whole generation before first PUT and keeps idempotent HEAD/readback', async () => {
-  const make = ({ used, existing = false, loseFirstPut = false }) => {
+  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false }) => {
     const store = new Map(existing ? [[objectPath, object]] : []), observed = [];
     let puts = 0;
     const fetchImpl = async (url, request) => {
@@ -219,6 +228,9 @@ test('weather publication admits the whole generation before first PUT and keeps
         return new Response(`<ListBucketResult><Contents><Key>preserved</Key><Size>${bytes}</Size></Contents><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>`);
       }
       const key = decodeURIComponent(u.pathname.slice(`/${bucketId}/`.length));
+      if (request.method === 'GET' && key === `${legacyPath}/catalog.json`) {
+        return legacyUnavailable ? new Response(null, { status: 503 }) : missingObject();
+      }
       if (request.method === 'HEAD') return new Response(null, { status: store.has(key) ? 200 : 404 });
       if (request.method === 'PUT') {
         puts++;
@@ -256,6 +268,12 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.equal(held.puts(), 0);
   assert.equal(held.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, 2,
     'Rejected admission is latched across the frozen adapter retry; no extra scan or PUT.');
+  const unseenLegacy = make({ used: 2_050_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES + 1, legacyUnavailable: true });
+  await assert.rejects(unseenLegacy.storage.uploadImmutable(objectPath, object), error =>
+    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
+  assert.equal(unseenLegacy.puts(), 0);
+  const roomForUnseenLegacy = make({ used: 2_050_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, legacyUnavailable: true });
+  assert.deepEqual(await roomForUnseenLegacy.storage.uploadImmutable(objectPath, object), { created: true });
   const reused = make({ used: 2_490_000_000, existing: true });
   assert.deepEqual(await reused.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });
   assert.deepEqual(await reused.storage.download(objectPath), object);
@@ -266,6 +284,97 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.deepEqual(await unknown.storage.download(objectPath), object);
   assert.equal(unknown.puts(), 2, 'Only the frozen adapter\'s existing immutable retry is retained; no outer retry.');
   assert.equal(unknown.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, 2);
+});
+
+test('confirmed compact parts are rechecked concurrently and hashed in original order', async () => {
+  const partLimit = PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes;
+  const parts = [Buffer.alloc(partLimit, 7), Buffer.from('second part')];
+  const cipher = Buffer.concat(parts);
+  const comparison = { snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, cipherBytes: cipher.length, cipherSha256: sha256(cipher),
+    originalBaselineBundle: 'c'.repeat(64), members: 7111 };
+  const catalog = Buffer.from(JSON.stringify({
+    schemaVersion: 1, kind: 'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS', ...comparison,
+    confirmedParts: parts.length, sealed: true,
+    parts: parts.map(bytes => ({ bytes: bytes.length, sha256: sha256(bytes) })),
+  }));
+  const issued = new Set();
+  const privacyReads = [];
+  const archive = {
+    readCatalog: async () => ({ bytes: catalog, etag: '"sealed"' }),
+    async readPart(index) {
+      issued.add(index);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(issued.size, 2, 'confirmed parts must be read without waiting on the preceding part');
+      return { bytes: parts[index] };
+    },
+    async anonymousPartDenied(index) {
+      privacyReads.push(index);
+      return true;
+    },
+    createPart: () => assert.fail('an existing immutable part must not be put again'),
+    writeCatalog: () => assert.fail('a sealed catalog must not be rewritten'),
+  };
+  assert.deepEqual(await preserveLegacyCompactProgress({ cipher, comparison, archive,
+    reserveCapacity: () => assert.fail('the sealed archive needs no new reservation') }), comparison);
+  assert.deepEqual(privacyReads.sort(), [0, 1]);
+});
+
+test('legacy compact archive reserves bytes before writing and recovers an ambiguous part upload', async () => {
+  const cipher = Buffer.from('synthetic encrypted checkpoint bytes');
+  const comparison = { snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, cipherBytes: cipher.length, cipherSha256: sha256(cipher),
+    originalBaselineBundle: 'c'.repeat(64), members: 7111 };
+  const remote = new Map();
+  let partPuts = 0;
+  let anonymousReplyStatus = 400;
+  let anonymousReplyBody = authorizationXml;
+  const fetchImpl = async (url, request) => {
+    const root = `/${bucketId}/${legacyPath}/`;
+    const { pathname, host } = new URL(url);
+    assert.equal(host, `${accountId}.eu.r2.cloudflarestorage.com`);
+    assert.equal(request.redirect, 'manual');
+    assert.ok(pathname.startsWith(root));
+    const key = pathname.slice(root.length);
+    assert.ok(['catalog.json', 'part-0.bin'].includes(key));
+    const headers = new Headers(request.headers);
+    const before = remote.get(key);
+    if (!headers.has('authorization')) {
+      assert.equal(request.method, 'GET');
+      assert.equal(key, 'part-0.bin');
+      assert.equal(headers.get('range'), 'bytes=0-0');
+      return new Response(anonymousReplyBody, { status: anonymousReplyStatus, headers: { 'content-type': 'application/xml' } });
+    }
+    if (request.method === 'GET') return before ? new Response(before.bytes, { headers: { etag: before.etag } }) : missingObject();
+    assert.equal(request.method, 'PUT');
+    assert.equal(headers.get(before ? 'if-match' : 'if-none-match'), before?.etag ?? '*');
+    const bytes = Buffer.from(request.body);
+    remote.set(key, { bytes, etag: `"${sha256(bytes)}"` });
+    if (key === 'part-0.bin' && ++partPuts === 1) throw new Error('lost synthetic PUT acknowledgement');
+    return new Response(null, { status: 200 });
+  };
+  const archive = createLegacyCompactProgressR2({ accountId, accessKeyId: 'synthetic-id',
+    secretAccessKey: 'synthetic-secret', fetchImpl });
+  const run = reserveCapacity => preserveLegacyCompactProgress({ cipher, comparison, archive, reserveCapacity });
+  await assert.rejects(run(async () => { throw new Error('no room'); }), /no room/);
+  assert.equal(remote.size, 0);
+  assert.equal(await legacyCompactProgressNeedsCompletion(archive.readCatalog), false);
+  await assert.rejects(run(async bytes => { assert.equal(bytes, cipher.length); assert.equal(remote.size, 0); }),
+    /lost synthetic PUT acknowledgement/);
+  assert.equal(await legacyCompactProgressReservedBytes(archive.readCatalog), cipher.length);
+  assert.equal(await legacyCompactProgressNeedsCompletion(archive.readCatalog), true);
+  assert.deepEqual(await run(() => assert.fail('the existing reservation must be reused')), comparison);
+  assert.equal(partPuts, 1);
+  assert.equal(await legacyCompactProgressReservedBytes(archive.readCatalog), 0);
+  assert.equal(await legacyCompactProgressNeedsCompletion(archive.readCatalog), false);
+  await assert.rejects(legacyCompactProgressNeedsCompletion(async () => { throw new Error('catalog unavailable'); }),
+    /catalog unavailable/);
+  assert.equal(await legacyCompactProgressReservedBytes(async () => { throw new Error('catalog unavailable'); }),
+    LEGACY_COMPACT_PROGRESS_CIPHER_BYTES);
+  anonymousReplyBody = authorizationXml.replace('Authorization', 'Other');
+  await assert.rejects(run(() => assert.fail('the existing reservation must be reused')), /PRESERVATION_REFUSED/);
+  anonymousReplyStatus = 206;
+  anonymousReplyBody = null;
+  await assert.rejects(run(() => assert.fail('the existing reservation must be reused')), /PRESERVATION_REFUSED/);
+  assert.equal(partPuts, 1);
 });
 
 test('weather publication CLI rejects backend mismatch and metadata failures without raw error text', async t => {

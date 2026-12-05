@@ -1103,6 +1103,10 @@ function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRo
         : new Response('<Error><Code>'+archiveReservationError+'</Code></Error>',
           {status:404,headers:{'content-type':'application/xml'}});
     }
+    if(u.pathname==='/'+bucket+'/operational-evidence/compact-progress-preservation/v1/catalog.json'&&method==='GET'){
+      assert.equal(options.cache,'no-store');
+      return new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
+    }
     if(u.pathname==='/'+bucket&&method==='HEAD')return new Response(null,{status:200});
     if(u.pathname==='/'+bucket&&method==='GET'&&u.searchParams.get('list-type')==='2'){
       if(bucketHang)return new Promise((_resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Error('SYNTHETIC_BUCKET_ABORTED')),{once:true}));

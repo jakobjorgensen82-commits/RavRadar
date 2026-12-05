@@ -22,7 +22,7 @@ async function readErrorEnvelope(response){
   finally{reader.releaseLock();}
 }
 
-async function classify(response){
+export async function classifyR2AnonymousReadDenial(response){
   const result=(denied,reason)=>({kind:'R2_ANONYMOUS_READ_DENIAL_V1',httpStatus:response.status,denied,reason});
   if([401,403,404].includes(response.status))return result(true,'HTTP_READ_DENIED');
   // The unchanged legacy probe cancels these responses. Never consume2xx,
@@ -35,10 +35,8 @@ async function classify(response){
   return result(denied,denied?'R2_S3_AUTHORIZATION_REQUIRED':'INVALID_ERROR_ENVELOPE');
 }
 
-// Only the two private history/backup owners adopt this decorator. The original
-// transport and anonymousStatus API remain byte-identical for historic callers.
-// Existing private-bucket admission and authenticated exact-byte readback remain
-// caller requirements; this result classifies only the anonymous read response.
+// Callers verify the private bucket and read back authenticated bytes before
+// using this decorator to classify the anonymous response.
 export function createR2PrivateReadDenialStorage(options={}){
   const storage=createR2PrivateRuntimeStorage(options),fetchImpl=options.fetchImpl??globalThis.fetch;
   async function anonymousReadDenial(objectPath){
@@ -47,7 +45,7 @@ export function createR2PrivateReadDenialStorage(options={}){
       const headers=new Headers(request.headers);
       if(request.method!=='GET'||request.redirect!=='manual'||headers.has('authorization')||headers.get('range')!=='bytes=0-0')throw new Error('R2 anonymous read probe left its fixed transport');
       const response=await fetchImpl(url,request);
-      denial=await classify(response);
+      denial=await classifyR2AnonymousReadDenial(response);
       return response;
     }});
     // Reuse the complete normal endpoint/path/retry/cancellation implementation.

@@ -441,9 +441,11 @@ const PATH_AREAS=freeze({
   rawCacheRotation:[
     '.github/workflows/build-ravscore-historical-wave-pilot.yml',
     'scripts/check-weather-cadence-watchdog.mjs',
+    'scripts/current-family-cold-start.mjs',
     'scripts/find-raw-rotation-artifact.mjs',
     'scripts/lib/committed-raw-current-capture-union.mjs',
     'scripts/lib/github-actions-cache-stock.mjs',
+    'scripts/lib/legacy-compact-weather-progress.mjs',
     'scripts/lib/raw-rotation-handoff.mjs',
     'scripts/lib/terminal-dmi-cache.mjs',
     'scripts/lib/verify-saved-raw-capture-coverage.mjs',
