@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { LEGACY_COMPACT_PROGRESS_KEY } from './lib/legacy-compact-weather-progress.mjs';
 import { createOperationalEvidenceR2Slots, PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES } from './lib/operational-evidence-r2-slots.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from './protected-private-production-runtime.mjs';
 import { PRIVATE_WEATHER_PUBLICATION_POLICY } from './publish-private-weather-runtime.mjs';
@@ -1038,7 +1039,7 @@ test('closed ordinary phase retires only its authenticated unchanged-model defau
 
 
 // Real normal clients and SigV4 slot transport; only the HTTP boundary is synthetic.
-function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRow=null,isolatedRestoreTarget=null}={}) {
+function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRow=null,isolatedRestoreTarget=null,compactCatalog=null}={}) {
   const primary=primaryMap,slots=new Map(),events=[],unexpected=[],statuses=[],pending=[];
   let row=initialRow,primaryFailure=null,primaryBucketRead=null,r2Failure=false,nextPut=null,lateCas=null,nextCas=null,pointerHang=false,bucketHang=false,foreignBytes=0,archiveReservation=null;
   let archiveReservationError='NoSuchKey';
@@ -1097,20 +1098,23 @@ function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRo
     assert(headers.get('authorization').startsWith('AWS4-HMAC-SHA256 '));assert.equal(options.redirect,'manual');
     if(r2Failure)return new Response('',{status:403});
     const reservationKey='operational-evidence/weather-archive-upload/v1.json';
+    const compactCatalogKey='operational-evidence/compact-progress-preservation/v1/catalog.json';
     if(u.pathname==='/'+bucket+'/'+reservationKey&&method==='GET'){
       assert.equal(options.cache,'no-store');
       return archiveReservation ? new Response(archiveReservation,{headers:{etag:etag(archiveReservation)}})
         : new Response('<Error><Code>'+archiveReservationError+'</Code></Error>',
           {status:404,headers:{'content-type':'application/xml'}});
     }
-    if(u.pathname==='/'+bucket+'/operational-evidence/compact-progress-preservation/v1/catalog.json'&&method==='GET'){
+    if(u.pathname==='/'+bucket+'/'+compactCatalogKey&&method==='GET'){
       assert.equal(options.cache,'no-store');
-      return new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
+      return compactCatalog ? new Response(compactCatalog,{headers:{etag:etag(compactCatalog)}})
+        : new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
     }
     if(u.pathname==='/'+bucket&&method==='HEAD')return new Response(null,{status:200});
     if(u.pathname==='/'+bucket&&method==='GET'&&u.searchParams.get('list-type')==='2'){
       if(bucketHang)return new Promise((_resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Error('SYNTHETIC_BUCKET_ABORTED')),{once:true}));
-      return new Response('<ListBucketResult>'+(foreignBytes?'<Contents><Key>other-preserved-data.bin</Key><Size>'+foreignBytes+'</Size></Contents>':'')+[...slots].map(([n,b])=>'<Contents><Key>operational-evidence/slots/v3/slot-'+n+'.bin</Key><Size>'+b.length+'</Size></Contents>').join('')+ (archiveReservation?'<Contents><Key>'+reservationKey+'</Key><Size>'+archiveReservation.length+'</Size></Contents>':'')+'<IsTruncated>false</IsTruncated></ListBucketResult>');
+      const compactUsage=compactCatalog?'<Contents><Key>'+compactCatalogKey+'</Key><Size>'+compactCatalog.length+'</Size></Contents>':'';
+      return new Response('<ListBucketResult>'+(foreignBytes?'<Contents><Key>other-preserved-data.bin</Key><Size>'+foreignBytes+'</Size></Contents>':'')+[...slots].map(([n,b])=>'<Contents><Key>operational-evidence/slots/v3/slot-'+n+'.bin</Key><Size>'+b.length+'</Size></Contents>').join('')+ (archiveReservation?'<Contents><Key>'+reservationKey+'</Key><Size>'+archiveReservation.length+'</Size></Contents>':'')+compactUsage+'<IsTruncated>false</IsTruncated></ListBucketResult>');
     }
     const match=u.pathname.match(new RegExp('^/'+bucket+'/operational-evidence/slots/v3/slot-([1-6])\\.bin$'));
     if(!match)return fail('R2:'+method+u.pathname);
@@ -1510,6 +1514,28 @@ test('operational replica reserves the exact ordinary next-archive admission thr
     assert.equal(heldForWeather.result.replica.status,'OPERATIONAL_SLOT_BUCKET_HOLD');
     assert.equal(withDebt.events.filter(event=>event==='r2-PUT').length,0,
       'The optional copy gives the unresolved archive bytes priority without blocking primary publication.');
+    const compactCipher=Buffer.from('synthetic pending compact part');
+    const compactSha256=crypto.createHash('sha256').update(compactCipher).digest('hex');
+    const compactCatalog=Buffer.from(JSON.stringify({
+      schemaVersion:1,kind:'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS',snapshotKey:LEGACY_COMPACT_PROGRESS_KEY,
+      originalBaselineBundle:'c'.repeat(64),members:1,cipherBytes:compactCipher.length,cipherSha256:compactSha256,
+      parts:[{bytes:compactCipher.length,sha256:compactSha256}],confirmedParts:0,sealed:false,
+    }));
+    const compactBudget=threshold-reserve-compactCatalog.length-compactCipher.length;
+    const compactAt=slotTransportFixture({compactCatalog});
+    compactAt.setForeignBytes(compactBudget-exactWireBytes);
+    const exactWithCompact=await slotPublication(work,compactAt,9001);
+    assert.equal(exactWithCompact.result.replica.status,'OPERATIONAL_REPLICA_VERIFIED');
+    assert.equal(compactAt.slots.get(1).length,exactWireBytes);
+    const compactOver=slotTransportFixture({compactCatalog});
+    compactOver.setForeignBytes(compactBudget+1);
+    const heldForCompact=await slotPublication(work,compactOver,9001);
+    assert.equal(heldForCompact.result.published,true);
+    assert.equal(heldForCompact.result.replica.status,'OPERATIONAL_SLOT_BUCKET_HOLD');
+    assert(compactOver.primary.has(heldForCompact.built.descriptor.objectPath));
+    assert.equal(compactOver.row().payload.current.deploymentId,'pages-9001-1');
+    assert.equal(compactOver.events.filter(event=>event==='r2-PUT').length,0,
+      'One byte over the budget including the pending compact part prevents any replica PUT.');
     const unclear=slotTransportFixture();
     unclear.setArchiveReservation(Buffer.from('[]'));
     const heldForUnknown=await slotPublication(work,unclear,9001);
@@ -1522,6 +1548,6 @@ test('operational replica reserves the exact ordinary next-archive admission thr
     assert.equal(heldForBucket.result.published,true);
     assert.equal(heldForBucket.result.replica.status,'OPERATIONAL_SLOT_READ_REFUSED');
     assert.equal(missingBucket.events.filter(event=>event==='r2-PUT').length,0);
-    for(const t of [probe,at,over,deniedBeforePut,withDebt,unclear,missingBucket]){assert.equal(t.events.includes('r2-DELETE'),false);t.check();}
+    for(const t of [probe,at,over,deniedBeforePut,withDebt,compactAt,compactOver,unclear,missingBucket]){assert.equal(t.events.includes('r2-DELETE'),false);t.check();}
   }finally{await fs.rm(work,{recursive:true,force:true});}
 });

@@ -36,6 +36,8 @@ const PUBLIC_RUNTIME_AUDIT_SOURCE_TEST='node scripts/test-ravscore-integrated-pu
 const PAGES_DEPLOYMENT_COMMAND='node scripts/test-ravscore-operational-pages-deployment.mjs';
 const PAGES_PUBLIC_VERIFICATION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --public-verification-only';
 const PAGES_OWNER_COMPLETION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --owner-completion-only';
+const OPERATIONAL_EVIDENCE_SOURCE_TEST='node --test scripts/test-protected-operational-reentry-evidence.mjs';
+const PRIVATE_R2_RUNTIME_SOURCE_TEST='node scripts/test-r2-private-runtime-storage.mjs';
 const LOCAL_RESTORE_FIXTURE='scripts/test-supabase-cli-local-restore.mjs';
 const LOCAL_RESTORE_SELF_TEST='node '+LOCAL_RESTORE_FIXTURE+' --self-test';
 const LOCAL_RESTORE_WORKFLOW='.github/workflows/verify-supabase-cli-local-restore.yml';
@@ -91,7 +93,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-ravscore-operational-pages-recovery.mjs',
     PAGES_PUBLIC_VERIFICATION_COMMAND,
     PAGES_OWNER_COMPLETION_COMMAND,
-    'node --test scripts/test-protected-operational-reentry-evidence.mjs',
+    OPERATIONAL_EVIDENCE_SOURCE_TEST,
   ],
   workflowSupport:[
     'node --test scripts/test-current-pages-workflow-wiring.mjs',
@@ -809,12 +811,14 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/audit-pages-artifact-privacy.mjs':['node scripts/test-pages-artifact-privacy.mjs',SHARE_PROJECTION_SOURCE_TEST],
   'scripts/build-forecast-share-projection.mjs':[SHARE_PROJECTION_SOURCE_TEST],
   'scripts/lib/r2-private-read-denial-storage.mjs':[
-    'node scripts/test-r2-private-runtime-storage.mjs',
+    PRIVATE_R2_RUNTIME_SOURCE_TEST,
     'node --test scripts/test-admin-document-history-maintenance.mjs',
     'node --test scripts/test-archive-supabase-database-backup.mjs',
     TRIP_R2_PROBE_SOURCE_TEST,
   ],
-  'scripts/test-r2-private-runtime-storage.mjs':['node scripts/test-r2-private-runtime-storage.mjs'],
+  'scripts/test-r2-private-runtime-storage.mjs':[PRIVATE_R2_RUNTIME_SOURCE_TEST],
+  'scripts/lib/operational-evidence-r2-slots.mjs':[OPERATIONAL_EVIDENCE_SOURCE_TEST,PRIVATE_R2_RUNTIME_SOURCE_TEST],
+  'scripts/test-protected-operational-reentry-evidence.mjs':[OPERATIONAL_EVIDENCE_SOURCE_TEST],
   'scripts/lib/merge-protected-handbook.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
   'scripts/sync-protected-admin-assets.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
   'scripts/release-gate.mjs':['node --test scripts/test-release-gate-error-aggregation.mjs'],

@@ -35,6 +35,12 @@ assert.deepEqual(sourceCommandsForChangedPaths(['scripts/lib/r2-private-read-den
   'node --test scripts/test-admin-document-history-maintenance.mjs',
   'node --test scripts/test-archive-supabase-database-backup.mjs',
   'node --test scripts/test-portable-trip-r2-probe.mjs']);
+const evidenceStorage='scripts/lib/operational-evidence-r2-slots.mjs';
+const evidenceStorageTest='scripts/test-protected-operational-reentry-evidence.mjs';
+assert.deepEqual(sourceCommandsForChangedPaths([evidenceStorage,evidenceStorageTest]),
+  ['node --test '+evidenceStorageTest,'node scripts/test-r2-private-runtime-storage.mjs']);
+assert(sourceCommandsForChangedPaths(['scripts/lib/pages-sealed-retry-decision.mjs'])
+  .includes('node scripts/test-ravscore-operational-pages-deployment.mjs --owner-completion-only'));
 const calls=[];
 assert.equal(runSourceValidation(plan,{execute(c){calls.push(c);return 0;},log(){}}),0);
 assert.deepEqual(calls,[...plan.preflight,...expected,plan.gate]);
