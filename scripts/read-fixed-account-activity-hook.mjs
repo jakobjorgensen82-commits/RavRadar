@@ -854,6 +854,7 @@ const GUARDED_COVERAGE_STATUS = Object.freeze({
   start: 'GUARDED_COVERAGE_STARTED',
 });
 const GUARDED_COVERAGE_START = 'START-FIRST-GUARDED-ACCOUNT-COVERAGE';
+const GUARDED_COVERAGE_WITH_NOTICES = 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY';
 const GUARDED_COVERAGE_RESUME = 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@';
 
 function firstGuardedCoverageQuery(proof, observerEnabled, expectedProvisionalStart) {
@@ -959,15 +960,93 @@ async function writeFirstGuardedCoverage({ accessToken, fetchImpl, observerEnabl
   return { status: 'GUARDED_COVERAGE_WRITE_VERIFIED', coverageStartedAt: after.coverageStartedAt };
 }
 
+export function verifiedNoticeActivationQueries(coverageStartedAt, proof) {
+  if (!coverageTime(coverageStartedAt) || !/^[a-f0-9]{64}$/.test(proof.epochSha256)
+    || !/^[a-f0-9]{64}$/.test(proof.armEpochSha256) || !coverageTime(proof.nativeCapturedAt))
+    throw new Error('ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED');
+
+  const coverage = `p.singleton and p.session_guard_enabled and p.coverage_status = 'CAPTURING'
+    and p.coverage_started_at = '${coverageStartedAt}'::timestamptz
+    and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.coverage_epoch::text, 'UTF8')), 'hex') = '${proof.epochSha256}'
+    and exists (select 1 from public.account_native_activity_receipt r
+      where r.singleton and r.coverage_epoch = p.coverage_epoch
+        and r.native_captured_at = '${proof.nativeCapturedAt}'::timestamptz
+        and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.arm_epoch::text, 'UTF8')), 'hex') = '${proof.armEpochSha256}')`;
+  const write = `begin isolation level read committed;
+set local lock_timeout = '250ms';
+set local statement_timeout = '5s';
+do $enable_verified_notices$
+begin
+  perform 1 from public.trip_erasure_recovery_gate where singleton and hold_id is null for share nowait;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_RECOVERY_HELD'; end if;
+  perform 1 from public.account_automatic_notice_policy where singleton and not enabled for update nowait;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_NOT_OFF'; end if;
+  perform 1 from public.account_automatic_erasure_policy where singleton and not enabled and not recovery_qualified for share nowait;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_ERASURE_NOT_OFF'; end if;
+  perform 1 from public.account_inactivity_policy where singleton for update nowait;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_COVERAGE_CHANGED'; end if;
+  perform 1 from public.account_native_activity_receipt where singleton for share nowait;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_RECEIPT_MISSING'; end if;
+
+  update public.account_inactivity_policy p set notices_enabled = true, delivery_qualified = true
+  where ${coverage} and not p.notices_enabled and not p.delivery_qualified;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_COVERAGE_CHANGED'; end if;
+  update public.account_automatic_notice_policy set enabled = true where singleton and not enabled;
+  if not found then raise exception 'ACCOUNT_NOTICE_ACTIVATION_NOT_OFF'; end if;
+end;
+$enable_verified_notices$;
+commit;`;
+  const read = `select
+  exists(select 1 from public.account_inactivity_policy p
+    where ${coverage} and p.notices_enabled and p.delivery_qualified) as coverage_verified,
+  (select count(*)=1 and bool_and(singleton and enabled) from public.account_automatic_notice_policy) as notices_enabled,
+  (select count(*)=1 and bool_and(singleton and not enabled and not recovery_qualified)
+    from public.account_automatic_erasure_policy) as erasure_off,
+  (select count(*)=1 and bool_and(singleton and hold_id is null) from public.trip_erasure_recovery_gate) as recovery_clear;`;
+
+  return { write, read };
+}
+
+async function enableNoticesAfterGuardedCoverage({ accessToken, fetchImpl }, coverageStartedAt, proof) {
+  const { write, read } = verifiedNoticeActivationQueries(coverageStartedAt, proof);
+  const request = (query, readOnly) => fetchImpl(DATABASE_QUERY_URL, {
+    method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, read_only: readOnly }),
+  });
+  let acknowledged = false;
+  try {
+    const response = await request(write, false);
+    acknowledged = response.status === 201 && !response.redirected;
+    if (response.body) await response.body.cancel().catch(() => {});
+  } catch {
+    // A lost response can follow a commit. Do one readback and never write again.
+  }
+  try {
+    const response = await request(read, true);
+    if (response.status !== 201 || response.redirected) return 'ACCOUNT_NOTICE_ACTIVATION_UNCONFIRMED';
+    const value = await readBoundedJson(response);
+    const rows = Array.isArray(value) ? value : onlyKeys(value, ['result']) ? value.result : onlyKeys(value, ['data']) ? value.data : null;
+    const checks = ['coverage_verified', 'notices_enabled', 'erasure_off', 'recovery_clear'];
+    if (acknowledged && Array.isArray(rows) && rows.length === 1 && onlyKeys(rows[0], checks)
+      && checks.every(key => rows[0][key] === true))
+      return 'ACCOUNT_NOTICE_ACTIVATION_VERIFIED';
+  } catch {
+    // No retry after an unknown write or readback.
+  }
+  return 'ACCOUNT_NOTICE_ACTIVATION_UNCONFIRMED';
+}
+
 export async function runFixedGuardedCoverageStart({ env, accessToken, stage, onReady, fetchImpl = globalThis.fetch }) {
   const confirmation = env?.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION;
   const expectedProvisionalStart = typeof confirmation === 'string' && confirmation.startsWith(GUARDED_COVERAGE_RESUME)
     ? confirmation.slice(GUARDED_COVERAGE_RESUME.length) : undefined;
   const resuming = expectedProvisionalStart !== undefined && coverageTime(expectedProvisionalStart);
+  const enableNotices = confirmation === GUARDED_COVERAGE_WITH_NOTICES;
   if (!isFixedActivityHookConfigurationOwner(env) || !Object.hasOwn(GUARDED_COVERAGE_STATUS, stage)
     || env.RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED !== 'false'
     || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'guarded-coverage-start'
-    || (confirmation !== GUARDED_COVERAGE_START && (!resuming || stage === 'arm')))
+    || (!enableNotices && confirmation !== GUARDED_COVERAGE_START && (!resuming || stage === 'arm')))
     return { status: 'OWNER_REQUIRED', activationAuthority: false };
 
   const options = { accessToken, fetchImpl, onReady, observerEnabled: stage === 'start' || resuming, expectedProvisionalStart };
@@ -1008,8 +1087,22 @@ export async function runFixedGuardedCoverageStart({ env, accessToken, stage, on
         save: anchor => saveOwnerLoginAnchor(env, true, anchor),
       });
     }
-    return { ...result, status: GUARDED_COVERAGE_STATUS[stage],
+    const coverageResult = { ...result, status: GUARDED_COVERAGE_STATUS[stage],
       noticesEnabled: false, automaticDeletionEnabled: false, activationAuthority: false };
+    if (stage !== 'start' || !enableNotices) return coverageResult;
+
+    // Activation is a second CAS. The guarded start has its own verified
+    // readback, including the fresh login, while every automation flag is off.
+    try {
+      await checkFixedSupabaseAccountReadIdle({
+        repository: env.GITHUB_REPOSITORY, runId: Number(env.GITHUB_RUN_ID), githubToken: env.GITHUB_TOKEN,
+        expectedMain: env.GITHUB_SHA, fetchImpl,
+      });
+    } catch {
+      return { ...coverageResult, noticeActivation: 'ACCOUNT_NOTICE_ACTIVATION_NOT_ATTEMPTED' };
+    }
+    const noticeActivation = await enableNoticesAfterGuardedCoverage(options, result.coverageStartedAt, proof);
+    return { ...coverageResult, noticeActivation, noticesEnabled: noticeActivation === 'ACCOUNT_NOTICE_ACTIVATION_VERIFIED' ? true : null };
   } catch (error) {
     const status = ['FIXED_READ_MAIN_NOT_IDLE', 'FIXED_READ_MAIN_CHANGED', 'MANAGED_OWNER_LOGIN_AUTH_HOOK_REQUIRED',
       'ACCOUNT_AUTOMATIC_ADMISSION_CATALOG_MISMATCH', 'GUARDED_COVERAGE_PROOF_REQUIRED',
@@ -1239,7 +1332,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       onReady: status => console.log(JSON.stringify({ status })),
     });
     console.log(JSON.stringify(result));
-    if (result.status !== GUARDED_COVERAGE_STATUS[stage]) process.exitCode = 1;
+    if (result.status !== GUARDED_COVERAGE_STATUS[stage] || (stage === 'start'
+      && process.env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION === GUARDED_COVERAGE_WITH_NOTICES
+      && result.noticeActivation !== 'ACCOUNT_NOTICE_ACTIVATION_VERIFIED')) process.exitCode = 1;
   } else if (operation !== null) {
     const result = await runFixedAccountActivityHookOperation({ operation, env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));

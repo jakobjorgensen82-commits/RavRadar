@@ -1738,7 +1738,8 @@ jobs:
               echo "operation=session-guard-login-readback" >> "$GITHUB_OUTPUT"
               ;;
             fixed-account-guarded-coverage-start)
-              if [[ "$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE ]]; then
+              if [[ "$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE &&
+                    "$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY ]]; then
                 [[ "$HOOK_CONFIRMATION" =~ ^RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$ ]]
               fi
               echo "operation=guarded-coverage-start" >> "$GITHUB_OUTPUT"
@@ -1831,6 +1832,6 @@ jobs:
 
       - name: Owner login window is open with the session guard on
         if: ${{ steps.fixed_hook_purpose.outputs.operation == 'guarded-coverage-start' }}
-        timeout-minutes: 5
+        timeout-minutes: ${{ inputs.activity_hook_confirmation == 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY' && 6 || 5 }}
         env: *fixed-account-hook-env
         run: node scripts/read-fixed-account-activity-hook.mjs --guarded-coverage-start

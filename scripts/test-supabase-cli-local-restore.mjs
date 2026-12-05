@@ -1574,14 +1574,36 @@ export async function exerciseIsolatedScheduledNotice({ target, sql, value, rpc,
     // Fixture-only timestamps bracket the calendar threshold independently for
     // account activity and coverage. The epoch excludes earlier test users.
     await sql(`update public.account_inactivity_policy set coverage_epoch=pg_catalog.gen_random_uuid(),
-      coverage_status='CAPTURING', session_guard_enabled=true, notices_enabled=true,
-      delivery_qualified=true, coverage_started_at=clock_timestamp()-interval '2 years 1 day' where singleton;
-      update public.account_automatic_notice_policy set enabled=true where singleton;
+      coverage_status='CAPTURING', session_guard_enabled=true, notices_enabled=false,
+      delivery_qualified=false, coverage_started_at=clock_timestamp()-interval '2 years 1 day' where singleton;
+      update public.account_native_activity_receipt receipt
+      set coverage_epoch=policy.coverage_epoch, arm_epoch=pg_catalog.gen_random_uuid(),
+        armed_at=policy.coverage_started_at-interval '2 seconds', native_started_at=policy.coverage_started_at-interval '1 second',
+        native_captured_at=policy.coverage_started_at-interval '1 second'
+      from public.account_inactivity_policy policy where policy.singleton and receipt.singleton;
       insert into public.account_activity_journal(user_id,first_observed_at,last_activity_at)
         values(${targetId},clock_timestamp()-interval '3 years',clock_timestamp()-interval '2 years'+interval '1 day');
       insert into public.account_lifecycle_activity(user_id,revision,first_observed_at,last_activity_at,coverage_epoch)
         select ${targetId},1,clock_timestamp()-interval '3 years',clock_timestamp()-interval '2 years'+interval '1 day',
           coverage_epoch from public.account_inactivity_policy where singleton;`);
+    const { verifiedNoticeActivationQueries } = await import('./read-fixed-account-activity-hook.mjs');
+    const proof = await value(`select pg_catalog.jsonb_build_object(
+      'coverageStartedAt',pg_catalog.to_char(p.coverage_started_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'nativeCapturedAt',pg_catalog.to_char(r.native_captured_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'epochSha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.coverage_epoch::text,'UTF8')),'hex'),
+      'armEpochSha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.arm_epoch::text,'UTF8')),'hex'))
+      from public.account_inactivity_policy p cross join public.account_native_activity_receipt r where p.singleton and r.singleton;`);
+    const activation = verifiedNoticeActivationQueries(proof.coverageStartedAt, proof);
+    const stale = verifiedNoticeActivationQueries(proof.nativeCapturedAt, proof);
+    const activationState = () => value(`select pg_catalog.to_jsonb(state) from (${activation.read.replace(/;$/, '')}) state;`);
+    await assert.rejects(() => sql(stale.write), { code: 'SQLSTATE_P0001' });
+    assert.deepEqual(await activationState(), {
+      coverage_verified: false, notices_enabled: false, erasure_off: true, recovery_clear: true,
+    });
+    await sql(activation.write);
+    assert.deepEqual(await activationState(), {
+      coverage_verified: true, notices_enabled: true, erasure_off: true, recovery_clear: true,
+    });
     globalThis.Deno = { env: { get: name => Object.hasOwn(env, name) ? env[name] : undefined } };
     globalThis.fetch = async (url, options) => {
       try {
@@ -1657,7 +1679,7 @@ export async function exerciseIsolatedScheduledNotice({ target, sql, value, rpc,
     assert.equal(await value(`select pg_catalog.to_jsonb(
       exists(select 1 from auth.users where id=${targetId})
       and not exists(select 1 from public.account_erasure_operations where target_user_id=${targetId}));`), true);
-    return { selectedOnlyAfterTwoYears: true, syntheticProviderPosts: providerPosts,
+    return { selectedOnlyAfterTwoYears: true, syntheticProviderPosts: providerPosts, noticePolicyActivationVerified: true,
       signedReceiptForSameNotice: true, exact720HourDeadline: true, automaticErasureOff: true };
   } catch (error) {
     throw transportError ?? error;

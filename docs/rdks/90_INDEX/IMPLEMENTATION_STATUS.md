@@ -1,3 +1,7 @@
+## 5. december — særskilt aktivering af varsling
+
+Den lokale kandidat tilføjer et udtrykkeligt valg i den eksisterende arbejdsgang. Først når det andet login og starttidspunktet er bevist, kan databasen klargøre varsling i en separat transaktion. Den kræver dokumenteret maillevering og den præcise aktive periode. En ukendt skrivning giver én genlæsning. Den daglige variabel sættes efter positiv genlæsning. Automatisk kontosletning er fortsat deaktiveret i denne arbejdsgang. Lokal målprøve består. Hosted kvalifikation og aktivering afventer.
+
 ## 5. december — tid til at genlæse et gemt loginværn
 
 De to trin, der kan gemme starten på loginregistreringen, får fem minutter hver. Ejerens loginvindue er stadig to et halvt minut. Første trin kan bruge op til fire minutter og 39 sekunder på de eksisterende afgrænsede kald. Den samlede grænse for denne arbejdsgang giver også plads til klargøring og begge trin. Den skrivefri prøve beholder sin tidsgrænse. GitHub-kvalifikation og afprøvning med et rigtigt login afventer.

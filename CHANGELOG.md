@@ -1,3 +1,7 @@
+## Varsling efter verificeret loginregistrering
+
+Den eksisterende arbejdsgang kan klargøre automatisk varsling efter de to bekræftede logintrin og dokumenteret maillevering. Den læser de nye indstillinger tilbage. Den daglige planlægning aktiveres særskilt. Reglen om to års inaktivitet og fristen på 30 dage består.
+
 ## 4.0.603 — spor manglende vandtemperatur i DMI-læsningen
 
 Den almindelige vejrhentning kan registrere, om DMI-læseren bad om vandtemperatur og fandt et gyldigt overfladefelt, en celle inden for den gældende afstand og en godkendt værdi ved tre kendte kystdele. Det kræver ingen ekstra hentning.

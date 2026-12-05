@@ -612,11 +612,15 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const loginAndReadbackSeconds = 12 + 150 + 9 * 5 + 4 * 12;
   assert.ok(timeoutSeconds(guardedSteps[1]) > loginAndReadbackSeconds + 2 * 12,
     'After login, arming needs time for an idle check, write verification and the next anchor');
-  assert.ok(timeoutSeconds(guardedSteps[2]) > loginAndReadbackSeconds,
+  const finalTimeout = /timeout-minutes: \$\{\{ inputs\.activity_hook_confirmation == '[A-Z-]+' && (\d+) \|\| (\d+) \}\}/
+    .exec(guardedSteps[2]);
+  assert.ok(Number(finalTimeout?.[2]) * 60 > loginAndReadbackSeconds,
     'After login, finalization needs time for an idle check and write verification');
+  assert.ok(Number(finalTimeout?.[1]) * 60 > loginAndReadbackSeconds + 9 * 5 + 2 * 12,
+    'Enabling notices needs a fresh idle check and its own write and readback');
   assert.ok(guardedSteps[1].includes("!startsWith(inputs.activity_hook_confirmation, 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@')"));
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-guarded-coverage-start'"));
-  assert.ok(job.includes('[[ "$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE ]]'));
+  assert.match(job,/\[\[ "\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE &&\s+"\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY \]\]/);
   assert.ok(job.includes('[[ "$HOOK_CONFIRMATION" =~ ^RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@'));
   assert.equal((job.match(/secrets\./g) ?? []).length, 1);
   assert.equal(/db push|functions deploy|wrangler|curl|notices_enabled|coverage_status\s*=|auth\.users/.test(job), false);
@@ -1156,20 +1160,26 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
   const anchorFile = join(runnerTemp, 'ravradar-owner-login-147-1.json');
   try {
     for (const scenario of ['positive', 'wrong-hook', 'ambiguous', 'queued-weather', 'changed-main', 'lost-ack',
-      'changed-receipt', 'missing-fence', 'hidden-auth-transactions', 'resumed', 'resume-stale', 'resume-changed-at-write']) {
+      'changed-receipt', 'missing-fence', 'hidden-auth-transactions', 'resumed', 'resume-stale', 'resume-changed-at-write',
+      'notices-verified', 'notices-readback-changed', 'notices-lost-ack', 'notices-main-changed']) {
       const resume = scenario.startsWith('resume');
+      const notices = scenario.startsWith('notices-');
       const time = (second, wholeMinute = false) => '2026-12-01T11:' + (wholeMinute ? '01:' : '00:') + second + '.123456Z';
       const provisional = time('03');
-      const state = { enabled: resume, writes: [], command: 'prepare', hookReads: 0, resumedAt: null };
-      const runEnv = resume ? { ...env, RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION:
-        'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@' + (scenario === 'resume-stale' ? time('00') : provisional) } : env;
+      const state = { enabled: resume, writes: [], command: 'prepare', hookReads: 0, resumedAt: null, startMainReads: 0 };
+      const runEnv = { ...env, RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: resume ?
+        'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@' + (scenario === 'resume-stale' ? time('00') : provisional)
+        : notices ? 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY'
+          : env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION };
       const fetchImpl = async (url, request) => {
         if (url.startsWith('https://api.github.com/')) {
           assert.equal(request.method, 'GET');
           assert.equal(request.headers.authorization, 'Bearer SYNTHETIC_GITHUB');
-          if (url.endsWith('/git/ref/heads/main')) return Response.json({
-            ref: 'refs/heads/main', object: { type: 'commit', sha: scenario === 'changed-main' ? 'f'.repeat(40) : env.GITHUB_SHA },
-          });
+          if (url.endsWith('/git/ref/heads/main')) {
+            if (state.command === 'start') state.startMainReads += 1;
+            const changed = scenario === 'changed-main' || (scenario === 'notices-main-changed' && state.startMainReads === 2);
+            return Response.json({ ref: 'refs/heads/main', object: { type: 'commit', sha: changed ? 'f'.repeat(40) : env.GITHUB_SHA } });
+          }
           if (url.endsWith('status=in_progress')) return Response.json({
             total_count: 1, workflow_runs: [{ id: 147, status: 'in_progress', head_branch: 'main' }],
           });
@@ -1189,6 +1199,28 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
             trip_ok: true, functions_ok: true, tables_ok: true, triggers_ok: true, erasure_off: true,
             notices_off: true, lifecycle_off: true, migration_rows: 1, named_rows: 1, session_fence_ok: scenario !== 'missing-fence',
             auth_transactions_visible: scenario !== 'hidden-auth-transactions',
+          }], { status: 201 });
+        }
+        if (query.includes('$enable_verified_notices$')) {
+          assert.equal(read_only, false);
+          assert.equal(notices, true);
+          assert.equal(state.command, 'start');
+          assert.deepEqual(state.writes, ['arm', 'start']);
+          assert.match(query, /hold_id is null for share nowait/);
+          assert.match(query, /account_automatic_erasure_policy where singleton and not enabled and not recovery_qualified/);
+          assert.match(query, /set notices_enabled = true, delivery_qualified = true/);
+          assert.match(query, /p\.coverage_started_at = '2026-12-01T11:01:03\.123456Z'::timestamptz/);
+          assert.match(query, /r\.native_captured_at = /);
+          assert.doesNotMatch(query, /update public\.account_automatic_erasure_policy|set coverage_started_at/);
+          state.writes.push('notice');
+          if (scenario === 'notices-lost-ack') throw new DOMException('Synthetic lost acknowledgement', 'AbortError');
+          return Response.json(null, { status: 201 });
+        }
+        if (query.includes('as coverage_verified')) {
+          assert.equal(read_only, true);
+          assert.deepEqual(state.writes, ['arm', 'start', 'notice']);
+          return Response.json([{
+            coverage_verified: scenario !== 'notices-readback-changed', notices_enabled: true, erasure_off: true, recovery_clear: true,
           }], { status: 201 });
         }
         if (!read_only) {
@@ -1281,11 +1313,18 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
         assert.deepEqual(state.writes, ['lost-ack', 'changed-receipt'].includes(scenario) ? ['arm'] : [], scenario);
       } else {
         const result = await run('start');
-        assert.deepEqual(result, {
+        const expected = {
           status: 'GUARDED_COVERAGE_STARTED', coverageStartedAt: time('03', true),
           noticesEnabled: false, automaticDeletionEnabled: false, activationAuthority: false,
-        });
-        assert.deepEqual(state.writes, ['arm', 'start']);
+        };
+        if (notices) {
+          expected.noticeActivation = scenario === 'notices-verified' ? 'ACCOUNT_NOTICE_ACTIVATION_VERIFIED'
+            : scenario === 'notices-main-changed' ? 'ACCOUNT_NOTICE_ACTIVATION_NOT_ATTEMPTED'
+              : 'ACCOUNT_NOTICE_ACTIVATION_UNCONFIRMED';
+          expected.noticesEnabled = scenario === 'notices-verified' ? true : scenario === 'notices-main-changed' ? false : null;
+        }
+        assert.deepEqual(result, expected, scenario);
+        assert.deepEqual(state.writes, notices && scenario !== 'notices-main-changed' ? ['arm', 'start', 'notice'] : ['arm', 'start']);
       }
       await assert.rejects(fs.access(anchorFile), { code: 'ENOENT' });
     }
