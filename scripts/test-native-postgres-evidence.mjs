@@ -3569,19 +3569,38 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       size_in_bytes:archive.length,digest:'sha256:'+cryptoHash('sha256').update(archive).digest('hex'),
       workflow_run:{id:r.id,head_sha:r.head_sha},created_at:stamp(shape.nativeUploadNumber)});
     const base='/repos/'+native.ORIGIN.repository,actions=base+'/actions';
-    const build=(fault=null,cancelledStep=null)=>{
+    const immutableGitReads=new Map();
+    const readFixtureGit=(args,input)=>{
+      if(args[0]==='status'||args[0]==='for-each-ref')return '';
+      const read=()=>execFileSync('git',args,{input,maxBuffer:32*1024*1024});
+      if(!['cat-file','ls-tree'].includes(args[0]))return read().toString('utf8');
+      const key=JSON.stringify([args,input?.toString('base64')]);
+      if(!immutableGitReads.has(key))immutableGitReads.set(key,read());
+      return immutableGitReads.get(key);
+    };
+    const build=(fault=null,cancelledStep=null,earlierReuse=null)=>{
       const origin=runFor(originRunId),active=runFor(currentRunId,'in_progress'),later=runFor(originRunId+1);
       const transition=typeof fault==='string'&&fault.startsWith('transition-');
+      const stableSkip=['stable-skip','history-drift'].includes(fault);
       if(cancelledStep)later.conclusion='cancelled';
-      const history=fault==='later-failure'||transition||cancelledStep?[active,later,origin]:[active,origin];
+      const history=fault==='later-failure'||transition||cancelledStep||stableSkip||earlierReuse
+        ?[active,later,origin]:[active,origin];
       const calls=[];let inputReads=0,historyReads=0,decoding=origin;
-      const observedRows=()=>history.map(r=>r.id!==later.id||!transition?r:historyReads<=1
-        ?{...r,status:'in_progress',conclusion:null}:fault==='transition-skip'?r:{...r,conclusion:'failure'});
-      const get=async route=>{
+      const observedRows=()=>history.map(r=>{
+        if(r.id!==later.id)return r;
+        if(fault==='history-drift'&&historyReads>=3)return {...r,run_attempt:2};
+        if(!transition)return r;
+        if(historyReads<=1)return {...r,status:'in_progress',conclusion:null};
+        return fault==='transition-skip'?r:{...r,conclusion:'failure'};
+      });
+      const get=async(route,{revalidate}={})=>{
         calls.push(route);if(fault==='unavailable')throw Error('SYNTHETIC_UNAVAILABLE');
         if(route===base+'/pulls/'+prNumber)return {number:prNumber,state:'open',draft:false,
           base:{ref:'main',repo:{full_name:native.ORIGIN.repository}},head:{sha:realHead,ref:callerCurrent.branch,repo:{full_name:native.ORIGIN.repository}}};
-        if(route.includes('/workflows/')){historyReads++;const rows=observedRows();return {total_count:rows.length,workflow_runs:copy(rows)};}
+        if(route.includes('/workflows/')){
+          assert.equal(revalidate,true);
+          historyReads++;const rows=observedRows();return {total_count:rows.length,workflow_runs:copy(rows)};
+        }
         for(const r of observedRows()){
           if(route===actions+'/runs/'+r.id)return copy(r);
           if(route===actions+'/runs/'+r.id+'/attempts/1/jobs?per_page=100'){
@@ -3602,15 +3621,18 @@ test('after601 receipt accepts the measured whole-history and quota results and 
               if(fault==='transition-upload-failed')upload.conclusion='failure';
               else if(fault==='transition-upload-missing')job.steps=job.steps.filter(step=>step!==upload);
               else if(fault==='transition-native-ok')job.steps.find(step=>step.number===shape.nativeUploadNumber+1).conclusion='failure';
-              else if(fault==='transition-skip'){
-                const fullOnly=new Set(TARGETED_OWNED_CACHE_NATIVE_SOURCE_STEP_NAMES.slice(9,23));
-                for(const step of job.steps)if(fullOnly.has(step.name))step.conclusion='skipped';
-                verifyTargetedSourceStepShape(job,workflow);
-              }
+            }
+            if(r.id===later.id&&(stableSkip||fault==='transition-skip'&&historyReads>1)){
+              const fullOnly=new Set(TARGETED_OWNED_CACHE_NATIVE_SOURCE_STEP_NAMES.slice(9,23));
+              for(const step of jobs.jobs[0].steps)if(fullOnly.has(step.name))step.conclusion='skipped';
+              verifyTargetedSourceStepShape(jobs.jobs[0],workflow);
             }
             return jobs;
           }
-          if(route===actions+'/runs/'+r.id+'/artifacts?per_page=100')return {total_count:1,artifacts:[{...artifactFor(r),expired:fault==='expired'}]};
+          if(route===actions+'/runs/'+r.id+'/artifacts?per_page=100'){
+            const expired=fault==='expired'||fault==='history-artifact-drift'&&r.id===later.id&&revalidate;
+            return {total_count:1,artifacts:[{...artifactFor(r),expired:Boolean(expired)}]};
+          }
           if(route===actions+'/artifacts/'+(r.id+2000)+'/zip'){decoding=r;return archive;}
           if(route===actions+'/artifacts/'+(r.id+2000))return {...artifactFor(r),expired:fault==='expired'};
         }
@@ -3618,17 +3640,13 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       };
       return {calls,options:{env:{GITHUB_EVENT_NAME:'pull_request',GITHUB_REPOSITORY:native.ORIGIN.repository,
         GITHUB_RUN_ATTEMPT:'1',SOURCE_GATE_HEAD_SHA:realHead,GITHUB_RUN_ID:String(currentRunId),PULL_REQUEST_NUMBER:String(prNumber),GITHUB_HEAD_REF:callerCurrent.branch},
-        readGit:(args,input)=>{
-          // The fixture has synthetic Actions state; immutable input bytes still
-          // come from the real exact Git tree, not the dirty development files.
-          if(args[0]==='status'||args[0]==='for-each-ref')return '';
-          const raw=execFileSync('git',args,{input,maxBuffer:32*1024*1024});
-          return args[0]==='cat-file'||args[0]==='ls-tree'?raw:raw.toString('utf8');
-        },get,getInput:async()=>{inputReads++;return {...input,...(fault==='fresh-input'&&inputReads>1?{inputSha256:'f'.repeat(64)}:{})};},
+        readGit:readFixtureGit,get,
+        getInput:async()=>{inputReads++;return {...input,...(fault==='fresh-input'&&inputReads>1?{inputSha256:'f'.repeat(64)}:{})};},
         getRuntime:async()=>({...v2Runtime(),...(fault==='runtime'?{imageVersion:'20261126.999'}:{})}),
         decode:()=>{
           const nativePostgres=fault==='v1'?{...copy(receipt),current:originCurrent}
-            :{...copy(original),current:{...originCurrent,run:decoding.id}};
+            :{...copy(earlierReuse&&decoding.id===later.id?earlierReuse:original),
+              current:{...originCurrent,run:decoding.id}};
           if(fault==='origin-81')nativePostgres.nativeInput.sqlFiles=81;
           if(fault==='missing-append-proof')delete nativePostgres.report.checkpointScalarWalk;
           if(fault==='false-append-proof')nativePostgres.report.checkpointScalarWalk.sqlExecuted=false;
@@ -3645,6 +3663,16 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     assert.equal(reused.origin.run,originRunId);assert.equal(reused.origin.artifactId,originRunId+2000);
     assert.equal(JSON.stringify(original),originalBytes,'The authentic EXECUTED_V2 bytes are never retagged');
     assert.equal(await native.verifyAssistantAfter601ReuseV2Receipt(reused,callerCurrent,readGit),reused);
+    for(const f of [build('stable-skip'),build(null,null,reused)]){
+      const receipt=await native.decideAssistantAfter601Reuse(f.options);
+      assert.equal(receipt?.origin.run,originRunId);
+      const laterRun=actions+'/runs/'+(originRunId+1);
+      assert.equal(f.calls.filter(route=>route===laterRun).length,1);
+      assert.equal(f.calls.filter(route=>route===laterRun+'/attempts/1/jobs?per_page=100').length,1);
+      assert.equal(f.calls.filter(route=>route.includes('/workflows/')).length,3);
+    }
+    assert.equal(await native.decideAssistantAfter601Reuse(build('history-drift').options),null);
+    assert.equal(await native.decideAssistantAfter601Reuse(build('history-artifact-drift',null,reused).options),null);
     for(const fault of ['v1','runtime','expired','later-failure','fresh-input','unavailable','transition-upload-failed','transition-upload-missing'])
       assert.equal(await native.decideAssistantAfter601Reuse(build(fault).options),null,fault);
     if(scalarWalk){

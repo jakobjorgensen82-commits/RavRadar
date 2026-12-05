@@ -1,3 +1,9 @@
+## 5. december — genbrug af verificerede GitHub-opslag ved databasekontrol
+
+I #1997 ramte genbrugskontrollen historikken med et behov for mindst 73 GitHub-opslag før slutkontrollen. Den eksisterende grænse er 64. En isoleret prøve reproducerede afslaget ved opslag nummer 65. Den normale PostgreSQL-prøve måtte derfor køre igen, selv om input og køremiljø matchede et tidligere bevis.
+
+Den afgrænsede kandidat genbruger læste terminale jobbeviser inden for samme genbrugsbeslutning. Den bekræfter terminal kørselsidentitet i komplette, friske GitHub-lister før og efter gennemgangen. Genkørte, nye relevante eller ændrede kørsler afviser genbrug. Aktive kørsler, det oprindelige databasebevis, PR-tilknytning, løbende kontrol af indhold og de faste tids- og kaldgrænser følger fortsat deres eksisterende verifikation. GitHub-kvalifikation og faktisk tidsbesparelse afventer.
+
 ## 5. december — mål forskellen mellem to gitteropslag for vandtemperatur
 
 I vejrkørsel #460 fandt DMI et overfladefelt ved H+24, mens opslagene for to kystdele ved Aalborg Øst og Nørresundby gav nul brugbare værdier. Opslaget for kontrolpunktet ved Kruså gav en værdi i samme læsning af DMI-filen. Den lokale kandidat sammenligner de ordinære kandidater med opslag ud fra temperaturfeltets eget verificerede filhoved. Den genbruger den ordinære gruppes allerede aflæste værdier og opgiver ulæste kandidater særskilt. Målingen er afgrænset til ét overfladefelt fra dkss_nsbs og de fire faste kystdele. Det alternative opslag har sin egen midlertidige cache, og en almindelig fejl i sammenligningen gemmes kun som en fejlstatus i loggen. Beskyttelsen af den normale GRIB-læsning gælder også under målingen. Fire målrettede lokale prøver bestod. Det fulde prøvesæt kræver Linux, og den almindelige driftsmåling afventer. [Vejrkørsel #460](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47478134768)
