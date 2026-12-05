@@ -255,8 +255,21 @@ for(const inputs of [[],null,[modified('CHANGELOG.md')],[modified('scripts/sourc
 assert.deepEqual(currentSourceTargets('scripts/verify-ravscore-operational-pages-deployment.mjs').owners,
   [{area:'sourceExecution',commands:[deploymentCommand,'node scripts/test-forecast-share-projection.mjs']}]);
 for(const path of ['scripts/test-ravscore-operational-pages-deployment.mjs',
-  '.github/workflows/resume-operational-checkpoint.yml', 'scripts/lib/operational-evidence-r2-slots.mjs'])
+  '.github/workflows/resume-operational-checkpoint.yml'])
   assert.deepEqual(currentSourceTargets(path).owners,[{area:'pages',commands:CURRENT_CONTRACT_COMMANDS.pages}]);
+const evidenceStorage='scripts/lib/operational-evidence-r2-slots.mjs';
+const evidenceStorageTest='scripts/test-protected-operational-reentry-evidence.mjs';
+const reentryCommand='node --test '+evidenceStorageTest;
+const storageCommands=[reentryCommand,'node scripts/test-r2-private-runtime-storage.mjs'];
+assert.deepEqual(currentSourceTargets(evidenceStorage).owners,[{area:'sourceExecution',commands:storageCommands}]);
+assert.deepEqual(currentSourceTargets(evidenceStorageTest).owners,[{area:'sourceExecution',commands:[reentryCommand]}]);
+assert.deepEqual(pagesContractCommandsForChangedInputs([modified(evidenceStorageTest)]),[reentryCommand]);
+assert.deepEqual(pagesContractCommandsForChangedInputs([modified(evidenceStorage),modified(evidenceStorageTest),
+  modified('scripts/source-current-contract-plan.mjs'),modified('scripts/test-source-current-contracts.mjs'),
+  modified('docs/rdks/90_INDEX/IMPLEMENTATION_STATUS.md')]),storageCommands);
+for(const unsafe of [modified('.github/workflows/reusable-weather-build.yml'),
+  modified('scripts/lib/pages-sealed-retry-decision.mjs'),{...modified(evidenceStorageTest),afterMode:'100755'}])
+  assert.deepEqual(pagesContractCommandsForChangedInputs([modified(evidenceStorage),unsafe]),CURRENT_CONTRACT_COMMANDS.pages);
 assert.equal(CURRENT_CONTRACT_COMMANDS.pages.filter(command=>command.startsWith(deploymentEntry)).length,2);
 if(pagesCommandSelectionOnly){
   console.log('Pages command selection: public verification, complete owner cases and unchanged narrow refusals passed.');
@@ -1520,7 +1533,8 @@ try{
   if(!dmiBudgetScopeOnly&&!dmiRecoveryScopeOnly&&!adminHistoryScopeOnly){
     const started=performance.now(),build='.github/workflows/reusable-weather-build.yml',repair='.github/workflows/deploy-code-only-repair.yml';
     const publicationCaseStart=cases;
-    const actual=new Map([build,repair].map(file=>[file,fs.readFileSync(path.join(SOURCE,file))]));
+    // The planner reads committed Git blobs, even when a Windows checkout uses CRLF.
+    const actual=new Map([build,repair].map(file=>[file,git(SOURCE,['cat-file','blob','HEAD:'+file])]));
     const old=new Map([...actual].map(([file,bytes])=>[file,inversePrivateWeatherPublicationWorkflow(bytes)]));
     const priorTree=rewrite(baselineTree,[...old]),prior=commit(priorTree,[base],'synthetic private weather publication predecessor');
     const check=(file,body,label,expected=true)=>{
@@ -2153,7 +2167,8 @@ try{
     ['admin.html',Buffer.from('<!-- Synthetic previously delivered admin delta -->\n')]]);
   const positiveHead=commit(candidateTree,[base],'synthetic reviewed current-control child');
   configure(positiveHead);state.projectedBase='f'.repeat(40);state.refreshProjectedBase=true;
-  baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  const positivePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  baselinePlan=positivePlan;
   assert.equal(baselinePlan.selection,'CURRENT_CONTRACTS',JSON.stringify(baselinePlan.reasonCodes));
   assert.equal(baselinePlan.controlQualificationRequired,true);
   for(const family of ['postgres','C','I','T'])assert.equal(baselinePlan.inputDigests[family+'Before'],baselinePlan.inputDigests[family+'After']);
@@ -2255,7 +2270,7 @@ try{
   baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
   assert.equal(baselinePlan.status,'PLANNED');rebuildMaps();
   await assert.rejects(coordinate(),/RECEIPT_CAPACITY_EXCEEDED/);assert.equal(rows.length,0);
-  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  configure(positiveHead);baselinePlan=positivePlan;
   rows=priorCapacityRows;rebuildMaps();
   cases+=7;scenarios.push('V4 complete-file48KiB and newline boundaries, exact conservative planning budget, legacy32KiB unchanged, actual producer stops before any target');
 
@@ -2376,27 +2391,27 @@ try{
   state.expiredFull=false;
 
   for(const flag of ['missingReview','wrongPlan','movedReview']){
-    configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+    configure(positiveHead);baselinePlan=positivePlan;
     state[flag]=true;rebuildMaps();
     await assert.rejects(coordinate(),/CONTROL_REVIEW/);
     assert.equal(rows.length,flag==='movedReview'?baselinePlan.commands.length:0);
     cases++;
   }
   scenarios.push('missing wrong or changed independent review gives no receipt');
-  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  configure(positiveHead);baselinePlan=positivePlan;
   state.movedEventMerge=true;rebuildMaps();
   await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
   assert.equal(rows.length,baselinePlan.commands.length);
   cases++;scenarios.push('a changed GitHub merge ref gives no receipt after otherwise successful targets');
 
-  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  configure(positiveHead);baselinePlan=positivePlan;
   state.movedOnlyGitMergeRef=true;rebuildMaps();
   await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
   assert.equal(rows.length,baselinePlan.commands.length);
   cases++;scenarios.push('a stale matching PR projection cannot hide a moved Git ref after the targets');
 
   const repo='/repos/'+native.ORIGIN.repository,actions=repo+'/actions';
-  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  configure(positiveHead);baselinePlan=positivePlan;
   state.staleMergeProjection=true;rebuildMaps();
   const beforeMergeRefReads=observedRoutes.length;
   const stableRef=await coordinate();
@@ -2407,7 +2422,7 @@ try{
   assert(observedRoutes.includes(repo+'/git/ref/heads/main'));
   cases++;scenarios.push('a delayed PR merge projection verifies the event against the exact Git ref before and after the targets');
 
-  configure(positiveHead);baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});
+  configure(positiveHead);baselinePlan=positivePlan;
   state.staleMergeProjection=true;state.movedMainUnderStaleProjection=true;rebuildMaps();
   await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED/);
   assert.equal(rows.length,baselinePlan.commands.length);
@@ -2512,8 +2527,14 @@ try{
     Buffer.from('# SYNTHETIC current Pages caller delta only\n')]]);
   selectedRun+=1000;selectedJob+=1000;selectedPr+=1000;selectedArtifactId+=1000;
   const pagesHead=commit(pagesTree,[firstDelivery.main],'synthetic subsequent current Pages change');
-  const configurePages=()=>{configure(pagesHead);state.baseTip=firstDelivery.main;state.missingReview=true;
-    baselinePlan=plan({baselineCommit:base,candidateCommit:head,expectedHead:head});};
+  checkout(pagesHead);
+  const pagesPlan=plan({baselineCommit:base,candidateCommit:pagesHead,expectedHead:pagesHead});
+  const configurePages=()=>{
+    configure(pagesHead);
+    state.baseTip=firstDelivery.main;
+    state.missingReview=true;
+    baselinePlan=pagesPlan;
+  };
   const seedName=actions+'/artifacts?name='+encodeURIComponent(firstDelivery.receipt.artifactName)+'&per_page=100';
   const restoreSeed=()=>{priorMaps.set(repo+'/commits/'+firstDelivery.main+'/pulls?per_page=100',[firstDelivery.pull]);
     priorMaps.set(seedName,{total_count:1,artifacts:[firstDelivery.metadata]});

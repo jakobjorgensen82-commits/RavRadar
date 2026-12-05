@@ -1,3 +1,7 @@
+## 5. december — prøver for R2-lagerets arkivreservation
+
+R2-lageradapteren og dens genindlæsningsprøve vælger nu de eksisterende prøver af adapteren, arkivet og lagerbudgettet. Den korte og den fulde kildekontrol bruger samme prøvevalg for det rene lagerscope. Den almindelige replikaadgang er afprøvet med et gyldigt, uafsluttet kompaktarkiv. Ved loftet må replikaen gemmes. Én byte over loftet holdes dens skrivning tilbage, mens den primære udgivelse og dens reference bevares. Selve Pages-afslutningen har fortsat sin egen prøve ved ændringer i udgivelsesforløbet. GitHub-kvalifikation afventer.
+
 ## 5. december — bevar kildeplanlæggerens Git-bytes på Windows
 
 En ren Windows-kopi af de to planlægningsfiler kunne have andre linjeskift end de tilsvarende Git-filer. Den normale kildekontrol afviste derfor genbrug af det ellers gyldige bevis. Git bevarer nu LF-linjeskift for begge filer og deres tre eksisterende kildeprofiler. Prøven med automatisk CRLF kontrollerer de faktiske bytes fra Git. Sammenligningen før genbrug bevares. GitHub-kvalifikation afventer.
