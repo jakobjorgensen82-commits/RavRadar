@@ -53,8 +53,10 @@ assert(!sharing.some(c=>/native-postgres|test-source-current-contracts/.test(c))
 const pythonContracts='node --test scripts/test-current-operational-python-contracts.mjs';
 const dmiFixture='scripts/test-dmi-native-provenance.py';
 assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
-assert.deepEqual(sourceCommandsForChangedPaths(['scripts/test-dmi-transactional-checkpoint.py']),
-  ['python -B scripts/test-dmi-transactional-checkpoint.py']);
+const directPythonTests=['scripts/test-dmi-transactional-checkpoint.py',
+  'scripts/test_dmi_wave_bootstrap_update_integration.py'];
+assert.deepEqual(sourceCommandsForChangedPaths([...directPythonTests,'scripts/validate-source-once.mjs']),
+  [...directPythonTests.map(file=>'python -B '+file),'node scripts/test-source-validation-once.mjs']);
 const weatherUpdater='scripts/update-weather.mjs';
 const weatherOnly=sourceCommandsForChangedPaths([weatherUpdater]);
 assert(weatherOnly.includes(pythonContracts));
@@ -117,7 +119,8 @@ assert.deepEqual(sourceCommandsForChangedPaths(['supabase/functions/trip-log/ind
     'node --test scripts/test-delete-trip-owner-data-readback.mjs',
     'node --test scripts/test-inactivity-notice-webhook.mjs',
     'node --test scripts/test-owner-notice-probe-ci.mjs']);
-for(const path of ['scripts/audit-pages-artifact-unreviewed.mjs','supabase/functions/trip-log/unreviewed.ts'])
+for(const path of ['scripts/audit-pages-artifact-unreviewed.mjs','supabase/functions/trip-log/unreviewed.ts',
+  'scripts/test-unregistered-source-fixture.py'])
   assert.throws(()=>sourceCommandsForChangedPaths([path]),/SOURCE_CHANGED_OWNER_REQUIRED/);
 assert.throws(()=>sourceCommandsForChangedPaths(['../arbitrary.mjs']));
 assert.throws(()=>sourceCommandsForChangedPaths(['unowned-source.mjs']),/SOURCE_CHANGED_OWNER_REQUIRED/);
