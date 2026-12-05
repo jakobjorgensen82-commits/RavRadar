@@ -5,6 +5,7 @@ import {verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,databaseR
   databaseReserveReceiptReady,DATABASE_BACKUP_INTERVAL_MS} from './supabase-backup-lifecycle.mjs';
 import {databaseBackupWorkflowOutputs,runAutonomousDatabaseBackup,runCurrentDatabaseArchiveRestore} from './run-autonomous-supabase-backup.mjs';
 
+const readWorkflow=name=>fs.readFileSync(new URL('../.github/workflows/'+name,import.meta.url),'utf8').replaceAll('\r\n','\n');
 const repo={id:1306858343,full_name:'jakobjorgensen82-commits/RavRadar'},head='a'.repeat(40),index='b'.repeat(64);
 const env={GITHUB_REPOSITORY:repo.full_name,GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'200',
   GITHUB_SHA:head,EXPECTED_HEAD_SHA:head,GITHUB_WORKFLOW:'Maintain RavRadar admin document history',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'github-actions[bot]',
@@ -64,6 +65,27 @@ test('unresolved capture or receipt writer stops a fresh action; authenticated o
   current.restoreRunIds=[];step.conclusion='skipped';assert.doesNotThrow(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}));
   run.run_attempt=2;assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}),{code:'DATABASE_BACKUP_CAPTURE_ATTEMPT_UNKNOWN'});
   data.total_count=2;assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read}),{code:'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND'});
+});
+test('backup history checks later pages and refuses incomplete or repeated run inventories',()=>{
+  const current={completedAt:'2026-11-01T00:00:00.000Z',context:{runId:'90'},restoreRunIds:[]};
+  const workflow='maintain-admin-document-history.yml';
+  const runs=Array.from({length:101},(_,index)=>({id:250+index,path:'.github/workflows/'+workflow,
+    run_attempt:1,repository:repo,head_repository:repo}));
+  const first={total_count:runs.length,workflow_runs:runs.slice(0,100)};
+  const second={total_count:runs.length,workflow_runs:runs.slice(100)};
+  const read=(page=second,secondPageWriter=false)=>route=>{
+    if(route.startsWith('workflows/'+workflow))return route.endsWith('&page=2')?page:first;
+    if(route.startsWith('workflows/'))return {total_count:0,workflow_runs:[]};
+    const conclusion=secondPageWriter&&route.startsWith('runs/350/')?'cancelled':'skipped';
+    return {total_count:1,jobs:[{steps:[{name:'Capture private Supabase database',status:'completed',conclusion}]}]};
+  };
+  assert.doesNotThrow(()=>requireNoUnresolvedDatabaseCapture(current,{env,read:read()}));
+  assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read:read(second,true)}),
+    {code:'DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED'});
+  const inconsistent={code:'DATABASE_BACKUP_CAPTURE_HISTORY_BOUND'};
+  for(const page of [{...second,total_count:102},{...second,workflow_runs:[]},{...second,workflow_runs:[runs[0]]}]){
+    assert.throws(()=>requireNoUnresolvedDatabaseCapture(current,{env,read:read(page)}),inconsistent);
+  }
 });
 test('only a verified pre-receipt witness releases a failed restore in the next weather window',()=>{
   const current={completedAt:'2026-11-29T03:12:21.000Z',context:{runId:'90'},restoreRunIds:[]};
@@ -171,7 +193,7 @@ test('a due backup that loses its weather window during setup leaves exact proof
     alter(invalid);
     assert.throws(()=>inspect(invalid),{code:'DATABASE_BACKUP_CAPTURE_OUTCOME_UNRESOLVED'});
   }
-  const workflow=fs.readFileSync(new URL('../.github/workflows/maintain-admin-document-history.yml',import.meta.url),'utf8');
+  const workflow=readWorkflow('maintain-admin-document-history.yml');
   assert.match(workflow,/id: backup-execute[\s\S]*--execute[\s\S]*- name: Confirm backup stopped before private access\s+if: steps\.backup-execute\.outputs\.no_private_access == 'true'/);
   assert.match(workflow,/plan_outcome == 'not-due' && 'Database backup plan - current archive not due'[\s\S]*plan_outcome == 'window-closed' && 'Database backup plan - weather window closed before private access'[\s\S]*plan_outcome == 'retention-held' && 'Database backup plan - rotation held'[\s\S]*if: steps\.backup-plan\.outputs\.proceed == 'false'/);
 });
@@ -331,10 +353,10 @@ test('normal restore preserves only safe archive failure labels on a nonzero chi
   }
 });
 test('existing maintenance owns the subsequent backup job with original weather authority and no new dispatch',()=>{
-  const maintenance=fs.readFileSync(new URL('../.github/workflows/maintain-admin-document-history.yml',import.meta.url),'utf8');
-  const weather=fs.readFileSync(new URL('../.github/workflows/run-current-weather-once.yml',import.meta.url),'utf8');
-  const manual=fs.readFileSync(new URL('../.github/workflows/backup-supabase-database.yml',import.meta.url),'utf8');
-  const restore=fs.readFileSync(new URL('../.github/workflows/verify-supabase-cli-local-restore.yml',import.meta.url),'utf8');
+  const maintenance=readWorkflow('maintain-admin-document-history.yml');
+  const weather=readWorkflow('run-current-weather-once.yml');
+  const manual=readWorkflow('backup-supabase-database.yml');
+  const restore=readWorkflow('verify-supabase-cli-local-restore.yml');
   const begin=maintenance.indexOf('  database-backup-maintenance:');assert(begin>0);
   const job=maintenance.slice(begin),before=maintenance.slice(0,begin);
   assert.match(job,/needs: admin-document-history/);assert.match(job,/needs\.admin-document-history\.result == 'success'/);
@@ -363,7 +385,7 @@ test('existing maintenance owns the subsequent backup job with original weather 
 // This manual reader keeps retirement/capture exclusion without owning the
 // ordinary weather queue. Autonomous receipt/rotation/capture paths stay locked.
 test('manual archive keeps the retention lock and does not acquire the weather queue',()=>{
-  const workflow=fs.readFileSync(new URL('../.github/workflows/verify-supabase-cli-local-restore.yml',import.meta.url),'utf8');
+  const workflow=readWorkflow('verify-supabase-cli-local-restore.yml');
   assert(workflow.includes("group: ${{ (inputs.restore_mode == 'archive' || inputs.restore_mode == 'archive-inventory') && 'ravradar-isolated-archive-restore' || 'ravradar-synthetic-standard-local-restore' }}"));
   assert(workflow.includes("group: ${{ (inputs.restore_mode == 'archive' || inputs.restore_mode == 'archive-inventory') && 'ravradar-trip-storage-production' || format('ravradar-synthetic-standard-local-restore-{0}', github.run_id) }}"));
   assert(!workflow.includes("'ravradar-weather-production-v2'"));
@@ -373,7 +395,7 @@ test('manual archive keeps the retention lock and does not acquire the weather q
 });
 
 test('manual stock inspection only reads on qualified main under the trip storage lock',()=>{
-  const workflow=fs.readFileSync(new URL('../.github/workflows/inspect-supabase-database-backup.yml',import.meta.url),'utf8');
+  const workflow=readWorkflow('inspect-supabase-database-backup.yml');
   assert.match(workflow,/group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
   assert.match(workflow,/github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1 && inputs\.expected_head == github\.sha/);
   assert.match(workflow,/permissions:\n  contents: read\n  actions: read\n  pull-requests: read/);
