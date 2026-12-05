@@ -3,6 +3,7 @@
 import './test-source-child-environment.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import {buildSourceValidationPlan,expandSourceCommands,runSourceValidation,
   sourceCommandsForChangedPaths,isOnlyReleaseVersionChange,SOURCE_BINDING_PREFLIGHT} from './validate-source-once.mjs';
 const scripts=JSON.parse(fs.readFileSync('package.json','utf8')).scripts;
@@ -18,6 +19,13 @@ const expected=[
 ];
 assert.deepEqual(plan.remaining,expected);
 assert.equal(plan.preflight.length+plan.remaining.length+1,8);
+const sourceProfiles=[594,597,598].map(release=>'scripts/lib/source-impact-domain-inputs-'+release+'.json');
+const sourceProfileLineEndings=execFileSync('git',['check-attr','-z','eol','--',...sourceProfiles],
+  {encoding:'utf8',timeout:10000}).split('\0').slice(0,-1);
+assert.deepEqual(sourceProfileLineEndings,sourceProfiles.flatMap(file=>[file,'eol','lf']));
+assert.deepEqual(sourceCommandsForChangedPaths(['.gitattributes']),['node scripts/test-source-validation-once.mjs']);
+assert.deepEqual(sourceCommandsForChangedPaths(['scripts/check-fixed-supabase-account-read-idle.mjs']),
+  ['node --test scripts/test-fixed-account-activity-hook.mjs']);
 const calls=[];
 assert.equal(runSourceValidation(plan,{execute(c){calls.push(c);return 0;},log(){}}),0);
 assert.deepEqual(calls,[...plan.preflight,...expected,plan.gate]);

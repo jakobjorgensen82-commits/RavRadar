@@ -1,6 +1,18 @@
+## 5. december — særskilt aktivering af varsling
+
+Den lokale kandidat tilføjer et udtrykkeligt valg i den eksisterende arbejdsgang. Først når det andet login og starttidspunktet er bevist, kan databasen klargøre varsling i en separat transaktion. Den kræver dokumenteret maillevering og den præcise aktive periode. GitHub gemmer det afsluttende loginbevis i sit eget trin. Ved genoptagelse læses beviset fra den afsluttede kørsel. Databasen genlæses før en ny skrivning. Den daglige variabel sættes efter positiv genlæsning. Automatisk kontosletning er fortsat deaktiveret i denne arbejdsgang. Aktivering i produktion afventer.
+
+## 5. december — tid til at genlæse et gemt loginværn
+
+De to trin, der kan gemme starten på loginregistreringen, får fem minutter hver. Ejerens loginvindue er stadig to et halvt minut. Første trin kan bruge op til fire minutter og 39 sekunder på de eksisterende afgrænsede kald. Den samlede grænse for denne arbejdsgang giver også plads til klargøring og begge trin. Den skrivefri prøve beholder sin tidsgrænse. GitHub-kvalifikation og afprøvning med et rigtigt login afventer.
+
 ## 4. december — mål temperaturens normale DMI-læsning
 
 Hennedal og Sølyst manglede vandtemperatur i #455 også ved H+24. Bøsbæk Hage havde samtidig en verificeret DMI-værdi. Den lokale måling bruger den samme time og højst én færdig, autentificeret læsning pr. samling. Rapporten oplyser, om temperatur indgik i læsningen, og markerer et accepteret overfladefelt, en egnet celle og en gemt værdi. Et uaflæst input er uafklaret. Diagnostikken følger den eksisterende transaktionsrulning og fjernes inden den færdige cache gemmes. Den lille loglinje indeholder ingen rå værdier eller koordinater. Den normale kildekontrol kører nu Python-prøven på Linux, når prøvefilen ændres. Hosted kvalifikation og almindelig driftsmåling afventer.
+
+## 4. december — bevar de tre kildeprofiler ved Windows-checkout
+
+Windows med automatisk CRLF ændrede de tre versionsbundne kildeprofiler, selv om Git viste et rent checkout. Den eksisterende hashkontrol afviste filerne og kunne derfor ikke klassificere den næste kontoleverance lokalt. Git skal nu levere de tre navngivne filer med de originale LF-linjeskift. Filernes indhold og hashkontrollen er uændrede. Den eksisterende kildeprøve kontrollerer Git-indstillingen og vælger kontoprøven, når den skrivefri kontrol af aktive job ændres. Hosted kvalifikation afventer.
 
 ## 4. december — kræv loginbeskyttelse før ny automatisk kontobehandling
 
@@ -31,6 +43,8 @@ I #429 var alle 7.111 filer fra det ældste kompakte checkpoint bekræftet bevar
 Oprydningen kan gentage den samme skrivefri forespørgsel én gang, hvis GitHub bruger for lang tid på at returnere joblisten. Efter to timeouts afbrydes oprydningen. Et afvist eller ugyldigt svar udløser fortsat afslag. Afvent GitHub-kontrol og bevis fra ordinær automatisk oprydning.
 
 ## 4. december — klarmelding til den skrivefri loginprøve
+
+Den næste afgrænsede ændring bruger det samme skrivefri job til også at bekræfte et nyt login med sessionsværnet aktivt. Den forventede tilstand skal stemme i begge målinger. Kontrollerne af den samme konto, aktivitet i samme databasetransaktion og inaktiv automatisk varsling og sletning bevares. Den afgrænsede lokale prøve består. Faktisk observation med aktivt værn og fastlæggelse af starttidspunktet for ubrudt dækning afventer.
 
 Loginprøven udløb i drift, før GitHub viste loglinjen om, at forløbet var klar. Forslaget gør klarmeldingen til et selvstændigt GitHub-trin efter gennemført førmåling. Den aktuelle, skrivefri kontrol og de to eksisterende produktionslåse anvendes fortsat. Normal GitHub-kvalifikation, observeret klarmelding og faktisk loginbevis afventer.
 
@@ -723,6 +737,14 @@ De konkrete controller-/kildeejere får naturligt sourceControls-ansvar med begg
 ## 4. december — kildekategori i de syv kystzoners historikrapport
 
 Den afgrænsede kandidat optæller strømfortidens kildekategori, mens de valgte kilder stadig har deres oprindelige oplysninger. Optællingen bruger kun de fortidstimer, hvor beregningen faktisk bekræfter en strømværdi. Manglende og modstridende oplysninger vises som ukendte. De lokale prøver dækker rapport og almindelig beregning. Faktiske kategorital afventer en ordinær vejrkørsel med kandidaten.
+
+## 4. december — start af kontobeskyttelsens måleperiode
+
+Kandidaten bruger det eksisterende låste kontojob til først at bekræfte ét frisk login med sessionsværnet slået fra og derefter ét med værnet aktivt. Den endelige periode begynder på databaseurets tidspunkt efter den sidste positive prøve. Jobbet kræver den forventede Auth-hook, samme aktivitetskvittering og uændret, ledig main lige før hver skrivning. En ældre åben eller utilgængelig Auth-transaktion kan stoppe den endelige start. Det samme gælder et åbent varsel, igangværende automatisk sletning eller et uafklaret skriveudfald. Varsling og sletning holdes slået fra under hele prøven. Koden og den faktiske SQL er afprøvet isoleret. Installation og bekræftet login i drift afventer.
+
+Hvis første trin er gemt, kan samme job fortsætte fra det præcise, genlæste foreløbige starttidspunkt. Genoptagelsen kræver ét nyt login med aktivt værn. En senere eller uafklaret skrivning skal afklares gennem genlæsning, og et ændret tidspunkt afviser genoptagelsen.
+
+Den isolerede kontoprøve bruger nu den almindelige varslingskode mod SQL93 med syntetisk inaktivitet. Den tjekker grænserne for både aktivitet og dokumenteret dækning, én afsendelse og 30 dages frist efter den signerede leveringskvittering for samme varsel. Mailleverandøren simuleres. PostgreSQL-prøven er bestået lokalt, og prøven med den almindelige Auth-tjeneste afventer GitHub.
 
 ## Drift frem for brede historiske kontrolkrav
 

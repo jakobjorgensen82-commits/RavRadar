@@ -346,7 +346,9 @@ const PATH_AREAS=freeze({
   accountActivityHookRead:[
     'scripts/lib/account-native-activity-receipt-source.mjs',
     'scripts/read-fixed-account-activity-hook.mjs',
+    'scripts/lib/account-guarded-coverage-proof.mjs',
     'scripts/test-fixed-account-activity-hook.mjs',
+    'scripts/test-account-guarded-coverage-proof.mjs',
   ],
   accountSchemaFixture:[ACCOUNT_SCHEMA_FIXTURE],
   accountInactivityNotice:[
@@ -774,6 +776,8 @@ const COASTAL_POINT_STAGING_SOURCE_TESTS=[
   'node scripts/test-coastal-point-staging-4.0.292.mjs',
 ];
 const SOURCE_EXECUTION_TARGETS=freeze({
+  '.gitattributes':['node scripts/test-source-validation-once.mjs'],
+  'scripts/check-fixed-supabase-account-read-idle.mjs':COMMANDS.accountActivityHookRead,
   'scripts/lib/coastal_point_staging.py':COASTAL_POINT_STAGING_SOURCE_TESTS,
   'scripts/update-coastal-point-staging.mjs':COASTAL_POINT_STAGING_SOURCE_TESTS,
   'scripts/prepare-coastal-point-activation.mjs':COASTAL_POINT_STAGING_SOURCE_TESTS,
