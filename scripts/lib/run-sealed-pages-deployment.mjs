@@ -81,6 +81,12 @@ export async function postJsonOnce(url, headers, body, limit, requestImpl = http
     request.end(body);
   });
   if (response.statusCode !== 200) {
+    const githubRequestId = response.headers?.['x-github-request-id'];
+    if (typeof githubRequestId === 'string' && /^[a-f0-9]{1,16}(?::[a-f0-9]{1,16}){3,4}$/i.test(githubRequestId)) {
+      console.error('PAGES_CREATE_GITHUB_REQUEST ' + JSON.stringify({
+        status: response.statusCode, githubRequestId,
+      }));
+    }
     response.destroy();
     return { status: response.statusCode, url, data: null };
   }
