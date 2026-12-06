@@ -1,3 +1,7 @@
+## 6. december — forbindelsen bag kontoprøven
+
+Kontoprøven tjekker nu de nødvendige låse- og læserettigheder på den databaseforbindelse, som det beskyttede kontoforløb bruger.
+
 ## 6. december — cacheoprydning ved et midlertidigt GitHub-afslag
 
 Oprydningen forsøger én gang mere at læse GitHubs samlede cacheforbrug ved HTTP 502, 503 eller 504. Den sletter først efter en gyldig aflæsning og de eksisterende kontroller.

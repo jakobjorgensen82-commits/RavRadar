@@ -1,3 +1,7 @@
+## 6. december — kontoprøvens låsekontrol
+
+Kørsel #85 stoppede før login, fordi prøveforbindelsen ikke kunne bekræfte den nødvendige sessionslås. Kandidaten beholder den skrivefri skemakontrol og aflæser to rettighedsflag på den forbindelse, der senere skal holde låsen. Aflæsningen bruger en fast SELECT med to booleske værdier. Den reelle lås i selve transaktionen skal fortsat tages. Ingen databaseændring eller tildeling af rettigheder indgår i kandidaten. Produktionsprøven afventer.
+
 ## 6. december — cacheoprydning efter den almindelige vejrudgivelse
 
 Vejrkørsel #465 udgav den nye prognose. GitHub afviste derefter det skrivefri opslag af cacheforbruget med HTTP 502, så den gamle råcache blev bevaret. Kandidaten genlæser forbruget én gang ved 502, 503 eller 504. Ved fortsat afslag stopper oprydningen sikkert. Lokal kontraktprøve dækker første afslag efterfulgt af gyldig aflæsning og to afslag. GitHub-kontrol og almindelig driftsverifikation afventer.

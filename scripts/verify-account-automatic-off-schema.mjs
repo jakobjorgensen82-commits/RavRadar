@@ -209,7 +209,7 @@ async function automaticOffDefinitions() {
 
 // The fixed catalogue transport is private to the historical module. Keep
 // this new bounded query local so historical proof input bytes stay unchanged.
-async function readCatalog(query, accessToken, fetchImpl) {
+async function readCatalog(query, accessToken, fetchImpl, {readOnly = true} = {}) {
   assert(typeof accessToken === 'string' && accessToken.length > 0 && !/[\r\n]/.test(accessToken));
   const controller = new AbortController();
   let rejectDeadline;
@@ -220,7 +220,7 @@ async function readCatalog(query, accessToken, fetchImpl) {
     const response = await bounded(fetchImpl('https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/database/query', {
       method:'POST', redirect:'error', cache:'no-store', credentials:'omit', signal:controller.signal,
       headers:{authorization:'Bearer ' + accessToken, 'content-type':'application/json'},
-      body:JSON.stringify({query, read_only:true}),
+      body:JSON.stringify({query, read_only:readOnly}),
     }));
     assert(response.status === 201 && !response.redirected && response.body, 'ACCOUNT_AUTOMATIC_OFF_CATALOG_RESPONSE');
     const limit = 32_768;
@@ -279,23 +279,28 @@ export async function verifyAutomaticAdmissionSchema({
         (select count(*)=1 and bool_and(singleton and not notices_enabled and ${expectedObserverEnabled ? '' : 'not '}session_guard_enabled)
           from public.account_inactivity_policy) as lifecycle_off,
         (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)}) as migration_rows,
-        (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)} and name=${sqlText(name)}) as named_rows${requireSessionFence ? `,
-        coalesce(pg_catalog.has_table_privilege('auth.sessions', 'UPDATE,DELETE,TRUNCATE')
-          or case when pg_catalog.current_setting('server_version_num')::integer >= 170000
-            then pg_catalog.has_table_privilege('auth.sessions', 'MAINTAIN') else false end, false) as session_fence_ok,
-        coalesce(pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')
-          or pg_catalog.pg_has_role('supabase_auth_admin', 'USAGE'), false) as auth_transactions_visible` : ''}
+        (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)} and name=${sqlText(name)}) as named_rows
       from account_setup;`;
   const count = phase === 'installed' ? 1 : 0;
   const rows = await readCatalog(query, accessToken, fetchImpl);
-  if (requireSessionFence && rows[0]?.session_fence_ok !== true)
-    throw new Error('GUARDED_COVERAGE_SESSION_FENCE_UNAVAILABLE');
-  if (requireSessionFence && rows[0]?.auth_transactions_visible !== true)
-    throw new Error('GUARDED_COVERAGE_AUTH_TRANSACTIONS_UNAVAILABLE');
   assert.deepEqual(rows, [{trip_ok:true,functions_ok:true,tables_ok:true,triggers_ok:true,erasure_off:true,
-    notices_off:true,lifecycle_off:true,migration_rows:count,named_rows:count,
-    ...(requireSessionFence ? {session_fence_ok:true,auth_transactions_visible:true} : {})}],
+    notices_off:true,lifecycle_off:true,migration_rows:count,named_rows:count}],
   'ACCOUNT_AUTOMATIC_ADMISSION_CATALOG_MISMATCH');
+  if (requireSessionFence) {
+    // Qualify the same Management API role used by the guarded transaction.
+    // The fixed SELECT reads privilege metadata only. The transaction still acquires the actual lock.
+    const capabilities = await readCatalog(`select coalesce(pg_catalog.has_table_privilege('auth.sessions', 'UPDATE,DELETE,TRUNCATE')
+    or case when pg_catalog.current_setting('server_version_num')::integer >= 170000
+      then pg_catalog.has_table_privilege('auth.sessions', 'MAINTAIN') else false end, false) as session_fence_ok,
+  coalesce(pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')
+    or pg_catalog.pg_has_role('supabase_auth_admin', 'USAGE'), false) as auth_transactions_visible;`, accessToken, fetchImpl, {readOnly:false});
+    if (capabilities?.[0]?.session_fence_ok !== true)
+      throw new Error('GUARDED_COVERAGE_SESSION_FENCE_UNAVAILABLE');
+    if (capabilities[0].auth_transactions_visible !== true)
+      throw new Error('GUARDED_COVERAGE_AUTH_TRANSACTIONS_UNAVAILABLE');
+    assert.deepEqual(capabilities, [{session_fence_ok:true,auth_transactions_visible:true}],
+      'ACCOUNT_AUTOMATIC_ADMISSION_CATALOG_MISMATCH');
+  }
   return Object.freeze({kind:'ACCOUNT_AUTOMATIC_ADMISSION_SCHEMA', phase, catalogVerified:true,
     migrationSha256, activationAuthority:false});
 }

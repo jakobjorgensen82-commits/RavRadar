@@ -1202,14 +1202,22 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
           return configResponse(!(scenario === 'wrong-hook' && state.command === 'arm' && state.hookReads === 2), expectedUri);
         }
         const { query, read_only } = JSON.parse(request.body);
-        if (query.includes('session_fence_ok')) {
+        if (query.includes('as lifecycle_off')) {
           assert.equal(read_only, true);
+          assert.doesNotMatch(query, /as session_fence_ok|as auth_transactions_visible/);
           assert.ok(query.includes('singleton and not notices_enabled and ' + (resume || state.command === 'activate' ? '' : 'not ') + 'session_guard_enabled'));
           return Response.json([{
             trip_ok: true, functions_ok: true, tables_ok: true, triggers_ok: true, erasure_off: true,
-            notices_off: true, lifecycle_off: true, migration_rows: 1, named_rows: 1, session_fence_ok: scenario !== 'missing-fence',
-            auth_transactions_visible: scenario !== 'hidden-auth-transactions',
+            notices_off: true, lifecycle_off: true, migration_rows: 1, named_rows: 1,
           }], { status: 201 });
+        }
+        if (query.includes('as session_fence_ok')) {
+          assert.equal(read_only, false);
+          assert.match(query, /^select coalesce\(pg_catalog.has_table_privilege\('auth\.sessions',/);
+          assert.match(query, /as auth_transactions_visible;$/);
+          assert.doesNotMatch(query, /\bfrom\b|\bupdate public\.|lock table/i);
+          return Response.json([{session_fence_ok: scenario !== 'missing-fence',
+            auth_transactions_visible: scenario !== 'hidden-auth-transactions'}], { status: 201 });
         }
         if (query.includes('$enable_verified_notices$')) {
           assert.equal(read_only, false);
