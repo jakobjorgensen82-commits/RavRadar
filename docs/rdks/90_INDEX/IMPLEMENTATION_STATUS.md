@@ -1,3 +1,7 @@
+## 6. december — strømpile for en senere nu-time
+
+Den udgivne side viste vindpile uden strømpile i kortets nu-visning. Den viste time lå efter prognosens start, hvor den lille landingspakke ikke har starttimens hovedzonepositioner. Kandidaten sender i det tilfælde den viste times eksisterende, verificerede kystdelspakke til pilelaget. Den normale grænse for pile pr. udsnit og kontrollen af vandpositioner består. Direkte læsning af den udgivne time gav 209 gyldige strømpositioner før kortets visningsgrænser. GitHub og offentlig visning med rettelsen afventer.
+
 ## 6. december — kontoprøvens låsekontrol
 
 Kørsel #85 stoppede før login, fordi prøveforbindelsen ikke kunne bekræfte den nødvendige sessionslås. Kandidaten beholder den skrivefri skemakontrol og aflæser to rettighedsflag på den forbindelse, der senere skal holde låsen. Aflæsningen bruger en fast SELECT med to booleske værdier. Den reelle lås i selve transaktionen skal fortsat tages. Ingen databaseændring eller tildeling af rettigheder indgår i kandidaten. Produktionsprøven afventer.

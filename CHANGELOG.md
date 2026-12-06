@@ -1,3 +1,7 @@
+## 4.0.603 — strømpile for kortets viste nu-time
+
+Når Nu viser en senere time end prognosens start, tegner kortet strømpile fra den viste times verificerede vandpunkter.
+
 ## 6. december — forbindelsen bag kontoprøven
 
 Kontoprøven tjekker nu de nødvendige låse- og læserettigheder på den databaseforbindelse, som det beskyttede kontoforløb bruger.
