@@ -39,6 +39,16 @@ import {
   });
   assert.deepEqual(await read('/actions/cache/usage', () => Response.json({active_caches_count: 2})), {active_caches_count: 2});
   assert.deepEqual(report, []);
+  let cacheUsageReads = 0;
+  assert.deepEqual(await read('/actions/cache/usage', () => {
+    cacheUsageReads += 1;
+    return cacheUsageReads === 1
+      ? new Response(privateFixture, {status: 502})
+      : Response.json({active_caches_count: 3});
+  }), {active_caches_count: 3});
+  assert.equal(cacheUsageReads, 2);
+  await assert.rejects(read('/actions/cache/usage', () => new Response(privateFixture, {status: 502})),
+    {message: 'RAW_CACHE_ROTATION_SAME_RUN_REFUSED'});
   await assert.rejects(read('/actions/caches?page=2', () => new Response(privateFixture, {status: 503})),
     {message: 'RAW_CACHE_ROTATION_SAME_RUN_REFUSED'});
   const jobsRoute = '/actions/runs/123/attempts/1/jobs';
@@ -60,8 +70,11 @@ import {
   await assert.rejects(read('/actions/cache/usage', () => ({ok: true, json: async () => {
     throw new DOMException(privateFixture, 'TimeoutError');
   }})), {name: 'TimeoutError'});
-  assert.equal(requests, 9);
+  assert.equal(requests, 13);
   assert.deepEqual(report, [
+    'RAW_CACHE_ROTATION_GITHUB_READ cache-usage http-502',
+    'RAW_CACHE_ROTATION_GITHUB_READ cache-usage http-502',
+    'RAW_CACHE_ROTATION_GITHUB_READ cache-usage http-502',
     'RAW_CACHE_ROTATION_GITHUB_READ cache-inventory http-503',
     'RAW_CACHE_ROTATION_GITHUB_READ workflow-jobs request-timeout',
     'RAW_CACHE_ROTATION_GITHUB_READ workflow-jobs request-timeout',
