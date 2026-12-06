@@ -1,5 +1,6 @@
 // Fixed existing GitHub operator operation -> existing protected admin document.
 import {execFileSync} from 'node:child_process';
+import {appendFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readTripWeatherAggregate} from './lib/trip-weather-aggregate-client.mjs';
@@ -106,6 +107,10 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
   publishOwnerPrivateTripStudy().then(receipt=>console.log(JSON.stringify(receipt))).catch(error=>{
     let failure=operatorFailureReport(null);
     try { if(error instanceof PrivateStudyOperatorFailure)failure=error.report; } catch { /* Unknown error objects stay redacted. */ }
+    if(failure.writeOutcome==='NOT_STARTED'&&process.env.GITHUB_OUTPUT&&isPrivateStudyMonthlyExport(process.env)){
+      try { appendFileSync(process.env.GITHUB_OUTPUT,'prewrite_failed=true\n'); }
+      catch { /* Without a recorded attestation there is no automatic retry. */ }
+    }
     console.error(JSON.stringify(failure));process.exitCode=1;
   });
 }

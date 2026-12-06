@@ -295,6 +295,7 @@ jobs:
           restore-keys: |
             weather-source-proof-v2-${{ runner.os }}-${{ github.sha }}-
       - name: Fixed source and access checks then insert-only protected aggregate blob
+        id: publish
         if: github.event_name == 'workflow_dispatch' || steps.monthly.outputs.due == 'true'
         run: node scripts/publish-private-trip-weather-study.mjs
         env:
@@ -315,3 +316,6 @@ jobs:
           CLOUDFLARE_TRIP_GATEWAY_URL: ${{ secrets.CLOUDFLARE_TRIP_GATEWAY_URL }}
           TRIP_GATEWAY_SHARED_SECRET: ${{ secrets.TRIP_GATEWAY_SHARED_SECRET }}
           TRIP_PSEUDONYM_SECRET_V1: ${{ secrets.TRIP_PSEUDONYM_SECRET_V1 }}
+      - name: Confirm the automatic private report write never started
+        if: ${{ failure() && github.event_name != 'workflow_dispatch' && steps.publish.outputs.prewrite_failed == 'true' }}
+        run: ':'

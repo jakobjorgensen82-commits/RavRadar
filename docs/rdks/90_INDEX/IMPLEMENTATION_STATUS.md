@@ -1,3 +1,9 @@
+## 6. december — reservestart når månedsrapporten stoppede før skrivning
+
+En lokal rettelse bruger kørselsjournalen til at skelne mellem et tidligt, bekræftet stop og et forsøg, hvor rapporten kan være begyndt at skrive. Når et automatisk forsøg på samme kode fejler før aggregering, bekræfter et særskilt trin i den afsluttede kørsel, at skrivningen aldrig begyndte. Den normale reservestart kan derefter fortsætte i samme månedsvindue. Et stoppet job uden denne kvittering holder reserven tilbage. Plan, månedsvindue og rapportens eksisterende adgang og budget følger det almindelige forløb.
+
+Den målrettede lokale prøve bekræfter genforsøg efter en fejl i kildekontrollen og fortsat stop ved ukendt udfald af aggregering eller rapportgemning. GitHub-kvalifikation, installation og første ordinære rapport afventer.
+
 ## 6. december — strømpile for en senere nu-time
 
 Den udgivne side viste vindpile uden strømpile i kortets nu-visning. Den viste time lå efter prognosens start, hvor den lille landingspakke ikke har starttimens hovedzonepositioner. Kandidaten sender i det tilfælde den viste times eksisterende, verificerede kystdelspakke til pilelaget. Den normale grænse for pile pr. udsnit og kontrollen af vandpositioner består. Direkte læsning af den udgivne time gav 209 gyldige strømpositioner før kortets visningsgrænser. GitHub og offentlig visning med rettelsen afventer.
