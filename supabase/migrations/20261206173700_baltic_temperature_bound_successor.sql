@@ -4150,7 +4150,7 @@ begin
       select 1
       from supabase_migrations.schema_migrations m
       where m.version::text = '20261206173700'
-    ) then '20260920220000' else null end,
+    ) then '20261206173700' else null end,
     'checkpointContract', pg_catalog.jsonb_build_object(
       'id', 'ravscore-checkpoint-metadata-cas-v1',
       'definition', v_checkpoint_definition
@@ -4367,7 +4367,7 @@ $assistant_later_h0_ddl_11$;
     and p.prosecdef=true and p.provolatile='s'
     and not p.proisstrict and not p.proleakproof and p.provariadic=0 and p.pronargdefaults=0
     and array(select unnest(p.proconfig) order by 1)=array['search_path=pg_catalog, public']::text[]
-    and pg_catalog.encode(extensions.digest(pg_catalog.convert_to(pg_catalog.btrim(p.prosrc,E' \n\r\t'),'UTF8'),'sha256'),'hex')='fa87c1e5890d0dd4d652f0697cbcc99d7dcd90cc1f5e12d03ccfc9686670bacf'
+    and pg_catalog.encode(extensions.digest(pg_catalog.convert_to(pg_catalog.btrim(p.prosrc,E' \n\r\t'),'UTF8'),'sha256'),'hex')='d588bdb6ab513e2e993c7634bf1a73c0129c78ef5b5792210eb8213b8c5cbc50'
     and not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
     and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
     and not exists(select 1 from pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a

@@ -340,7 +340,13 @@ async function prepareStructure(profile,version){
   const tail=profile.contractTail;
   contract=once(contract,tail,tail.slice(0,-1)+vars.map((v,i)=>"\n    || E'\\n-- assistant-later-h0-original"+profile.previousRelease+"-"
     +(i===0?'state':'payload')+"-validator --\\n' || "+v).join('')+';');
-  contract=once(contract,"where m.version::text = '"+OLD.version+"'","where m.version::text = '"+version+"'");
+  if(profile===BALTIC_TEMPERATURE_SUCCESSOR){
+    const readback=ledger=>"where m.version::text = '"+ledger+"'\n    ) then '";
+    contract=once(contract,readback(OLD.version)+"20260920220000' else null end,",
+      readback(version)+version+"' else null end,");
+  }else{
+    contract=once(contract,"where m.version::text = '"+OLD.version+"'","where m.version::text = '"+version+"'");
+  }
   add(CP+'contract',contract);
   const addition=aliases.map(row=>row.definition+'\nrevoke all on function public.'+row.name+row.signature+' from public, anon, authenticated;\n\n').join('');
   let canonicalSource=before;for(const row of changes)canonicalSource=once(canonicalSource,row.before,row.after);

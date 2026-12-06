@@ -1350,8 +1350,8 @@ const BALTIC_TEMPERATURE_BINDING=Object.freeze({
   T:'1bf039cc70f5aee16e1091756a5367d3af32ef2bbd3ae965a65c3305d533f2b5',
 });
 const BALTIC_TEMPERATURE_OUTPUT=Object.freeze({
-  migrationSha256:'a85485b9f216b754b4f702d2db23c2c8d6dfb8c97fedbea501e83dbb41da0c2b',
-  canonicalSha256:'2af4e67168863cb1b2fe24803acbe3be8346031745c92173c1e2522546a17bef',
+  migrationSha256:'c8b2f2cbd9bd5c1a2448c5df13b6c3edacb115bdb7c28fc1c04e6bd58bc66dc1',
+  canonicalSha256:'388e30ad8b276d2f4166c01a7e1901ea15cccd88bd35f5a8de2c2638c8865973',
   checkpointContractSha256:'be3f873c98dd1b3bf86079faa08000a499906133d6d091fe23d897b00ee21f4b',
   tripBindingPolicySha256:'bf1bef19850d098bbc26f4911f14a6cc93ff3a411252629a5b08eb596a18bf4a',
 });

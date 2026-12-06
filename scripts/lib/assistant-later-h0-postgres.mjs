@@ -797,7 +797,7 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   const readContract=async()=>JSON.parse(await psql(role('service_role')+'select public.'+CP+'contract();'));
   const oldContract=await expectedCheckpointBoundedPrivacyContract();
   const previousReadback=await readContract();
-  assert.equal(previousReadback.appliedMigrationVersion,version);
+  assert.equal(previousReadback.appliedMigrationVersion,'20260920220000');
   assert.deepEqual(previousReadback.checkpointContract,{id:oldContract.id,definition:oldContract.definition});
   assert(Object.values(previousReadback.checks).every(value=>value===true));
 

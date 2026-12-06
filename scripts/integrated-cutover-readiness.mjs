@@ -2817,10 +2817,11 @@ export async function verifyIntegratedDatabaseReadback({
     );
     if (useBounded) expectedCheckpointContract = await boundedPrivacyContract(expectedCheckpointContract, MIGRATIONS_DIRECTORY);
   }
-  const expectedMigrationVersion=sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase
-    ?INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.migration().version
-    :sourcePhase===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.sourcePhase
-      ?INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration().version:undefined;
+  // The installed 603 RPC returns the original binding marker after checking
+  // its own migration row. The 604 RPC reports its own migration version.
+  const expectedMigrationVersion = sourcePhase === INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase
+    ? INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.migration().version
+    : LATEST_RAVSCORE_BINDING_MIGRATION.version;
   assertCheckpointDatabaseReadback(checkpointValue, expectedCheckpointContract, expectedMigrationVersion);
   return value;
 }

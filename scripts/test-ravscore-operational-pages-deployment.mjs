@@ -2740,6 +2740,7 @@ async function ordinaryReadinessRuntimeFixture(readiness) {
     DEFAULT_CUTOVER_SOURCE_PHASE,expectedTripBindingPolicy,expectedTripActiveAdmissionPolicy,
     expectedCheckpointCasContract,expectedCheckpointScalarWalkContract}=
     await import('./integrated-cutover-readiness.mjs');
+  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const expectedPolicy=await expectedTripBindingPolicy(),expectedActiveAdmissionPolicy=await expectedTripActiveAdmissionPolicy();
   // Match the installed checkpoint contract returned by the current database.
   const expectedCheckpointContract=DEFAULT_CUTOVER_SOURCE_PHASE==='assistant-after601-successor'
@@ -2781,9 +2782,14 @@ async function ordinaryReadinessRuntimeFixture(readiness) {
   },
 };
 
+// Before 4.0.604 the SQL uses a fixed checkpoint readback marker, even
+// when the actual installed binding migration has a newer ledger version.
+const previousCheckpointMarker=LATEST_RAVSCORE_BINDING_MIGRATION.version;
+const checkpointMigrationVersion=DEFAULT_CUTOVER_SOURCE_PHASE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase
+  ?INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.migration().version:previousCheckpointMarker;
 const checkpointDatabaseReadback = {
   schemaVersion: 'ravscore-checkpoint-db-v1',
-  appliedMigrationVersion: LATEST_RAVSCORE_BINDING_MIGRATION.version,
+  appliedMigrationVersion: checkpointMigrationVersion,
   checkpointContract: {
     id: expectedCheckpointContract.id,
     definition: expectedCheckpointContract.definition,
@@ -2803,7 +2809,7 @@ const checkpointDatabaseReadback = {
 };
 
 
-  const calls=[];let rejectDatabase=false;
+  const calls=[];let rejectDatabase=false,staleCheckpointMarker=false;
   const fetchImpl=async(input,options={})=>{
     const url=new URL(input),method=options.method??'GET';calls.push({path:url.pathname,method});
     const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers});
@@ -2811,7 +2817,11 @@ const checkpointDatabaseReadback = {
       assert.equal(method,'POST');assert.equal(Object.keys(JSON.parse(options.body)).length,22);
       return json(rejectDatabase?{...databaseReadback,tripSchemaVersion:99}:databaseReadback);
     }
-    if(url.pathname.endsWith('/rpc/ravradar_ravscore_checkpoint_contract'))return json(checkpointDatabaseReadback);
+    if(url.pathname.endsWith('/rpc/ravradar_ravscore_checkpoint_contract')){
+      if(!staleCheckpointMarker)return json(checkpointDatabaseReadback);
+      assert.notEqual(checkpointMigrationVersion,previousCheckpointMarker,'stale marker fixture requires the new readback contract');
+      return json({...checkpointDatabaseReadback,appliedMigrationVersion:previousCheckpointMarker});
+    }
     if(url.pathname==='/rest/v1/admin_documents') {assert.equal(method,'GET');return json([{payload:readiness}]);}
     if(options.headers.origin==='https://example.invalid')return new Response(null,{status:403});
     if(url.pathname.includes('/functions/v1/trip-log')||url.pathname.includes('/functions/v1/submit-observation')) {
@@ -2827,7 +2837,9 @@ const checkpointDatabaseReadback = {
     const exact=JSON.stringify(supplied)===JSON.stringify(readiness.modelBinding);
     return json(exact?{answer:'Det spørgsmål ligger uden for RavRadar.'}:{error:'MODEL_BINDING_MISMATCH'},exact?200:409,headers);
   };
-  return {calls,fetchImpl,set rejectDatabase(value){rejectDatabase=value;}};
+  return {calls,fetchImpl,set rejectDatabase(value){rejectDatabase=value;},
+    set staleCheckpointMarker(value){staleCheckpointMarker=value;},
+    hasNewCheckpointMarker:checkpointMigrationVersion!==previousCheckpointMarker};
 }
 
 async function verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary=false,pagesWriteOnly=false,readinessRolesOnly=false}={}) {
@@ -3063,9 +3075,9 @@ function legacySchemaOnePointer(value, {
         assert.equal(invoked,1);
       }
       let calls=0,atomicWrites=0,sourceCalls=0,initialDefaultCompletion=null,defaultSourceNegativePassed=false;
-      async function invoke({oldPublic=false,activeWriter=false,pointerDrift=false,centralDrift=false,mainDrift=false,badReadiness=false,lostReply=false,uncommittedLoss=false,notStarted=false,reset=true,wrongSourceVersion=false,wrongOwner=false,knownWriter=null,handoffChange=null,badSource=false,noWriter=false,liveChange=null,readinessRace=false,missingOriginal=false,targetChange=null,badDatabase=false,defaultReadiness=false}={}){
+      async function invoke({oldPublic=false,activeWriter=false,pointerDrift=false,centralDrift=false,mainDrift=false,badReadiness=false,lostReply=false,uncommittedLoss=false,notStarted=false,reset=true,wrongSourceVersion=false,wrongOwner=false,knownWriter=null,handoffChange=null,badSource=false,noWriter=false,liveChange=null,readinessRace=false,missingOriginal=false,targetChange=null,badDatabase=false,staleCheckpointMarker=false,defaultReadiness=false}={}){
         if(reset){row=copy(saved.row);central=copy(saved.central);profileRow=copy(saved.profile);}
-        if(readinessRoles){liveReadinessRow={document_key:'ravscore-integrated-cutover-readiness',version:40,payload:{...copy(liveReadiness),...liveChange}};runtime.rejectDatabase=badDatabase;}
+        if(readinessRoles){liveReadinessRow={document_key:'ravscore-integrated-cutover-readiness',version:40,payload:{...copy(liveReadiness),...liveChange}};runtime.rejectDatabase=badDatabase;runtime.staleCheckpointMarker=staleCheckpointMarker;}
         if(noWriter){delete row.payload.pagesWrite;row.payload.schemaVersion=policy.schemaVersion;}
         if(wrongSourceVersion)central.version++;
         if(wrongOwner)row.payload.pagesWrite.owner={...row.payload.pagesWrite.owner,runId:51006,attemptId:'pages-51006-1'};
@@ -3139,6 +3151,12 @@ function legacySchemaOnePointer(value, {
           {liveChange:{modelBundleSha256:'0'.repeat(64)}},{liveChange:{assistantBinding:{...liveReadiness.assistantBinding,knowledgeSha256:'0'.repeat(64)}}},
           {liveChange:{sourceHead:'0'.repeat(40)}},{badDatabase:true},{readinessRace:true},...(readinessRolesOnly?[{badSource:true}]:[])]){
           const before=atomicWrites;await assert.rejects(invoke({...options,defaultReadiness:true}));assert.equal(atomicWrites,before,'readiness/source/closure/backend drift cannot reach CAS');
+        }
+        if(runtime.hasNewCheckpointMarker){
+          const before=atomicWrites;
+          await assert.rejects(invoke({staleCheckpointMarker:true,defaultReadiness:true}),
+            /checkpoint database readback is missing its applied migration/);
+          assert.equal(atomicWrites,before,'an old checkpoint marker cannot reach CAS');
         }
         assert.equal(calls,beforeReadinessCallbacks,'the normal default readiness seam is exercised without checkReadiness injection');
         assert(readinessRolesOnly||defaultSourceNegativePassed,'the source-negative uses the normal default seam too');

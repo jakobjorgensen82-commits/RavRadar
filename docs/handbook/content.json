@@ -9,7 +9,7 @@
       "chapter": "89.361",
       "title": "Vandtemperatur fra Copernicus i Østersøen",
       "summary": "Havmaske og temperatur skal passe til samme godkendte lag.",
-      "body": "<p>RavRadar kan hente vandtemperatur fra det øverste lag i Copernicus’ nye Østersøserie. Laget ligger cirka 0,50 meter nede. Læseren kræver, at havmasken og temperaturen bruger det samme verificerede lag, og at cellen er godkendt som vand.</p><p>Et manglende eller afvist svar står fortsat som manglende, indtil en godkendt reservekilde kan levere værdien. Den første opdatering med den nye læser genbruger den gemte prognosetilstand ved en senere prognosetime.</p>"
+      "body": "<div class=\"reader-guide\"><p>RavRadar kan hente vandtemperatur fra det øverste lag i Copernicus’ nye Østersøserie. Laget ligger cirka 0,50 meter nede. Læseren kræver, at havmasken og temperaturen bruger det samme verificerede lag, og at cellen er godkendt som vand.</p></div><p>Et manglende eller afvist svar står fortsat som manglende, indtil en godkendt reservekilde kan levere værdien. Den første opdatering med den nye læser genbruger den gemte prognosetilstand ved en senere prognosetime.</p>"
     },
     {
       "id": "handbook-review-draft-ownership-2026-12-03",

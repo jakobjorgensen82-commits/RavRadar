@@ -23544,7 +23544,7 @@ begin
       select 1
       from supabase_migrations.schema_migrations m
       where m.version::text = '20261206173700'
-    ) then '20260920220000' else null end,
+    ) then '20261206173700' else null end,
     'checkpointContract', pg_catalog.jsonb_build_object(
       'id', 'ravscore-checkpoint-metadata-cas-v1',
       'definition', v_checkpoint_definition
