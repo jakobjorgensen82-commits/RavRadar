@@ -1081,13 +1081,33 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
     retainedPack.delete(files.dmiCandidate);
     assert.equal(compareProtectedProgressMembers(members, retainedTop, retainedPack, null, observe).absent, 1);
     assert.deepEqual(routes, [
-      { CURRENT: members.length, PREVIOUS: 0, changed: 0, absent: 0, unprovedRoles: {} },
+      { CURRENT: members.length, PREVIOUS: 0, changed: 0, absent: 0,
+        unprovedBytes: { changed: 0, absent: 0 }, unprovedRoles: {} },
       { CURRENT: members.length - 1, PREVIOUS: 0, changed: 1, absent: 0,
-        unprovedRoles: { dmiCandidate: { changed: 1, absent: 0 } } },
-      { CURRENT: members.length - 1, PREVIOUS: 1, changed: 0, absent: 0, unprovedRoles: {} },
+        unprovedBytes: { changed: candidate.length, absent: 0 },
+        unprovedRoles: { dmiCandidate: { changed: 1, absent: 0, changedBytes: candidate.length, absentBytes: 0 } } },
+      { CURRENT: members.length - 1, PREVIOUS: 1, changed: 0, absent: 0,
+        unprovedBytes: { changed: 0, absent: 0 }, unprovedRoles: {} },
       { CURRENT: members.length - 1, PREVIOUS: 0, changed: 0, absent: 1,
-        unprovedRoles: { dmiCandidate: { changed: 0, absent: 1 } } },
+        unprovedBytes: { changed: 0, absent: candidate.length },
+        unprovedRoles: { dmiCandidate: { changed: 0, absent: 1, changedBytes: 0, absentBytes: candidate.length } } },
     ]);
+    const hash = 'a'.repeat(64);
+    const copernicusMembers = [
+      { relativePath: `.cache/copernicus-components/objects/${hash}.nc`, bytes: 90, sha256: hash },
+      { relativePath: `.cache/copernicus-components/receipts/${hash}-${hash}.json`, bytes: 7, sha256: hash },
+      { relativePath: `.cache/copernicus-components/static/${hash}.json`, bytes: 3, sha256: hash },
+    ];
+    assert.deepEqual(compareProtectedProgressMembers(copernicusMembers, new Map(), new Map(), null, observe),
+      { total: 3, identical: 0, different: 0, absent: 3 });
+    assert.deepEqual(routes.at(-1), {
+      CURRENT: 0, PREVIOUS: 0, changed: 0, absent: 3, unprovedBytes: { changed: 0, absent: 100 },
+      unprovedRoles: {
+        copernicusObject: { changed: 0, absent: 1, changedBytes: 0, absentBytes: 90 },
+        copernicusReceipt: { changed: 0, absent: 1, changedBytes: 0, absentBytes: 7 },
+        copernicusStatic: { changed: 0, absent: 1, changedBytes: 0, absentBytes: 3 },
+      },
+    });
     return candidateEntry.sha256;
   });
   assert.equal(inspected, crypto.createHash('sha256').update(candidate).digest('hex'));
