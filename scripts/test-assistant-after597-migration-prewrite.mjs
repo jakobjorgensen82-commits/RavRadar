@@ -8,7 +8,7 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-plan'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-plan','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_PLAN_MODE=currentArguments[0]==='--after601-plan';
@@ -49,7 +49,30 @@ if(AFTER599_CURRENT_MODE){
   const {verifyAssistantAfter599SourceTarget}=await import('./national584-source-evidence.mjs');
   await verifyAssistantAfter599SourceTarget();
 }
-if(AFTER601_PLAN_MODE){
+if(currentArguments[0]==='--baltic-temperature-current'){
+  test('Baltic normal prewrite installs only its own migration after the real privacy migrations',async()=>{
+    const ready=await import('./integrated-cutover-readiness.mjs');
+    const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
+    assert.equal(profile,currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
+    const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS}=await import('./lib/account-automatic-off-source.mjs');
+    const rows=[...ready.REQUIRED_CUTOVER_MIGRATIONS,ready.CHECKPOINT_SCALAR_WALK_MIGRATION,
+      ready.TRIP_ERASURE_RECOVERY_SQL,...ACCOUNT_AUTOMATIC_OFF_MIGRATIONS,
+      ready.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,ready.CHECKPOINT_BOUNDED_PRIVACY_MIGRATION];
+    const migration=profile.migration();
+    const installed=rows.filter(row=>row.version!==migration.version);
+    const list=previous=>'Local | Remote | Time (UTC)\n'+rows.map(({version})=>
+      version+' | '+(previous.some(row=>row.version===version)?version:'')+' | ').join('\n');
+    const pending='DRY RUN: migrations will *not* be pushed to the database.\nWould push these migrations:\n • '
+      +migration.filename+'\nFinished supabase db push.\n';
+    const plan=await ready.assertBalticTemperatureMigrationPlan({migrationListText:list(installed),dryRunText:pending});
+    assert.deepEqual(plan.pendingVersions,[migration.version]);
+    assert.deepEqual((await ready.assertBalticTemperatureMigrationPlan({migrationListText:list(rows),dryRunText:upToDate})).pendingVersions,[]);
+    const missingPrivacy=installed.filter(row=>row.version!==ready.CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version);
+    assert(missingPrivacy.length<installed.length);
+    await assert.rejects(ready.assertBalticTemperatureMigrationPlan({migrationListText:list(missingPrivacy),dryRunText:pending}),/Checkpoint privacy requires its exact source and installed predecessors/);
+    await assert.rejects(ready.assertBalticTemperatureMigrationPlan({migrationListText:list(installed),dryRunText:upToDate}));
+  });
+}else if(AFTER601_PLAN_MODE){
   const ready=await import('./integrated-cutover-readiness.mjs');
   const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS}=await import('./lib/account-automatic-off-source.mjs');
   const {assistantAfter601PrewritePredecessor}=await import('./assistant-later-h0-binding-prewrite.mjs');

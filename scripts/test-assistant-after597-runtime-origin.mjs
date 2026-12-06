@@ -9,7 +9,7 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-origin'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-origin','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_ORIGIN_MODE=currentArguments[0]==='--after601-origin';
@@ -48,7 +48,18 @@ if(AFTER599_CURRENT_MODE){
   const {verifyAssistantAfter599SourceTarget}=await import('./national584-source-evidence.mjs');
   await verifyAssistantAfter599SourceTarget();
 }
-if(AFTER601_ORIGIN_MODE){
+if(currentArguments[0]==='--baltic-temperature-current'){
+  test('Baltic reuses the authenticated 603 family only at a later full hour',()=>{
+    const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
+    assert.equal(profile,currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
+    const original={productionReferenceAt:H0,modelBinding:{modelBundleSha256:profile.before.I},
+      contractHashes:{continuationStateContractSha256:profile.before.T}};
+    assert.equal(profile.assertTarget(original,later),true);
+    assert.throws(()=>profile.assertTarget(original,H0),/BALTIC_TEMPERATURE_STRICTLY_LATER/);
+    assert.throws(()=>profile.assertTarget(original,'2026-11-04T08:30:00.000Z'));
+    assert.throws(()=>profile.assertTarget({...original,modelBinding:{modelBundleSha256:profile.binding.I}},later));
+  });
+}else if(AFTER601_ORIGIN_MODE){
   const origin=await import('./lib/established-native-current-origin.mjs');
   const {SOURCE601_ORIGINAL_DATA_PROFILE:old601}=await import('./check-assistant-later-h0-predecessor-source.mjs');
   const T=old601.runtimeContracts.continuationStateContractSha256;

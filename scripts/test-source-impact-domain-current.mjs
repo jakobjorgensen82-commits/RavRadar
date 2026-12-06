@@ -10,6 +10,9 @@ import {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION} from './lib/statistics-pr
 import {BACKUP_ADMIN_PRIVACY_MIGRATION} from './lib/backup-admin-privacy-source.mjs';
 import {ACCOUNT_NOTICE_DELIVERY_MIGRATION,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,
   CHECKPOINT_BOUNDED_PRIVACY_MIGRATION} from './integrated-cutover-readiness.mjs';
+import {ACTIVE_ASSISTANT_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC}
+  from './lib/assistant-later-h0-successor-source.mjs';
+import {SOURCE603_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
 
 test('current automatic account OFF inventory binds both SQL files and the source helper', () => {
   const cwd = fileURLToPath(new URL('../', import.meta.url));
@@ -32,6 +35,17 @@ test('current automatic account OFF inventory binds both SQL files and the sourc
     }).trim().length > 0;
     assert.equal(after.files.find(row => row.file === file)?.sha256, isInHead ? sha256 : undefined);
     expectedSqlFiles += Number(isInHead);
+  }
+  if(ACTIVE_ASSISTANT_SUCCESSOR===BALTIC){
+    const file='supabase/migrations/'+BALTIC.migration().filename;
+    assert.equal(after.files.find(row=>row.file===file)?.sha256,BALTIC.requireOutput().migrationSha256);
+    const {head:sourceHead,tree:sourceTree}=SOURCE603_ORIGINAL_DATA_PROFILE;
+    assert(result.frozenGitAnchors.anchors.some(anchor=>anchor.head===sourceHead&&anchor.tree===sourceTree));
+    const transition=analyzeSourceDomainInputs({baselineCommit:sourceHead,candidateCommit:head,expectedHead:head});
+    assert.equal(transition.analysis,'REFUSED');
+    assert.equal(transition.failureCode,'DOMAIN_RELEASE_PROFILE_MISMATCH');
+    assert.equal(transition.skipAuthorized,false);
+    expectedSqlFiles++;
   }
   assert.equal(after.sqlFiles, expectedSqlFiles);
   assert.equal(unchanged, true);

@@ -40,6 +40,16 @@ import {
 } from './rollback-assets/ravscore-model-contract.js';
 
 // Each new native phase refuses before fixture construction or a PG host.
+const balticTemperatureNative=process.argv.includes('--baltic-temperature-successor');
+if(balticTemperatureNative){
+  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
+  assert.deepEqual(process.argv.slice(2),['--baltic-temperature-successor'],'The Baltic native phase cannot combine with another flag');
+  const binding=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireBinding();
+  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireOutput();
+  assert.equal(ravScoreModelBinding().modelBundleSha256,binding.I);
+  assert.equal(candidateGRollbackModelBinding().modelBundleSha256,binding.C);
+  assert.equal(await ravScoreContinuationImplementationSha256(),binding.T);
+}
 const assistantAfter601Native=process.argv.includes('--assistant-after601-successor');
 if(assistantAfter601Native){
   const {ACTIVE_ASSISTANT_SUCCESSOR,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
@@ -581,6 +591,14 @@ if (process.argv.includes('--native-identity-source-only')) {
     newPartCount: 673, genuineFixed37: true, normalSavers: true, oldSqlPreserved: true,
     sourceUnchanged: true, ownedCleanup: true, sqlExecuted: false, nativePostgres: 'UNRUN' }));
   process.exit(0);
+}
+
+if(balticTemperatureNative){
+  const {runBalticTemperatureNativeCheckpointSqlComparison}=await import('./lib/checkpoint-cas-native-postgres.mjs');
+  const report=await runBalticTemperatureNativeCheckpointSqlComparison({
+    repositoryRoot:path.resolve('.'),sourceDocumentAt,atHour,saveCheckpoint:saveRavScoreContinuationCheckpoint,
+  });
+  console.log(JSON.stringify(report));process.exit(0);
 }
 
 if(assistantAfter601Native){

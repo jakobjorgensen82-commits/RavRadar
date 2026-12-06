@@ -29,8 +29,10 @@ import {requireAssistantLaterH0Release,requireAssistantPublic587SuccessorRelease
   readScalar597LaterH0CanonicalSource,readAssistantAfter597CanonicalSource,assistantLaterH0Definition,
   INACTIVE_ASSISTANT_AFTER598_SUCCESSOR,ASSISTANT_AFTER598_BEFORE,ASSISTANT_AFTER598_ALIASES,
   requireAssistantAfter598Output,requireAssistantAfter598Release,requireAssistantAfter598Binding,readAssistantAfter598CanonicalSource,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR,ASSISTANT_AFTER599_BEFORE,ASSISTANT_AFTER599_ALIASES,requireAssistantAfter599Output,requireAssistantAfter599Release,requireAssistantAfter599Binding,readAssistantAfter599CanonicalSource,
-  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR} from './lib/assistant-later-h0-successor-source.mjs';
-import {SOURCE601_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}
+  from './lib/assistant-later-h0-successor-source.mjs';
+import {SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE}
+  from './check-assistant-later-h0-predecessor-source.mjs';
 
 import {assistantAfter597RequiredMigrations,assistantAfter598RequiredMigrations,assistantAfter599RequiredMigrations,
   CHECKPOINT_SCALAR_WALK_MIGRATION,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION} from './integrated-cutover-readiness.mjs';
@@ -106,14 +108,24 @@ export const ASSISTANT_AFTER601_PHASE=INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.sour
 const AFTER601_RESULT='ASSISTANT_AFTER601_SUCCESSOR';
 export const ASSISTANT_AFTER601_COMMANDS=Object.freeze(['node scripts/test-protected-ravscore-continuation-checkpoint.mjs --assistant-after601-successor']);
 export const ASSISTANT_AFTER601_SCRIPT='set -euo pipefail\n'+ASSISTANT_AFTER601_COMMANDS.join('\n')+'\n';
-export const ACTIVE_COMMANDS=ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE?ASSISTANT_AFTER601_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE?ASSISTANT_AFTER599_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE?ASSISTANT_AFTER598_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER597_PHASE?ASSISTANT_AFTER597_COMMANDS
+const BALTIC=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+export const BALTIC_TEMPERATURE_PHASE=BALTIC.sourcePhase;
+export const BALTIC_TEMPERATURE_EXECUTED_KIND='RAVRADAR_BALTIC_TEMPERATURE_POSTGRES_EXECUTED_V2';
+const BALTIC_TEMPERATURE_RESULT='BALTIC_TEMPERATURE_SUCCESSOR_NATIVE';
+export const BALTIC_TEMPERATURE_COMMANDS=Object.freeze([
+  'node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-temperature-successor',
+]);
+export const BALTIC_TEMPERATURE_SCRIPT='set -euo pipefail\n'+BALTIC_TEMPERATURE_COMMANDS.join('\n')+'\n';
+export const ACTIVE_COMMANDS=ACTIVE===BALTIC?BALTIC_TEMPERATURE_COMMANDS:
+  ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE?ASSISTANT_AFTER601_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE?ASSISTANT_AFTER599_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE?ASSISTANT_AFTER598_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER597_PHASE?ASSISTANT_AFTER597_COMMANDS
   :ACTIVE.sourcePhase===SCALAR597_LATER_H0_PHASE
   ?SCALAR597_LATER_H0_COMMANDS:ACTIVE.sourcePhase==='assistant-installed593-origin591-successor'
   ?INSTALLED593_ORIGINAL591_COMMANDS:ACTIVE.sourcePhase==='assistant-public591-successor'
   ?ASSISTANT_PUBLIC591_SUCCESSOR_COMMANDS:ACTIVE.sourcePhase==='assistant-public590-successor'
   ?ASSISTANT_PUBLIC590_SUCCESSOR_COMMANDS:ACTIVE.sourcePhase==='assistant-public588-successor'
   ?ASSISTANT_PUBLIC588_SUCCESSOR_COMMANDS:ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS;
-export const ACTIVE_NATIVE_SCRIPT=ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE?ASSISTANT_AFTER601_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE?ASSISTANT_AFTER599_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE?ASSISTANT_AFTER598_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER597_PHASE?ASSISTANT_AFTER597_SCRIPT
+export const ACTIVE_NATIVE_SCRIPT=ACTIVE===BALTIC?BALTIC_TEMPERATURE_SCRIPT:
+  ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE?ASSISTANT_AFTER601_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE?ASSISTANT_AFTER599_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE?ASSISTANT_AFTER598_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER597_PHASE?ASSISTANT_AFTER597_SCRIPT
   :ACTIVE.sourcePhase===SCALAR597_LATER_H0_PHASE
   ?SCALAR597_LATER_H0_SCRIPT:ACTIVE.sourcePhase==='assistant-installed593-origin591-successor'
   ?INSTALLED593_ORIGINAL591_SCRIPT:ACTIVE.sourcePhase==='assistant-public591-successor'
@@ -2248,6 +2260,16 @@ export async function captureAssistantAfter601PgInput(options){
   return captureAssistantNativePgInput(options,true);
 }
 
+// Historical Git inputs may be examined without reopening the old execution/reuse route.
+export async function captureHistoricalAfter601PgInput(options){
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.requireOutput();
+  assert.equal(arguments.length,1);
+  assert(options&&Object.getPrototypeOf(options)===Object.prototype);
+  assert(Object.keys(options).every(key=>['ref','readGit'].includes(key)));
+  assert.match(options.ref,/^[a-f0-9]{40}$/);
+  return captureAssistantNativePgInput({...options,physical:false},true);
+}
+
 const checkpointScalarWalkPath='supabase/migrations/'+CHECKPOINT_SCALAR_WALK_MIGRATION.filename;
 const checkpointDistinctPrivacyPath='supabase/migrations/'+CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.filename;
 const checkpointBoundedPrivacyPath='supabase/migrations/'+CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.filename;
@@ -3300,13 +3322,112 @@ async function executeAssistantAfter601Native(){
   await record(after601ExecutedV2Receipt(current,runtime,nativeReport,nativeInput));
 }
 
+function verifyBalticMigrationInput(head,readGit){
+  assert.match(head,/^[a-f0-9]{40}$/);
+  const {head:predecessorHead,tree:predecessorTree}=SOURCE603_ORIGINAL_DATA_PROFILE;
+  assert.equal(String(readGit(['rev-parse',predecessorHead+'^{tree}'])).trim(),predecessorTree);
+  readGit(['merge-base','--is-ancestor',predecessorHead,head]);
+
+  const {filename}=BALTIC.migration();
+  const migrationPath='supabase/migrations/'+filename;
+  const readMigrations=ref=>String(readGit(['ls-tree','-r',ref,'--','supabase/migrations'])).trimEnd().split('\n');
+  const entries=readMigrations(head);
+  const newEntries=entries.filter(entry=>entry.endsWith('\t'+migrationPath));
+  assert.equal(newEntries.length,1);
+  assert.match(newEntries[0],/^100644 blob [a-f0-9]{40}\t/);
+  assert.deepEqual(entries.filter(entry=>entry!==newEntries[0]),readMigrations(predecessorHead),
+    'Baltic native execution covers the exact 603 migration tree and its one append');
+  const migration=readGit(['cat-file','blob',head+':'+migrationPath]);
+  assert(Buffer.byteLength(migration)>0&&Buffer.byteLength(migration)<=1024*1024);
+  assert.equal(sha(migration),BALTIC.requireOutput().migrationSha256);
+}
+
+function balticTemperatureExecutedReceipt(current,runtime,report){
+  assert.match(current.head,/^[a-f0-9]{40}$/);
+  for(const key of ['run','attempt','pullRequest'])assert(Number.isSafeInteger(current[key])&&current[key]>0);
+  assert(typeof current.branch==='string'&&current.branch.length>0&&current.branch.length<=255);
+  verifyAssistantPublic591Runtime(runtime);
+
+  const binding=BALTIC.requireBinding();
+  const {version,C,I,T}=BALTIC.before;
+  const parentModelBinding={version,C,I,T};
+  const output=BALTIC.requireOutput();
+  const expectedReport={
+    kind:BALTIC_TEMPERATURE_RESULT,
+    postgresMajorVersion:runtime.selectedPrograms.majorVersion,
+    nativeProgramIdentity:runtime.selectedPrograms,
+    tcpEnabled:false,
+    sqlExecuted:true,
+    migrationVersion:BALTIC.migration().version,
+    migrationSha256:output.migrationSha256,
+    parentModelBinding,
+    currentModelBinding:binding,
+    partCount:673,
+    priorRowPreserved:true,
+    strictlyLaterOnly:true,
+    wrongVersionRejected:true,
+    privacyGuardRetained:true,
+    anonymousRejected:true,
+    expectedCheckpointContract:true,
+    actualPersistedGeneration:true,
+  };
+  assert.deepEqual(report,expectedReport,'Baltic PostgreSQL execution facts differ from their exact source contract');
+  return {
+    schemaVersion:2,kind:BALTIC_TEMPERATURE_EXECUTED_KIND,phase:BALTIC_TEMPERATURE_RESULT,
+    sourcePhase:BALTIC_TEMPERATURE_PHASE,current,commands:BALTIC_TEMPERATURE_COMMANDS,
+    status:'EXECUTED',executedInThisRun:true,origin:null,eligibleForReuse:false,
+    predecessorHead:SOURCE603_ORIGINAL_DATA_PROFILE.head,
+    binding,output,runtime,report:expectedReport,
+  };
+}
+
+export function verifyBalticTemperatureExecutedReceipt(native,current,readGit=git){
+  const expected=balticTemperatureExecutedReceipt(current,native?.runtime,native?.report);
+  assert.deepEqual(native,expected);
+  verifyBalticMigrationInput(current.head,readGit);
+  return native;
+}
+
+async function executeBalticTemperatureNative(){
+  assert.equal(ACTIVE,BALTIC);
+  BALTIC.requireOutput();
+  const env={...process.env};
+  assert.equal(env.GITHUB_EVENT_NAME,'pull_request');
+  assert.equal(env.GITHUB_REPOSITORY,ORIGIN.repository);
+  const current={run:Number(env.GITHUB_RUN_ID),attempt:Number(env.GITHUB_RUN_ATTEMPT),head:env.SOURCE_GATE_HEAD_SHA,
+    pullRequest:Number(env.PULL_REQUEST_NUMBER),branch:env.GITHUB_HEAD_REF};
+  const event=JSON.parse(await fs.readFile(env.GITHUB_EVENT_PATH,'utf8'));
+  assert.equal(event.pull_request?.number,current.pullRequest);
+  assert.equal(event.pull_request?.head?.repo?.full_name,ORIGIN.repository);
+  assert.equal(event.pull_request?.head?.sha,current.head);
+  assert.equal(event.pull_request?.head?.ref,current.branch);
+
+  const verifyCheckout=()=>{
+    assert.match(current.head,/^[a-f0-9]{40}$/);
+    assert.equal(git(['rev-parse','HEAD^{commit}']).trim(),current.head);
+    assert.equal(git(['status','--porcelain','--untracked-files=no']).trim(),'');
+    assert.equal(git(['for-each-ref','refs/replace']).trim(),'');
+    assert.equal(git(['rev-parse','--is-shallow-repository']).trim(),'false');
+  };
+  verifyCheckout();
+  verifyBalticMigrationInput(current.head,git);
+  const runtime=await assistantPublic591Runtime();
+  for(const key of ['GITHUB_TOKEN','SOURCE_GATE_HEAD_SHA','PULL_REQUEST_NUMBER'])delete env[key];
+  const report=await executeMarkedNative(env,BALTIC_TEMPERATURE_SCRIPT,nativeMarkerCollector(BALTIC_TEMPERATURE_RESULT,8192));
+  if(!report)return;
+  verifyCheckout();
+  verifyAssistantPublic591Runtime(runtime,await assistantPublic591Runtime());
+  await record(balticTemperatureExecutedReceipt(current,runtime,report));
+}
+
 async function record(receipt) {
   const file='.cache/source-tree-content-proof.json', proof=JSON.parse(await fs.readFile(file,'utf8'));
   assert.equal(proof.headSha,git(['rev-parse','HEAD^{commit}']).trim()); assert.equal(proof.repository,ORIGIN.repository);
   assert.equal(proof.contractId,'weather-source-gate-content-v2'); assert.equal(proof.privatePayloadIncluded,false);
   const current={run:Number(process.env.GITHUB_RUN_ID),attempt:Number(process.env.GITHUB_RUN_ATTEMPT),
     head:proof.headSha,pullRequest:Number(process.env.PULL_REQUEST_NUMBER),branch:process.env.GITHUB_HEAD_REF};
-  if(ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE){
+  if(ACTIVE===BALTIC)verifyBalticTemperatureExecutedReceipt(receipt,current);
+  else if(ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE){
     if(receipt.kind===ASSISTANT_AFTER601_REUSE_V2_KIND)await verifyAssistantAfter601ReuseV2Receipt(receipt,current);
     else if(receipt.kind===ASSISTANT_AFTER601_EXECUTED_V2_KIND)await verifyAssistantAfter601ExecutedV2Receipt(receipt,current);
     else verifyAssistantAfter601PhaseReceipt(receipt,current,git);
@@ -3350,6 +3471,7 @@ async function record(receipt) {
   await fs.writeFile(CURRENT586_PHASE_FILE,raw,{flag:'wx'});
 }
 async function main() {
+  if(ACTIVE===BALTIC)return executeBalticTemperatureNative();
   if(ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE)return executeAssistantAfter601Native();
   if(ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE)return executeAssistantAfter599Native();
   if(ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE)return executeAssistantAfter598Native();

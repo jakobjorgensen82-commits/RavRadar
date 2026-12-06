@@ -4,6 +4,16 @@ En lokal rettelse bruger kørselsjournalen til at skelne mellem et tidligt, bekr
 
 Den målrettede lokale prøve bekræfter genforsøg efter en fejl i kildekontrollen og fortsat stop ved ukendt udfald af aggregering eller rapportgemning. GitHub-kvalifikation, installation og første ordinære rapport afventer.
 
+## 6. december — Copernicus-temperatur fra det nye øverste lag
+
+Copernicus' officielle Østersødata i udgaverne `202411` og `202611` har øverste lag på 0,5016462206840515 m i både temperaturgitter og havmaske. Læserens eksisterende krav om præcis 0,5 m afviser laget. Direkte kontrol af `202611` viste matchende statisk og dynamisk celle ved Kollund Strand og 114 af 114 temperaturtimer i prognosens første 114 timer. Den nye maske markerer fortsat Bouet, Hennedal og Sølyst som land.
+
+Den lokale kandidat bruger en særskilt `202611`-kontrakt for nye temperaturforespørgsler og binder havmaske og temperatur til samme dokumenterede lag. Den gamle temperaturkontrakt og Nordsøens udstedte politikbeviser forbliver læsbare med deres oprindelige identiteter. Kildeprioritet, scoreformel, geometri og DMI-vandstand følger de eksisterende kontrakter. Den gamle Østersø-timeserie udfases 12. januar 2027 kl. 13.00 UTC. Strømreserven efter den dato kræver en separat kvalificering af den nye strømserie.
+
+Læserændringen ændrer begge modelpakkers og checkpointets identitet. Den lokale bygger har fremstillet en transaktionel migration fra den udstedte 603-kode med de senere privatlivsmigrationer. En kontrolleret, midlertidig migrationsmappe genbruger de allerede installerede SQL-kilder og foreslår kun den nye migration. Kontrollen kan rekonstruere hele forgængerdefinitionen byteidentisk. Forgængerens lukkede læser beholder sin identitet og grænser. En overgang kan kun optage en senere prognosetime.
+
+Gendannelsen og beviset for lagrede rådata kan vælge 603-læseren, når den nye familie vælges. Læseren kommer fra den offentligt leverede vejrhentning #467. De syntetiske plan- og genlæsningsprøver afviser manglende privatlivsmigration, et ekstra SQL-forslag og forkert checkpointidentitet. Det faktiske PostgreSQL-forløb, det normale Copernicus-udtræk, aktivering af familien og offentlig virkning afventer.
+
 ## 6. december — strømpile for en senere nu-time
 
 Den udgivne side viste vindpile uden strømpile i kortets nu-visning. Den viste time lå efter prognosens start, hvor den lille landingspakke ikke har starttimens hovedzonepositioner. Kandidaten sender i det tilfælde den viste times eksisterende, verificerede kystdelspakke til pilelaget. Den normale grænse for pile pr. udsnit og kontrollen af vandpositioner består. Direkte læsning af den udgivne time gav 209 gyldige strømpositioner før kortets visningsgrænser. GitHub og offentlig visning med rettelsen afventer.

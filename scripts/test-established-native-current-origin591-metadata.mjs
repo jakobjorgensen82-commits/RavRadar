@@ -7,7 +7,7 @@ import {withAuthenticated591PredecessorSource,withSource594CodeParent,withSource
 import {assertFrozen591CompactRuntimeContracts} from './lib/assistant-public591-runtime-contracts.mjs';
 import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_SCALAR597_LATER_H0_SUCCESSOR as SCALAR,
   UNISSUED_ASSISTANT_AFTER597_SUCCESSOR as AFTER597,INACTIVE_ASSISTANT_AFTER598_SUCCESSOR as AFTER598,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR as AFTER599,
-  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR as AFTER601} from './lib/assistant-later-h0-successor-source.mjs';
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR as AFTER601,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC} from './lib/assistant-later-h0-successor-source.mjs';
 import {assertFrozen591LaterOriginMetadata} from './lib/established-native-current-origin.mjs';
 import {assertAssistantOriginalRuntimeContracts} from './assistant-later-h0-runtime-transition.mjs';
 import {privateRuntimeContractHashes} from './private-production-runtime-workflow.mjs';
@@ -22,7 +22,7 @@ await withAuthenticated591PredecessorSource(async root=>{
   const descriptor={contractHashes:originalContracts};
   const checkpoint={modelBinding:originalI,candidateGRollbackCompanion:{modelBinding:originalC}};
   const currentContracts=await privateRuntimeContractHashes();
-  if ([SCALAR,AFTER597,AFTER598,AFTER599,AFTER601].includes(ACTIVE)) {
+  if ([SCALAR,AFTER597,AFTER598,AFTER599,AFTER601,BALTIC].includes(ACTIVE)) {
     await withSource594CodeParent(async root594 => {
       const original594 = await import(pathToFileURL(path.join(root594,'scripts/private-production-runtime-workflow.mjs')).href);
       const frozen594Contracts = await original594.privateRuntimeContractHashes({repositoryRoot:root594});
@@ -59,7 +59,9 @@ await withAuthenticated591PredecessorSource(async root=>{
             'Whole genuine594/597 persisted ABI differs only by its scalar597 T metadata');
           assert.equal(assertAssistantOriginalRuntimeContracts(frozen597Contracts,currentContracts),true);
         });
-      }else assert.equal(assertAssistantOriginalRuntimeContracts(frozen594Contracts,currentContracts),true);
+      }else if(ACTIVE!==BALTIC){
+        assert.equal(assertAssistantOriginalRuntimeContracts(frozen594Contracts,currentContracts),true);
+      } // Baltic pairs with genuine603 in the current routing test.
     });
   } else {
     assert.equal(await assertAssistantOriginalRuntimeContracts(originalContracts,currentContracts),true);

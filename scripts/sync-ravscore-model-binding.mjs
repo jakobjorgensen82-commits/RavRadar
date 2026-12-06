@@ -19,7 +19,8 @@ import {ASSISTANT_LATER_H0_BINDING,ASSISTANT_LATER_H0_ALIASES,assistantLaterH0Mi
   SCALAR597_LATER_H0_ALIASES,requireScalar597LaterH0Output,
   ASSISTANT_AFTER597_ALIASES,requireAssistantAfter597Output,
   ASSISTANT_AFTER598_ALIASES,requireAssistantAfter598Output,ASSISTANT_AFTER599_ALIASES,requireAssistantAfter599Output,
-  ASSISTANT_AFTER601_ALIASES,ASSISTANT_AFTER601_BINDING,ASSISTANT_AFTER601_OUTPUT,assistantAfter601Migration,readAssistantAfter601CanonicalSource}
+  ASSISTANT_AFTER601_ALIASES,ASSISTANT_AFTER601_BINDING,ASSISTANT_AFTER601_OUTPUT,assistantAfter601Migration,readAssistantAfter601CanonicalSource,
+  BALTIC_TEMPERATURE_ALIASES,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}
   from './lib/assistant-later-h0-successor-source.mjs';
 import {
   assertRavScoreModelBinding,
@@ -280,6 +281,7 @@ const AFTER599_CHECKPOINT_ALIASES=Object.freeze([
   ...ASSISTANT_LATER_H0_ALIASES,...NATIVE_ORIGINAL_CONTINUITY_ALIASES.slice(0,2),
 ]);
 const AFTER601_CHECKPOINT_ALIASES=Object.freeze([...ASSISTANT_AFTER601_ALIASES,...AFTER599_CHECKPOINT_ALIASES]);
+const BALTIC_TEMPERATURE_CHECKPOINT_ALIASES=Object.freeze([...BALTIC_TEMPERATURE_ALIASES,...AFTER601_CHECKPOINT_ALIASES]);
 
 function pinnedCheckpointInspectionView(source,pins,aliases,family){
   assert.equal(typeof source,'string');
@@ -314,6 +316,10 @@ function canonicalSetupSource(binding,candidateBinding,continuationHash){
   const matches=expected=>actual.I===expected.I&&actual.C===expected.C&&actual.T===expected.T;
   // Source setup can be generated before this family is selected in production.
   if(matches(ASSISTANT_AFTER601_BINDING))return AFTER601_SETUP_SOURCE;
+  if(matches(INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.binding)){
+    INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireOutput();
+    return INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  }
   ACTIVE.requireOutput();
   assert(matches(ACTIVE.requireBinding()),'RavScore setup requires one exact C/I/T source family');
   return ACTIVE;
@@ -323,7 +329,7 @@ export function checkpointMetadataCasBlock(source, binding, candidateBinding, co
   const profile=canonicalSetupSource(binding,candidateBinding,continuationHash);
   assert(['assistant-public587-successor','assistant-public588-successor','assistant-public590-successor',
     'assistant-public591-successor','assistant-installed593-origin591-successor',
-    'scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(profile.sourcePhase),
+    'scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor','baltic-temperature-successor'].includes(profile.sourcePhase),
   'ASSISTANT_SYNC_UNKNOWN_SOURCE_PHASE');
   const label = `supabase/migrations/${profile.migration().filename} checkpoint metadata CAS`;
   const outer = exactGeneratedBlock(source, CHECKPOINT_METADATA_CAS_MARKER, label);
@@ -331,7 +337,9 @@ export function checkpointMetadataCasBlock(source, binding, candidateBinding, co
   // comments too. Validate both complete immutable definitions before removing
   // them from this current-binding-only inspection view. The returned SQL still
   // contains every original byte; no alias is rebound, hidden or rewritten.
-  let currentView=profile.sourcePhase==='assistant-after601-successor'
+  let currentView=profile===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR
+    ?pinnedCheckpointInspectionView(source,profile.requireOutput(),BALTIC_TEMPERATURE_CHECKPOINT_ALIASES,'Baltic temperature')
+    :profile.sourcePhase==='assistant-after601-successor'
     ?assistantAfter601CheckpointInspectionView(source):profile.sourcePhase==='assistant-after599-successor'
     ?assistantAfter599CheckpointInspectionView(source):profile.sourcePhase==='assistant-after598-successor'
     ?assistantAfter598CheckpointInspectionView(source):profile.sourcePhase==='assistant-mixed-after597-successor'

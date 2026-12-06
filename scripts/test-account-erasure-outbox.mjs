@@ -6,6 +6,60 @@ import {readAccountErasureSource,verifyAccountErasureCatalogMetadata,accountEras
  readAccountInactivitySource,verifyAccountInactivityCatalogMetadata,accountInactivityCatalogQuery,verifyInstalledAccountInactivitySchema,verifyAccountInactivityCheckReference,ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS}
  from './verify-account-erasure-schema.mjs';
 const source=readAccountErasureSource();
+
+async function verifyInstalledBalticAccountLedger(cutover, laterAppMigrations) {
+ const path=await import('node:path');
+ const {tmpdir}=await import('node:os');
+ const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR:profile}=await import('./lib/assistant-later-h0-successor-source.mjs');
+ const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS:automatic}=await import('./lib/account-automatic-off-source.mjs');
+ assert.equal(cutover.DEFAULT_CUTOVER_SOURCE_PHASE,profile.sourcePhase);
+ const required=cutover.REQUIRED_CUTOVER_MIGRATIONS;
+ assert.deepEqual(required,[...cutover.assistantAfter601RequiredMigrations(),profile.migration()]);
+ const original=[...required,cutover.CHECKPOINT_SCALAR_WALK_MIGRATION];
+ const installed=[cutover.TRIP_ERASURE_RECOVERY_SQL,...automatic,
+  cutover.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,cutover.CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,...laterAppMigrations];
+ const header='Local | Remote | Time (UTC)\n';
+ const rows=(entries,{remoteOnly=false,pending,omitted}={})=>entries
+  .filter(({version})=>version!==omitted)
+  .map(({version})=>(remoteOnly?'':version)+' | '+(version===pending?'':version)+' | synthetic\n').join('');
+ const ledger=(options={})=>header+rows([...original,...installed],options);
+ const noop='DRY RUN: migrations will *not* be pushed to the database.\nRemote database is up to date.';
+ const parent=await fs.promises.realpath(tmpdir());
+ const workdir=await fs.promises.mkdtemp(path.join(parent,'rr-account-ledger-604-'));
+ try{
+  const {migrationsDirectory}=await cutover.prepareTemporarySupabaseCutoverWorkdir({workdir});
+  const historicalOption=laterAppMigrations.length?'includeAccountNoticeDeliverySource':'includeAutomaticAccountOffSource';
+  await assert.rejects(cutover.prepareTemporarySupabaseCutoverWorkdir({
+   workdir:path.join(workdir,'legacy-plan'),[historicalOption]:true,
+  }));
+  const hydrated=await cutover.hydrateTemporaryRemoteMigrationHistory({
+   workdir,migrationListText:header+rows(original)+rows(installed,{remoteOnly:true}),
+  });
+  assert.deepEqual(hydrated.placeholders,[]);
+  for(const {filename} of installed){
+   const staged=await fs.promises.readFile(path.join(migrationsDirectory,filename),'utf8');
+   const originalSql=await fs.promises.readFile(new URL('../supabase/migrations/'+filename,import.meta.url),'utf8');
+   assert.equal(staged,originalSql.replaceAll('\r\n','\n'));
+  }
+  const plan=migrationListText=>cutover.assertSupabaseMigrationPlan({migrationListText,dryRunText:noop,migrationsDirectory});
+  assert.deepEqual((await plan(ledger())).pendingVersions,[]);
+  assert.deepEqual(cutover.assertSupabaseMigrationsApplied(ledger()).appliedVersions,required.map(({version})=>version));
+  for(const {version} of installed){
+   assert.throws(()=>cutover.assertSupabaseMigrationsApplied(ledger({pending:version})));
+  }
+  await assert.rejects(plan(ledger({omitted:profile.migration().version})),/required local migration|Missing exact assistant/);
+  const predecessor=laterAppMigrations[0]??cutover.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
+  await assert.rejects(plan(ledger({omitted:predecessor.version})),/requires|installed/);
+  const last=installed.at(-1);
+  await fs.promises.appendFile(path.join(migrationsDirectory,last.filename),'\n-- changed\n');
+  await assert.rejects(plan(ledger()),{code:'ERR_ASSERTION'});
+ }finally{
+  const owned=await fs.promises.realpath(workdir);
+  assert.equal(path.dirname(owned),parent);
+  assert(path.basename(owned).startsWith('rr-account-ledger-604-'));
+  await fs.promises.rm(owned,{recursive:true,force:true});
+ }
+}
 test('native precommit rollback SQL preserves actual dollar delimiters before the normal runner',()=>{
  const generated=accountErasurePrecommitFailureSql(source.sql);
  const block="do $$begin raise exception 'SYNTHETIC_ERASURE_PRECOMMIT';end;$$;\ncommit;\n";
@@ -331,9 +385,15 @@ test('current79 app qualification CLI refuses before transport without the norma
  }
 });
 
-test('active after601 treats all OFF account migrations as installed dependencies',async()=>{
+test('the active ledger treats OFF account migrations as installed dependencies',async()=>{
  const path=await import('node:path'),os=await import('node:os');
  const cutover=await import('./integrated-cutover-readiness.mjs');
+ if(cutover.DEFAULT_CUTOVER_SOURCE_PHASE==='baltic-temperature-successor'){
+  const app=[...cutover.ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS,cutover.ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION];
+  assert.deepEqual(cutover.REQUIRED_CUTOVER_MIGRATIONS.slice(66,69),app);
+  await verifyInstalledBalticAccountLedger(cutover,[]);
+  return;
+ }
  assert.equal(cutover.DEFAULT_CUTOVER_SOURCE_PHASE,'assistant-after601-successor');
  const required=cutover.assistantAfter601RequiredMigrations();
  const app=[...cutover.ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS,cutover.ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION];
@@ -563,7 +623,7 @@ test('automatic OFF workflow has one bounded write followed by authoritative rea
   for(let index=1;index<admissionOrder.length;index++)assert(migration.indexOf(admissionOrder[index])>migration.indexOf(admissionOrder[index-1]));
 });
 
-test('account notice SQL alone is installable and the normal ledger admits it only once applied', async () => {
+test('account notice and related schema changes obey the active migration ledger', async () => {
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
   const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS} = await import('./lib/account-automatic-off-source.mjs');
@@ -572,6 +632,7 @@ test('account notice SQL alone is installable and the normal ledger admits it on
   const {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION:guard,readAccountSessionActivityGuardSql} = await import('./lib/account-session-activity-guard-source.mjs');
   const {STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION:share,readStatisticsPreferenceProfileShareSql} =
     await import('./lib/statistics-preference-profile-share-source.mjs');
+  const cutover = await import('./integrated-cutover-readiness.mjs');
   const {
     ACCOUNT_NOTICE_DELIVERY_MIGRATION: notice, CHECKPOINT_DISTINCT_PRIVACY_MIGRATION: privacy,
     CHECKPOINT_BOUNDED_PRIVACY_MIGRATION: bounded,
@@ -579,7 +640,12 @@ test('account notice SQL alone is installable and the normal ledger admits it on
     assertAccountNoticeDeliveryMigrationPlan, assertAccountSessionActivityGuardMigrationPlan,
     assertStatisticsPreferenceProfileShareMigrationPlan, assertSupabaseMigrationsApplied,
     hydrateTemporaryRemoteMigrationHistory, prepareTemporarySupabaseCutoverWorkdir,
-  } = await import('./integrated-cutover-readiness.mjs');
+  } = cutover;
+  if (cutover.DEFAULT_CUTOVER_SOURCE_PHASE === 'baltic-temperature-successor') {
+    const {ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission} = await import('./lib/account-session-activity-guard-source.mjs');
+    await verifyInstalledBalticAccountLedger(cutover,[notice,expert,backup,guard,share,admission]);
+    return;
+  }
   const temp = await fs.promises.mkdtemp(join(tmpdir(), 'ravradar-notice-ledger-'));
   try {
     const targeted = await prepareTemporarySupabaseCutoverWorkdir({

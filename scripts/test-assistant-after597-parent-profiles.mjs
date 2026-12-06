@@ -10,7 +10,7 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-predecessor'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-predecessor','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_PREDECESSOR_MODE=currentArguments[0]==='--after601-predecessor';
@@ -154,7 +154,20 @@ async function verifyNormalContinuationData(t,{withSource,head,assertionPath,ass
   if(family==='601')await assert.rejects(archivedLoader(assertionPath),/Undeclared or closed capsule module/);
 }
 
-if(AFTER601_PREDECESSOR_MODE){
+if(currentArguments[0]==='--baltic-temperature-current'){
+  test('the Baltic transition uses the immutable published 603 source',async()=>{
+    const [{SOURCE603_ORIGINAL_DATA_PROFILE:source},{source603OriginalPredecessor:reader}]=await Promise.all([
+      import('./check-assistant-later-h0-predecessor-source.mjs'),import('./lib/authenticated-frozen586-predecessor.mjs'),
+    ]);
+    const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
+    assert.equal(profile.originalStateFamily,'603');
+    assert.equal(profile.before.I,source.integrated);
+    assert.equal(profile.before.C,source.candidate);
+    assert.equal(profile.before.T,source.runtimeContracts.continuationStateContractSha256);
+    await assert.rejects(reader.withSource(()=>{ throw Error('unexpected source read'); },{head:source.head}));
+    await assert.rejects(reader.read({family:'601'}),/SOURCE603_PREDECESSOR_ARGUMENTS/);
+  });
+}else if(AFTER601_PREDECESSOR_MODE){
   const [{SOURCE601_ORIGINAL_DATA_PROFILE:profile},{source601OriginalPredecessor:reader}]=await Promise.all([
     import('./check-assistant-later-h0-predecessor-source.mjs'),
     import('./lib/authenticated-frozen586-predecessor.mjs'),

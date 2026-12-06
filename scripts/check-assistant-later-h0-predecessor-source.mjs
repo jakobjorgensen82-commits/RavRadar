@@ -11,7 +11,7 @@ import {promisify} from 'node:util';
 const execute=promisify(callbackExec);
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 function fixedSource(profile){
-  assert(profile===FROZEN586||profile===FROZEN587||profile===FROZEN588||profile===FROZEN590||profile===FROZEN591||profile===SOURCE594_CODE_PROFILE||profile===SOURCE594_ORIGINAL_DATA_PROFILE||profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE||profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE||profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE||profile===SOURCE601_ORIGINAL_DATA_PROFILE,'FROZEN_SOURCE_UNKNOWN_PROFILE');
+  assert(profile===FROZEN586||profile===FROZEN587||profile===FROZEN588||profile===FROZEN590||profile===FROZEN591||profile===SOURCE594_CODE_PROFILE||profile===SOURCE594_ORIGINAL_DATA_PROFILE||profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE||profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE||profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE||profile===SOURCE601_ORIGINAL_DATA_PROFILE||profile===SOURCE603_ORIGINAL_DATA_PROFILE,'FROZEN_SOURCE_UNKNOWN_PROFILE');
   const HEAD=profile.head,TREE=profile.tree;
 const C='scripts/rollback-assets/ravscore-model-bundle.generated.js';
 const I='js/core/ravscore-model-bundle.generated.js';
@@ -402,9 +402,11 @@ export async function assertSource599OriginSnapshotData(options) {
 }
 `;
 
-const ASSERTION_SUFFIX=profile===SOURCE601_ORIGINAL_DATA_PROFILE
-  ?SOURCE_599_ASSERTION_SUFFIX.replaceAll('source599OriginData','source601OriginData')
-    .replaceAll('assertSource599OriginSnapshotData','assertSource601OriginSnapshotData').replaceAll('SOURCE_599_','SOURCE_601_')
+const recentOriginalRelease=profile===SOURCE603_ORIGINAL_DATA_PROFILE?603:profile===SOURCE601_ORIGINAL_DATA_PROFILE?601:null;
+const ASSERTION_SUFFIX=recentOriginalRelease!==null
+  ?SOURCE_599_ASSERTION_SUFFIX.replaceAll('source599OriginData',`source${recentOriginalRelease}OriginData`)
+    .replaceAll('assertSource599OriginSnapshotData',`assertSource${recentOriginalRelease}OriginSnapshotData`)
+    .replaceAll('SOURCE_599_',`SOURCE_${recentOriginalRelease}_`)
   :profile===SOURCE599_ORIGINAL_DATA_PROFILE?SOURCE_599_ASSERTION_SUFFIX:profile===SOURCE598_ORIGINAL_DATA_PROFILE?SOURCE_598_ASSERTION_SUFFIX:profile===SOURCE597_ORIGINAL_DATA_PROFILE?SOURCE_597_ASSERTION_SUFFIX:profile===SOURCE594_ORIGINAL_DATA_PROFILE?SOURCE_594_ASSERTION_SUFFIX:profile===FROZEN591?ORIGINAL_591_ASSERTION_SUFFIX:profile===FROZEN590?ORIGINAL_590_ASSERTION_SUFFIX:profile===FROZEN588?ORIGINAL_588_ASSERTION_SUFFIX:profile===FROZEN586?ORIGINAL_586_ASSERTION_SUFFIX:
   assertionNames.reduce((source,[before,after])=>{assert(source.includes(before));return source.replaceAll(before,after);},ORIGINAL_586_ASSERTION_SUFFIX);
 if(profile===FROZEN587)assert.equal([...assertionNames].reverse().reduce(
@@ -482,7 +484,8 @@ async function withSource(useVerifiedSource){
       if(!written.has(file))await materialize(file);
     }
     await exactTree(root,[...written].sort(),index,gitReference);
-    const builderArgs=profile===SOURCE601_ORIGINAL_DATA_PROFILE?['--assistant-after599','--check']:
+    const builderArgs=profile===SOURCE603_ORIGINAL_DATA_PROFILE?['--assistant-after601','--check']:
+      profile===SOURCE601_ORIGINAL_DATA_PROFILE?['--assistant-after599','--check']:
       (profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE)?['--assistant-after598','--check']:
       (profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE)?['--assistant-after597','--check']:
       (profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE)?['--scalar597-later-h0','--check']:
@@ -773,6 +776,36 @@ export const SOURCE601_ORIGINAL_DATA_PROFILE=Object.freeze({
     continuationStateContractSha256:'e1eb1f8e40b33ec3ab6c7459a7fb43d0eb369a1f0dd6aa8a867c65da7f0a5b34'}),
 });
 
+// Published #467 supplies the trusted reader code. Individual authenticated
+// runtime descriptors continue to identify their own actual producer commit.
+export const SOURCE603_ORIGINAL_DATA_PROFILE=Object.freeze({
+  head:'29565f3ac3e652a41c5d0a5038bfd7c10e84dde4',
+  tree:'1ea90c3e1cca2f28f450150dda647b7f65a30970',
+  originSha256:'47786af23c226d73cade115839dbc85acfef58700974ed3abc554d88c5148575',
+  partPipelineSha256:SOURCE601_ORIGINAL_DATA_PROFILE.partPipelineSha256,
+  candidateFiles:93,integratedFiles:92,
+  builder:'scripts/build-assistant-later-h0-successor.mjs',
+  builderChecked:'Præcis originalbevarende 601-kilde, migration og invers genlæsning består.',
+  assertion:'scripts/lib/established-native-current-origin-603-assertion.mjs',
+  temporaryPrefix:'rr-source-a603-data-',
+  candidate:'d9a31d8fd49c4e6455894756354a7dbcd0be2ae3f4f176fbcfcf6246e6b45c7e',
+  integrated:'256a750c1b04207d2d494afe3657bf3eb2d611e142a00ab6d125b79bc44b040f',
+  additionalMigrations:Object.freeze([...SOURCE601_ORIGINAL_DATA_PROFILE.additionalMigrations,
+    Object.freeze({path:'supabase/migrations/20261117180000_account_inactivity_notice_off.sql',
+      sha256:'37a8d38041b9d04ebb1f72ed4dfb95df8d72ada071fff2a88d8a04a0fc782bd3'}),
+    Object.freeze({path:'supabase/migrations/20261117180100_account_native_activity_capture_off.sql',
+      sha256:'1612acb8b50e4bad1532f0543df0fd148d417bb4e58816761f62944594ebe0b4'}),
+    Object.freeze({path:'supabase/migrations/20261122200000_account_native_activity_receipt_off.sql',
+      sha256:'5b8197f95afd8a2896cba7f0d8cfacb0b4db85d0d847bd129e748a342453c6b6'}),
+    Object.freeze({path:'supabase/migrations/20261125045214_assistant_after601_original601_bound_successor.sql',
+      sha256:'51d1a6f90be2d0ba969bd248f3026891e78bacee56e6d1d20b2110114d967427'})]),
+  runtimeContracts:Object.freeze({
+    continuationStateContractSha256:'5727f060e28abce3a95082a4f969422e147d9804b909b764df892b9d36ea0fb9',
+    fullRuntimeContractSha256:SOURCE601_ORIGINAL_DATA_PROFILE.runtimeContracts.fullRuntimeContractSha256,
+    publicProjectionContractSha256:'24e95d442450769ff233e42aa4b100842c353c8d28735defbbfef5d5457c99ec',
+  }),
+});
+
 // Hver fast profil ejer sin cache; samme relative sti kan aldrig genbruge den anden familie.
 const source586=fixedSource(FROZEN586),source587=fixedSource(FROZEN587),source588=fixedSource(FROZEN588);
 export async function withAuthenticated586PredecessorSource(useVerifiedSource){
@@ -916,6 +949,7 @@ export async function withSource598OriginalDataSource(callback){
 const source599Code=fixedSource(SOURCE599_CODE_PROFILE);
 const source599OriginalData=fixedSource(SOURCE599_ORIGINAL_DATA_PROFILE);
 export const withSource601OriginalDataSource=fixedSource(SOURCE601_ORIGINAL_DATA_PROFILE);
+export const withSource603OriginalDataSource=fixedSource(SOURCE603_ORIGINAL_DATA_PROFILE);
 export function assertSource599CodeSourceSelected(){
   assert.equal(arguments.length,0,'No caller-selected599 CODE source');
   const source=SOURCE599_CODE_SOURCE_PROVENANCE;
