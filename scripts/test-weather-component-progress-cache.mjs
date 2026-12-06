@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { compareAuthenticatedCompactProgress, sealTerminalWeatherProgressStage, weatherComponentProgressCache,
   withAuthenticatedWeatherProgress,
   WEATHER_PROGRESS_CIPHER_PATH, WEATHER_PROGRESS_MAX_CIPHER_BYTES } from './weather-component-progress-cache.mjs';
@@ -1126,6 +1127,23 @@ test('compact checkpoints recover exact DMI sidecars only under the explicitly m
   assert.deepEqual(proof, { snapshotKey, originalBaselineBundle: protectedBundleSha256,
     cipherBytes: cipherBytes.length, cipherSha256: crypto.createHash('sha256').update(cipherBytes).digest('hex'),
     members: proof.members, identical: proof.members, different: 0, absent: 0 });
+  const measured = await compareAuthenticatedCompactProgress({ ...detached, measureUnproved: true }, members => {
+    const retained = new Map(members.map(entry => [entry.relativePath, entry]));
+    const member = retained.get(files.dmiCandidate);
+    retained.delete(files.dmiCandidate);
+    let unprovedPaths;
+    const counts = compareProtectedProgressMembers(members, new Map(), retained, null, (_summary, paths) => {
+      unprovedPaths = paths;
+    });
+    assert.deepEqual(unprovedPaths, [member.relativePath]);
+    return { ...counts, unprovedPaths };
+  });
+  const remainderInventory = Buffer.from(JSON.stringify([{ relativePath: files.dmiCandidate, bytes: candidate.length,
+    sha256: crypto.createHash('sha256').update(candidate).digest('hex') }]) + '\n');
+  assert.deepEqual(measured.remainder, { members: 1, originalBytes: candidate.length, inventoryBytes: remainderInventory.length,
+    gzipBytes: gzipSync(Buffer.concat([remainderInventory, candidate]), { level: 1 }).length });
+  assert.equal(measured.identical, measured.members - 1);
+  assert.equal(measured.absent, 1);
   assert.equal(compared, 1);
   await assert.rejects(compareAuthenticatedCompactProgress({ ...detached, snapshotKey: snapshotKey.replace(/-1$/, '-2') }, measure),
     { message: 'SNAPSHOT_KEY_MISMATCH' });
