@@ -1,3 +1,9 @@
+## 6. december — samme kodetræ ved genberegnet prøvesammenfletning
+
+PR #1278 havde to forskellige GitHub-prøvesammenfletninger med identisk kodetræ og identiske forældre i samme rækkefølge. Kørsel #2019 valgte den fulde vej i kontrollen af GitHubs sammenfletningsreference. Et nyt commit-id alene kan udløse dette stop.
+
+Den lokale kandidat genlæser begge commits direkte hos GitHub ved forskellige id'er. Den normale korte vej kan kun fortsætte, hvis kodetræet og de to forældre er identiske. Efter prøverne genlæses både prøvesammenfletningen og hovedgrenens aktuelle id direkte. Flyttet hovedgren, ændret PR-kode, andet sammenflettet indhold eller manglende bevis giver afslag. Målrettet lokal prøve er gennemført. GitHub-kvalifikation og afprøvning i det normale forløb afventer.
+
 ## 6. december — Copernicus-temperatur fra det nye øverste lag
 
 Copernicus' officielle Østersødata i udgaverne `202411` og `202611` har øverste lag på 0,5016462206840515 m i både temperaturgitter og havmaske. Læserens eksisterende krav om præcis 0,5 m afviser laget. Direkte kontrol af `202611` viste matchende statisk og dynamisk celle ved Kollund Strand og 114 af 114 temperaturtimer i prognosens første 114 timer. Den nye maske markerer fortsat Bouet, Hennedal og Sølyst som land.
