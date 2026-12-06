@@ -129,6 +129,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   ],
   publicI18n:['node scripts/test-public-cold-start-4.0.303.mjs'],
   zoneInfoPanel:[MAP_FORECAST_PANEL_SOURCE_TEST],
+  mapArrows:['node scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
   publicUI:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-ravscore-public-browser-closure.mjs',
@@ -356,7 +357,7 @@ const PATH_AREAS=freeze({
     'scripts/test-fixed-account-activity-hook.mjs',
     'scripts/test-account-guarded-coverage-proof.mjs',
   ],
-  accountSchemaFixture:[ACCOUNT_SCHEMA_FIXTURE],
+  accountSchemaFixture:[ACCOUNT_SCHEMA_FIXTURE,'scripts/verify-account-automatic-off-schema.mjs'],
   accountInactivityNotice:[
     'supabase/functions/_shared/account-inactivity-notice.js',
     'supabase/functions/_shared/inactivity-notice-mail.mjs',
@@ -400,6 +401,7 @@ const PATH_AREAS=freeze({
   ],
   publicI18n:['js/i18n.js'],
   zoneInfoPanel:['js/ui/info-panel.js','scripts/test-map-forecast-panel.mjs'],
+  mapArrows:['scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
     'js/services/data-service.js',

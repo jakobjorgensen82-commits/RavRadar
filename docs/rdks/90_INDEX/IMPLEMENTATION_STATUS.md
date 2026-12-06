@@ -1,3 +1,15 @@
+## 6. december — strømpile for en senere nu-time
+
+Den udgivne side viste vindpile uden strømpile i kortets nu-visning. Den viste time lå efter prognosens start, hvor den lille landingspakke ikke har starttimens hovedzonepositioner. Kandidaten sender i det tilfælde den viste times eksisterende, verificerede kystdelspakke til pilelaget. Den normale grænse for pile pr. udsnit og kontrollen af vandpositioner består. Direkte læsning af den udgivne time gav 209 gyldige strømpositioner før kortets visningsgrænser. GitHub og offentlig visning med rettelsen afventer.
+
+## 6. december — kontoprøvens låsekontrol
+
+Kørsel #85 stoppede før login, fordi prøveforbindelsen ikke kunne bekræfte den nødvendige sessionslås. Kandidaten beholder den skrivefri skemakontrol og aflæser to rettighedsflag på den forbindelse, der senere skal holde låsen. Aflæsningen bruger en fast SELECT med to booleske værdier. Den reelle lås i selve transaktionen skal fortsat tages. Ingen databaseændring eller tildeling af rettigheder indgår i kandidaten. Produktionsprøven afventer.
+
+## 6. december — cacheoprydning efter den almindelige vejrudgivelse
+
+Vejrkørsel #465 udgav den nye prognose. GitHub afviste derefter det skrivefri opslag af cacheforbruget med HTTP 502, så den gamle råcache blev bevaret. Kandidaten genlæser forbruget én gang ved 502, 503 eller 504. Ved fortsat afslag stopper oprydningen sikkert. Lokal kontraktprøve dækker første afslag efterfulgt af gyldig aflæsning og to afslag. GitHub-kontrol og almindelig driftsverifikation afventer.
+
 ## 6. december — prognosekontrollen i admin
 
 Sitetesten viste nul kystdele, fordi den læste et felt fra den tidligere pakkeform. Testen aflæser nu det verificerede antal og henter en zonepakke med fremtidige timer gennem zonepanelets normale læser. Den lokale læser er kontrolleret mod en udgivet prognose med 210 zoner, 673 kystdele og 115 fremtidige timer i den afprøvede zone. Testen skriver ingen produktionsdata. GitHub-kontrol og offentlig sitetest med rettelsen afventer.
