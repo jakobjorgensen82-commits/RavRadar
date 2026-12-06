@@ -1367,10 +1367,11 @@ async function transport(url,options){
     ref:'refs/pull/'+selectedPr+'/merge',
     object:{type:'commit',sha:(state.movedEventMerge||state.movedOnlyGitMergeRef)&&rows.length?'e'.repeat(40):currentEventMerge().sha},
   });
-  if(route===repo+'/git/ref/heads/main')return Response.json({
-    ref:'refs/heads/main',
-    object:{type:'commit',sha:state.movedMainUnderStaleProjection?'e'.repeat(40):currentEventMerge().parents[0].sha},
-  });
+  if(route===repo+'/git/ref/heads/main'){
+    assert.equal(options.headers['Cache-Control'],'no-cache');
+    return Response.json({ref:'refs/heads/main',
+      object:{type:'commit',sha:state.movedMainUnderStaleProjection?'e'.repeat(40):currentEventMerge().parents[0].sha}});
+  }
   if(route===actions+'/runs/'+selectedRun)return Response.json(run(true));
   if(route===actions+'/runs/'+selectedRun+'/attempts/1/jobs?per_page=100')return Response.json({total_count:1,jobs:[jobs(true)]});
   const match=new RegExp('^'+actions+'/artifacts/([0-9]+)/zip$').exec(route);
@@ -2422,11 +2423,14 @@ try{
   assert(observedRoutes.includes(repo+'/git/ref/heads/main'));
   cases++;scenarios.push('a delayed PR merge projection verifies the event against the exact Git ref before and after the targets');
 
-  configure(positiveHead);baselinePlan=positivePlan;
-  state.staleMergeProjection=true;state.movedMainUnderStaleProjection=true;rebuildMaps();
-  await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED/);
-  assert.equal(rows.length,baselinePlan.commands.length);
-  cases++;scenarios.push('a delayed PR projection and stale merge ref cannot hide a moved main branch');
+  for(const staleMergeProjection of [true,false]){
+    configure(positiveHead);baselinePlan=positivePlan;
+    state.staleMergeProjection=staleMergeProjection;state.movedMainUnderStaleProjection=true;rebuildMaps();
+    await assert.rejects(coordinate(),/SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED/);
+    assert.equal(rows.length,baselinePlan.commands.length);
+    cases++;
+  }
+  scenarios.push('both a delayed and an apparently matching PR projection refuse a moved main branch');
 
   const target='scripts/test-source-current-contracts.mjs';
   assert(targetFiles.includes(target));

@@ -16,9 +16,35 @@ import {inverseSourceImpactDmiPython,SOURCE_IMPACT_DMI_PYTHON_REVIEW,SOURCE_IMPA
 import {verifyWorkflow,inverseSourceBeforePostgresWorkflow,inverseCandidatePublicSourceRunLine,
   CURRENT_JOB,AFTER_JOB,verifyReviewed90Workflow} from './national584-source-evidence.mjs';
 import {inverseCurrent586PhaseUpload} from './native-postgres-evidence.mjs';
-import {formatSourcePlanFallback} from './source-targeted-producer.mjs';
+import {assertTargetedEventMergeBinding,formatSourcePlanFallback} from './source-targeted-producer.mjs';
 
 // Read-only normal caller/contract target. No source suite, SQL, API or provider.
+{
+  const eventMergeSha='a'.repeat(40),regeneratedSha='b'.repeat(40),expectedRef='refs/pull/1278/merge';
+  const event={sha:eventMergeSha,tree:{sha:'c'.repeat(40)},parents:[{sha:'d'.repeat(40)},{sha:'e'.repeat(40)}]};
+  const regenerated={...event,sha:regeneratedSha};
+  const reads=[];
+  const readMergeRef=async()=>({ref:expectedRef,object:{type:'commit',sha:regeneratedSha}});
+  const readMergeCommit=async sha=>{reads.push(sha);return sha===eventMergeSha?event:regenerated;};
+  const check={pullMergeSha:regeneratedSha,expectedRef,eventMergeSha,readMergeRef,readMergeCommit};
+  await assertTargetedEventMergeBinding(check);
+  await assertTargetedEventMergeBinding({...check,pullMergeSha:eventMergeSha,finalRead:true});
+  assert.deepEqual(reads,[eventMergeSha,regeneratedSha,eventMergeSha,regeneratedSha]);
+  await assertTargetedEventMergeBinding({...check,pullMergeSha:eventMergeSha});
+  assert.equal(reads.length,4,'The unchanged event takes the existing fast path');
+  for(const changed of [{tree:{sha:'f'.repeat(40)}},{parents:[...event.parents].reverse()},
+    {parents:[{sha:'f'.repeat(40)},event.parents[1]]},{parents:[event.parents[0],{sha:'f'.repeat(40)}]},
+    {sha:eventMergeSha}]){
+    await assert.rejects(assertTargetedEventMergeBinding({...check,finalRead:true,
+      readMergeCommit:async sha=>sha===eventMergeSha?event:{...regenerated,...changed}}),
+      /SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
+  }
+  await assert.rejects(assertTargetedEventMergeBinding({...check,finalRead:true,
+    readMergeCommit:async()=>{throw new Error('Merge metadata unavailable');}}),/SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED/);
+  await assert.rejects(assertTargetedEventMergeBinding({...check,pullMergeSha:'f'.repeat(40),finalRead:true}),
+    /SOURCE_TARGETED_EVENT_MERGE_PROJECTION_CONFLICT/);
+}
+
 const liveSource=fs.readFileSync(new URL('../.github/workflows/validate-pull-request.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 assert.equal(verifyCurrentSourceWorkflow(liveSource).historicalNational,false);
 {

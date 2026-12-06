@@ -181,15 +181,33 @@ function freshPostTargetReader(){
   };
 }
 
-export async function assertTargetedEventMergeBinding({pullMergeSha,expectedRef,eventMergeSha,readMergeRef,finalRead=false}){
+function verifiedMergeTreeAndParents(commit,sha){
+  assert(commit?.sha===sha&&oid(commit.tree?.sha)&&Array.isArray(commit.parents)&&commit.parents.length===2,
+    'SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');
+  const parents=commit.parents.map(parent=>parent?.sha);
+  assert(parents.every(oid)&&parents[0]!==parents[1],'SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');
+  return [commit.tree.sha,...parents];
+}
+
+export async function assertTargetedEventMergeBinding({pullMergeSha,expectedRef,eventMergeSha,readMergeRef,readMergeCommit,finalRead=false}){
   assert(oid(eventMergeSha),'SOURCE_TARGETED_EVENT_MERGE_SHA_INVALID');
   if(pullMergeSha===eventMergeSha&&!finalRead)return;
   // The PR projection can lag the event. At the final check, require the
   // current ref even when the projection still echoes the event SHA.
   const actual=await readMergeRef();
-  assert(actual?.ref===expectedRef&&actual.object?.type==='commit'&&actual.object.sha===eventMergeSha,
+  const currentMergeSha=actual?.object?.sha;
+  assert(actual?.ref===expectedRef&&actual.object?.type==='commit'&&oid(currentMergeSha),
     'SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');
-  if(finalRead)assert(pullMergeSha===null||pullMergeSha===eventMergeSha,
+  if(currentMergeSha!==eventMergeSha){
+    // GitHub can regenerate a test merge with new commit metadata. A change
+    // in the actual tree or either ordered parent still requires new proof.
+    assert(typeof readMergeCommit==='function','SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');
+    try{
+      const [event,current]=await Promise.all([readMergeCommit(eventMergeSha),readMergeCommit(currentMergeSha)]);
+      assert.deepEqual(verifiedMergeTreeAndParents(current,currentMergeSha),verifiedMergeTreeAndParents(event,eventMergeSha));
+    }catch{throw new Error('SOURCE_TARGETED_EVENT_MERGE_REF_UNVERIFIED');}
+  }
+  if(finalRead)assert(pullMergeSha===null||pullMergeSha===eventMergeSha||pullMergeSha===currentMergeSha,
     'SOURCE_TARGETED_EVENT_MERGE_PROJECTION_CONFLICT');
 }
 
@@ -211,7 +229,7 @@ export async function coordinateTargetedSourceProducer(){
   assert.equal(arguments.length,0,'SOURCE_TARGETED_PRODUCER_NO_OVERRIDES');
   const env=process.env,head=env.SOURCE_GATE_HEAD_SHA;
   let current,content,impactPlan,cumulativeImpactPlan,changeBase,baseline,get,jobRoute,pullRoute,pull,
-    eventMergeSha,eventMergeRef,eventMergeRefRoute,frontierDiscovery,frontierAccess;
+    eventMergeSha,eventMerge,eventMergeRef,eventMergeRefRoute,frontierDiscovery,frontierAccess;
   let preflightStage='LOCAL_CONTEXT';
   try{
     assert.equal(env.GITHUB_EVENT_NAME,'pull_request');assert.equal(env.GITHUB_REPOSITORY,ORIGIN.repository);
@@ -235,11 +253,16 @@ export async function coordinateTargetedSourceProducer(){
     assert.equal(env.GITHUB_REF,eventMergeRef);
     preflightStage='EVENT_MERGE_SHA';
     assert(oid(eventMergeSha));
+    const readMergeCommit=async sha=>{
+      const result=await get(repo+'/git/commits/'+sha);
+      if(sha===eventMergeSha)eventMerge=result;
+      return result;
+    };
     preflightStage='EVENT_MERGE_BINDING';
     await assertTargetedEventMergeBinding({pullMergeSha:pull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
-      readMergeRef:()=>get(eventMergeRefRoute)});
+      readMergeRef:()=>get(eventMergeRefRoute),readMergeCommit});
     preflightStage='EVENT_MERGE_READ';
-    const eventMerge=await get(repo+'/git/commits/'+eventMergeSha);
+    eventMerge??=await readMergeCommit(eventMergeSha);
     preflightStage='EVENT_MERGE_PARENTS';
     assert.equal(eventMerge.sha,eventMergeSha);
     assert(Array.isArray(eventMerge.parents)&&eventMerge.parents.length===2);
@@ -446,15 +469,15 @@ export async function coordinateTargetedSourceProducer(){
   assert.equal(freshPull.head?.repo?.full_name,current.repository);
   assert.equal(freshPull.base?.repo?.full_name,current.repository);assert.equal(freshPull.base?.ref,'main');
   assert.equal(currentJob(await finalGet('JOB',jobRoute),current),current.jobId);
+  const readCurrentRef=assistantPublic591Reader();
   await assertTargetedEventMergeBinding({pullMergeSha:freshPull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
-    readMergeRef:()=>finalGet('MERGE_REF',eventMergeRefRoute),finalRead:true});
-  if(freshPull.merge_commit_sha===null){
-    // While GitHub recalculates the PR projection, the merge ref may still
-    // point to the event commit even if main has moved on.
-    const mainRef=await finalGet('MAIN_REF',`/repos/${current.repository}/git/ref/heads/main`);
-    assert(mainRef?.ref==='refs/heads/main'&&mainRef.object?.type==='commit'
-      &&mainRef.object.sha===changeBase.pullBaseCommit,'SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED');
-  }
+    readMergeRef:()=>readCurrentRef(eventMergeRefRoute,{revalidate:true}),
+    readMergeCommit:async sha=>sha===eventMergeSha?eventMerge:finalGet('MERGE_COMMIT',
+      `/repos/${current.repository}/git/commits/${sha}`),finalRead:true});
+  // Both PR projections can still represent an older base during regeneration.
+  const mainRef=await readCurrentRef(`/repos/${current.repository}/git/ref/heads/main`,{revalidate:true});
+  assert(mainRef?.ref==='refs/heads/main'&&mainRef.object?.type==='commit'
+    &&mainRef.object.sha===changeBase.pullBaseCommit,'SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED');
   assert(isDeepStrictEqual(controlReview,
     readCurrentChangeReview(freshPull,reviewInput(),changeBase.pullBaseCommit)),
     'SOURCE_TARGETED_CONTROL_REVIEW_MOVED');
