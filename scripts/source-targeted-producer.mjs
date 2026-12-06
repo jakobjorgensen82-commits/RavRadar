@@ -159,11 +159,9 @@ function freshPostTargetReader(){
   const fetchImpl=globalThis.fetch;
   const get=assistantPublic591Reader({fetchImpl:async(url,options)=>{
     try{
-      const response=await fetchImpl(url,{
-        ...options,headers:{...options.headers,'Cache-Control':'no-cache'},
-      });
+      const response=await fetchImpl(url,options);
       httpStatus=Number.isInteger(response.status)&&response.status>=100&&response.status<=599?response.status:0;
-      category=httpStatus===200?'HTTP_OK_BODY_OR_JSON_FAILED':'HTTP_STATUS_FAILED';return response;
+      category=response.ok?'HTTP_OK_BODY_OR_JSON_FAILED':'HTTP_STATUS_FAILED';return response;
     }catch(error){
       category=error?.name==='TimeoutError'?'FETCH_TIMEOUT':error?.name==='AbortError'?'FETCH_ABORT'
         :['UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT',
@@ -174,11 +172,7 @@ function freshPostTargetReader(){
   }});
   return async(phase,route)=>{
     category='REQUEST_NOT_STARTED';httpStatus=0;
-    try{
-      const value=await get(route);
-      assert.equal(httpStatus,200);
-      return value;
-    }catch(error){
+    try{return await get(route);}catch(error){
       // Only closed categories and a bounded status; never raw transport data.
       try{console.error('SOURCE_TARGETED_POSTCHECK '+JSON.stringify({phase,category,httpStatus}));}
       catch{ /* A failed diagnostic must preserve the original rejection. */ }
@@ -475,12 +469,23 @@ export async function coordinateTargetedSourceProducer(){
   assert.equal(freshPull.head?.repo?.full_name,current.repository);
   assert.equal(freshPull.base?.repo?.full_name,current.repository);assert.equal(freshPull.base?.ref,'main');
   assert.equal(currentJob(await finalGet('JOB',jobRoute),current),current.jobId);
+  // Explicit revalidation also works with the earlier authenticated transport.
+  const readFreshRef=assistantPublic591Reader({fetchImpl:async(url,options)=>{
+    const response=await globalThis.fetch(url,{
+      ...options,headers:{...options.headers,'Cache-Control':'no-cache'},
+    });
+    if(response.status!==200){
+      response.body?.cancel().catch(()=>{});
+      throw new Error('SOURCE_TARGETED_REF_REVALIDATION_FAILED');
+    }
+    return response;
+  }});
   await assertTargetedEventMergeBinding({pullMergeSha:freshPull.merge_commit_sha,expectedRef:eventMergeRef,eventMergeSha,
-    readMergeRef:()=>finalGet('MERGE_REF',eventMergeRefRoute),
+    readMergeRef:()=>readFreshRef(eventMergeRefRoute),
     readMergeCommit:async sha=>sha===eventMergeSha?eventMerge:finalGet('MERGE_COMMIT',
       `/repos/${current.repository}/git/commits/${sha}`),finalRead:true});
   // Both PR projections can still represent an older base during regeneration.
-  const mainRef=await finalGet('MAIN_REF',`/repos/${current.repository}/git/ref/heads/main`);
+  const mainRef=await readFreshRef(`/repos/${current.repository}/git/ref/heads/main`);
   assert(mainRef?.ref==='refs/heads/main'&&mainRef.object?.type==='commit'
     &&mainRef.object.sha===changeBase.pullBaseCommit,'SOURCE_TARGETED_EVENT_MERGE_BASE_MOVED');
   assert(isDeepStrictEqual(controlReview,
