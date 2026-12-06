@@ -1,3 +1,7 @@
+## 6. december — forbindelsen bag kontoprøven
+
+Kontoprøven tjekker nu de nødvendige låse- og læserettigheder på den databaseforbindelse, som det beskyttede kontoforløb bruger.
+
 ## 4.0.603 — prognosekontrollen i admin
 
 Den samlede sitetest aflæser antallet af verificerede kystdele korrekt og henter en offentlig zoneprognose gennem den almindelige læser.

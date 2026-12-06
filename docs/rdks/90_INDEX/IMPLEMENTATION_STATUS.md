@@ -1,3 +1,7 @@
+## 6. december — kontoprøvens låsekontrol
+
+Kørsel #85 stoppede før login, fordi prøveforbindelsen ikke kunne bekræfte den nødvendige sessionslås. Kandidaten beholder den skrivefri skemakontrol og aflæser to rettighedsflag på den forbindelse, der senere skal holde låsen. Aflæsningen bruger en fast SELECT med to booleske værdier. Den reelle lås i selve transaktionen skal fortsat tages. Ingen databaseændring eller tildeling af rettigheder indgår i kandidaten. Produktionsprøven afventer.
+
 ## 6. december — prognosekontrollen i admin
 
 Sitetesten viste nul kystdele, fordi den læste et felt fra den tidligere pakkeform. Testen aflæser nu det verificerede antal og henter en zonepakke med fremtidige timer gennem zonepanelets normale læser. Den lokale læser er kontrolleret mod en udgivet prognose med 210 zoner, 673 kystdele og 115 fremtidige timer i den afprøvede zone. Testen skriver ingen produktionsdata. GitHub-kontrol og offentlig sitetest med rettelsen afventer.
