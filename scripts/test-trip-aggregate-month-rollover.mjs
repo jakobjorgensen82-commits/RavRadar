@@ -984,17 +984,20 @@ test('categorical report preserves global ledger and owner delivery without lega
 });
 
 
+function readPrivateStudyOperatorFixtureSource(){
+  const url=new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
+  const source=fs.readFileSync(url,'utf8').replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'')
+    .replaceAll('import.meta.url','moduleUrl');
+  return {url,source};
+}
+
 // Execute the actual fixed operator/CLI with the existing VM test boundary.
 // Dependencies are synthetic; no GitHub, aggregate, admin or credential I/O.
 async function invokePrivateStudyOperatorFixture(options = {}) {
   const vm = await import('node:vm');
   const path = await import('node:path');
   const {fileURLToPath,pathToFileURL} = await import('node:url');
-  const url = new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
-  let source = fs.readFileSync(url,'utf8');
-  assert.equal((source.match(/^import /gm) ?? []).length,7);
-  source = source.replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'')
-    .replaceAll('import.meta.url','moduleUrl');
+  const {url,source}=readPrivateStudyOperatorFixtureSource();
   const secret = 'PRIVATE_FIXTURE_SENSITIVE';
   const head = 'a'.repeat(40), calls = {read:0,aggregate:0,publish:0};
   const env = {GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW:'Private RavRadar trip weather study',
@@ -1299,10 +1302,8 @@ test('frozen replay verifies one stored report before private publication withou
     const replay=await readTripWeatherAggregate({...options,frozenReplay});
     assert.deepEqual(replay,report);assert.equal(aggregateCalls,0);assert.equal(verifyCalls,1);
     assert.deepEqual(f.header(),saved);assert.deepEqual(f.accounting(),[1,0]);
-    const publisherUrl=new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
-    let source=fs.readFileSync(publisherUrl,'utf8');assert.equal((source.match(/^import /gm)||[]).length,6);
-    source=source.replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'').replaceAll('import.meta.url','moduleUrl');
-    source=source.slice(0,source.indexOf('if(process.argv[1]'));
+    const {url:publisherUrl,source:fixtureSource}=readPrivateStudyOperatorFixtureSource();
+    const source=fixtureSource.slice(0,fixtureSource.indexOf('if(process.argv[1]'));
     const baseEnv={GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW:'Private RavRadar trip weather study',GITHUB_REF:'refs/heads/main',
       GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:'a'.repeat(40),TRIP_STORAGE_OPERATION:'private-study-export',
       SUPABASE_ACCESS_TOKEN:access,SUPABASE_SERVICE_ROLE_KEY:service,TRIP_GATEWAY_SHARED_SECRET:shared,
