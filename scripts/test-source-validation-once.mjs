@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import {buildSourceValidationPlan,expandSourceCommands,runSourceValidation,
   sourceCommandsForChangedPaths,isOnlyReleaseVersionChange,SOURCE_BINDING_PREFLIGHT} from './validate-source-once.mjs';
+import {ACTIVE_ASSISTANT_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}
+  from './lib/assistant-later-h0-successor-source.mjs';
 const scripts=JSON.parse(fs.readFileSync('package.json','utf8')).scripts;
 const plan=buildSourceValidationPlan(scripts);
 assert.deepEqual(plan.preflight,[...SOURCE_BINDING_PREFLIGHT]);
@@ -87,8 +89,11 @@ assert.deepEqual(sourceCommandsForChangedPaths(['scripts/native-postgres-evidenc
 assert(sourceCommandsForChangedPaths(['js/services/rav-assistant-public-help.js'])
   .includes('node --test scripts/test-assistant-ui-error-boundary.mjs'),
   'Public help-only changes must execute the normal whole UI caller contract');
-assert.deepEqual(sourceCommandsForChangedPaths(['scripts/test-assistant-after597-sync-binding.mjs']),
-  expandSourceCommands(scripts,'test:assistant-later-h0-source').filter(command=>command.includes('/test-assistant-after597-sync-binding.mjs')));
+const syncBindingFixture='scripts/test-assistant-after597-sync-binding.mjs';
+const syncBindingCommands=ACTIVE_ASSISTANT_SUCCESSOR===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR
+  ?['node '+syncBindingFixture+' --baltic-temperature-current']
+  :expandSourceCommands(scripts,'test:assistant-later-h0-source').filter(command=>command.includes(syncBindingFixture));
+assert.deepEqual(sourceCommandsForChangedPaths([syncBindingFixture]),syncBindingCommands);
 assert(!sourceCommandsForChangedPaths(['supabase/functions/ravradar-assistant/index.ts'])
   .some(command=>command.includes('test-fixed-assistant-failure-log-20261101.mjs')));
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/read-fixed-assistant-failure-log-20261101.mjs']),

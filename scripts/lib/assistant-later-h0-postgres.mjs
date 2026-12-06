@@ -33,14 +33,16 @@ import {ASSISTANT_LATER_H0_BEFORE as OLD,ASSISTANT_LATER_H0_ALIASES as ALIASES,
   requireAssistantAfter598Binding,requireAssistantAfter598Output,requireAssistantAfter598Release,
   assistantAfter598Migration,readAssistantAfter598CanonicalSource,assertAssistantAfter598CheckpointInverse,ASSISTANT_AFTER599_BEFORE,ASSISTANT_AFTER599_ALIASES,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR,requireAssistantAfter599Binding,requireAssistantAfter599Output,requireAssistantAfter599Release,assistantAfter599Migration,readAssistantAfter599CanonicalSource,assertAssistantAfter599CheckpointInverse}
   from './assistant-later-h0-successor-source.mjs';
-import {ASSISTANT_AFTER599_DATABASE_LEDGER,ASSISTANT_AFTER601_ALIASES,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR}
+import {ASSISTANT_AFTER599_DATABASE_LEDGER,ASSISTANT_AFTER601_ALIASES,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,
+  BALTIC_TEMPERATURE_ALIASES,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}
   from './assistant-later-h0-successor-source.mjs';
 import {readAccountErasureSource,accountErasureCatalogQuery,verifyAccountErasureCatalogMetadata,
   readAccountInactivitySource,accountInactivityCatalogQuery,verifyAccountInactivityCatalogMetadata}
   from '../verify-account-erasure-schema.mjs';
 import {buildFixedNativeActivityReceiptQuery,readFixedNativeActivityReceiptSource}
   from './account-native-activity-receipt-source.mjs';
-import {SOURCE601_ORIGINAL_DATA_PROFILE,withSource601OriginalDataSource}
+import {SOURCE601_ORIGINAL_DATA_PROFILE,withSource601OriginalDataSource,
+  SOURCE603_ORIGINAL_DATA_PROFILE,withSource603OriginalDataSource}
   from '../check-assistant-later-h0-predecessor-source.mjs';
 import {currentMemoryWarmupPreservationInventorySql} from './current-memory-warmup-postgres.mjs';
 import {expectedCheckpointCasContract,expectedTripBindingPolicy,assistantLaterH0RequiredMigrations,
@@ -564,8 +566,9 @@ create table public.observations(id bigint primary key,user_id uuid references a
   await psql('insert into supabase_migrations.schema_migrations values('+literal(ASSISTANT_AFTER599_DATABASE_LEDGER.maximumVersion)+');');
 }
 
-function readFrozen601TestSource(file){
-  const {head,tree}=SOURCE601_ORIGINAL_DATA_PROFILE;
+function readFrozenCheckpointTestSource(file,profile=SOURCE601_ORIGINAL_DATA_PROFILE){
+  assert(profile===SOURCE601_ORIGINAL_DATA_PROFILE||profile===SOURCE603_ORIGINAL_DATA_PROFILE);
+  const {head,tree}=profile;
   const env=Object.fromEntries(['PATH','Path','SystemRoot','WINDIR','TEMP','TMP','LANG','LC_ALL']
     .filter(key=>typeof process.env[key]==='string').map(key=>[key,process.env[key]]));
   const git=(...args)=>execFileSync('git',['-C',ROOT,'-c','protocol.allow=never',...args],{
@@ -576,8 +579,8 @@ function readFrozen601TestSource(file){
   return git('cat-file','blob',head+':'+file);
 }
 
-async function frozen601CheckpointFactory(repositoryRoot){
-  const text=readFrozen601TestSource('scripts/test-protected-ravscore-continuation-checkpoint.mjs');
+async function frozenCheckpointFactory(repositoryRoot,profile=SOURCE601_ORIGINAL_DATA_PROFILE){
+  const text=readFrozenCheckpointTestSource('scripts/test-protected-ravscore-continuation-checkpoint.mjs',profile);
   const slice=(start,end)=>{
     assert.equal(text.split(start).length,2);
     assert.equal(text.split(end).length,2);
@@ -600,14 +603,20 @@ async function frozen601CheckpointFactory(repositoryRoot){
     'import { '+names+' } from '+JSON.stringify(pathToFileURL(path.join(repositoryRoot,file)).href)+';').join('\n')+'\n'+recipe
     +'\nexport {sourceDocumentAt,atHour,saveRavScoreContinuationCheckpoint,ravScoreModelBinding,candidateGRollbackModelBinding,CURRENT_CONTINUATION_IMPLEMENTATION_SHA256};';
   const factory=await import('data:text/javascript;base64,'+Buffer.from(program).toString('base64'));
-  assert.equal(factory.ravScoreModelBinding().modelBundleSha256,AFTER601.before.I);
-  assert.equal(factory.candidateGRollbackModelBinding().modelBundleSha256,AFTER601.before.C);
-  assert.equal(factory.CURRENT_CONTINUATION_IMPLEMENTATION_SHA256,AFTER601.before.T);
+  assert.equal(factory.ravScoreModelBinding().modelBundleSha256,profile.integrated);
+  assert.equal(factory.candidateGRollbackModelBinding().modelBundleSha256,profile.candidate);
+  assert.equal(factory.CURRENT_CONTINUATION_IMPLEMENTATION_SHA256,profile.runtimeContracts.continuationStateContractSha256);
   return factory;
 }
 
 const nativeLedgerRows=async psql=>JSON.parse(await psql(
   'select json_agg(version order by version) from supabase_migrations.schema_migrations;'));
+
+function readNativeTripBindingPolicy(psql){
+  return psql("select (select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_score_quality_allowed(text,jsonb)'::regprocedure)"
+    +"||E'\\n-- calibration-truth-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_calibration_truth_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure)"
+    +"||E'\\n-- binding-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_binding_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure);");
+}
 
 async function readNative601AccountOff(psql,app,inactivity,append){
   const manual=JSON.parse(await psql(accountErasureCatalogQuery));
@@ -672,11 +681,11 @@ export async function compareAssistantAfter601Successor(options){
   assert.equal(await psql(currentMemoryWarmupPreservationInventorySql('original-bank')),bank);
   assert.equal(await psql(accountRowsSql()),accounts);
 
-  const originalProfile=JSON.parse(readFrozen601TestSource('data/admin/ravscore-profile-selection.json'));
+  const originalProfile=JSON.parse(readFrozenCheckpointTestSource('data/admin/ravscore-profile-selection.json'));
   assert.equal(originalProfile.sourceVersion,'4.0.601');
   assert.equal(originalProfile.modelBundleSha256,AFTER601.before.I);
   await withSource601OriginalDataSource(async repositoryRoot=>{
-    const factory=await frozen601CheckpointFactory(repositoryRoot);
+    const factory=await frozenCheckpointFactory(repositoryRoot);
     for(const [name,hour] of [['same',49],['newer',50]]){
       assert.equal(factory.atHour(hour),atHour(hour));
       const stem=path.join(root,ASSISTANT_AFTER601_NATIVE_PROFILE.oldPrefix+name);
@@ -722,6 +731,124 @@ export async function compareAssistantAfter601Successor(options){
     accountOffCatalogPreserved:true,predecessorExecutedInSameHost:true,
     parentCodeHead:SOURCE601_ORIGINAL_DATA_PROFILE.head,allHistoricalMigrationsExecuted:false,
     productionInstalledHistoryEvidence:false};
+}
+
+export async function exerciseBalticTemperatureSuccessor({psql,runSql,root,sourceDocumentAt,atHour,saveCheckpoint}){
+  assert.equal(arguments.length,1);
+  const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  const next=profile.requireBinding(),pins=profile.requireOutput(),migration=profile.migration();
+  const {version,C,I,T}=profile.before;
+  const parentModelBinding={version,C,I,T};
+  assert.equal(await psql("select current_user || ':' || current_database() || ':' || current_setting('listen_addresses');"),
+    'rr_native_test:postgres:');
+  assert.equal(await psql("select to_regclass('public.admin_documents') is null and inet_server_addr() is null;"),'t');
+  const [before,after,sql]=await Promise.all([
+    profile.readPredecessorCanonicalSource(),profile.readCanonicalSource(),
+    fs.readFile(path.join(ROOT,'supabase/migrations',migration.filename),'utf8'),
+  ]);
+  assert.equal(sha(before.canonicalSource),profile.before.canonicalSha256);
+  assert.equal(sha(after.canonicalSource),pins.canonicalSha256);
+  assert.equal(sha(sql),pins.migrationSha256);
+  assertAssistantLaterH0TransactionBounds(sql);
+
+  // Build just the authoritative installed checkpoint surface in the owned DB.
+  // The ledger below declares the fixture prerequisites and does not attest a
+  // production install or a replay of the unrelated historical migrations.
+  await psql(`create schema auth; create schema extensions; create schema supabase_migrations;
+create extension pgcrypto with schema extensions;
+create role service_role nologin bypassrls;
+create role anon nologin; create role authenticated nologin;
+grant usage on schema public,auth to service_role,anon,authenticated;
+create function auth.role() returns text language sql stable as $$ select current_setting('request.jwt.claim.role',true) $$;
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+create table supabase_migrations.schema_migrations(version text primary key);
+create table public.admin_documents(document_key text primary key,payload jsonb not null,
+  version bigint not null default 1,updated_by uuid,updated_at timestamptz not null default now());
+create table public.admin_document_versions(document_key text,payload jsonb,version bigint,created_by uuid);
+alter table public.admin_documents enable row level security;
+alter table public.admin_document_versions enable row level security;
+create policy fixture_admin_read on public.admin_documents for select to authenticated using (true);
+create table public.native_checkpoint_payloads(name text primary key,payload jsonb not null);
+grant select on public.admin_documents,public.admin_document_versions to service_role,authenticated;
+grant select on public.native_checkpoint_payloads to service_role,anon,authenticated;`);
+  await psql(before.canonicalSource);
+  await psql(`create trigger native_checkpoint_version before update on public.admin_documents
+  for each row execute function public.version_admin_document();`);
+  const predecessors=[version,CHECKPOINT_SCALAR_WALK_MIGRATION.version,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version,
+    CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version,profile.databaseBefore.version];
+  await psql('insert into supabase_migrations.schema_migrations values '+predecessors.map(value=>'('+literal(value)+')').join(',')+';');
+
+  const fixture=async(name,hour,make,save,repositoryRoot)=>{
+    const sourcePath=path.join(root,name+'-source.json'),checkpointPath=path.join(root,name+'-checkpoint.json');
+    await fs.writeFile(sourcePath,JSON.stringify(make(hour,'rr-native-baltic-temperature')),{flag:'wx'});
+    await save({sourcePath,checkpointPath,repositoryRoot});
+    const text=await fs.readFile(checkpointPath,'utf8');
+    assert(!text.includes('$baltic_temperature_fixture$'));
+    await psql('insert into public.native_checkpoint_payloads values('+literal(name)+',$baltic_temperature_fixture$'
+      +text+'$baltic_temperature_fixture$::jsonb);');
+    return JSON.parse(text);
+  };
+  const original=await withSource603OriginalDataSource(async repositoryRoot=>{
+    const old=await frozenCheckpointFactory(repositoryRoot,SOURCE603_ORIGINAL_DATA_PROFILE);
+    assert.equal(old.atHour(49),atHour(49));
+    return fixture('baltic-original',49,old.sourceDocumentAt,old.saveRavScoreContinuationCheckpoint,repositoryRoot);
+  });
+  const same=await fixture('baltic-same',49,sourceDocumentAt,saveCheckpoint,ROOT);
+  const later=await fixture('baltic-later',50,sourceDocumentAt,saveCheckpoint,ROOT);
+  profile.assertCheckpointInverse(original,same,next);
+  const storedDigest="select encode(extensions.digest(convert_to(row_to_json(d)::text,'UTF8'),'sha256'),'hex')"
+    +" from public.admin_documents d where document_key="+literal(KEY)+";";
+  await psql(reset('baltic-original'));
+  const oldDigest=await psql(storedDigest);
+  assert.match(oldDigest,/^[0-9a-f]{64}$/);
+  const role=(name)=>`set request.jwt.claim.role='${name}';set role ${name};`;
+  const readContract=async()=>JSON.parse(await psql(role('service_role')+'select public.'+CP+'contract();'));
+  const oldContract=await expectedCheckpointBoundedPrivacyContract();
+  const previousReadback=await readContract();
+  assert.equal(previousReadback.appliedMigrationVersion,'20260920220000');
+  assert.deepEqual(previousReadback.checkpointContract,{id:oldContract.id,definition:oldContract.definition});
+  assert(Object.values(previousReadback.checks).every(value=>value===true));
+
+  await psql(sql);
+  await psql('insert into supabase_migrations.schema_migrations values('+literal(migration.version)+');');
+  assert.equal(await psql(storedDigest),oldDigest);
+  const expected=await expectedCheckpointCasContract({sourcePhase:profile.sourcePhase});
+  assert.equal(expected.sha256,pins.checkpointContractSha256);
+  assert.deepEqual(await readContract(),{...previousReadback,appliedMigrationVersion:migration.version,
+    checkpointContract:{id:expected.id,definition:expected.definition}});
+  const bindingPolicy=await expectedTripBindingPolicy({sourcePhase:profile.sourcePhase});
+  assert.equal(sha(await readNativeTripBindingPolicy(psql)),bindingPolicy.sha256);
+  const alias=BALTIC_TEMPERATURE_ALIASES[1].name;
+  const originalPayload="(select payload from native_checkpoint_payloads where name='baltic-original')";
+  assert.equal(await psql('select public.'+alias+'('+originalPayload+','+literal(atHour(49))+');'),'t');
+  assert.equal(await psql(role('authenticated')+"select count(*) from admin_documents where document_key='"+KEY+"';"),'0');
+  for(const name of ['anon','authenticated']){
+    assert.equal(await psql("select has_function_privilege('"+name+"','public."+alias+"(jsonb,timestamptz)','execute');"),'f');
+  }
+  const invoke=(name,hour,expectedVersion,subject='service_role')=>runSql(role(subject)+'select '+CAS+'('
+    +expectedVersion+','+literal(atHour(hour))+',(select payload from native_checkpoint_payloads where name='+literal(name)+'));');
+  for(const [name,hour,expectedVersion,subject,sqlState] of [
+    ['baltic-same',49,1,'service_role','22023'],
+    ['baltic-later',50,0,'service_role','40001'],
+    ['baltic-later',50,1,'anon','42501'],
+  ]){
+    const result=await invoke(name,hour,expectedVersion,subject);
+    assert.notEqual(result.code,0);assert.equal(result.sqlState,sqlState);
+    assert.equal(await psql(storedDigest),oldDigest);
+  }
+  assert.equal(await psql('select public.'+CP+"payload_valid(jsonb_set(payload,'{privacy,coordinates}','true'::jsonb,true),"
+    +literal(atHour(50))+") from native_checkpoint_payloads where name='baltic-later';"),'f');
+  const published=await invoke('baltic-later',50,1);
+  assert.equal(published.code,0);
+  assert.equal(JSON.parse(published.stdout).disposition,'updated');
+  assert.equal(await psql("select d.version=2 and d.payload=f.payload"
+    +" from public.admin_documents d join public.native_checkpoint_payloads f on f.name='baltic-later'"
+    +" where d.document_key="+literal(KEY)+";"),'t');
+  assert.equal(await psql('select count(*) from admin_document_versions;'),'0');
+  return {kind:'BALTIC_TEMPERATURE_SUCCESSOR_NATIVE',sqlExecuted:true,migrationVersion:migration.version,
+    migrationSha256:pins.migrationSha256,parentModelBinding,currentModelBinding:next,partCount:later.partCount,
+    priorRowPreserved:true,strictlyLaterOnly:true,wrongVersionRejected:true,privacyGuardRetained:true,
+    anonymousRejected:true,expectedCheckpointContract:true,actualPersistedGeneration:true};
 }
 
 function after597CanonicalShape(before,after,aliases){
@@ -1218,9 +1345,7 @@ async function compareFixedSuccessor(profile,options){
     phase='READBACK';const contract=JSON.parse(await psql("set request.jwt.claim.role='service_role';set role service_role;select public."+CP+'contract();'));
     assert.deepEqual(contract.checkpointContract,{id:expected.checkpoint.id,definition:expected.checkpoint.definition});
     assert(Object.values(contract.checks).every(value=>value===true));
-    const trip=await psql("select (select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_score_quality_allowed(text,jsonb)'::regprocedure)"
-      +"||E'\\n-- calibration-truth-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_calibration_truth_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure)"
-      +"||E'\\n-- binding-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_binding_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure);");
+    const trip=await readNativeTripBindingPolicy(psql);
     assert.equal(sha(trip),PINS.tripBindingPolicySha256);
     phase=profile===ASSISTANT_AFTER601_NATIVE_PROFILE?'ASSISTANT_AFTER601_INTERMEDIATE_RUNTIME':
       profile===ASSISTANT_AFTER599_NATIVE_PROFILE?'ASSISTANT_AFTER599_INTERMEDIATE_RUNTIME':profile===ASSISTANT_AFTER598_NATIVE_PROFILE?'ASSISTANT_AFTER598_INTERMEDIATE_RUNTIME':profile===ASSISTANT_AFTER597_NATIVE_PROFILE?'ASSISTANT_AFTER597_INTERMEDIATE_RUNTIME':'SCALAR597_INTERMEDIATE_RUNTIME';

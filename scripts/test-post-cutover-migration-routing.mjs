@@ -11,13 +11,13 @@ import {
 } from './prepare-code-only-public-runtime.mjs';
 import { validateSameReferencePrivateRuntimeSuccessor } from './protected-private-production-runtime.mjs';
 import { PRIVATE_RUNTIME_FILES,privateRuntimeContractHashes } from './private-production-runtime-workflow.mjs';
-import { assertAssistantOriginalRuntimeContracts } from './assistant-later-h0-runtime-transition.mjs';
+import { activeAssistantRuntimePredecessor, assertAssistantOriginalRuntimeContracts } from './assistant-later-h0-runtime-transition.mjs';
 import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_INSTALLED593_ORIGINAL591_SUCCESSOR as HISTORICAL,
   INACTIVE_SCALAR597_LATER_H0_SUCCESSOR as SCALAR,
   UNISSUED_ASSISTANT_AFTER597_SUCCESSOR as AFTER597,INACTIVE_ASSISTANT_AFTER598_SUCCESSOR as AFTER598,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR as AFTER599,
-  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR as AFTER601} from './lib/assistant-later-h0-successor-source.mjs';
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR as AFTER601,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC} from './lib/assistant-later-h0-successor-source.mjs';
 import {assertFrozen591CompactRuntimeContracts} from './lib/assistant-public591-runtime-contracts.mjs';
-import {FROZEN591_CODE_SOURCE_PROVENANCE as ORIGINAL591,SOURCE594_CODE_SOURCE_PROVENANCE as ORIGINAL594,withSource597CodeParent,withSource598CodeParent,withSource599CodeParent,withSource601OriginalDataSource}
+import {FROZEN591_CODE_SOURCE_PROVENANCE as ORIGINAL591,SOURCE594_CODE_SOURCE_PROVENANCE as ORIGINAL594,withSource597CodeParent,withSource598CodeParent,withSource599CodeParent,withSource601OriginalDataSource,SOURCE603_ORIGINAL_DATA_PROFILE}
   from './check-assistant-later-h0-predecessor-source.mjs';
 import {
   PRIVATE_PUBLIC_HOUR_DELIVERY_PACK_FILE,
@@ -28,7 +28,7 @@ import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
 
 // Actual normal contract computation, not an independently copied guard. This
 // exact genuine591 -> issued593 pair failed before suppliers in production.
-assert([HISTORICAL,SCALAR,AFTER597,AFTER598,AFTER599,AFTER601].includes(ACTIVE));
+assert([HISTORICAL,SCALAR,AFTER597,AFTER598,AFTER599,AFTER601,BALTIC].includes(ACTIVE));
 assert.equal(HISTORICAL.requireRelease(),'4.0.594');
 const currentContracts=await privateRuntimeContractHashes();
 const originalContracts={
@@ -43,15 +43,17 @@ const genuine594={
 };
 assert.notEqual(originalContracts.publicProjectionContractSha256,genuine594.publicProjectionContractSha256);
 assert.equal(assertFrozen591CompactRuntimeContracts(originalContracts,genuine594),true);
-if(ACTIVE===AFTER601||ACTIVE===AFTER599){
-  const withOriginal=ACTIVE===AFTER601?withSource601OriginalDataSource:withSource599CodeParent;
+if([AFTER599,AFTER601,BALTIC].includes(ACTIVE)){
+  const withOriginal=ACTIVE===BALTIC ? activeAssistantRuntimePredecessor().withSource
+    : ACTIVE===AFTER601 ? withSource601OriginalDataSource : withSource599CodeParent;
   await withOriginal(async frozen=>{
     const original=await import(pathToFileURL(path.join(frozen,'scripts/private-production-runtime-workflow.mjs')).href);
     const genuineOriginal=await original.privateRuntimeContractHashes({repositoryRoot:frozen});
-    assert.equal(genuineOriginal.continuationStateContractSha256,(ACTIVE===AFTER601?AFTER599:AFTER598).requireBinding().T);
+    const expectedOriginal=ACTIVE===BALTIC ? SOURCE603_ORIGINAL_DATA_PROFILE.runtimeContracts : {
+      ...genuine594,continuationStateContractSha256:(ACTIVE===AFTER601?AFTER599:AFTER598).requireBinding().T,
+    };
+    assert.deepEqual(genuineOriginal,expectedOriginal,'The genuine predecessor matches its issued runtime contracts');
     assert.equal(ACTIVE.before.T,genuineOriginal.continuationStateContractSha256);
-    assert.deepEqual({...genuine594,continuationStateContractSha256:genuineOriginal.continuationStateContractSha256},genuineOriginal,
-      'The genuine predecessor preserves the runtime and public contract hashes from 594');
     assert.notEqual(currentContracts.continuationStateContractSha256,genuineOriginal.continuationStateContractSha256);
     assert.equal(assertAssistantOriginalRuntimeContracts(genuineOriginal,currentContracts),true);
     for(const key of Object.keys(genuineOriginal)){

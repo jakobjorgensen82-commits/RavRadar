@@ -13,6 +13,17 @@ import { flowPointsFromForecastRecord } from './lib/flow-points-from-forecast-re
 import { buildFeggesundWaveInputProofEntry } from './lib/feggesund-wave-proxy.mjs';
 import { copernicusOfflineEnvironment } from './lib/copernicus-offline-environment.mjs';
 
+const argumentsAfterScript=process.argv.slice(2);
+const python=process.env.PYTHON??'python';
+if(argumentsAfterScript[0]==='--baltic-temperature'){
+  assert.equal(argumentsAfterScript.length,1);
+  for(const filename of ['./test-copernicus-weather-components.py','./test-copernicus-component-production.py'])
+    execFileSync(python,['-B',fileURLToPath(new URL(filename,import.meta.url))],
+      {stdio:'inherit',env:copernicusOfflineEnvironment()});
+  process.exit(0);
+}
+assert.equal(argumentsAfterScript.length,0);
+
 const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'rr-cp-index-test-'));
 try {
   assert.deepEqual(copernicusRetryableReasonCounts([
@@ -21,7 +32,6 @@ try {
     { status: 'RETRYABLE_ERROR', reason: 'CP_COMPONENT_SUBSET_FAILED /private/path' },
     { status: 'PARSED', reason: 'CP_COMPONENT_SUBSET_FAILED' },
   ]), { CP_COMPONENT_REQUEST_RETRYABLE_ERROR: 1, CP_COMPONENT_SUBSET_FAILED: 2 });
-  const python = process.env.PYTHON ?? 'python';
   execFileSync(python, ['-B', fileURLToPath(new URL('./test-copernicus-component-cursor.py', import.meta.url))],
     { stdio: 'pipe', env: copernicusOfflineEnvironment() });
   const runtimeEnvironment = { PATH: 'synthetic interpreter path', TEMP: 'synthetic temp',
@@ -95,6 +105,16 @@ try {
   assert.equal(hours[0].waveProvenance.provider, 'copernicus');
   assert.equal(hours[0].waveProvenance.status, 'verified');
   assert.equal(hours[0].waterTemperatureC, 10);
+  const temperatureSources = ['00', '01', '02'].map(hour => selectedCopernicusComponentRecord(adapterRuntime.index, {
+    part, validTime: `2026-09-19T${hour}:00:00Z`, component: 'waterTemperature',
+  }).source);
+  assert.deepEqual(temperatureSources.map(source => source.datasetVersion), ['202511', '202611', '202411']);
+  assert.equal(temperatureSources[1].verticalLayerM, 0.5016462206840515);
+  assert.equal(temperatureSources[1].spatialAdmission.witness.static.maskSurfaceDepthM, 0.5016462206840515);
+  const legacyPolicySha = 'sha256:b938cef3e25549ca8f3d300bd63e16c1c6ab2b8c5bc0e721ec7ce70504599126';
+  assert.equal(temperatureSources[0].spatialAdmission.policySha256, legacyPolicySha);
+  assert.equal(temperatureSources[2].spatialAdmission.policySha256, legacyPolicySha);
+  assert.notEqual(temperatureSources[1].spatialAdmission.policySha256, legacyPolicySha);
   assert.equal(hours[0].waterLevelCm, null, 'legacy reserve level is excluded by DMI-only policy');
   assert.equal(selectedCopernicusComponentRecord(adapterRuntime.index,
     { part, validTime: canonicalTime, component: 'waterLevel' }), null);

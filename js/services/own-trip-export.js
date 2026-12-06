@@ -1,5 +1,5 @@
-import { assertNoSensitiveTripData, CALIBRATION_FEATURE_FIELD_NAMES } from './calibration-eligibility.js?v=4.0.603';
-import { LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION } from './trip-evidence-contract.js?v=4.0.603';
+import { assertNoSensitiveTripData, CALIBRATION_FEATURE_FIELD_NAMES } from './calibration-eligibility.js?v=4.0.604';
+import { LEGACY_TRIP_EVIDENCE_SCHEMA_VERSION, TRIP_EVIDENCE_SCHEMA_VERSION } from './trip-evidence-contract.js?v=4.0.604';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX_EXPORT_BYTES = 20 * 1024 * 1024;

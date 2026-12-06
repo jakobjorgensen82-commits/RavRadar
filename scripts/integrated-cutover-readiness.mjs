@@ -42,7 +42,7 @@ import {ACCOUNT_STATISTICS_ASSISTANT_BINDING,accountStatisticsAssistantMigration
 // Controller-only source phase. Never import this module into model/kernel/pack.
 import {NATIVE_ORIGINAL_CONTINUITY_BINDING,NATIVE_ORIGINAL_CONTINUITY_BEFORE,
   nativeOriginalContinuityMigration,requireNativeOriginalContinuityOutput,
-  readNativeOriginalContinuityCanonicalSource,nativeOriginalContinuityCheckpointContractFromBase}
+  readNativeOriginalContinuityCanonicalSource,nativeOriginalContinuityCheckpointContractFromBase,nativeOriginalContinuityDefinition}
   from './lib/native-original-continuity-successor-source.mjs';
 import {ASSISTANT_LATER_H0_BINDING,ASSISTANT_LATER_H0_BEFORE,assistantLaterH0Migration,requireAssistantLaterH0Output,
   readAssistantLaterH0CanonicalSource,assistantLaterH0CheckpointContractFromBase,
@@ -66,7 +66,8 @@ import {ASSISTANT_LATER_H0_BINDING,ASSISTANT_LATER_H0_BEFORE,assistantLaterH0Mig
   assistantAfter597Migration,readAssistantAfter597CanonicalSource,assistantAfter597CheckpointContractFromBase,
   ASSISTANT_AFTER598_BINDING,ASSISTANT_AFTER598_BEFORE,requireAssistantAfter598Output,
   assistantAfter598Migration,readAssistantAfter598CanonicalSource,assistantAfter598CheckpointContractFromBase,ASSISTANT_AFTER599_BINDING,ASSISTANT_AFTER599_BEFORE,requireAssistantAfter599Output,assistantAfter599Migration,readAssistantAfter599CanonicalSource,assistantAfter599CheckpointContractFromBase,
-  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,assistantAfter601CheckpointContractFromBase}
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,assistantAfter601CheckpointContractFromBase,
+  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,balticTemperatureCheckpointContractFromBase}
   from './lib/assistant-later-h0-successor-source.mjs';
 import {STATISTICS_REVISION_MIGRATION,STATISTICS_REVISION_PREDECESSOR,buildStatisticsPreferenceRevision}
   from './build-statistics-preference-revision.mjs';
@@ -411,8 +412,12 @@ export const REQUIRED_CUTOVER_MIGRATIONS = Object.freeze([
   ...(ASSISTANT_AFTER599_BINDING === null ? [] : [ACCOUNT_ERASURE_APP_MIGRATION,assistantAfter599Migration()]),
   ...(ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR
     ? [...ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION,ACTIVE.migration()] : []),
+  ...(ACTIVE === INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR
+    ? [...ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION,
+      INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration(),ACTIVE.migration()] : []),
 ]);
 function migrationsForSourcePhase(sourcePhase) {
+  if(sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase)return balticTemperatureRequiredMigrations();
   assert(['native0600','current-memory-warmup','established-native-current-origin','last-mile-enclosure','account-statistics-assistant','native-original-continuity','assistant-later-h0','assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(sourcePhase));
   if (sourcePhase === 'assistant-after601-successor') return assistantAfter601RequiredMigrations();
   if (sourcePhase === 'assistant-after599-successor') return assistantAfter599RequiredMigrations();
@@ -437,6 +442,8 @@ function migrationsForSourcePhase(sourcePhase) {
 }
 function canonicalForSourcePhase(sourcePhase,migrationsDirectory) {
   migrationsForSourcePhase(sourcePhase); // Unknown phases fail before filesystem access.
+  if(sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase)
+    return INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.readCanonicalSource({migrationsDirectory});
   if(sourcePhase==='assistant-after601-successor')return INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.readCanonicalSource({migrationsDirectory});
   if(sourcePhase==='assistant-after599-successor')return readAssistantAfter599CanonicalSource({migrationsDirectory});
   if(sourcePhase==='assistant-after598-successor')return readAssistantAfter598CanonicalSource({migrationsDirectory});
@@ -773,6 +780,11 @@ export function assistantAfter601RequiredMigrations(){
   assert(next.version>applied.at(-1).version);
   return Object.freeze([...applied,next]);
 }
+function balticTemperatureRequiredMigrations(){
+  const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  profile.requireOutput();
+  return Object.freeze([...assistantAfter601RequiredMigrations(),profile.migration()]);
+}
 export function nativeOriginalContinuityRequiredMigrations(){
   requireNativeOriginalContinuityOutput(); // Explicit UNISSUED phase refuses before I/O.
   const previous=accountStatisticsAssistantRequiredMigrations();
@@ -852,6 +864,8 @@ const ASSISTANT_AFTER599_ROWS=Object.freeze({
 const ASSISTANT_AFTER601_ROWS=Object.freeze({
   required:assistantAfter601RequiredMigrations,before:INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.before,
   latestBefore:INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.databaseBefore.version});
+const BALTIC_TEMPERATURE_ROWS=Object.freeze({required:balticTemperatureRequiredMigrations,
+  before:INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.before});
 function assistantLaterH0Rows(migrationListText){
   return fixedAssistantRows(migrationListText,ISSUED_ASSISTANT587_ROWS);
 }
@@ -861,7 +875,7 @@ function fixedAssistantRows(migrationListText,profile,{
   allowPendingAccountSessionActivityGuard=false,allowPendingStatisticsPreferenceProfileShare=false,
   allowPendingAutomaticAdmission=false,
 }={}){
-  assert(profile===ISSUED_ASSISTANT587_ROWS||profile===PUBLIC587_SUCCESSOR_ROWS||profile===PUBLIC588_SUCCESSOR_ROWS||profile===PUBLIC590_SUCCESSOR_ROWS||profile===PUBLIC591_SUCCESSOR_ROWS||profile===INSTALLED593_ORIGINAL591_ROWS||profile===SCALAR597_LATER_H0_ROWS||profile===ASSISTANT_AFTER597_ROWS||profile===ASSISTANT_AFTER598_ROWS||profile===ASSISTANT_AFTER599_ROWS||profile===ASSISTANT_AFTER601_ROWS);
+  assert(profile===ISSUED_ASSISTANT587_ROWS||profile===PUBLIC587_SUCCESSOR_ROWS||profile===PUBLIC588_SUCCESSOR_ROWS||profile===PUBLIC590_SUCCESSOR_ROWS||profile===PUBLIC591_SUCCESSOR_ROWS||profile===INSTALLED593_ORIGINAL591_ROWS||profile===SCALAR597_LATER_H0_ROWS||profile===ASSISTANT_AFTER597_ROWS||profile===ASSISTANT_AFTER598_ROWS||profile===ASSISTANT_AFTER599_ROWS||profile===ASSISTANT_AFTER601_ROWS||profile===BALTIC_TEMPERATURE_ROWS);
   const required=profile.required();
   const rows=parseSupabaseMigrationList(migrationListText);
   const local=uniqueVersions(rows,'local'),remote=uniqueVersions(rows,'remote');
@@ -869,11 +883,12 @@ function fixedAssistantRows(migrationListText,profile,{
   const allowed=new Set(required.map(row=>row.version)),next=required.at(-1);
   // One ancillary OFF app migration; historical model profiles remain closed.
   const offVersions=new Set([ASSISTANT_AFTER598_ROWS,ASSISTANT_AFTER599_ROWS].includes(profile)?[ACCOUNT_ERASURE_APP_MIGRATION.version]:[]);
-  if(profile===ASSISTANT_AFTER601_ROWS){
+  if(profile===ASSISTANT_AFTER601_ROWS||profile===BALTIC_TEMPERATURE_ROWS){
+    const installed603=INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration().version;
     const {version}=CHECKPOINT_SCALAR_WALK_MIGRATION;
     offVersions.add(version);
     if(local.has(version)||remote.has(version)){
-      assert(local.has(version)&&remote.has(next.version),
+      assert(local.has(version)&&remote.has(installed603),
         'Checkpoint scalar walk requires exact local source and installed 603');
     }
     const tripVersion = TRIP_ERASURE_RECOVERY_SQL.version;
@@ -1193,6 +1208,29 @@ export async function assertAssistantAfter601MigrationPlan(options){
   return Object.freeze({pendingVersions:Object.freeze(pending),
     alreadyAppliedVersions:Object.freeze(required.filter(row=>remote.has(row.version)).map(row=>row.version))});
 }
+export async function assertBalticTemperatureMigrationPlan({migrationListText,dryRunText,migrationsDirectory=MIGRATIONS_DIRECTORY}){
+  assert.equal(arguments.length,1);
+  const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  const {required,local,remote}=fixedAssistantRows(migrationListText,BALTIC_TEMPERATURE_ROWS);
+  const installedPrivacy=[CHECKPOINT_SCALAR_WALK_MIGRATION,...CHECKPOINT_PRIVACY_MIGRATIONS];
+  for(const {version} of installedPrivacy)assert(local.has(version)&&remote.has(version),
+    'Baltic temperature requires the installed checkpoint privacy migrations');
+  await profile.readCanonicalSource({migrationsDirectory});
+  await inspectMigrationSources({migrationsDirectory,sourcePhase:profile.sourcePhase});
+  const next=required.at(-1),pending=[...local].filter(version=>!remote.has(version));
+  assert.deepEqual(pending,remote.has(next.version)?[]:[next.version]);
+  assert.deepEqual(parseSupabaseDryRunMigrationFilenames(dryRunText),pending.length?[next.filename]:[]);
+  return Object.freeze({pendingVersions:Object.freeze(pending),
+    alreadyAppliedVersions:Object.freeze(required.filter(row=>remote.has(row.version)).map(row=>row.version))});
+}
+function assertBalticTemperatureMigrationsApplied(migrationListText){
+  const {required,local,remote}=fixedAssistantRows(migrationListText,BALTIC_TEMPERATURE_ROWS);
+  assert(remote.has(required.at(-1).version),'BALTIC_TEMPERATURE_PREWRITE_ROUTE_REQUIRED');
+  for(const {version} of [CHECKPOINT_SCALAR_WALK_MIGRATION,...CHECKPOINT_PRIVACY_MIGRATIONS]){
+    assert(local.has(version)&&remote.has(version),'Installed Baltic temperature requires the bounded checkpoint privacy migrations');
+  }
+  assert.deepEqual([...local].filter(version=>!remote.has(version)),[]);
+}
 export async function assertTripErasureRecoveryMigrationPlan({migrationListText, dryRunText, migrationsDirectory} = {}) {
   assert(ACTIVE === INACTIVE_ASSISTANT_AFTER601_SUCCESSOR);
   ACTIVE.requireOutput();
@@ -1511,6 +1549,23 @@ export async function expectedCheckpointBoundedPrivacyContract({
   return boundedPrivacyContract(await expectedCheckpointDistinctPrivacyContract({migrationsDirectory}), migrationsDirectory);
 }
 
+export async function readBounded603CanonicalSource(){
+  assert.equal(arguments.length,0);
+  const [issued,privacy,payload,expected]=await Promise.all([
+    INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.readCanonicalSource(),readCheckpointDistinctPrivacySource(),
+    readCheckpointBoundedPrivacySource(),expectedCheckpointBoundedPrivacyContract(),
+  ]);
+  let canonicalSource=issued.canonicalSource;
+  for(const [suffix,sql] of [['has_forbidden_key',privacy],['payload_valid',payload]]){
+    const name='ravradar_ravscore_checkpoint_'+suffix;
+    const original=nativeOriginalContinuityDefinition(canonicalSource,name);
+    assert.equal(canonicalSource.split(original).length,2);
+    canonicalSource=canonicalSource.replace(original,()=>nativeOriginalContinuityDefinition(sql,name));
+  }
+  assert.deepEqual(checkpointCasContractFromCanonicalSource(canonicalSource,{sourcePhase:'assistant-after601-successor'}),expected);
+  return Object.freeze({...issued,canonicalSource});
+}
+
 async function boundedPrivacyContract(predecessor, migrationsDirectory) {
   const sql = await readCheckpointBoundedPrivacySource(migrationsDirectory);
   const replacement = sql.match(
@@ -1541,6 +1596,8 @@ function replaceCheckpointContractBody({id, definition}, name, body, predecessor
 
 export function checkpointCasContractFromCanonicalSource(migration,{sourcePhase=DEFAULT_CUTOVER_SOURCE_PHASE}={}) {
   assert.equal(typeof migration,'string');
+  if(sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase)return balticTemperatureCheckpointContractFromBase(migration,
+    checkpointCasContractFromCanonicalSource(migration,{sourcePhase:'native-original-continuity'}));
   assert(['native0600','current-memory-warmup','established-native-current-origin','last-mile-enclosure','account-statistics-assistant','native-original-continuity','assistant-later-h0','assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(sourcePhase));
   if(sourcePhase==='assistant-after601-successor')return assistantAfter601CheckpointContractFromBase(migration,
     checkpointCasContractFromCanonicalSource(migration,{sourcePhase:'native-original-continuity'}));
@@ -1796,7 +1853,7 @@ export async function inspectMigrationSources({ migrationsDirectory = MIGRATIONS
     assert.equal(versionToFilename.get(migration.version), migration.filename,
       `required cutover migration is missing or renamed: ${migration.filename}`);
   }
-  if(sourcePhase==='assistant-after601-successor'){
+  if(sourcePhase==='assistant-after601-successor'||sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase){
     for(const {version,sha256:expected} of INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.installedAppMigrations){
       const file=path.join(migrationsDirectory,versionToFilename.get(version));
       const stat=await fs.lstat(file);
@@ -1954,7 +2011,7 @@ export async function prepareTemporarySupabaseCutoverWorkdir({ workdir: inputWor
   if(includeAccountNativeReceiptSource)await fs.copyFile(
     path.join(MIGRATIONS_DIRECTORY,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION.filename),
     path.join(migrationsDirectory,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION.filename));
-  if(sourcePhase==='assistant-after601-successor'){
+  if(sourcePhase==='assistant-after601-successor'||sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase){
     const sql=await readCheckpointScalarWalkSource();
     await fs.writeFile(path.join(migrationsDirectory,CHECKPOINT_SCALAR_WALK_MIGRATION.filename),sql,{flag:'wx'});
   }
@@ -2132,6 +2189,7 @@ export async function hydrateTemporaryRemoteMigrationHistory({
   migrationListText, sourcePhase = DEFAULT_CUTOVER_SOURCE_PHASE,
 } = {}) {
   const requiredMigrations = migrationsForSourcePhase(sourcePhase);
+  const uses603Applications=sourcePhase==='assistant-after601-successor'||sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase;
   const workdir = assertTemporaryCutoverWorkdir(inputWorkdir);
   const migrationsDirectory = path.join(workdir, 'supabase', 'migrations');
   const source = await inspectMigrationSources({ migrationsDirectory, sourcePhase });
@@ -2164,13 +2222,13 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       await fs.copyFile(path.join(MIGRATIONS_DIRECTORY,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION.filename),path.join(migrationsDirectory,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION.filename));
       continue; // A known applied source, never pending-write or history-placeholder authority.
     }
-    if (sourcePhase === 'assistant-after601-successor' && version === TRIP_ERASURE_RECOVERY_SQL.version) {
+    if (uses603Applications && version === TRIP_ERASURE_RECOVERY_SQL.version) {
       assert(remote.has(CHECKPOINT_SCALAR_WALK_MIGRATION.version), 'Trip recovery requires installed scalar-walk');
       const sql = await readTripErasureRecoverySql(MIGRATIONS_DIRECTORY);
       await fs.writeFile(path.join(migrationsDirectory, TRIP_ERASURE_RECOVERY_SQL.filename), sql, {flag: 'wx'});
       continue;
     }
-    const automaticMigration = sourcePhase === 'assistant-after601-successor'
+    const automaticMigration = uses603Applications
       ? ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.find(item => item.version === version) : undefined;
     if (automaticMigration) {
       const priorIndex = ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.indexOf(automaticMigration) - 1;
@@ -2181,7 +2239,7 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       await fs.writeFile(path.join(migrationsDirectory, automaticMigration.filename), sql, {flag:'wx'});
       continue;
     }
-    const privacyIndex = sourcePhase === 'assistant-after601-successor'
+    const privacyIndex = uses603Applications
       ? CHECKPOINT_PRIVACY_MIGRATIONS.findIndex(row => row.version === version) : -1;
     if (privacyIndex >= 0) {
       const predecessors = [CHECKPOINT_SCALAR_WALK_MIGRATION, TRIP_ERASURE_RECOVERY_SQL,
@@ -2193,7 +2251,7 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       await fs.writeFile(path.join(migrationsDirectory, privacy.filename), sql, {flag:'wx'});
       continue;
     }
-    if (sourcePhase === 'assistant-after601-successor' && version === ACCOUNT_NOTICE_DELIVERY_MIGRATION.version) {
+    if (uses603Applications && version === ACCOUNT_NOTICE_DELIVERY_MIGRATION.version) {
       assert(CHECKPOINT_PRIVACY_MIGRATIONS.every(row => remote.has(row.version))
         && remote.has(CHECKPOINT_SCALAR_WALK_MIGRATION.version) && remote.has(TRIP_ERASURE_RECOVERY_SQL.version)
         && ACCOUNT_AUTOMATIC_OFF_MIGRATIONS.every(row => remote.has(row.version)),
@@ -2202,31 +2260,31 @@ export async function hydrateTemporaryRemoteMigrationHistory({
       await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_NOTICE_DELIVERY_MIGRATION.filename), sql, {flag:'wx'});
       continue;
     }
-    if (sourcePhase === 'assistant-after601-successor' && version === ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.version) {
+    if (uses603Applications && version === ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.version) {
       assert(remote.has(ACCOUNT_NOTICE_DELIVERY_MIGRATION.version), 'Installed expert address requires installed account notice delivery');
       const sql = await readAccountErasureExpertAddressSql();
       await fs.writeFile(path.join(migrationsDirectory, ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.filename), sql, {flag:'wx'});
       continue;
     }
-    if(sourcePhase==='assistant-after601-successor'&&version===BACKUP_ADMIN_PRIVACY_MIGRATION.version){
+    if(uses603Applications&&version===BACKUP_ADMIN_PRIVACY_MIGRATION.version){
       assert(remote.has(ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.version),'Installed backup privacy requires installed predecessors');
       const sql=await readBackupAdminPrivacySql();
       await fs.writeFile(path.join(migrationsDirectory,BACKUP_ADMIN_PRIVACY_MIGRATION.filename),sql,{flag:'wx'});
       continue;
     }
-    if(sourcePhase==='assistant-after601-successor'&&version===ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version){
+    if(uses603Applications&&version===ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version){
       assert(remote.has(BACKUP_ADMIN_PRIVACY_MIGRATION.version),'Installed account session guard requires installed backup privacy metadata');
       const sql=await readAccountSessionActivityGuardSql();
       await fs.writeFile(path.join(migrationsDirectory,ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.filename),sql,{flag:'wx'});
       continue;
     }
-    if(sourcePhase==='assistant-after601-successor'&&version===STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.version){
+    if(uses603Applications&&version===STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.version){
       assert(remote.has(ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version),'Installed preference SHARE requires installed account session guard');
       const sql=await readStatisticsPreferenceProfileShareSql();
       await fs.writeFile(path.join(migrationsDirectory,STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.filename),sql,{flag:'wx'});
       continue;
     }
-    if(sourcePhase==='assistant-after601-successor'&&version===ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION.version){
+    if(uses603Applications&&version===ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION.version){
       assert(remote.has(STATISTICS_PREFERENCE_PROFILE_SHARE_MIGRATION.version),'Installed automatic account admission requires installed SQL92');
       const sql=await readAccountAutomaticAdmissionSql();
       await fs.writeFile(path.join(migrationsDirectory,ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION.filename),sql,{flag:'wx'});
@@ -2296,7 +2354,7 @@ export async function assertSupabaseMigrationPlan({
   const privacyMigrations = CHECKPOINT_PRIVACY_MIGRATIONS.filter(row => inspected.versionToFilename.has(row.version));
   const hasScalarWalk=inspected.versionToFilename.has(scalarWalk.version);
   if(hasScalarWalk||allowCheckpointScalarWalkPlan){
-    assert(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR);
+    assert(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR||ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
     assert.equal(inspected.versionToFilename.get(scalarWalk.version),scalarWalk.filename);
     await readCheckpointScalarWalkSource(migrationsDirectory);
   }
@@ -2365,6 +2423,7 @@ export async function assertSupabaseMigrationPlan({
         'Only the selected exact checkpoint migration may be pending');
     }else assertAssistantAfter601MigrationsApplied(migrationListText);
   }
+  if(ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR)assertBalticTemperatureMigrationsApplied(migrationListText);
   if(ACTIVE.sourcePhase==='assistant-after598-successor'){
     assert.ok(remote.has(assistantAfter598Migration().version),'ASSISTANT_AFTER598_PREWRITE_ROUTE_REQUIRED');
     assertAssistantAfter598MigrationsApplied(migrationListText,{allowPendingAccountErasure:allowAccountErasurePlan});
@@ -2394,7 +2453,7 @@ export async function assertSupabaseMigrationPlan({
     assertAssistantPublic588SuccessorMigrationsApplied(migrationListText);
   }
   assert.ok(remote.has(assistantPublic587SuccessorMigration().version),'ASSISTANT_PUBLIC587_SUCCESSOR_PREWRITE_ROUTE_REQUIRED');
-  if(!['assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(ACTIVE.sourcePhase))assertAssistantPublic587SuccessorMigrationsApplied(migrationListText);
+  if(!['assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor',INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase].includes(ACTIVE.sourcePhase))assertAssistantPublic587SuccessorMigrationsApplied(migrationListText);
   const plannedMigrations = allowAccountNativeReceiptPlan
     ? [...REQUIRED_CUTOVER_MIGRATIONS,ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION]
     : allowAccountErasurePlan? [...REQUIRED_CUTOVER_MIGRATIONS,...selectedAppMigrations]
@@ -2458,6 +2517,7 @@ export function assertSupabaseMigrationsApplied(migrationListText,{requireAccoun
   if(ACTIVE.sourcePhase==='assistant-after598-successor')assertAssistantAfter598MigrationsApplied(migrationListText);
   else if(ACTIVE.sourcePhase==='assistant-after599-successor')assertAssistantAfter599MigrationsApplied(migrationListText);
   else if(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR)assertAssistantAfter601MigrationsApplied(migrationListText);
+  else if(ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR)assertBalticTemperatureMigrationsApplied(migrationListText);
   else if(ACTIVE.sourcePhase==='assistant-mixed-after597-successor')assertAssistantAfter597MigrationsApplied(migrationListText);
   else if(ACTIVE.sourcePhase==='scalar597-later-h0-original594-successor')assertScalar597LaterH0MigrationsApplied(migrationListText);
   else if(ACTIVE.sourcePhase==='assistant-installed593-origin591-successor')assertInstalled593Original591MigrationsApplied(migrationListText);
@@ -2609,12 +2669,12 @@ function assertDatabaseReadback(
   return true;
 }
 
-function assertCheckpointDatabaseReadback(value, expectedCheckpointContract) {
+function assertCheckpointDatabaseReadback(value, expectedCheckpointContract, expectedMigrationVersion=LATEST_RAVSCORE_BINDING_MIGRATION.version) {
   assertExactKeys(value, [
     'schemaVersion', 'appliedMigrationVersion', 'checkpointContract', 'checks',
   ], 'checkpoint database readback');
   assert.equal(value.schemaVersion, CHECKPOINT_DATABASE_READBACK_SCHEMA);
-  assert.equal(value.appliedMigrationVersion, LATEST_RAVSCORE_BINDING_MIGRATION.version,
+  assert.equal(value.appliedMigrationVersion, expectedMigrationVersion,
     'checkpoint database readback is missing its applied migration');
   assertExactKeys(value.checkpointContract, ['id', 'definition'],
     'database checkpoint CAS contract readback');
@@ -2688,7 +2748,8 @@ export async function verifyIntegratedDatabaseReadback({
     assert.equal(typeof checkpointBoundedPrivacyInstalled, 'boolean');
     assert.equal(checkpointDistinctPrivacyInstalled, true);
   }
-  assert(['native0600','current-memory-warmup','established-native-current-origin','last-mile-enclosure','account-statistics-assistant','native-original-continuity','assistant-later-h0','assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(sourcePhase));
+  assert(['native0600','current-memory-warmup','established-native-current-origin','last-mile-enclosure','account-statistics-assistant','native-original-continuity','assistant-later-h0','assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor',INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase].includes(sourcePhase));
+  if(sourcePhase===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase)INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireOutput();
   if(sourcePhase === 'current-memory-warmup')requireCurrentMemoryWarmupOutput();
   if(sourcePhase === 'established-native-current-origin')requireEstablishedNativeCurrentOriginOutput();
   if(sourcePhase === 'assistant-after598-successor')requireAssistantAfter598Output();
@@ -2756,7 +2817,12 @@ export async function verifyIntegratedDatabaseReadback({
     );
     if (useBounded) expectedCheckpointContract = await boundedPrivacyContract(expectedCheckpointContract, MIGRATIONS_DIRECTORY);
   }
-  assertCheckpointDatabaseReadback(checkpointValue, expectedCheckpointContract);
+  // The installed 603 RPC returns the original binding marker after checking
+  // its own migration row. The 604 RPC reports its own migration version.
+  const expectedMigrationVersion = sourcePhase === INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase
+    ? INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.migration().version
+    : LATEST_RAVSCORE_BINDING_MIGRATION.version;
+  assertCheckpointDatabaseReadback(checkpointValue, expectedCheckpointContract, expectedMigrationVersion);
   return value;
 }
 

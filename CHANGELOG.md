@@ -1,3 +1,7 @@
+## 4.0.604 — Copernicus-vandtemperatur i Østersøen
+
+Læs det samme godkendte øverste lag i havmasken og temperaturserien. En senere prognose kan genbruge den eksisterende gemte tilstand gennem den normale modelovergang.
+
 ## 4.0.603 — strømpile for kortets viste nu-time
 
 Når Nu viser en senere time end prognosens start, tegner kortet strømpile fra den viste times verificerede vandpunkter.

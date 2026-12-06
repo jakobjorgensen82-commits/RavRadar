@@ -24,7 +24,7 @@ from lib.copernicus_weather_component_bank import (
     build_component_plan,
     _sealed,
 )
-from lib.copernicus_weather_components import read_component_subset, CONTRACTS
+from lib.copernicus_weather_components import BALTIC_SST_202611, read_component_subset, CONTRACTS
 from lib.copernicus_component_spatial import (
     make_spatial_admitter, component_spatial_policy, eligible_static_cell, static_request,
 )
@@ -136,6 +136,7 @@ def verify_original_components(plan: dict, bank: dict, cache: ComponentSubsetCac
         "targets": plan["targets"], "productionReferenceAt": plan["productionReferenceAt"],
         "retentionStartAt": plan["retentionStartAt"], "retentionEndAt": plan["retentionEndAt"],
         "spatialPolicy": component_spatial_policy(), "planSha256": plan["planSha256"],
+        "balticTemperatureSpatialPolicy": component_spatial_policy(BALTIC_SST_202611),
         "bankSha256": bank["bankSha256"], "stage": stage, "recordFailures": failures,
         "originalBytesVerified": True}
 
@@ -157,8 +158,9 @@ def pinned_plan(raw: dict) -> dict:
             regions.append("nws")
         if 9 <= lon <= 30 and 53 <= lat <= 66:
             regions.append("baltic")
-        routes[target["partId"]] = {"wind": [], **{component: [r + "-" + suffix for r in regions]
-            for component, suffix in (("wave", "wave"), ("waterTemperature", "temperature"))}}
+        temperature_keys = {"nws": "nws-temperature", "baltic": BALTIC_SST_202611}
+        routes[target["partId"]] = {"wind": [], "wave": [f"{region}-wave" for region in regions],
+            "waterTemperature": [temperature_keys[region] for region in regions]}
     return build_component_plan(targets=targets, production_reference_at=raw["productionReferenceAt"],
         needs=raw["needs"], product_routes=routes, routing_policy=component_spatial_policy(),
         retention_start_at=raw["retentionStartAt"], retention_end_at=raw["retentionEndAt"])
