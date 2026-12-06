@@ -8,6 +8,7 @@ const cadenceWorkflow = '.github/workflows/watch-missed-weather-schedule.yml';
 const cadenceWorkflowId = 368678463;
 const exportJob = 'Produce only private monthly blob in existing protected admin storage';
 const exportStep = 'Fixed source and access checks then insert-only protected aggregate blob';
+const prewriteStep = 'Confirm the automatic private report write never started';
 const actions = '/repos/' + repository + '/actions/';
 const positiveId = value => Number.isSafeInteger(value) && value > 0;
 const exactSha = value => /^[a-f0-9]{40}$/.test(value ?? '');
@@ -43,6 +44,22 @@ function inventory(reply, key) {
   need(Array.isArray(rows) && rows.length <= 100 && reply.total_count === rows.length
     && new Set(rows.map(row => row?.id)).size === rows.length, 'PRIVATE_STUDY_MONTHLY_INVENTORY');
   return rows;
+}
+
+function verifiedPrewriteFailure({run, job, step, head, now}) {
+  if (run.head_sha !== head || !['schedule', 'workflow_run'].includes(run.event)
+    || run.run_attempt !== 1 || run.status !== 'completed' || run.conclusion !== 'failure'
+    || job.status !== 'completed' || job.conclusion !== 'failure'
+    || step.status !== 'completed' || step.conclusion !== 'failure') return false;
+  const proofs = job.steps.filter(row => row.name === prewriteStep);
+  const [proof] = proofs;
+  if (proofs.length !== 1 || !positiveId(step.number) || proof.number !== step.number + 1
+    || proof.status !== 'completed' || proof.conclusion !== 'success') return false;
+  const began = utcTime(step.started_at);
+  const stopped = utcTime(step.completed_at);
+  const proved = utcTime(proof.started_at);
+  const completed = utcTime(proof.completed_at);
+  return began <= stopped && stopped <= proved && proved <= completed && completed <= now;
 }
 
 export async function privateStudyMonthlyAdmission({env, event, readMetadata, now = Date.now()}) {
@@ -107,6 +124,7 @@ export async function privateStudyMonthlyAdmission({env, event, readMetadata, no
     const step = steps[0];
     if (step?.started_at && step.conclusion !== 'skipped') {
       need(Number.isFinite(utcTime(step.started_at)) && utcTime(step.started_at) <= now, 'PRIVATE_STUDY_MONTHLY_STEP');
+      if (verifiedPrewriteFailure({run, job, step, head:current.head_sha, now})) continue;
       return {due: false};
     }
     if (job.status === 'completed') {

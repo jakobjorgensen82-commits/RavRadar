@@ -984,17 +984,20 @@ test('categorical report preserves global ledger and owner delivery without lega
 });
 
 
+function readPrivateStudyOperatorFixtureSource(){
+  const url=new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
+  const source=fs.readFileSync(url,'utf8').replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'')
+    .replaceAll('import.meta.url','moduleUrl');
+  return {url,source};
+}
+
 // Execute the actual fixed operator/CLI with the existing VM test boundary.
 // Dependencies are synthetic; no GitHub, aggregate, admin or credential I/O.
 async function invokePrivateStudyOperatorFixture(options = {}) {
   const vm = await import('node:vm');
   const path = await import('node:path');
   const {fileURLToPath,pathToFileURL} = await import('node:url');
-  const url = new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
-  let source = fs.readFileSync(url,'utf8');
-  assert.equal((source.match(/^import /gm) ?? []).length,6);
-  source = source.replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'')
-    .replaceAll('import.meta.url','moduleUrl');
+  const {url,source}=readPrivateStudyOperatorFixtureSource();
   const secret = 'PRIVATE_FIXTURE_SENSITIVE';
   const head = 'a'.repeat(40), calls = {read:0,aggregate:0,publish:0};
   const env = {GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW:'Private RavRadar trip weather study',
@@ -1003,7 +1006,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
     SUPABASE_ACCESS_TOKEN:secret,SUPABASE_SERVICE_ROLE_KEY:secret,
     TRIP_GATEWAY_SHARED_SECRET:secret,TRIP_PSEUDONYM_SECRET_V1:secret,CLOUDFLARE_API_TOKEN:secret,
     CLOUDFLARE_TRIP_GATEWAY_URL:'https://synthetic.example',...options.env};
-  const stdout=[],stderr=[];
+  const stdout=[],stderr=[],output=[];
   let complete;
   const done = new Promise(resolve => {complete=resolve;});
   const context = {
@@ -1015,6 +1018,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
     },
     process:{argv:['node',fileURLToPath(url)],env,exitCode:undefined},
     console:{log:line=>{stdout.push(line);complete();},error:line=>{stderr.push(line);complete();}},
+    appendFileSync:(file,value)=>{assert.equal(file,env.GITHUB_OUTPUT);output.push(value);},
     execFileSync:(command,args,config)=>{
       calls.read++;
       assert.equal(config.timeout,60000);assert.equal(config.maxBuffer,65536);
@@ -1055,7 +1059,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
   } finally {clearTimeout(timer);}
   assert(![...stdout,...stderr].some(line=>String(line).includes(secret)),'No raw secret or provider text may escape');
   const parse = line => {try{return JSON.parse(line);}catch{return {kind:line};}};
-  return {calls,stdout,stderr,exitCode:context.process.exitCode,
+  return {calls,stdout,stderr,output,exitCode:context.process.exitCode,
     failure:stderr.length?parse(stderr[0]):null,receipt:stdout.length?parse(stdout[0]):null};
 }
 
@@ -1298,10 +1302,8 @@ test('frozen replay verifies one stored report before private publication withou
     const replay=await readTripWeatherAggregate({...options,frozenReplay});
     assert.deepEqual(replay,report);assert.equal(aggregateCalls,0);assert.equal(verifyCalls,1);
     assert.deepEqual(f.header(),saved);assert.deepEqual(f.accounting(),[1,0]);
-    const publisherUrl=new URL('./publish-private-trip-weather-study.mjs',import.meta.url);
-    let source=fs.readFileSync(publisherUrl,'utf8');assert.equal((source.match(/^import /gm)||[]).length,6);
-    source=source.replace(/^import [^\n]+\n/gm,'').replace(/^export /gm,'').replaceAll('import.meta.url','moduleUrl');
-    source=source.slice(0,source.indexOf('if(process.argv[1]'));
+    const {url:publisherUrl,source:fixtureSource}=readPrivateStudyOperatorFixtureSource();
+    const source=fixtureSource.slice(0,fixtureSource.indexOf('if(process.argv[1]'));
     const baseEnv={GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW:'Private RavRadar trip weather study',GITHUB_REF:'refs/heads/main',
       GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:'a'.repeat(40),TRIP_STORAGE_OPERATION:'private-study-export',
       SUPABASE_ACCESS_TOKEN:access,SUPABASE_SERVICE_ROLE_KEY:service,TRIP_GATEWAY_SHARED_SECRET:shared,
@@ -1438,7 +1440,7 @@ const monthlyEnv = {GITHUB_JOB:'private-study-export', PRIVATE_STUDY_MONTHLY_PER
   GITHUB_EVENT_NAME:'schedule', PRIVATE_STUDY_EVENT_SCHEDULE:privateStudyCron, PRIVATE_STUDY_EXPORT_MODE:'ordinary'};
 const fallbackEnv = {...monthlyEnv,GITHUB_EVENT_NAME:'workflow_run',PRIVATE_STUDY_EVENT_SCHEDULE:''};
 
-test('private-study monthly admission verifies the pulse and holds after an earlier export attempt', async () => {
+test('private-study monthly admission retries only an earlier confirmed prewrite failure', async () => {
   const now=Date.parse('2026-12-02T09:00:00Z');
   const identity={repository:{id:1306858343},head_repository:{id:1306858343},
     head_branch:'main',head_sha:'a'.repeat(40),run_attempt:1};
@@ -1452,7 +1454,7 @@ test('private-study monthly admission verifies the pulse and holds after an earl
     run_id:201,run_attempt:1,head_sha:identity.head_sha,status:'completed',conclusion:'success'};
   const exportStep={name:'Fixed source and access checks then insert-only protected aggregate blob'};
   const fixture=({run=current, event={action:'completed',repository:identity.repository,workflow_run:parent},
-    runs=[run,prior], jobs=[{...job,steps:[{...exportStep,conclusion:'skipped'}]}],
+    priorRun=prior,runs=[run,priorRun],jobs=[{...job,steps:[{...exportStep,conclusion:'skipped'}]}],
     incomplete=false, clock=now}={}) => {
     const calls=[];
     return {calls,admit:()=>privateStudyMonthlyAdmission({
@@ -1478,6 +1480,22 @@ test('private-study monthly admission verifies the pulse and holds after an earl
     const steps=[{...exportStep,conclusion,started_at:'2026-12-01T06:49:00Z'}];
     assert.deepEqual(await fixture({jobs:[{...job,steps}]}).admit(),{due:false});
   }
+  const failedRun={...prior,conclusion:'failure'};
+  const failedExport={...exportStep,number:6,status:'completed',conclusion:'failure',
+    started_at:'2026-12-01T06:49:00Z',completed_at:'2026-12-01T06:49:01Z'};
+  const proof={name:'Confirm the automatic private report write never started',number:7,
+    status:'completed',conclusion:'success',started_at:'2026-12-01T06:49:01Z',completed_at:'2026-12-01T06:49:02Z'};
+  const failedJob={...job,conclusion:'failure',steps:[failedExport,proof]};
+  assert.deepEqual(await fixture({priorRun:failedRun,jobs:[failedJob]}).admit(),{due:true,period:'2026-12'});
+  for (const unsupportedProof of [[],[proof,proof],[{...proof,number:8}],[{...proof,conclusion:'skipped'}],
+    [{...proof,started_at:'2026-12-01T06:48:00Z'}]]) {
+    const steps=[failedExport,...unsupportedProof];
+    assert.deepEqual(await fixture({priorRun:failedRun,jobs:[{...failedJob,steps}]}).admit(),{due:false});
+  }
+  for(const incompatible of [{head_sha:'b'.repeat(40)},{run_attempt:2},{event:'workflow_dispatch'}]){
+    const priorRun={...failedRun,...incompatible};
+    assert.deepEqual(await fixture({priorRun,jobs:[{...failedJob,head_sha:priorRun.head_sha}]}).admit(),{due:false});
+  }
   await assert.rejects(fixture({incomplete:true}).admit(),/MONTHLY_INVENTORY/);
   await assert.rejects(fixture({runs:[prior]}).admit(),/MONTHLY_INVENTORY/);
   await assert.rejects(fixture({jobs:[{...job,steps:[]}]}).admit(),/MONTHLY_STEP/);
@@ -1493,7 +1511,7 @@ test('private-study monthly admission verifies the pulse and holds after an earl
 });
 
 test('private-study monthly schedule uses the actual fixed publisher without activation or retry', async () => {
-  const scheduled = monthlyEnv;
+  const scheduled = {...monthlyEnv,GITHUB_OUTPUT:'synthetic-workflow-output'};
   const success = await invokePrivateStudyOperatorFixture({ env:scheduled });
   assert.equal(success.failure,null);
   assert.equal(success.receipt?.kind,'PRIVATE_STUDY_ADMIN_BLOB_VERIFIED');
@@ -1525,6 +1543,7 @@ test('private-study monthly schedule uses the actual fixed publisher without act
   const source = await invokePrivateStudyOperatorFixture({env:scheduled,sourceRequired:true});
   assert.equal(source.failure.phase,'SOURCE_PROOF');
   assert.deepEqual(source.calls,{read:4,aggregate:0,publish:0});
+  assert.deepEqual(source.output,['prewrite_failed=true\n']);
   for (const input of [
     {aggregateError:Error('AGGREGATE_CALLER_TIMEOUT'),phase:'AGGREGATE',calls:{read:5,aggregate:1,publish:0}},
     {publishError:Error('PRIVATE_STUDY_DOCUMENT_WRITE_OUTCOME_UNKNOWN'),phase:'ADMIN_PUBLISH',calls:{read:5,aggregate:1,publish:1}},
@@ -1533,6 +1552,7 @@ test('private-study monthly schedule uses the actual fixed publisher without act
     assert.equal(result.failure.phase,input.phase);
     assert.equal(result.failure.writeOutcome,'UNKNOWN_NO_RETRY');
     assert.deepEqual(result.calls,input.calls);
+    assert.deepEqual(result.output,[]);
   }
 });
 
@@ -1559,6 +1579,7 @@ test('private-study monthly workflow only selects ordinary export and preserves 
   assert(credentialedStep>exported.indexOf('run: node scripts/lib/private-trip-study-cadence.mjs'));
   assert.doesNotMatch(exported.slice(0,credentialedStep),/secrets\./);
   assert.match(exported.slice(credentialedStep),/steps\.monthly\.outputs\.due == 'true'/);
+  assert.match(exported.slice(credentialedStep),/id: publish[\s\S]+Confirm the automatic private report write never started\n[^\n]+failure\(\)[^\n]+steps\.publish\.outputs\.prewrite_failed == 'true'/);
   assert.match(exported,/group: ravradar-trip-storage-production\n      cancel-in-progress: false/);
   assert.equal(exported.split('run: node scripts/publish-private-trip-weather-study.mjs').length,2);
   assert.doesNotMatch(exported,/allow_00[45678]|APPLY_ALLOWED|deploy-private-trip-study|upload-artifact/);
