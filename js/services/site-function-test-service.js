@@ -120,8 +120,38 @@ async function runFullSiteFunctionTestInternal({onProgress=()=>{}}={}){
   await run('Offentlig side','Jagtform kan skiftes',async()=>{const buttons=[...publicFrame.contentDocument.querySelectorAll('.mode-button')];if(buttons.length<2)throw new Error('Begge jagtformer findes ikke.');buttons[1].click();await sleep(150);if(buttons[1].getAttribute('aria-pressed')!=='true')throw new Error('Skift til strandjagt blev ikke registreret.');buttons[0].click();return'Waders og strand kan vælges, og den aktive tilstand ændres.';});
   await run('Offentlig side','5-dages prognose renderes',async()=>{await waitFor(()=>{const text=publicSnapshot(publicFrame).forecastText;return text&&!/indlæser/i.test(text);},{label:'5-dages prognosen'});if(publicSnapshot(publicFrame).forecastText.length<20)throw new Error('5-dages prognosen indeholder for lidt indhold.');return'5-dages prognosen blev udfyldt.';});
   await run('Data og prognoser','Manifest og offentlig prognose er samme verificerede datasæt',async()=>{const started=now();manifestData=await loadDataManifest();if(!manifestData)throw new Error('Manifestets bindings- eller integritetskontrakt kunne ikke verificeres.');conditionsData=await loadConditions({manifest:manifestData});if(conditionsData?.available!==true)throw new Error('Startpakken kunne ikke verificeres mod manifestets hash, byteantal og modelbinding.');const elapsed=Math.round(now()-started),availability=conditionsData.publicRuntimeAvailability,ageHours=availability?.ageHours,ageReferenceAt=availability?.ageReferenceAt,runtimeMode=availability?.mode,sourceAge=availability?.weatherSourceAge;if(!Number.isFinite(ageHours)||!Number.isFinite(Date.parse(ageReferenceAt||'')))throw new Error('Datasættet mangler en gyldig konservativ vejrreference.');if(runtimeMode!=='FRESH'&&runtimeMode!=='EMERGENCY_LAST_COMPLETE')throw new Error('Startpakken mangler en verificeret offentlig runtime-tilstand.');const warning=runtimeMode==='EMERGENCY_LAST_COMPLETE';return{status:warning?'warning':'passed',detail:`Datasæt ${manifestData.datasetId} er hash-, byte- og modelbundet; den konservative vejrreference er ${ageHours.toFixed(1)} timer gammel (${sourceAge.knownCount}/${sourceAge.totalCount} sammenlignelige kildealdre, ${sourceAge.unknownComparableAgeCount} ukendte)${warning?' i verificeret nøddrift':''}.`,metrics:{verifiedStartupMs:elapsed,ageHours:Number(ageHours.toFixed(2)),ageReferenceAt,datasetId:manifestData.datasetId,runtimeMode,knownSourceAgeCount:sourceAge.knownCount,unknownComparableAgeCount:sourceAge.unknownComparableAgeCount,totalSourceAgeCount:sourceAge.totalCount}};});
-  await run('Data og prognoser','Zoneregister, kystdele og prognosedækning',async()=>{verifiedZoneBundle=await loadZones({manifest:manifestData});zonesData=verifiedZoneBundle;const count=zonesData.features?.length||0;if(count!==210)throw new Error(`Zoneregisteret har ${count} aktive zoner i stedet for 210.`);const partCount=Object.keys(verifiedZoneBundle.coastalParts?.parts||{}).length;if(partCount!==673)throw new Error(`Kystdelspakken har ${partCount} dele i stedet for 673.`);const conditionIds=new Set(Object.keys(conditionsData.zones||{})),missing=zonesData.features.map(f=>f.properties.id).filter(id=>!conditionIds.has(id));if(missing.length)throw new Error(`${missing.length} zoner mangler i startpakken.`);return`${count} aktive zoner og ${partCount} kystdele er bundet til det aktuelle landsdatasæt.`;});
-  await run('Data og prognoser','Progressiv detaljepakke',async()=>{const started=now(),details=await loadConditionDetails({manifest:manifestData,conditions:conditionsData});conditionsData=mergeConditionDetails(conditionsData,details);const referenceMs=Date.parse(conditionsData.productionReferenceAt||''),futureRows=Object.values(details.zones||{}).flatMap(zone=>zone.forecast||[]).filter(row=>Date.parse(row.time)>referenceMs);if(!Number.isFinite(referenceMs)||futureRows.length<1)throw new Error('Detaljepakken indeholder ingen verificeret fremtidig prognosetime.');return{detail:'Femdøgnsprognose og kystdelsdetaljer bestod samme hash-, byte-, body-hash-, model- og referencebinding.',metrics:{detailsMs:Math.round(now()-started),detailsBytes:manifestData.publicConditionDetailsBytes,futureRows:futureRows.length}};});
+  await run('Data og prognoser','Zoneregister, kystdele og prognosedækning',async()=>{
+    verifiedZoneBundle=await loadZones({manifest:manifestData});
+    zonesData=verifiedZoneBundle;
+    const count=zonesData.features.length;
+    const partCount=verifiedZoneBundle.coastalParts.partCount;
+    if(count!==210)throw new Error(`Zoneregisteret har ${count} aktive zoner i stedet for 210.`);
+    if(partCount!==673)throw new Error(`Kystdelspakken har ${partCount} dele i stedet for 673.`);
+    const missing=zonesData.features.filter(({properties})=>!Object.hasOwn(conditionsData?.zones??{},properties.id));
+    if(missing.length)throw new Error(`${missing.length} zoner mangler i startpakken.`);
+    return `${count} aktive zoner og ${partCount} kystdele er bundet til det aktuelle landsdatasæt.`;
+  });
+  await run('Data og prognoser','Progressiv detaljepakke',async()=>{
+    const started=now();
+    const partitioned=Boolean(manifestData?.detailDelivery);
+    const zoneId=zonesData?.features?.[0]?.properties?.id;
+    if(partitioned&&!zoneId)throw new Error('Zoneregisteret gav ingen aktiv zone at afprøve.');
+    const details=partitioned
+      ? await loadConditionDetails({manifest:manifestData,zoneId})
+      : await loadConditionDetails({manifest:manifestData,conditions:conditionsData});
+    const verified=mergeConditionDetails(conditionsData,details);
+    const reference=verified.publicRuntimeAvailability.selectedReferenceAt;
+    const testedZones=partitioned?[verified.zones[zoneId]]:Object.values(verified.zones);
+    const futureRows=testedZones.flatMap(zone=>zone?.forecast?.hourly??[]).filter(row=>row.time>reference);
+    if(futureRows.length<1)throw new Error('Detaljepakken indeholder ingen verificeret fremtidig prognosetime.');
+    if(!partitioned)conditionsData=verified;
+    return{
+      detail:partitioned
+        ? `Zonen ${zoneId} har ${futureRows.length} verificerede fremtidige timer i den offentlige detaljepakke.`
+        : 'Femdøgnsprognose og kystdelsdetaljer bestod samme hash-, byte-, body-hash-, model- og referencebinding.',
+      metrics:{detailsMs:Math.round(now()-started),futureRows:futureRows.length,...(partitioned?{zoneId}:{})}
+    };
+  });
   await run('Spørg RavRadar','Hensigtsforståelse',async()=>{const cases=[['Hvilket udstyr skal jeg bruge?','equipment'],['Hvor er det bedste sted i morgen?','best-place'],['Hvornår er det bedst i dag?','best-time'],['Hvorfor er scoren lav?','score'],['Er det sikkert?','safety'],['Hvordan vender strømmen?','current']];const wrong=cases.filter(([q,intent])=>classifyRavQuestion(q)!==intent);if(wrong.length)throw new Error(`Forkert forståelse af: ${wrong.map(x=>x[0]).join(' | ')}`);return`${cases.length} almindelige spørgsmål blev forstået korrekt.`;});
   await run('Spørg RavRadar','Svar om udstyr og ukendte spørgsmål',async()=>{const context=syntheticAssistantContext(zonesData,conditionsData),equipment=await askRavRadar('Hvilket udstyr skal jeg bruge?',context,{localOnly:true}),unknown=await askRavRadar('Hvad er meningen med lilla elefanter?',context,{localOnly:true});if(!/lygte|briller|waders|handsker/i.test(equipment))throw new Error('Udstyrssvaret indeholder ikke konkret udstyr.');if(!/forstår ikke|kan ikke/i.test(unknown))throw new Error('Et ukendt spørgsmål gav ikke en ærlig afgrænsning.');return'Udstyr giver konkret vejledning, og ukendte spørgsmål afgrænses ærligt.';});
   await run('Spørg RavRadar','Landsdækkende prognosesvar',async()=>{const answer=await askRavRadar('Hvor er det bedste sted i morgen?',syntheticAssistantContext(zonesData,conditionsData),{localOnly:true});if(!/1\.|score|i morgen/i.test(answer))throw new Error('Svaret rangerer ikke konkrete steder og tidspunkter.');return'Spørgsmålet om bedste sted bruger hele landsprognosen.';});
