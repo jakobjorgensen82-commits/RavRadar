@@ -124,17 +124,25 @@ async function compareCompactProgress(env) {
   const plan = JSON.parse(rawPlan);
   requireProof(plan.status === 'READ_EXACT' && typeof plan.older?.key === 'string' && plan.keeper);
   const view = await readPublishedProgressPreservationInputs();
+  const legacy = plan.older.id === LEGACY_COMPACT_PROGRESS_CACHE_ID && plan.older.key === LEGACY_COMPACT_PROGRESS_KEY;
   let routes;
   const archiveRoot = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive');
   const comparison = await compareAuthenticatedCompactProgress({
     archiveRoot, snapshotKey: plan.older.key,
-    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY,
-  }, members => view.compareProgressMembers(members, summary => { routes = summary; }));
+    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY, measureUnproved: !legacy,
+  }, async members => {
+    let unprovedPaths;
+    const counts = await view.compareProgressMembers(members, (summary, paths) => {
+      routes = summary;
+      unprovedPaths = paths;
+    });
+    return { ...counts, unprovedPaths };
+  });
   const scope = { runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
   const pairSha256 = rawRotationPairDigest({ ...view.boundary, ...view.published });
   let receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256 });
-  if (plan.older.id === LEGACY_COMPACT_PROGRESS_CACHE_ID && plan.older.key === LEGACY_COMPACT_PROGRESS_KEY) {
+  if (legacy) {
     try {
       const archive = createLegacyCompactProgressR2();
       if (!receipt || await legacyCompactProgressNeedsCompletion(archive.readCatalog)) {
@@ -149,8 +157,10 @@ async function compareCompactProgress(env) {
   if (receipt) await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
   else {
     const { CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles } = routes;
+    const { remainder } = comparison;
     console.log('COMPACT_PROGRESS_HAS_UNPROVED_ORIGINALS '
-      + JSON.stringify({ CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles }));
+      + JSON.stringify({ CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles,
+        ...(remainder ? { remainder } : {}) }));
   }
 }
 

@@ -273,6 +273,7 @@ export function compareProtectedProgressMembers(members, topLevel, packed, previ
   const routes = { CURRENT: 0, PREVIOUS: 0, changed: 0, absent: 0 };
   const unprovedBytes = { changed: 0, absent: 0 };
   const unprovedRoles = {};
+  const unprovedPaths = [];
   const seen = new Set();
   for (const member of members) {
     requireProof(member && Object.getPrototypeOf(member) === Object.prototype
@@ -297,13 +298,14 @@ export function compareProtectedProgressMembers(members, topLevel, packed, previ
       const outcome = current || predecessor ? 'changed' : 'absent';
       routes[outcome] += 1;
       unprovedBytes[outcome] += bytes;
+      unprovedPaths.push(relativePath);
       const role = PROGRESS_ROLE_BY_PATH.get(relativePath) ?? CP_PROGRESS_ROLES[relativePath.split('/')[2]];
       const counts = (unprovedRoles[role] ??= { changed: 0, absent: 0, changedBytes: 0, absentBytes: 0 });
       counts[outcome] += 1;
       counts[`${outcome}Bytes`] += bytes;
     }
   }
-  observe?.(Object.freeze({ ...routes, unprovedBytes, unprovedRoles }));
+  observe?.(Object.freeze({ ...routes, unprovedBytes, unprovedRoles }), Object.freeze(unprovedPaths));
   return Object.freeze({ total: members.length, identical: routes.CURRENT + routes.PREVIOUS,
     different: routes.changed, absent: routes.absent });
 }
@@ -450,13 +452,14 @@ export async function readPublishedProgressPreservationInputs() {
       await verify();
       await conditions.verify();
       let routes;
+      let unprovedPaths;
       const compare = previous => compareProtectedProgressMembers(members, topLevel, packed, previous,
-        summary => { routes = summary; });
+        (summary, paths) => { routes = summary; unprovedPaths = paths; });
       const counts = compare();
       const result = counts.identical === counts.total ? counts : compare(
         await readRetainedPredecessor(boundary.productionReferenceAt, published.bVersion));
       await verify();
-      observe?.(routes);
+      observe?.(routes, unprovedPaths);
       return result;
     },
   });

@@ -1,3 +1,9 @@
+## 6. december — mål den komprimerede rest på de autentificerede filer
+
+I #467 manglede 151 af 7.125 filer fra den ældste kompakte kopi et byteidentisk modstykke i de to beskyttede generationer. Filerne optog 851.454.186 bytes før komprimering. Højst 75.604.844 bytes var til rådighed ved kørslens begyndelse efter den eksisterende reservation og før ny vejrpublicering.
+
+Den ordinære kontrol måler gzipstørrelsen på inventaret og de præcise filer, der fortsat mangler kopibevis. Målingen bruger filerne fra den samme autentificerede læsning og gemmer kun størrelser og tællere. Der oprettes intet arkiv i R2, og resultatet kan ikke udstede tilladelse til at slette en kopi. Den måler heller ikke krypterings- og lageroverhead. GitHub-kvalifikation og den første måling på almindelig drift afventer.
+
 ## 6. december — mål det konkrete behov før yderligere bevaring
 
 I #466 bekræftede den ordinære læsekontrol 6.994 af 7.125 filer fra den ældste kompakte kopi byte for byte. De resterende 131 filer afventer bevis. Den private vejrspand brugte 1.923.363.683 bytes før den nye produktionspakke og 2.184.469.910 bytes før udstedelse af oprydningsmarkøren. Hele den ældste cache ville optage mere end den frie plads efter reservation til normal vejrpublicering.
