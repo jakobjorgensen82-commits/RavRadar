@@ -148,9 +148,9 @@ async function compareCompactProgress(env) {
   }
   if (receipt) await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
   else {
-    const { CURRENT, PREVIOUS, changed, absent, unprovedRoles } = routes;
+    const { CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles } = routes;
     console.log('COMPACT_PROGRESS_HAS_UNPROVED_ORIGINALS '
-      + JSON.stringify({ CURRENT, PREVIOUS, changed, absent, unprovedRoles }));
+      + JSON.stringify({ CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles }));
   }
 }
 

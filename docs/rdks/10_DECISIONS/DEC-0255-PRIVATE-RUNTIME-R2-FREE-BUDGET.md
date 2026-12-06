@@ -1,3 +1,9 @@
+## 6. december — mål det konkrete behov før yderligere bevaring
+
+I #466 bekræftede den ordinære læsekontrol 6.994 af 7.125 filer fra den ældste kompakte kopi byte for byte. De resterende 131 filer afventer bevis. Den private vejrspand brugte 1.923.363.683 bytes før den nye produktionspakke og 2.184.469.910 bytes før udstedelse af oprydningsmarkøren. Hele den ældste cache ville optage mere end den frie plads efter reservation til normal vejrpublicering.
+
+Den eksisterende læsekontrol summerer de autentificerede filstørrelser for ændret og fraværende indhold. Den viser Copernicus-originaler, kvitteringer og statiske filer hver for sig sammen med de faste driftsroller. Rapporten indeholder tællere og uemballerede bytes. En fremtidig arkivstørrelse skal måles på de faktiske pakkede bytes. Afgørelsen om at bevare eller fjerne en kopi bruger fortsat det samme bytebevis.
+
 ## 5. december — bevaring af den fastlåste kompakte vejrkopi
 
 Den ordinære kørsels sammenligning i #459 fandt 7.050 af 7.111 filer fra det ældste kompakte mellemcheckpoint i uændret form i den aktuelle og den foregående beskyttede generation. 61 filer afventer bevis for samme originale indhold. De to GitHub-kopier bliver derfor bevaret, og et nyt mellemcheckpoint kan ikke gemmes.
