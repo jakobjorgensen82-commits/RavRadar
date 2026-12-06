@@ -7,7 +7,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {FROZEN590_CODE_SOURCE_PROVENANCE,assertFrozen590CodeSourceSelected,
   FROZEN591_CODE_SOURCE_PROVENANCE,assertFrozen591CodeSourceSelected,assertSource597CodeSourceSelected,assertSource598CodeSourceSelected,assertSource599CodeSourceSelected,
-  SOURCE601_ORIGINAL_DATA_PROFILE}
+  SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE}
   from '../check-assistant-later-h0-predecessor-source.mjs';
 import {NATIVE_ORIGINAL_CONTINUITY_BINDING,NATIVE_ORIGINAL_CONTINUITY_OUTPUT,
   readNativeOriginalContinuityCanonicalSource,nativeOriginalContinuityDefinition}
@@ -113,7 +113,7 @@ export async function readAssistantLaterH0CanonicalSource(options){
   return readFixedCanonicalSource(ISSUED587_SOURCE,options,pins,migration);
 }
 async function readFixedCanonicalSource(profile,options,pins,migration){
-  assert(profile===ISSUED587_SOURCE||profile===PUBLIC587_SUCCESSOR_SOURCE||profile===PUBLIC588_SUCCESSOR_SOURCE||profile===PUBLIC590_SUCCESSOR_SOURCE||profile===PUBLIC591_SUCCESSOR_SOURCE||profile===INSTALLED593_ORIGINAL591_SOURCE||profile===SCALAR597_LATER_H0_SOURCE||profile===ASSISTANT_AFTER597_SOURCE||profile===ASSISTANT_AFTER598_SOURCE||profile===ASSISTANT_AFTER599_SOURCE||profile===ASSISTANT_AFTER601_SOURCE,'ASSISTANT_SUCCESSOR_UNKNOWN_SOURCE_PROFILE');
+  assert(profile===ISSUED587_SOURCE||profile===PUBLIC587_SUCCESSOR_SOURCE||profile===PUBLIC588_SUCCESSOR_SOURCE||profile===PUBLIC590_SUCCESSOR_SOURCE||profile===PUBLIC591_SUCCESSOR_SOURCE||profile===INSTALLED593_ORIGINAL591_SOURCE||profile===SCALAR597_LATER_H0_SOURCE||profile===ASSISTANT_AFTER597_SOURCE||profile===ASSISTANT_AFTER598_SOURCE||profile===ASSISTANT_AFTER599_SOURCE||profile===ASSISTANT_AFTER601_SOURCE||profile===BALTIC_TEMPERATURE_SOURCE,'ASSISTANT_SUCCESSOR_UNKNOWN_SOURCE_PROFILE');
   let migrationsDirectory=path.join(ROOT,'supabase/migrations');
   if(options!==undefined){assert(options&&Object.getPrototypeOf(options)===Object.prototype);
     assert.deepEqual(Object.keys(options),['migrationsDirectory']);assert(path.isAbsolute(options.migrationsDirectory));
@@ -1325,4 +1325,90 @@ export const INACTIVE_ASSISTANT_AFTER601_SUCCESSOR=Object.freeze({
   },
 });
 
-export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_ASSISTANT_AFTER601_SUCCESSOR;
+export const BALTIC_TEMPERATURE_BEFORE=Object.freeze({...ASSISTANT_AFTER601_BINDING,
+  canonicalSha256:'ad4565ec913b67a176795617e60c2fe0207ee18019859acc5c236232b76bf20e'});
+export const BALTIC_TEMPERATURE_ALIASES=Object.freeze([
+  Object.freeze({name:'ravradar_ravscore_checkpoint_ask603_state_valid',signature:'(jsonb,text)'}),
+  Object.freeze({name:'ravradar_ravscore_checkpoint_ask603_payload_valid',signature:'(jsonb,timestamptz)'}),
+]);
+
+export function balticTemperatureCheckpointContractFromBase(source,base){
+  assert.equal(arguments.length,2);
+  let text=assistantAfter601CheckpointContractFromBase(source,base).definition;
+  for(const [index,alias] of BALTIC_TEMPERATURE_ALIASES.entries()){
+    const whole=nativeOriginalContinuityDefinition(source,alias.name);
+    text+='\n-- assistant-later-h0-original603-'+(index===0?'state':'payload')+'-validator --\n'
+      +whole.slice(whole.indexOf('as $$')+5,whole.lastIndexOf('$$;')).replace(/\r\n?/g,'\n').trim();
+  }
+  return Object.freeze({id:base.id,definition:text,sha256:sha(text)});
+}
+
+const BALTIC_TEMPERATURE_BINDING=Object.freeze({
+  version:'20261206173700',
+  C:'0791208ef050f39474b0d1fe1134db1dd0781873855bca08c3e626ebddd09279',
+  I:'44f1d7b74f8315b951f1a596eb7f65daa19f2f3156dd0156d05ba6f8621e91f5',
+  T:'1bf039cc70f5aee16e1091756a5367d3af32ef2bbd3ae965a65c3305d533f2b5',
+});
+const BALTIC_TEMPERATURE_OUTPUT=Object.freeze({
+  migrationSha256:'a85485b9f216b754b4f702d2db23c2c8d6dfb8c97fedbea501e83dbb41da0c2b',
+  canonicalSha256:'2af4e67168863cb1b2fe24803acbe3be8346031745c92173c1e2522546a17bef',
+  checkpointContractSha256:'be3f873c98dd1b3bf86079faa08000a499906133d6d091fe23d897b00ee21f4b',
+  tripBindingPolicySha256:'bf1bef19850d098bbc26f4911f14a6cc93ff3a411252629a5b08eb596a18bf4a',
+});
+function requireBalticTemperatureBinding(){
+  assert.equal(arguments.length,0);
+  const binding=BALTIC_TEMPERATURE_BINDING;
+  assert.match(binding.version,/^[0-9]{14}$/);
+  assert(binding.version>BALTIC_TEMPERATURE_BEFORE.version);
+  for(const key of ['C','I','T'])assert.match(binding[key],/^[a-f0-9]{64}$/);
+  assert.equal(new Set(['C','I','T'].flatMap(key=>[binding[key],BALTIC_TEMPERATURE_BEFORE[key]])).size,6);
+  assert.equal(SOURCE603_ORIGINAL_DATA_PROFILE.integrated,BALTIC_TEMPERATURE_BEFORE.I);
+  assert.equal(SOURCE603_ORIGINAL_DATA_PROFILE.candidate,BALTIC_TEMPERATURE_BEFORE.C);
+  assert.equal(SOURCE603_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256,BALTIC_TEMPERATURE_BEFORE.T);
+  return binding;
+}
+function requireBalticTemperatureOutput(){
+  assert.equal(arguments.length,0);
+  requireBalticTemperatureBinding();
+  for(const value of Object.values(BALTIC_TEMPERATURE_OUTPUT))assert.match(value,/^[a-f0-9]{64}$/);
+  return BALTIC_TEMPERATURE_OUTPUT;
+}
+function balticTemperatureMigration(){
+  assert.equal(arguments.length,0);
+  const {version}=requireBalticTemperatureBinding();
+  const id=version+'_baltic_temperature_bound_successor';
+  return Object.freeze({version,id,filename:id+'.sql'});
+}
+async function readBalticTemperaturePredecessor(){
+  const {readBounded603CanonicalSource}=await import('../integrated-cutover-readiness.mjs');
+  return readBounded603CanonicalSource();
+}
+const BALTIC_TEMPERATURE_SOURCE=Object.freeze({
+  readPredecessor:readBalticTemperaturePredecessor,aliases:BALTIC_TEMPERATURE_ALIASES,previousRelease:603,
+});
+async function readBalticTemperatureCanonicalSource(options){
+  assert(arguments.length<=1);
+  return readFixedCanonicalSource(BALTIC_TEMPERATURE_SOURCE,options,requireBalticTemperatureOutput(),balticTemperatureMigration());
+}
+
+export const INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR=Object.freeze({
+  sourcePhase:'baltic-temperature-successor',before:BALTIC_TEMPERATURE_BEFORE,
+  databaseBefore:Object.freeze({...BALTIC_TEMPERATURE_BEFORE,version:'20261204203000'}),originalStateFamily:'603',
+  binding:BALTIC_TEMPERATURE_BINDING,output:BALTIC_TEMPERATURE_OUTPUT,
+  requireBinding:requireBalticTemperatureBinding,requireOutput:requireBalticTemperatureOutput,
+  requireRelease(){assert.equal(arguments.length,0);requireBalticTemperatureOutput();return '4.0.604';},
+  migration:balticTemperatureMigration,readCanonicalSource:readBalticTemperatureCanonicalSource,
+  readPredecessorCanonicalSource:readBalticTemperaturePredecessor,
+  assertTarget(descriptor,targetReferenceAt){
+    assert.equal(arguments.length,2);
+    return assertAssistantSuccessorTarget(descriptor,targetReferenceAt,BALTIC_TEMPERATURE_BEFORE,'BALTIC_TEMPERATURE');
+  },
+  assertCaller:assertAssistantPublic591SuccessorCaller,
+  assertCheckpointInverse(old,incoming,next){
+    assert.equal(arguments.length,3);requireBalticTemperatureOutput();
+    assert.deepEqual(next,requireBalticTemperatureBinding());
+    return assertAssistantCheckpointInverse(old,incoming,next,BALTIC_TEMPERATURE_BEFORE,'603');
+  },
+});
+
+export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;

@@ -699,6 +699,15 @@ export async function runNativeTripErasureRecoverySqlFixture() {
   });
 }
 
+export async function runBalticTemperatureNativeCheckpointSqlComparison(options){
+  assert.equal(arguments.length,1);
+  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}=await import('./assistant-later-h0-successor-source.mjs');
+  const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  profile.requireOutput();
+  const {repositoryRoot,sourceDocumentAt,atHour,saveCheckpoint}=options;
+  return runNativeCheckpointSqlComparison({repositoryRoot,sourceDocumentAt,atHour,saveCheckpoint,balticTemperatureOnly:true});
+}
+
 export async function runNativeCheckpointSqlComparison({ repositoryRoot,
   sourceDocumentAt, atHour, saveCheckpoint, includeStatisticsRevision = false,
   includeNativeIdentity = false, includeCurrentMemoryWarmup = false, includeEstablishedNativeCurrentOrigin = false,
@@ -708,7 +717,17 @@ export async function runNativeCheckpointSqlComparison({ repositoryRoot,
   includeAssistantPublic590Successor = false, includeAssistantPublic591Successor = false,
   includeInstalled593Original591Successor = false,includeScalar597LaterH0Successor=false,
   includeAssistantAfter597Successor=false,includeAssistantAfter598Successor=false,includeAssistantAfter599Successor=false,
-  includeAssistantAfter601Successor=false, tripErasureRecoveryOnly=false } = {}) {
+  includeAssistantAfter601Successor=false, tripErasureRecoveryOnly=false, balticTemperatureOnly=false } = {}) {
+  assert.equal(typeof balticTemperatureOnly,'boolean');
+  if(balticTemperatureOnly){
+    assert.equal(repositoryRoot,path.resolve(fileURLToPath(new URL('../..',import.meta.url))));
+    assert(!tripErasureRecoveryOnly&&!includeStatisticsRevision&&!includeNativeIdentity&&!includeCurrentMemoryWarmup
+      &&!includeEstablishedNativeCurrentOrigin&&!includeLastMileEnclosure&&!includeAccountStatisticsAssistant
+      &&!includeNativeOriginalContinuity&&!includeAssistantLaterH0&&!includeAssistantPublic587Successor
+      &&!includeAssistantPublic588Successor&&!includeAssistantPublic590Successor&&!includeAssistantPublic591Successor
+      &&!includeInstalled593Original591Successor&&!includeScalar597LaterH0Successor&&!includeAssistantAfter597Successor
+      &&!includeAssistantAfter598Successor&&!includeAssistantAfter599Successor&&!includeAssistantAfter601Successor);
+  }
   assert.equal(typeof tripErasureRecoveryOnly, 'boolean');
   if (tripErasureRecoveryOnly) {
     assert.equal(repositoryRoot, path.resolve(fileURLToPath(new URL('../..', import.meta.url))));
@@ -820,7 +839,7 @@ export async function runNativeCheckpointSqlComparison({ repositoryRoot,
   assert(!includeCurrentMemoryWarmup || (includeNativeIdentity && includeStatisticsRevision), 'CurrentMemoryWarmup requires every unchanged historical native phase');
   assert(!includeNativeIdentity || includeStatisticsRevision, 'NEW requires the unchanged statistics230 phase');
   const programs = await nativePrograms();
-  const nativeProgramsBefore=tripErasureRecoveryOnly||includeAssistantPublic591Successor||includeScalar597LaterH0Successor||includeAssistantAfter597Successor||includeAssistantAfter598Successor||includeAssistantAfter599Successor||includeAssistantAfter601Successor
+  const nativeProgramsBefore=balticTemperatureOnly||tripErasureRecoveryOnly||includeAssistantPublic591Successor||includeScalar597LaterH0Successor||includeAssistantAfter597Successor||includeAssistantAfter598Successor||includeAssistantAfter599Successor||includeAssistantAfter601Successor
     ?await nativePostgresProgramIdentity(programs):null;
   if (!tripErasureRecoveryOnly) assert.ok(typeof sourceDocumentAt === 'function' && typeof atHour === 'function'
     && typeof saveCheckpoint === 'function', 'normal fixture constructors are required');
@@ -869,6 +888,13 @@ export async function runNativeCheckpointSqlComparison({ repositoryRoot,
     assert.equal(launch.code, 0, 'private Unix-socket PostgreSQL failed to start');
     started = true; owner = await readOwner();
     assert.equal(await psql("select current_setting('listen_addresses');"), '', 'TCP must remain disabled');
+    if(balticTemperatureOnly){
+      nativePhase='BALTIC_TEMPERATURE_SUCCESSOR';
+      const {exerciseBalticTemperatureSuccessor}=await import('./assistant-later-h0-postgres.mjs');
+      const proof=await exerciseBalticTemperatureSuccessor({psql,runSql,root,sourceDocumentAt,atHour,saveCheckpoint});
+      completedReport={...proof,postgresMajorVersion:programs.majorVersion,tcpEnabled:false};
+      return completedReport;
+    }
     if (tripErasureRecoveryOnly) {
       nativePhase = 'TRIP_ERASURE_RECOVERY_FIXTURE';
       await psql('create role service_role nologin bypassrls; create role anon nologin; create role authenticated nologin;');

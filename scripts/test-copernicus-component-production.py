@@ -18,7 +18,7 @@ import xarray as xr
 import dask
 
 from lib.copernicus_weather_component_bank import _request, _sealed, empty_component_bank, merge_component_read, produce_component_bank, save_component_bank
-from lib.copernicus_weather_components import CONTRACTS, MAX_SUBSET_BYTES, read_component_subset
+from lib.copernicus_weather_components import BALTIC_SST_202611, CONTRACTS, MAX_SUBSET_BYTES, read_component_subset
 from lib import copernicus_component_spatial as spatial
 from lib import copernicus_component_transport as transport_module
 from lib.copernicus_current import canonical_sha256
@@ -44,6 +44,11 @@ def static_fixture(key="nws-wave", mask=1, depth=20, lon=10.0):
         "longitude": ("longitude", [lon], {"standard_name": "longitude", "units": "degrees_east"}),
     })
     dataset["mask"] = xr.DataArray([[float(mask)]], dims=("latitude", "longitude"), attrs={"standard_name": "sea_binary_mask", "units": "1"})
+    if key == BALTIC_SST_202611:
+        dataset.coords["depth"] = ("depth", [CONTRACTS[key].surface_depth_m, 4.0],
+            {"standard_name": "depth", "units": "m", "positive": "down"})
+        dataset["mask"] = xr.DataArray([[[float(mask)]], [[1.0]]], dims=("depth", "latitude", "longitude"),
+            attrs=dict(dataset["mask"].attrs))
     dataset["deptho"] = xr.DataArray([[float(depth)]], dims=("latitude", "longitude"), attrs={"standard_name": "sea_floor_depth_below_geoid", "units": "m"})
     dataset.attrs.update(dataset_id=POLICY["contracts"][key]["staticDatasetId"], dataset_version=POLICY["contracts"][key]["staticVersion"])
     return dataset
@@ -115,6 +120,20 @@ def prepare(folder, all_components=False, static_factory=static_fixture):
     atomic_json(folder / "input.json", raw)
     save_component_bank(folder / "bank.json", bank, targets=[TARGET])
     return {"plan": plan, "bank": bank, "cache": cache, "folder": folder, "raw": raw}
+
+
+def add_baltic_adapter_fixtures(case):
+    plan, bank, cache, folder = (case[k] for k in ("plan", "bank", "cache", "folder"))
+    path = folder / "baltic.nc"
+    for hour, key in [(TIMES[1], BALTIC_SST_202611), (TIMES[2], "baltic-temperature")]:
+        static_fixture(key).to_netcdf(path, engine="h5netcdf")
+        cache.store(static_request(key, TARGET), path)
+        request = _request(plan, TARGET["partId"], key, [hour])
+        dynamic_fixture(key).to_netcdf(path, engine="h5netcdf")
+        stored, receipt = cache.store(request, path)
+        read = read_component_subset(stored, contract_key=key, target=TARGET, expected_times=[hour])
+        bank = merge_component_read(bank, plan=plan, request=request, read=read, acquisition_at=receipt["acquisitionAt"])
+    save_component_bank(folder / "bank.json", bank, targets=[TARGET])
 
 
 class ComponentProductionTests(unittest.TestCase):
@@ -558,7 +577,7 @@ class ComponentProductionTests(unittest.TestCase):
         self.assertEqual(len(retained_receipts), 2)
         self.assertEqual(len(inventory["files"]), 7)
 
-    def test_all_six_pinned_static_fields_and_surface_mask_layer(self):
+    def test_pinned_static_fields_and_surface_mask_layer(self):
         for key in CONTRACTS:
             with self.subTest(key=key):
                 self.store_static(key)
@@ -572,6 +591,11 @@ class ComponentProductionTests(unittest.TestCase):
         evidence = self.case["cache"].load_static("baltic-temperature", TARGET)
         self.assertEqual(evidence["maskSurfaceDepthM"], 0.5)
         self.assertTrue(eligible_static_cell(evidence))
+        newest = static_fixture(BALTIC_SST_202611, mask=0)
+        self.assertFalse(eligible_static_cell(self.inspect_fixture(newest, BALTIC_SST_202611)))
+        newest = newest.assign_coords(depth=("depth", [0.5, 4.0], dict(newest.depth.attrs)))
+        with self.assertRaisesRegex(ValueError, "^CP_STATIC_MASK_SURFACE_MISSING$"):
+            self.inspect_fixture(newest, BALTIC_SST_202611)
 
     def inspect_fixture(self, dataset, key="nws-wave"):
         # Isolated immutable originals: an older good file cannot mask a
@@ -967,6 +991,9 @@ class ComponentProductionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] in {"--prepare-fixture", "--prepare-adapter-fixture"}:
-        prepare(sys.argv[2], all_components=sys.argv[1] == "--prepare-adapter-fixture")
+        adapter_fixture = sys.argv[1] == "--prepare-adapter-fixture"
+        case = prepare(sys.argv[2], all_components=adapter_fixture)
+        if adapter_fixture:
+            add_baltic_adapter_fixtures(case)
     else:
         unittest.main(verbosity=2)

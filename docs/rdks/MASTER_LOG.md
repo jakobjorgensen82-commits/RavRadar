@@ -1,3 +1,7 @@
+## 6. december 2026 — 4.0.604 klargjort til Copernicus-temperatur
+
+Den nye temperaturserie bruger det dokumenterede fælles overfladelag i havmasken og vejrgitteret. En afgrænset modelovergang bevarer den eksisterende prognosetilstand frem til en senere almindelig vejrhentning. Ejerens beslutninger om de fire ydertimer, vandstandsfeltet og assistenten består. Kildekontrol, databaseafprøvning og offentlig måling af virkningen afventer.
+
 ## 29. november 2026 — 4.0.603 klargjort til turstart
 
 Turstart afviste verificerede timefiler, når RavRadar viste den senest komplette prognose. Apprettelsen genbruger samme timefil og eksisterende vejrmærkning. Den er afprøvet lokalt med den offentlige prognose fra #420. Kildekontrol og offentlig levering afventer. Ejerbeslutningen om at acceptere ydertimerne og bevare assistentens nuværende svar gælder fortsat.

@@ -26,7 +26,7 @@ def fixture(key="nws-wave", *, reference=True):
         "longitude": ("longitude", [2.0], {"standard_name": "longitude", "units": "degrees_east"}),
     }
     if contract.surface_depth_m is not None:
-        coords["depth"] = ("depth", [4.0, 0.5], {"standard_name": "depth", "units": "m", "positive": "down"})
+        coords["depth"] = ("depth", [4.0, contract.surface_depth_m], {"standard_name": "depth", "units": "m", "positive": "down"})
     dataset = xr.Dataset(coords=coords)
     for name, standard, unit in contract.fields:
         dimensions = ("time", "depth", "latitude", "longitude") if "depth" in coords else ("time", "latitude", "longitude")
@@ -157,6 +157,12 @@ class ComponentReaderTests(unittest.TestCase):
         self.assertEqual({row["verticalLayerM"] for row in result["records"]}, {0.5})
         dataset = fixture("baltic-temperature").isel(depth=[0])
         self.assertRejected(dataset, "CP_SURFACE_LAYER_MISSING", key="baltic-temperature")
+        key = "baltic-temperature-202611"
+        updated = fixture(key)
+        self.assertEqual({row["verticalLayerM"] for row in self.read(updated, key=key)["records"]},
+                         {0.5016462206840515})
+        updated = updated.assign_coords(depth=("depth", [4.0, 0.5], dict(updated.depth.attrs)))
+        self.assertRejected(updated, "CP_SURFACE_LAYER_MISSING", key=key)
 
     def test_nws_surface_product_does_not_accept_deep_temperature(self):
         result = self.read(fixture("nws-temperature"), key="nws-temperature")

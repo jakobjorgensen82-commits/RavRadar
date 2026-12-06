@@ -6,7 +6,7 @@ import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,assertScalar597LaterH0CheckpointInverse,
+import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,assertScalar597LaterH0CheckpointInverse,
   requireAssistantAfter597Output,assertAssistantAfter597CheckpointInverse,
   requireAssistantAfter598Output,assertAssistantAfter598CheckpointInverse,requireAssistantAfter599Output,assertAssistantAfter599CheckpointInverse} from './lib/assistant-later-h0-successor-source.mjs';
 const {before:OLD,requireBinding:requireActiveAssistantBinding,requireOutput:requireActiveAssistantOutput,
@@ -19,7 +19,7 @@ import {readAuthenticatedFrozen587Predecessor,assertAuthenticatedFrozen587Snapsh
   readAuthenticatedSource594Predecessor,assertAuthenticatedSource594Snapshot,
   readAuthenticatedSource597Predecessor,assertAuthenticatedSource597Snapshot,
   readAuthenticatedSource598Predecessor,assertAuthenticatedSource598Snapshot,readAuthenticatedSource599Predecessor,assertAuthenticatedSource599Snapshot,
-  source601OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
+  source601OriginalPredecessor,source603OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
 import {describeCurrentProtectedPrivateProductionRuntime,describeTargetProtectedPrivateProductionRuntime,createProtectedPrivateRuntimeClients} from './protected-private-production-runtime.mjs';
 import {migratePostCutoverPrivateRuntime,assertMetadataOnlyMigrationResult,assertRestoredOriginalInventory,
   assertExactRuntimeInventory,validatePredecessorIdentity} from './migrate-post-cutover-private-runtime.mjs';
@@ -29,7 +29,7 @@ import {ravScoreModelBinding} from '../js/core/ravscore-model-contract.js';
 import {ravScoreModelBinding as candidateBinding} from './rollback-assets/ravscore-model-contract.js';
 import {assertFrozen591CompactRuntimeContracts} from './lib/assistant-public591-runtime-contracts.mjs';
 // Ingen caller-/miljøvalgt familie. Begge profiler beholder deres egne opaque handles.
-assert(['assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(ACTIVE.sourcePhase));
+assert(['assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor','baltic-temperature-successor'].includes(ACTIVE.sourcePhase));
 export function assistantAfter597RuntimePredecessor(){
   assert.equal(arguments.length,0,'Ingen caller-valgt originalfamilie');requireAssistantAfter597Output();
   return Object.freeze({withSource:withSource597OriginalDataSource,read:readAuthenticatedSource597Predecessor,
@@ -50,7 +50,8 @@ export function assistantAfter601RuntimePredecessor(){
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.requireOutput();
   return source601OriginalPredecessor;
 }
-const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR?assistantAfter601RuntimePredecessor():
+const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR?source603OriginalPredecessor:
+  ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR?assistantAfter601RuntimePredecessor():
   ACTIVE.sourcePhase==='assistant-after599-successor'?assistantAfter599RuntimePredecessor():
   ACTIVE.sourcePhase==='assistant-after598-successor'?assistantAfter598RuntimePredecessor():
   ACTIVE.sourcePhase==='assistant-mixed-after597-successor'?assistantAfter597RuntimePredecessor():
@@ -90,7 +91,7 @@ export function assertAssistantOriginalRuntimeContracts(previous,current){
     assert.equal(current?.continuationStateContractSha256,next.T);
     return assertFrozen591CompactRuntimeContracts(previous,current);
   }
-  if(['scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor'].includes(ACTIVE.sourcePhase)){
+  if(['scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor','baltic-temperature-successor'].includes(ACTIVE.sourcePhase)){
     assert.equal(previous?.continuationStateContractSha256,OLD.T);
     assert.equal(current?.continuationStateContractSha256,next.T);
   }
@@ -160,7 +161,7 @@ async function projectOriginal(p,snapshot,frozenRoot,outputRoot,reportPath,check
   // normal hourly/public-pack rebind and exact unchanged other-file inventory.
   await saveRavScoreContinuationCheckpoint({sourcePath:path.join(outputRoot,'data/live/conditions.json'),checkpointPath});
   const checkpoint=await json(checkpointPath);
-    if(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR)
+    if(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR||ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR)
       ACTIVE.assertCheckpointInverse(snapshot.checkpoint,checkpoint,next);
     else if(ACTIVE.sourcePhase==='assistant-after599-successor')
       assertAssistantAfter599CheckpointInverse(snapshot.checkpoint,checkpoint,next);
@@ -250,7 +251,7 @@ async function removeVerifiedAssistantWorkingProjection(parent,work,owned,expect
 }
 async function recordAssistantAfter601RawBaseline(handle,snapshot,workingCheckpoint,conditionsSha256){
   const env=process.env;
-  assert(ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR&&process.platform==='linux'
+  assert((ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR||ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR)&&process.platform==='linux'
     &&env.GITHUB_ACTIONS==='true'&&env.RUNNER_ENVIRONMENT==='github-hosted'
     &&env.GITHUB_REPOSITORY==='jakobjorgensen82-commits/RavRadar'
     &&env.GITHUB_WORKFLOW_REF==='jakobjorgensen82-commits/RavRadar/.github/workflows/run-current-weather-once.yml@refs/heads/main'

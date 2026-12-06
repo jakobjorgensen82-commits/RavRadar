@@ -4,7 +4,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import io
-import json
 import math
 from pathlib import Path
 
@@ -12,16 +11,20 @@ import numpy as np
 import xarray as xr
 
 from .copernicus_current import canonical_sha256, haversine_km, valid_sha256
-from .copernicus_weather_components import CONTRACTS, MAX_SUBSET_BYTES, _coordinate
+from .copernicus_weather_components import BALTIC_SST_202611, CONTRACTS, MAX_SUBSET_BYTES, SPATIAL_POLICY, _coordinate
 from .copernicus_weather_component_bank import _sealed, _check_seal, _targets, seal_component_projection
 
 
-POLICY = json.loads(Path(__file__).with_name("copernicus-component-spatial-policy.json").read_text(encoding="utf-8"))
-POLICY_SHA256 = canonical_sha256(POLICY)
+POLICY = SPATIAL_POLICY
+# Preserve the policy identity of already issued static/dynamic witnesses.
+LEGACY_POLICY = {**POLICY, "contracts": {k: v for k, v in POLICY["contracts"].items() if k != BALTIC_SST_202611}}
+POLICY_SHA256 = canonical_sha256(LEGACY_POLICY)
+BALTIC_SST_POLICY_SHA256 = canonical_sha256(POLICY)
 
 
-def component_spatial_policy() -> dict:
-    return {"policyId": POLICY["policyId"], "policySha256": POLICY_SHA256}
+def component_spatial_policy(contract_key: str | None = None) -> dict:
+    digest = BALTIC_SST_POLICY_SHA256 if contract_key == BALTIC_SST_202611 else POLICY_SHA256
+    return {"policyId": POLICY["policyId"], "policySha256": digest}
 
 
 def static_request(contract_key: str, target: dict) -> dict:
@@ -70,6 +73,7 @@ def _static_value(dataset: xr.Dataset, name: str, standard: str, unit: str,
         index = int(np.argmin(axis))
         selected_depth = float(axis[index])
         if (policy["surfaceMaskDepth"] == "exact-0.5" and abs(selected_depth - 0.5) > 1e-6
+            or policy["surfaceMaskDepth"] == "exact-pinned" and selected_depth != policy["surfaceMaskDepthM"]
             or policy["surfaceMaskDepth"] == "at-most-0.5" and selected_depth > 0.5 + 1e-6):
             raise ValueError("CP_STATIC_MASK_SURFACE_MISSING")
         selection[depth.dims[0]] = index
@@ -137,12 +141,14 @@ def inspect_static_subset(path: Path, *, contract_key: str, target: dict, receip
         documented.get(key) == request[key] for key in ("productId", "datasetVersion", "datasetPart")
     ) else None
     mask, mask_depth = _static_value(dataset, POLICY["maskVariable"], POLICY["maskStandardName"], "1", selectors, policy)
+    if contract_key == BALTIC_SST_202611 and mask_depth != policy["surfaceMaskDepthM"]:
+        raise ValueError("CP_STATIC_MASK_SURFACE_MISSING")
     depth, _ = _static_value(dataset, POLICY["depthVariable"], POLICY["depthStandardName"], "m", selectors, policy,
                              documented_missing_unit=documented_unit)
     if mask not in {0.0, 1.0} or depth < 0:
         raise ValueError("CP_STATIC_MASK_OR_DEPTH_INVALID")
     return {"kind": "CP_PINNED_STATIC_CELL_EVIDENCE", "contractKey": contract_key,
-        "policyId": POLICY["policyId"], "policySha256": POLICY_SHA256,
+        **component_spatial_policy(contract_key),
         "request": request, "receipt": copy.deepcopy(receipt), "target": copy.deepcopy(target),
         "gridPoint": [lon, lat], "gridIndex": {"latitude": y, "longitude": x},
         "distanceKm": distance, "mask": mask, "maskSurfaceDepthM": mask_depth, "depthM": depth,
@@ -150,8 +156,9 @@ def inspect_static_subset(path: Path, *, contract_key: str, target: dict, receip
 
 
 def eligible_static_cell(evidence: dict) -> bool:
-    policy = POLICY["contracts"].get(evidence.get("contractKey"))
-    if not policy or evidence.get("policySha256") != POLICY_SHA256 or evidence.get("mask") != 1:
+    contract_key = evidence.get("contractKey")
+    policy = POLICY["contracts"].get(contract_key)
+    if not policy or evidence.get("policySha256") != component_spatial_policy(contract_key)["policySha256"] or evidence.get("mask") != 1:
         return False
     minimum, depth = float(policy["minimumDepthM"]), evidence.get("depthM")
     return type(depth) in (int, float) and math.isfinite(depth) and (
@@ -175,6 +182,7 @@ def make_spatial_admitter(plan: dict, evidence_for: callable):
             return None
         if (evidence["target"] != target or evidence["request"] != static_request(row["contractKey"], target)
             or evidence["gridPoint"] != row["gridPoint"]
+            or row["contractKey"] == BALTIC_SST_202611 and evidence["maskSurfaceDepthM"] != row["verticalLayerM"]
             or abs(evidence["distanceKm"] - row["distanceKm"]) > 1e-6
             or row["distanceKm"] > float(POLICY["maximumDistanceKm"])):
             return None
@@ -191,6 +199,7 @@ def make_spatial_admitter(plan: dict, evidence_for: callable):
             "dynamicSubsetSha256": row["subsetSha256"], "validTime": row["validTime"],
             "targetRegistrySha256": plan["targetRegistrySha256"]}
         return {"recordId": entry["recordId"], "targetRegistrySha256": plan["targetRegistrySha256"],
-            **component_spatial_policy(), "evidenceSha256": seal_component_projection({"spatialWitness": witness})["projectionSha256"],
+            **component_spatial_policy(row["contractKey"]),
+            "evidenceSha256": seal_component_projection({"spatialWitness": witness})["projectionSha256"],
             "witness": witness}
     return admit

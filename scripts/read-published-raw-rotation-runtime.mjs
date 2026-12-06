@@ -17,7 +17,7 @@ import {RAVSCORE_CONTINUATION_CHECKPOINT_POLICY, saveRavScoreContinuationCheckpo
   from './ravscore-continuation-checkpoint.mjs';
 
 
-import {requireAssistantAfter601Binding} from './lib/assistant-later-h0-successor-source.mjs';
+import {ACTIVE_ASSISTANT_SUCCESSOR} from './lib/assistant-later-h0-successor-source.mjs';
 import {assertPrivateConditionsHourly} from './lib/private-conditions-hourly.mjs';
 import {PRIVATE_CONDITIONS_MAX_BYTES} from './lib/bounded-json-writer.mjs';
 import {assertPrivateRuntimeInventory, PRIVATE_WEATHER_COMPONENT_FILES, PRIVATE_WEATHER_COMPONENT_PACK_FILE, privateWeatherComponentMarker}
@@ -99,7 +99,8 @@ async function readPublishedRawRotationRuntime() {
     && current.expectedZoneCount === 210 && current.expectedPartCount === 673
     && SHA256.test(current.bundleContentSha256) && Number.isSafeInteger(current.centralVersion)
     && current.centralVersion > 0, 'B_POINTER');
-  const successorBinding = admittedAssistantSuccessor ? requireAssistantAfter601Binding() : null;
+  if (admittedAssistantSuccessor) ACTIVE_ASSISTANT_SUCCESSOR.requireOutput();
+  const successorBinding = admittedAssistantSuccessor ? ACTIVE_ASSISTANT_SUCCESSOR.requireBinding() : null;
   if (successorBinding) {
     requireProof(current.modelBinding?.modelBundleSha256 === successorBinding.I
       && current.contractHashes?.continuationStateContractSha256 === successorBinding.T,

@@ -1,3 +1,7 @@
+## 6. december — Copernicus-temperatur i Østersøen
+
+Østersøseriens øverste lag ligger på 0,5016462206840515 m. Den tidligere læser afviser laget ved at kræve 0,5 m. Kandidaten bruger det verificerede lag i både havmaske og temperatur. Den almindelige kvalifikation og første offentlige vejrpakke med rettelsen afventer. Den ældre timeseries udfasning 12. januar 2027 kræver særskilt kontrol af strømreserven. Se håndbog 89.361.
+
 ## Automatisk kontobehandling kræver aktiv loginbeskyttelse
 
 De installerede funktioner tjekker aktivitetsperioden og de separate kontopolitikker. De tjekker endnu ikke, om værnet, der sammenholder login med registreret aktivitet, er aktivt. Kandidaten afviser nye handlinger ved et deaktiveret værn. Varsling og sletning forbliver slået fra, mens den faktiske loginprøve, databaserettelsen og den løbende dækning efterprøves.
