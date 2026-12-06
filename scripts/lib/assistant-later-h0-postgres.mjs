@@ -790,9 +790,11 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   const same=await fixture('baltic-same',49,sourceDocumentAt,saveCheckpoint,ROOT);
   const later=await fixture('baltic-later',50,sourceDocumentAt,saveCheckpoint,ROOT);
   profile.assertCheckpointInverse(original,same,next);
-  const readStored="select row_to_json(d) from admin_documents d where document_key='"+KEY+"';";
+  const storedDigest="select encode(extensions.digest(convert_to(row_to_json(d)::text,'UTF8'),'sha256'),'hex')"
+    +" from public.admin_documents d where document_key="+literal(KEY)+";";
   await psql(reset('baltic-original'));
-  const oldRow=await psql(readStored);
+  const oldDigest=await psql(storedDigest);
+  assert.match(oldDigest,/^[0-9a-f]{64}$/);
   const role=(name)=>`set request.jwt.claim.role='${name}';set role ${name};`;
   const readContract=async()=>JSON.parse(await psql(role('service_role')+'select public.'+CP+'contract();'));
   const oldContract=await expectedCheckpointBoundedPrivacyContract();
@@ -803,7 +805,7 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
 
   await psql(sql);
   await psql('insert into supabase_migrations.schema_migrations values('+literal(migration.version)+');');
-  assert.equal(await psql(readStored),oldRow);
+  assert.equal(await psql(storedDigest),oldDigest);
   const expected=await expectedCheckpointCasContract({sourcePhase:profile.sourcePhase});
   assert.equal(expected.sha256,pins.checkpointContractSha256);
   assert.deepEqual(await readContract(),{...previousReadback,appliedMigrationVersion:migration.version,
@@ -827,15 +829,16 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   ]){
     const result=await invoke(name,hour,expectedVersion,subject);
     assert.notEqual(result.code,0);assert.equal(result.sqlState,sqlState);
-    assert.equal(await psql(readStored),oldRow);
+    assert.equal(await psql(storedDigest),oldDigest);
   }
   assert.equal(await psql('select public.'+CP+"payload_valid(jsonb_set(payload,'{privacy,coordinates}','true'::jsonb,true),"
     +literal(atHour(50))+") from native_checkpoint_payloads where name='baltic-later';"),'f');
   const published=await invoke('baltic-later',50,1);
   assert.equal(published.code,0);
   assert.equal(JSON.parse(published.stdout).disposition,'updated');
-  const persisted=JSON.parse(await psql(readStored));
-  assert.equal(persisted.version,2);assert.deepEqual(persisted.payload,later);
+  assert.equal(await psql("select d.version=2 and d.payload=f.payload"
+    +" from public.admin_documents d join public.native_checkpoint_payloads f on f.name='baltic-later'"
+    +" where d.document_key="+literal(KEY)+";"),'t');
   assert.equal(await psql('select count(*) from admin_document_versions;'),'0');
   return {kind:'BALTIC_TEMPERATURE_SUCCESSOR_NATIVE',sqlExecuted:true,migrationVersion:migration.version,
     migrationSha256:pins.migrationSha256,parentModelBinding,currentModelBinding:next,partCount:later.partCount,
