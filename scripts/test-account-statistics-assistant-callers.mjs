@@ -12,10 +12,28 @@ import {readHistoricalPrivateStudySources} from './lib/pages-closure-historical-
 import {readHistoricalSourceSetupWorkflow,verifyCurrentSourceWorkflow} from './lib/source-impact-workflow-review.mjs';
 // Keep the existing active water-routing display contract in this normal adminUI caller.
 await import('./test-water-station-active-routing-display-4.0.102.mjs');
-import {ACTIVE_ASSISTANT_SUCCESSOR as activeNationalSource} from './lib/assistant-later-h0-successor-source.mjs';
+import {ACTIVE_ASSISTANT_SUCCESSOR as activeModelSource,
+  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as balticTemperatureSource} from './lib/assistant-later-h0-successor-source.mjs';
 import {ASSISTANT_AFTER601_SOURCE_COMMANDS} from './lib/release-gate-test-plan.mjs';
 import {expandSourceCommands} from './validate-source-once.mjs';
 import {withInstalled593CodePredecessorSource} from './check-installed593-code-predecessor-source.mjs';
+const balticTemperatureCurrent=activeModelSource===balticTemperatureSource;
+// The national reader owns historical evidence. Keep its positive assertions
+// on the authenticated source and package that actually issued that evidence.
+const frozenNational=balticTemperatureCurrent?await withInstalled593CodePredecessorSource(async root=>{
+  const load=relative=>import(pathToFileURL(path.join(root,relative)).href);
+  const profile=(await load('scripts/lib/assistant-later-h0-successor-source.mjs')).ACTIVE_ASSISTANT_SUCCESSOR;
+  const reader=await load('scripts/national584-source-evidence.mjs');
+  const native=await load('scripts/native-postgres-evidence.mjs');
+  const pkg=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8'));
+  reader.verifyPackage(pkg);
+  assert.equal(profile.requireRelease(),pkg.version);
+  return {profile,reader,native,pkg};
+}):null;
+const activeNationalSource=frozenNational?.profile??activeModelSource;
+const nationalOracle=()=>frozenNational?.reader??import('./national584-source-evidence.mjs');
+const readNationalOraclePackage=async()=>frozenNational?structuredClone(frozenNational.pkg)
+  :JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'));
 const activeNationalReaderRelease=activeNationalSource.requireRelease();
 const installed593Original591Current=activeNationalSource.sourcePhase==='assistant-installed593-origin591-successor';
 const scalar597Current=activeNationalSource.sourcePhase==='scalar597-later-h0-original594-successor';
@@ -27,6 +45,45 @@ const {inverseReviewedAfter599PackageForHistoricalOracles,readAuthenticatedAfter
   =await import('./lib/account-statistics-assistant-package-review.mjs');
 const activeNationalPackageRelease=after598Current||after599Current||after601Current
   ?JSON.parse(await fs.readFile(new URL('../version.json',import.meta.url),'utf8')).version:activeNationalReaderRelease;
+const syntheticNativeRuntime=()=>({
+  platform:'linux',arch:'x64',imageOS:'ubuntu24',imageVersion:'20261030.1',node:'v22.23.3',
+  python:'Python 3.12.15',pythonLocation:'/opt/python',ldLibraryPath:'/opt/python/lib',
+  git:'git version 2.55.0',pgBindir:'/usr/lib/postgresql/16/bin',overrides:[],
+  selectedPrograms:{schemaVersion:1,majorVersion:16,files:['initdb','pg_ctl','psql','postgres'].map(name=>({
+    name,path:'/usr/lib/postgresql/16/bin/'+name,realpath:'/usr/lib/postgresql/16/bin/'+name,mode:0o755,
+    bytes:100,sha256:'c'.repeat(64),version:name+' (PostgreSQL) 16.10'}))},
+});
+
+if(balticTemperatureCurrent)test('Baltic uses its own source command and typed native receipt',async()=>{
+  const {execFileSync}=await import('node:child_process');
+  const {releaseGateTestArguments}=await import('./lib/release-gate-test-plan.mjs');
+  const {SOURCE603_ORIGINAL_DATA_PROFILE}=await import('./check-assistant-later-h0-predecessor-source.mjs');
+  const {ACTIVE_COMMANDS,ASSISTANT_AFTER601_COMMANDS,BALTIC_TEMPERATURE_COMMANDS,BALTIC_TEMPERATURE_EXECUTED_KIND,
+    verifyBalticTemperatureExecutedReceipt}=await import('./native-postgres-evidence.mjs');
+  const pkg=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'));
+  const argv=releaseGateTestArguments('scripts/test-assistant-after597-fixed-generator.mjs');
+  assert.deepEqual(expandSourceCommands(pkg.scripts,'test:assistant-later-h0-source'),[['node',...argv].join(' ')]);
+  assert.deepEqual(ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
+  const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  const current={run:123,attempt:1,head,pullRequest:123,branch:'synthetic-baltic-native-receipt'};
+  const runtime=syntheticNativeRuntime(),binding=activeModelSource.requireBinding(),output=activeModelSource.requireOutput();
+  const {version,C,I,T}=activeModelSource.before;
+  const phase='BALTIC_TEMPERATURE_SUCCESSOR_NATIVE';
+  const report={kind:phase,postgresMajorVersion:16,nativeProgramIdentity:runtime.selectedPrograms,tcpEnabled:false,
+    sqlExecuted:true,migrationVersion:activeModelSource.migration().version,migrationSha256:output.migrationSha256,
+    parentModelBinding:{version,C,I,T},currentModelBinding:binding,partCount:673,priorRowPreserved:true,
+    strictlyLaterOnly:true,wrongVersionRejected:true,privacyGuardRetained:true,anonymousRejected:true,
+    expectedCheckpointContract:true,actualPersistedGeneration:true};
+  // Synthetic receipt shape with the real immutable Git migration inputs.
+  const receipt={schemaVersion:2,kind:BALTIC_TEMPERATURE_EXECUTED_KIND,phase,sourcePhase:activeModelSource.sourcePhase,
+    current,commands:ACTIVE_COMMANDS,status:'EXECUTED',executedInThisRun:true,origin:null,eligibleForReuse:false,
+    predecessorHead:SOURCE603_ORIGINAL_DATA_PROFILE.head,binding,output,runtime,report};
+  assert.equal(verifyBalticTemperatureExecutedReceipt(receipt,current),receipt);
+  for(const changed of [{commands:ASSISTANT_AFTER601_COMMANDS},{sourcePhase:'assistant-public591-successor'},
+    {kind:'RAVRADAR_ASSISTANT_AFTER601_POSTGRES_REUSE_V2'},{status:'REUSED',executedInThisRun:false},
+    {report:{...report,migrationSha256:'0'.repeat(64)}},{current:{...current,attempt:2}}])
+    assert.throws(()=>verifyBalticTemperatureExecutedReceipt({...receipt,...changed},current));
+});
 
 test('593 V2 national reader derives every native prefix from the actual whole-phase execution or reuse',async()=>{
   // Genuine frozen593 modules retain their own ACTIVE guard. Never retag593
@@ -50,13 +107,8 @@ test('593 V2 national reader derives every native prefix from the actual whole-p
     current,status:'EXECUTED',executedInThisRun:true,origin:null,eligibleForReuse:true,
     nativeInput:{schemaVersion:1,files:140,modules:65,sqlFiles:71,moduleSha256:ASSISTANT_PUBLIC591_REVIEWED_MODULE_SHA256,
       inputSha256:'a'.repeat(64),controlsSha256:'b'.repeat(64),packageMode:{type:'module',version:'4.0.593'},
-      packageScopes:assistantPublic591RootPackageScopes(),frozenGitTrees:structuredClone(ASSISTANT_PUBLIC591_FROZEN)},
-    runtime:{platform:'linux',arch:'x64',imageOS:'ubuntu24',imageVersion:'20261030.1',node:'v22.23.3',
-      python:'Python 3.12.15',pythonLocation:'/opt/python',ldLibraryPath:'/opt/python/lib',
-      git:'git version 2.55.0',pgBindir:'/usr/lib/postgresql/16/bin',overrides:[],
-      selectedPrograms:{schemaVersion:1,majorVersion:16,files:['initdb','pg_ctl','psql','postgres'].map(name=>({
-        name,path:'/usr/lib/postgresql/16/bin/'+name,realpath:'/usr/lib/postgresql/16/bin/'+name,mode:0o755,
-        bytes:100,sha256:'c'.repeat(64),version:name+' (PostgreSQL) 16.10'}))}}};
+    packageScopes:assistantPublic591RootPackageScopes(),frozenGitTrees:structuredClone(ASSISTANT_PUBLIC591_FROZEN)},
+    runtime:syntheticNativeRuntime()};
   const keys=['current586PredecessorNative','current587PredecessorNative','current588PredecessorNative',
     'current590PredecessorNative','current591PredecessorNative','currentAssistantPublic591SuccessorNative'];
   for(const reused of [false,true]){
@@ -777,8 +829,8 @@ test('normal original584 staging forwards the selected R2 storage into the real 
 });
 
 test('current586 source registration preserves exact585 predecessor and distinct current native scope',async()=>{
-  const actualPkg=await reviewed587PackageViewForUnchangedOracles(JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8')));
-  const {verifyPackage,verifyCurrentNativeCommands,CURRENT586_NATIVE_COMMANDS}=await import('./national584-source-evidence.mjs');
+  const actualPkg=await reviewed587PackageViewForUnchangedOracles(await readNationalOraclePackage());
+  const {verifyPackage,verifyCurrentNativeCommands,CURRENT586_NATIVE_COMMANDS}=await nationalOracle();
   const {inverseReviewedAccountStatisticsAssistantSourceScripts,inverseAssistantLaterH0SourceScripts}=await import('./lib/account-statistics-assistant-package-review.mjs');
   const {ASSISTANT_LATER_H0_BINDING,requireAssistantPublic590SuccessorRelease}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const later=Object.hasOwn(actualPkg.scripts,'test:assistant-later-h0-source');
@@ -815,9 +867,9 @@ test('current586 source registration preserves exact585 predecessor and distinct
 });
 
 test('assistant later-H0 registration keeps exact older scripts and refuses phase/order mutations',async()=>{
-  const pkg=await reviewed587PackageViewForUnchangedOracles(JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'))),original=structuredClone(pkg);
+  const pkg=await reviewed587PackageViewForUnchangedOracles(await readNationalOraclePackage()),original=structuredClone(pkg);
   const {ASSISTANT_LATER_H0_BINDING,requireAssistantLaterH0Release,requireAssistantPublic590SuccessorRelease}=await import('./lib/assistant-later-h0-successor-source.mjs');
-  const {verifyPackage,verifyCurrentNativeCommands,ASSISTANT_LATER_H0_NATIVE_COMMANDS}=await import('./national584-source-evidence.mjs');
+  const {verifyPackage,verifyCurrentNativeCommands,ASSISTANT_LATER_H0_NATIVE_COMMANDS}=await nationalOracle();
   const {inverseAssistantLaterH0SourceScripts}=await import('./lib/account-statistics-assistant-package-review.mjs');
   const prior=inverseAssistantLaterH0SourceScripts(pkg.scripts);
   assert.equal(Object.hasOwn(prior,'test:assistant-later-h0-source'),false);
@@ -1225,7 +1277,7 @@ test('private-study006: privat eksport bevarer hele installationsarm og normale 
 async function reviewed587PackageViewForUnchangedOracles(pkg){
   pkg=await reviewed588PackageViewForUnchangedOracles(pkg);
   const {ASSISTANT_PUBLIC587_SUCCESSOR_SOURCE_COMMAND,verifyAssistantPublic587SuccessorPackage}
-    =await import('./national584-source-evidence.mjs');
+    =await nationalOracle();
   if(pkg.scripts['test:assistant-later-h0-source']!==ASSISTANT_PUBLIC587_SUCCESSOR_SOURCE_COMMAND)return pkg;
   const original=structuredClone(pkg);
   const {ASSISTANT_PUBLIC587_SUCCESSOR_BINDING,requireAssistantLaterH0Release}
@@ -1240,9 +1292,9 @@ async function reviewed587PackageViewForUnchangedOracles(pkg){
 }
 
 test('public587 successor source registration dispatches actual588 once before exact whole587 inverse',async()=>{
-  const actual=await reviewed588PackageViewForUnchangedOracles(JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'))),original=structuredClone(actual);
+  const actual=await reviewed588PackageViewForUnchangedOracles(await readNationalOraclePackage()),original=structuredClone(actual);
   const {ASSISTANT_LATER_H0_SOURCE_COMMAND,ASSISTANT_PUBLIC587_SUCCESSOR_SOURCE_COMMAND,
-    verifyAssistantLaterH0Package,verifyAssistantPublic587SuccessorPackage}=await import('./national584-source-evidence.mjs');
+    verifyAssistantLaterH0Package,verifyAssistantPublic587SuccessorPackage}=await nationalOracle();
   const {ASSISTANT_PUBLIC587_SUCCESSOR_BINDING,requireAssistantLaterH0Release}
     =await import('./lib/assistant-later-h0-successor-source.mjs');
   const {inverseAssistantPublic587SuccessorSourceScripts,inverseAssistantLaterH0SourceScripts}
@@ -1281,7 +1333,7 @@ test('public587 successor source registration dispatches actual588 once before e
 test('public587 successor national binding preserves587 commands and requires distinct588 native receipt',async()=>{
   const {ASSISTANT_LATER_H0_SOURCE_COMMAND,ASSISTANT_LATER_H0_NATIVE_COMMANDS,
     ASSISTANT_PUBLIC587_SUCCESSOR_SOURCE_COMMAND,ASSISTANT_PUBLIC587_SUCCESSOR_NATIVE_COMMANDS,
-    verifyCurrentNativeCommands}=await import('./national584-source-evidence.mjs');
+    verifyCurrentNativeCommands}=await nationalOracle();
   const {CURRENT_COMMANDS,ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS,
     verifyAssistantLaterH0PhaseReceipt,verifyAssistantPublic587SuccessorPhaseReceipt}=await import('./native-postgres-evidence.mjs');
   const {ASSISTANT_PUBLIC587_SUCCESSOR_BINDING,requireAssistantPublic590SuccessorRelease}=await import('./lib/assistant-later-h0-successor-source.mjs');
@@ -1353,7 +1405,7 @@ async function reviewed588PackageViewForUnchangedOracles(pkg){
   }
   const {ASSISTANT_PUBLIC590_SUCCESSOR_SOURCE_COMMAND,ASSISTANT_PUBLIC587_SUCCESSOR_SOURCE_COMMAND,
     verifyAssistantPublic590SuccessorPackage,verifyAssistantPublic587SuccessorPackage}
-    =await import('./national584-source-evidence.mjs');
+    =await nationalOracle();
   if(activeNationalSource.sourcePhase==='assistant-public591-successor'||installed593Original591Current||scalar597Current||after597Current||after598Current||after599Current||after601Current){
     pkg=await historicalPackageBeforeAfter597(pkg);
     if(after597Current||after598Current||after599Current||after601Current){
@@ -1366,7 +1418,7 @@ async function reviewed588PackageViewForUnchangedOracles(pkg){
       const {inverseReviewedDmiScalarGapSourceScripts}=await import('./lib/account-statistics-assistant-package-review.mjs');
       pkg={...pkg,scripts:inverseReviewedDmiScalarGapSourceScripts(pkg.scripts)};
     }
-    const {verifyAssistantPublic591SuccessorPackage,verifyInstalled593Original591Package}=await import('./national584-source-evidence.mjs');
+    const {verifyAssistantPublic591SuccessorPackage,verifyInstalled593Original591Package}=await nationalOracle();
     const {inverseReviewedForecastShareProjectionSourceScripts}=await import('./lib/account-statistics-assistant-package-review.mjs');
     const {requireAssistantPublic587SuccessorRelease}=await import('./lib/assistant-later-h0-successor-source.mjs');
     const original=structuredClone(pkg);
@@ -1397,13 +1449,13 @@ async function reviewed588PackageViewForUnchangedOracles(pkg){
 
 
 test('compact-sharing registration qualifies actual592 plan once before unchanged whole command oracles',async()=>{
-  const actual=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8')),original=structuredClone(actual);
+  const actual=await readNationalOraclePackage(),original=structuredClone(actual);
   const {inverseReviewedForecastShareProjectionSourceScripts,inverseAssistantPublic588SuccessorSourceScripts}
     =await import('./lib/account-statistics-assistant-package-review.mjs');
   const {verifyAssistantPublic591SuccessorPackage,verifyInstalled593Original591Package,
     verifyScalar597LaterH0Package,inverseScalar597LaterH0Package,verifyAssistantAfter597Package,inverseAssistantAfter597Package,
     verifyAssistantAfter598Package}
-    =await import('./national584-source-evidence.mjs');
+    =await nationalOracle();
   const verifyActual=after601Current?(await import('./national584-source-evidence.mjs')).verifyAssistantAfter601Package
     :after599Current?(await import('./national584-source-evidence.mjs')).verifyAssistantAfter599Package:after598Current?verifyAssistantAfter598Package:after597Current?verifyAssistantAfter597Package:scalar597Current?verifyScalar597LaterH0Package:
     installed593Original591Current?verifyInstalled593Original591Package:verifyAssistantPublic591SuccessorPackage;
@@ -1430,12 +1482,12 @@ test('compact-sharing registration qualifies actual592 plan once before unchange
 });
 
 test('active590 national reader validates actual591 before exact whole588 package inverse',async()=>{
-  const actual=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8')),original=structuredClone(actual);
+  const actual=await readNationalOraclePackage(),original=structuredClone(actual);
   const {verifyPackage,verifyAssistantAfter601Package,verifyInstalled593Original591Package,verifyAssistantPublic591SuccessorPackage,verifyAssistantPublic590SuccessorPackage,verifyAssistantPublic587SuccessorPackage,
     verifyScalar597LaterH0Package,inverseScalar597LaterH0Package,verifyAssistantAfter597Package,inverseAssistantAfter597Package,
     verifyAssistantAfter598Package,inverseAssistantAfter598Package,ASSISTANT_AFTER598_SOURCE_COMMAND,
     ASSISTANT_AFTER597_SOURCE_COMMAND,INSTALLED593_ORIGINAL591_SOURCE_COMMAND,ASSISTANT_PUBLIC591_SUCCESSOR_SOURCE_COMMAND,ASSISTANT_PUBLIC590_SUCCESSOR_SOURCE_COMMAND,ASSISTANT_PUBLIC587_SUCCESSOR_SOURCE_COMMAND}
-    =await import('./national584-source-evidence.mjs');
+    =await nationalOracle();
   const {requireAssistantPublic590SuccessorRelease}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const current592=activeNationalSource.sourcePhase==='assistant-public591-successor';
   const compactCurrent=current592||installed593Original591Current;
@@ -1513,10 +1565,10 @@ test('active590 national reader validates actual591 before exact whole588 packag
 test('active590 normal national reader rejects old,retagged,reused,stale or mutated native evidence',async()=>{
   const {INSTALLED593_ORIGINAL591_NATIVE_COMMANDS,ASSISTANT_PUBLIC591_SUCCESSOR_NATIVE_COMMANDS,ASSISTANT_PUBLIC590_SUCCESSOR_NATIVE_COMMANDS,ASSISTANT_PUBLIC587_SUCCESSOR_NATIVE_COMMANDS,
     installed593Original591NativeClaims,verifyCurrentNativeCommands,verifyInstalled593Original591NativeContext,verifyAssistantPublic591SuccessorNativeContext,verifyAssistantPublic590SuccessorNativeContext}
-    =await import('./national584-source-evidence.mjs');
+    =await nationalOracle();
   const {INSTALLED593_ORIGINAL591_COMMANDS,INSTALLED593_ORIGINAL591_PHASE_KIND,ASSISTANT_PUBLIC591_SUCCESSOR_COMMANDS,ASSISTANT_PUBLIC590_SUCCESSOR_COMMANDS,
     verifyAssistantPublic591SuccessorPhaseReceipt,verifyAssistantPublic590SuccessorPhaseReceipt,verifyAssistantPublic587SuccessorPhaseReceipt}
-    =await import('./native-postgres-evidence.mjs');
+    =frozenNational?.native??await import('./native-postgres-evidence.mjs');
   if(after601Current){
     const {ACTIVE_COMMANDS,ASSISTANT_AFTER599_COMMANDS,ASSISTANT_AFTER598_COMMANDS,verifyAssistantAfter601PhaseReceipt}
       =await import('./native-postgres-evidence.mjs');
@@ -1692,7 +1744,7 @@ test('active590 normal national reader rejects old,retagged,reused,stale or muta
   // The genuine old phase remains valid directly; ACTIVE-first is not historical dispatch.
   const {ASSISTANT_PUBLIC588_SUCCESSOR_COMMANDS,verifyAssistantPublic588SuccessorPhaseReceipt}
     =await import('./native-postgres-evidence.mjs');
-  const {verifyAssistantPublic588SuccessorNativeContext}=await import('./national584-source-evidence.mjs');
+  const {verifyAssistantPublic588SuccessorNativeContext}=await nationalOracle();
   const {requireAssistantPublic588SuccessorRelease}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const historical={...common,phase:'ASSISTANT_PUBLIC588_SUCCESSOR',commands:[...ASSISTANT_PUBLIC588_SUCCESSOR_COMMANDS]};
   assert.doesNotThrow(()=>verifyAssistantPublic588SuccessorPhaseReceipt(historical,current));
@@ -1749,8 +1801,9 @@ function reviewedPrivateStudyOperatorPublisher(source){
 test('DMI scalar source registration qualifies75 commands before unchanged72-command oracles',async()=>{
   const live=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'));
   const liveOriginal=structuredClone(live);
-  const beforeAfter597=await historicalPackageBeforeAfter597(live);
-  const beforeScalar=after597Current||after598Current||after599Current||after601Current
+  const beforeAfter597=balticTemperatureCurrent?await readAuthenticatedAfter598PackageForHistoricalOracles()
+    :await historicalPackageBeforeAfter597(live);
+  const beforeScalar=after597Current||after598Current||after599Current||after601Current||balticTemperatureCurrent
     ? (await import('./national584-source-evidence.mjs')).inverseAssistantAfter597Package(beforeAfter597):beforeAfter597;
   const historical=beforeScalar.version==='4.0.597'
     ? (await import('./national584-source-evidence.mjs')).inverseScalar597LaterH0Package(beforeScalar)
