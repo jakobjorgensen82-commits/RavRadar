@@ -1,3 +1,7 @@
+## 6. december — strømpile for en senere nu-time
+
+Den udgivne side viste vindpile uden strømpile i kortets nu-visning. Den viste time lå efter prognosens start, hvor den lille landingspakke ikke har starttimens hovedzonepositioner. Kandidaten sender i det tilfælde den viste times eksisterende, verificerede kystdelspakke til pilelaget. Den normale grænse for pile pr. udsnit og kontrollen af vandpositioner består. Direkte læsning af den udgivne time gav 209 gyldige strømpositioner før kortets visningsgrænser. GitHub og offentlig visning med rettelsen afventer.
+
 ## 6. december — prognosekontrollen i admin
 
 Sitetesten viste nul kystdele, fordi den læste et felt fra den tidligere pakkeform. Testen aflæser nu det verificerede antal og henter en zonepakke med fremtidige timer gennem zonepanelets normale læser. Den lokale læser er kontrolleret mod en udgivet prognose med 210 zoner, 673 kystdele og 115 fremtidige timer i den afprøvede zone. Testen skriver ingen produktionsdata. GitHub-kontrol og offentlig sitetest med rettelsen afventer.

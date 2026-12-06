@@ -142,7 +142,13 @@ function mapDisplayFor(zone){
   return{result,weather,context:{scope:result.available?(result.localWeather?'local':'local-weather-missing'):'local-unavailable',
     partId:result.localPartId,partName:result.localPartName,time:frame.time}};
 }
-function flowForecastForMap(){const frame=mapFrame();return frame?{time:frame.time,mode:state.mode}:null;}
+function flowForecastForMap(){
+  const frame=mapFrame();
+  if(frame)return {time:frame.time,mode:state.mode};
+  const landingTime=activeLandingView?.time;
+  if(!landingTime||landingTime===activeManifest?.productionReferenceAt)return null;
+  return {time:landingTime,mode:state.mode};
+}
 function activeMapTimeline(){
   return activeLandingView
     ?publicLandingTimeline({manifest:activeManifest,view:activeLandingView})

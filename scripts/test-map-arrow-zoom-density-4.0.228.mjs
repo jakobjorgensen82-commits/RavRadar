@@ -176,20 +176,29 @@ need(app.includes('state.flowArrows?.refresh?.()'),'Pilelaget opdateres ikke eft
 const mapStateStart=app.indexOf('function mapFrame(){'),mapStateEnd=app.indexOf('function mapScoreFor(',mapStateStart);
 assert.ok(mapStateStart>=0&&mapStateEnd>mapStateStart,'Kortets faktiske datakaldere skal være til stede.');
 const ordinaryParts={parts:{ordinary:{}}},updatedParts={parts:{updated:{}}},landingParts={parts:{landing:{}}},futureParts={parts:{future:{}}};
-const arrowContext={state:{conditions:{zones:{ordinary:{}},coastalParts:ordinaryParts}},activeLandingView:null,
+const referenceAt='2026-12-06T04:00:00.000Z', laterAt='2026-12-06T07:00:00.000Z', sliderAt='2026-12-06T08:00:00.000Z';
+const forecastStart=app.indexOf('function flowForecastForMap(){');
+const forecastEnd=app.indexOf('function configureMapTimeline(){',forecastStart);
+assert.ok(forecastStart>mapStateEnd&&forecastEnd>forecastStart,'Kortets faktiske pilekalder skal være til stede.');
+const arrowContext={state:{mode:'waders',conditions:{zones:{ordinary:{}},coastalParts:ordinaryParts}},activeLandingView:null,activeManifest:{productionReferenceAt:referenceAt},
   mapForecast:{committed:null},mapCoastalPartsForDisplay};
 vm.createContext(arrowContext);
-vm.runInContext(app.slice(mapStateStart,mapStateEnd)
-  +'\nglobalThis.readArrowConditions=mapConditions;globalThis.readArrowParts=coastalPartsForMap;',arrowContext);
+vm.runInContext(app.slice(mapStateStart,mapStateEnd)+app.slice(forecastStart,forecastEnd)
+  +'\nglobalThis.readArrowConditions=mapConditions;globalThis.readArrowParts=coastalPartsForMap;globalThis.readArrowForecast=flowForecastForMap;',arrowContext);
 assert.equal(arrowContext.readArrowParts(),ordinaryParts);
 arrowContext.state.conditions={zones:{updated:{}},coastalParts:updatedParts};
 assert.equal(arrowContext.readArrowConditions(),arrowContext.state.conditions);
 assert.equal(arrowContext.readArrowParts(),updatedParts,'Fuld detaljeopdatering skal læses ved kaldet og ikke fastholdes i en gammel closure.');
-arrowContext.activeLandingView={arrowZones:{landing:{}},arrows:landingParts};
+assert.equal(arrowContext.readArrowForecast(),null,'Eksisterende pakker uden kompakt nu-time bruger de verificerede hovedzonepile.');
+arrowContext.activeLandingView={time:referenceAt,arrowZones:{landing:{}},arrows:landingParts};
+assert.equal(arrowContext.readArrowForecast(),null,'Ved starttimen har landingen sine verificerede hovedzonepunkter.');
+arrowContext.activeLandingView.time=laterAt;
+assert.equal(arrowContext.readArrowForecast()?.time,laterAt,'Når Nu viser en senere time, anvendes den verificerede timepakke.');
 assert.equal(arrowContext.readArrowConditions().zones,arrowContext.activeLandingView.arrowZones);
 assert.equal(arrowContext.readArrowParts(),landingParts,'Den aktuelle landing skal levere sine verificerede piledata.');
-const selectedFuture={isNow:false,conditions:{zones:{future:{}},coastalParts:futureParts}};
+const selectedFuture={time:sliderAt,isNow:false,conditions:{zones:{future:{}},coastalParts:futureParts}};
 arrowContext.mapForecast.committed=selectedFuture;
+assert.equal(arrowContext.readArrowForecast()?.time,sliderAt,'Tidsskyderen bevarer sin eksplicitte time.');
 assert.equal(arrowContext.readArrowConditions(),selectedFuture.conditions);
 assert.equal(arrowContext.readArrowParts(),futureParts,'Et valgt fremtidigt kort må ikke bruge live-/landingens piledata.');
 arrowContext.mapForecast.committed={isNow:true};

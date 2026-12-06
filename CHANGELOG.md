@@ -1,3 +1,7 @@
+## 4.0.603 — strømpile for kortets viste nu-time
+
+Når Nu viser en senere time end prognosens start, tegner kortet strømpile fra den viste times verificerede vandpunkter.
+
 ## 4.0.603 — prognosekontrollen i admin
 
 Den samlede sitetest aflæser antallet af verificerede kystdele korrekt og henter en offentlig zoneprognose gennem den almindelige læser.
