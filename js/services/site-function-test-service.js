@@ -1,14 +1,14 @@
-import { currentSession, requireFreshSession, testConnection } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
-import { adminStorageHealth } from './admin-document-store.js?v=4.0.603&auth-tabs=20261129';
-import { askRavRadar, classifyRavQuestion } from './rav-assistant.js?v=4.0.603';
-import { t } from '../i18n.js?v=4.0.603';
+import { currentSession, requireFreshSession, testConnection } from './auth-service.js?v=4.0.604&auth-tabs=20261129';
+import { adminStorageHealth } from './admin-document-store.js?v=4.0.604&auth-tabs=20261129';
+import { askRavRadar, classifyRavQuestion } from './rav-assistant.js?v=4.0.604';
+import { t } from '../i18n.js?v=4.0.604';
 import {
  loadConditionDetails,
  loadConditions,
  loadDataManifest,
  loadZones,
  mergeConditionDetails,
-} from './data-service.js?v=4.0.603&ui=admin-model-startup-20261101';
+} from './data-service.js?v=4.0.604&ui=admin-model-startup-20261101';
 
 const TIMEOUT_MS=20000;
 const now=()=>performance.now();

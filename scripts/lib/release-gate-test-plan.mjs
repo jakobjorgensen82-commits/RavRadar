@@ -88,6 +88,11 @@ export const ASSISTANT_AFTER601_SOURCE_COMMANDS=Object.freeze(
   Object.values(AFTER601_RELEASE_CHECKS).map(args=>['node',...args].join(' ')),
 );
 export function releaseGateTestArguments(file){
+  if(ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='baltic-temperature-successor'&&Object.hasOwn(AFTER601_RELEASE_CHECKS,file)){
+    if(file==='scripts/test-assistant-after597-fixed-generator.mjs')
+      return ['scripts/build-assistant-later-h0-successor.mjs','--active','--check'];
+    return [file,'--baltic-temperature-current'];
+  }
   if(ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='assistant-after601-successor'){
     const args=assistantAfter601SourceArguments(file);
     if(args!==undefined)return args;

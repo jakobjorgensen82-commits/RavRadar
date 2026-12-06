@@ -28,7 +28,8 @@ import {ORIGIN, WORKFLOW, JOB, STEP, COMMANDS, ACCOUNT_STATISTICS_ASSISTANT_COMM
   verifyCurrent586PhaseReceipt,verifyCurrent586Metadata,verifyCurrent586Artifact,decideCurrent586Reuse} from './native-postgres-evidence.mjs';
 
 import {ASSISTANT_PUBLIC591_SUCCESSOR_COMMANDS,ASSISTANT_PUBLIC591_SUCCESSOR_SCRIPT,
-  ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND,verifyAssistantPublic591SuccessorPhaseReceipt}
+  ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND,verifyAssistantPublic591SuccessorPhaseReceipt,
+  BALTIC_TEMPERATURE_COMMANDS,BALTIC_TEMPERATURE_SCRIPT}
   from './native-postgres-evidence.mjs';
 
 // Keep every whole586 command assertion on its immutable predecessor view.
@@ -37,15 +38,19 @@ const NATIVE_SCRIPT='set -euo pipefail\n'+CURRENT_COMMANDS.join('\n')+'\n';
 const copy = value => structuredClone(value);
 import {ASSISTANT_AFTER597_BINDING as AFTER597_BINDING} from './lib/assistant-later-h0-successor-source.mjs';
 const AFTER597_ISSUED=AFTER597_BINDING!==null;
-import {ACTIVE_ASSISTANT_SUCCESSOR as CURRENT_ASSISTANT} from './lib/assistant-later-h0-successor-source.mjs';
+import {ACTIVE_ASSISTANT_SUCCESSOR as CURRENT_ASSISTANT,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC}
+  from './lib/assistant-later-h0-successor-source.mjs';
+import {SOURCE603_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
 const AFTER598_ACTIVE=CURRENT_ASSISTANT.sourcePhase==='assistant-after598-successor';
 const AFTER599_ACTIVE=CURRENT_ASSISTANT.sourcePhase==='assistant-after599-successor';
 const AFTER601_ACTIVE=CURRENT_ASSISTANT.sourcePhase==='assistant-after601-successor';
-const HISTORICAL598_INPUT_REQUIRED=AFTER598_ACTIVE||AFTER599_ACTIVE||AFTER601_ACTIVE;
+const BALTIC_ACTIVE=CURRENT_ASSISTANT===BALTIC;
+const AFTER601_OR_BALTIC=AFTER601_ACTIVE||BALTIC_ACTIVE;
+const HISTORICAL598_INPUT_REQUIRED=AFTER598_ACTIVE||AFTER599_ACTIVE||AFTER601_OR_BALTIC;
 const AFTER601_NATIVE_COMMAND='node scripts/test-protected-ravscore-continuation-checkpoint.mjs --assistant-after601-successor';
 const AFTER601_NATIVE_SCRIPT='set -euo pipefail\n'+AFTER601_NATIVE_COMMAND+'\n';
 const OLDER_NATIVE_PHASES=[ASSISTANT_AFTER599_PHASE,ASSISTANT_AFTER598_PHASE,ASSISTANT_AFTER597_PHASE,SCALAR597_LATER_H0_PHASE];
-const LATER_THAN_594=AFTER601_ACTIVE||OLDER_NATIVE_PHASES.includes(CURRENT_ASSISTANT.sourcePhase);
+const LATER_THAN_594=AFTER601_OR_BALTIC||OLDER_NATIVE_PHASES.includes(CURRENT_ASSISTANT.sourcePhase);
 // The existing authenticated old CODE host supplies actual old package/profile
 // input. No rewritten current package, copied legacy suite or new cohort.
 async function genuineIssued598SourceData(){
@@ -604,7 +609,10 @@ test('public587 successor native commands append588 without retagging whole587 i
   assert.deepEqual(ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS,[ASSISTANT_LATER_H0_COMMANDS[0],
     ASSISTANT_LATER_H0_COMMANDS[1]+' --assistant-public587-successor']);
   assert.equal(ASSISTANT_PUBLIC587_SUCCESSOR_SCRIPT,'set -euo pipefail\n'+ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS.join('\n')+'\n');
-  if(AFTER601_ACTIVE){
+  if(BALTIC_ACTIVE){
+    assert.deepEqual(ACTIVE_COMMANDS,['node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-temperature-successor']);
+    assert.equal(ACTIVE_NATIVE_SCRIPT,BALTIC_TEMPERATURE_SCRIPT);
+  }else if(AFTER601_ACTIVE){
     assert.deepEqual(ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
     assert.equal(ACTIVE_NATIVE_SCRIPT,AFTER601_NATIVE_SCRIPT);
   }else if(AFTER599_ACTIVE){
@@ -860,7 +868,8 @@ test('calendar588 normal native route uses genuine parent factory then current c
   const main=evidence.slice(evidence.indexOf('async function main() {'));
   assert(main.indexOf('requireAssistantPublic588SuccessorRelease()')<main.indexOf('spawnSync('));
   assert(!main.includes('await decideReuse('));assert(!main.includes('await decideCurrent586Reuse('));
-  if(AFTER601_ACTIVE)assert.deepEqual(ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
+  if(BALTIC_ACTIVE)assert.equal(ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
+  else if(AFTER601_ACTIVE)assert.deepEqual(ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
   else if(AFTER599_ACTIVE)assert.equal(ACTIVE_COMMANDS,ASSISTANT_AFTER599_COMMANDS);
   else if(ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase===ASSISTANT_AFTER598_PHASE)
     assert.equal(ACTIVE_COMMANDS,ASSISTANT_AFTER598_COMMANDS);
@@ -1052,7 +1061,7 @@ test('calendar588 computed source inventories retain exact finite edges and refu
       assert.throws(()=>read(source+'\n// unknown changed input\n',file),/Whole reviewed model import source changed/,file);
     }
   };
-  if(AFTER601_ACTIVE){
+  if(AFTER601_OR_BALTIC){
     const path=await import('node:path'),{pathToFileURL}=await import('node:url');
     await withInstalled593CodePredecessorSource(async root=>{
       const archived=await import(pathToFileURL(path.join(root,'scripts/lib/model-source-imports.mjs')).href);
@@ -1621,7 +1630,7 @@ import {FROZEN593_NATIVE_CODE,verifyFrozen593NativeCodeManifest,withInstalled593
 const FROZEN594_NATIVE_EVIDENCE_HEAD='84051e2d700595837ebf80426410dcbef8e08704';
 async function historical593ImportReviewSource(file){
   if((LATER_THAN_594||ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='assistant-installed593-origin591-successor')
-    &&(AFTER601_ACTIVE||Object.hasOwn(reviewedConditions593ImportViews,file))){
+    &&(AFTER601_OR_BALTIC||Object.hasOwn(reviewedConditions593ImportViews,file))){
     const {execFileSync}=await import('node:child_process');
     return execFileSync('git',['cat-file','blob',FROZEN593_NATIVE_CODE.head+':'+file],{
       encoding:'utf8',maxBuffer:1024*1024,timeout:30000,
@@ -1665,7 +1674,7 @@ test('installed593 new594 active native commands and receipt refuse predecessor,
 
 test('installed593 new594 normal national caller preserves package and executed-only native claims',async()=>{
   const activePackage=JSON.parse(await fs.readFile('package.json','utf8')),receipt=installed594Receipt();
-  const beforeAfter597=AFTER601_ACTIVE?await readAuthenticatedAfter598PackageForHistoricalOracles()
+  const beforeAfter597=AFTER601_OR_BALTIC?await readAuthenticatedAfter598PackageForHistoricalOracles()
     :AFTER599_ACTIVE?await inverseReviewedAfter599PackageForHistoricalOracles(activePackage)
     :ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase===ASSISTANT_AFTER598_PHASE
       ?inverseAssistantAfter598Package(activePackage):activePackage;
@@ -2171,9 +2180,10 @@ test('after597 normal routing selects only the fixed source-owned active command
   assert.equal(native.ASSISTANT_AFTER597_SCRIPT,'set -euo pipefail\n'+native.ASSISTANT_AFTER597_COMMANDS[0]+'\n');
   const activeCommands=AFTER599_ACTIVE?native.ASSISTANT_AFTER599_COMMANDS:AFTER598_ACTIVE?native.ASSISTANT_AFTER598_COMMANDS:
     AFTER597_ISSUED?native.ASSISTANT_AFTER597_COMMANDS:native.SCALAR597_LATER_H0_COMMANDS;
-  if(AFTER601_ACTIVE)assert.deepEqual(native.ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
+  if(BALTIC_ACTIVE)assert.equal(native.ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
+  else if(AFTER601_ACTIVE)assert.deepEqual(native.ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
   else assert.equal(native.ACTIVE_COMMANDS,activeCommands);
-  assert.equal(native.ACTIVE_NATIVE_SCRIPT,AFTER601_ACTIVE?AFTER601_NATIVE_SCRIPT:
+  assert.equal(native.ACTIVE_NATIVE_SCRIPT,BALTIC_ACTIVE?BALTIC_TEMPERATURE_SCRIPT:AFTER601_ACTIVE?AFTER601_NATIVE_SCRIPT:
     AFTER599_ACTIVE?native.ASSISTANT_AFTER599_SCRIPT:AFTER598_ACTIVE?native.ASSISTANT_AFTER598_SCRIPT:
     AFTER597_ISSUED?native.ASSISTANT_AFTER597_SCRIPT:native.SCALAR597_LATER_H0_SCRIPT);
   const caller=await fs.readFile('scripts/test-protected-ravscore-continuation-checkpoint.mjs','utf8');
@@ -2221,7 +2231,10 @@ test('after597 actual normal CLI checks issued source or refuses unissued before
       :['scripts/test-protected-ravscore-continuation-checkpoint.mjs','--assistant-after597-successor'],
     {env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot},timeout:10000,maxBuffer:16384},
     (error,stdout,stderr)=>resolve({code:error?.code??0,stdout,stderr})));
-  if(AFTER601_ACTIVE){
+  if(BALTIC_ACTIVE){
+    assert.equal(result.code,0);assert.equal(result.stderr,'');
+    assert.match(result.stdout,/Præcis efterfølger til det gemte 603-vejr, migration og genlæsning består./);
+  }else if(AFTER601_ACTIVE){
     assert.equal(result.code,0);assert.equal(result.stderr,'');
     assert.match(result.stdout,/Præcis originalbevarende 601-kilde, migration og invers genlæsning består./);
   }else if(AFTER599_ACTIVE){
@@ -2303,9 +2316,9 @@ test('after597 actual source-package CLI checks issued source only or refuses NU
   const result=spawnSync(process.execPath,[script,'assistant-after597-source'],{
     cwd:fileURLToPath(new URL('..',import.meta.url)),env,encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
   assert.equal(result.error,undefined);
-  if(AFTER601_ACTIVE||AFTER599_ACTIVE){
+  if(AFTER601_OR_BALTIC||AFTER599_ACTIVE){
     assert.equal(result.status,1);assert.equal(result.stdout,'');
-    assert.match(result.stderr,AFTER601_ACTIVE?/assistant-after601-successor/:/assistant-after599-successor/);
+    assert.match(result.stderr,new RegExp(CURRENT_ASSISTANT.sourcePhase));
     assert.match(result.stderr,/assistant-mixed-after597-successor/);assert.doesNotMatch(result.stderr,/ENOENT|not a git repository/);
   }else if(AFTER598_ACTIVE){
     assert.equal(result.status,1);assert.equal(result.stdout,'');assert.match(result.stderr,/assistant-after598-successor/);
@@ -3357,9 +3370,10 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   }
 
   const {execFileSync}=await import('node:child_process');
-  const realHead=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  const realHead=BALTIC_ACTIVE?SOURCE603_ORIGINAL_DATA_PROFILE.head:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   const exactCurrent={...current,head:realHead};
-  const input=await native.captureAssistantAfter601PgInput({ref:realHead,physical:false});
+  const input=BALTIC_ACTIVE?await native.captureHistoricalAfter601PgInput({ref:realHead}):
+    await native.captureAssistantAfter601PgInput({ref:realHead,physical:false});
   const {CHECKPOINT_SCALAR_WALK_MIGRATION:append,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION:privacy,
     CHECKPOINT_BOUNDED_PRIVACY_MIGRATION:bounded,
     ACCOUNT_NOTICE_DELIVERY_MIGRATION:delivery}=await import('./integrated-cutover-readiness.mjs');
@@ -3549,6 +3563,18 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     await assert.rejects(native.verifyAssistantAfter601ExecutedV2Receipt(changed,exactCurrent));
   }
   await t.test('after601 V2 bounded origin, normal record and FULL decoder preserve honest reuse',async()=>{
+    if(BALTIC_ACTIVE){
+      // The retired 603 producer stays closed. Its immutable V2 receipts still verify.
+      await assert.rejects(native.decideAssistantAfter601Reuse({}));
+      const current={...exactCurrent,run:exactCurrent.run+1};
+      const reused={...copy(v2),kind:native.ASSISTANT_AFTER601_REUSE_V2_KIND,current,
+        status:'REUSED',executedInThisRun:false,
+        origin:{run:exactCurrent.run,attempt:1,head:realHead,job:10,artifactId:20,
+          artifactDigest:'sha256:'+'1'.repeat(64),sourceTreeSha256:'sha256:'+'2'.repeat(64)}};
+      assert.equal(await native.verifyAssistantAfter601ReuseV2Receipt(reused,current,readGit),reused);
+      await assert.rejects(native.verifyAssistantAfter601ReuseV2Receipt(reused,{...current,attempt:2},readGit));
+      return;
+    }
     const {verifyCurrentSourceWorkflow,verifyTargetedSourceStepShape,TARGETED_OWNED_CACHE_NATIVE_SOURCE_STEP_NAMES}=await import('./lib/source-impact-workflow-review.mjs');
     const workflow=await fs.readFile(native.WORKFLOW,'utf8');
     const shape=verifyCurrentSourceWorkflow(workflow),nativeSource=await fs.readFile('scripts/native-postgres-evidence.mjs','utf8');
@@ -3709,7 +3735,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     const names=['ASSISTANT_AFTER601_PHASE_KIND','ASSISTANT_AFTER601_EXECUTED_V2_KIND','ASSISTANT_AFTER601_REUSE_V2_KIND',
       'ASSISTANT_AFTER599_REUSE_KIND','ASSISTANT_AFTER599_PHASE_KIND','ASSISTANT_AFTER598_PHASE_KIND','ASSISTANT_AFTER597_PHASE_KIND',
       'SCALAR597_LATER_H0_PHASE_KIND','INSTALLED593_ORIGINAL591_V2_KIND','INSTALLED593_ORIGINAL591_PHASE_KIND',
-      'ASSISTANT_PUBLIC591_V2_KIND','ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND','verifyAssistantAfter601ReuseV2Receipt'];
+      'ASSISTANT_PUBLIC591_V2_KIND','ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND','verifyAssistantAfter601ReuseV2Receipt',
+      'BALTIC_TEMPERATURE_EXECUTED_KIND','verifyBalticTemperatureExecutedReceipt'];
     const dependencies={assert,...Object.fromEntries(names.map(name=>[name,native[name]]))};
     const decode=Function(...Object.keys(dependencies),'return ('+fullSource.slice(start,end)+');')(...Object.values(dependencies));
     const proof={schemaVersion:2,kind:reused.kind,repository:native.ORIGIN.repository,headSha:realHead,
@@ -3718,7 +3745,7 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     const execStart=nativeSource.indexOf('async function executeAssistantAfter601Native(){'),recordStart=nativeSource.indexOf('async function record(receipt) {',execStart),mainStart=nativeSource.indexOf('async function main() {',recordStart);
     assert(execStart>=0&&recordStart>execStart&&mainStart>recordStart);
     const writes=[];let decisions=0;
-    const normalDependencies={assert,ACTIVE:profile,process:{env:fixture.options.env},
+    const normalDependencies={assert,ACTIVE:profile,BALTIC,process:{env:fixture.options.env},
       fs:{readFile:async()=>JSON.stringify({headSha:realHead,repository:native.ORIGIN.repository,contractId:'weather-source-gate-content-v2',privatePayloadIncluded:false,sourceTreeSha256:'sha256:'+'e'.repeat(64)}),
         writeFile:async(file,raw)=>writes.push({file,value:JSON.parse(raw)})},
       git:()=>realHead,ORIGIN:native.ORIGIN,CURRENT586_PHASE_FILE:native.CURRENT586_PHASE_FILE,
@@ -3854,8 +3881,9 @@ test('current80 actual PG input includes the pure leaf, refuses partial pairs an
 }));
 
 test('after601 native input distinguishes a Pages edit from SQL and module-resolution changes', async t => {
-  const {captureAssistantAfter601PgInput,parseTree,verifyAssistantAfter601PgInput}=await import('./native-postgres-evidence.mjs');
-  const {ACTIVE_ASSISTANT_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
+  const {captureAssistantAfter601PgInput,captureHistoricalAfter601PgInput,parseTree,verifyAssistantAfter601PgInput}
+    =await import('./native-postgres-evidence.mjs');
+  const {INACTIVE_ASSISTANT_AFTER601_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const {SOURCE601_ORIGINAL_DATA_PROFILE}=await import('./check-assistant-later-h0-predecessor-source.mjs');
   const {execFileSync}=await import('node:child_process');
   const path=await import('node:path'),os=await import('node:os');
@@ -3897,7 +3925,7 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
     if(!anchors.has(key))anchors.set(key,git(args));
     return anchors.get(key);
   };
-  const head=git(['rev-parse','HEAD']);
+  const head=BALTIC_ACTIVE?SOURCE603_ORIGINAL_DATA_PROFILE.head:git(['rev-parse','HEAD']);
   const variant=(file,bytes)=>{
     git(['read-tree',head]);
     if(bytes===null)git(['update-index','--force-remove','--',file]);
@@ -3907,8 +3935,9 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
     }
     return git(['commit-tree',git(['write-tree']),'-p',head,'-m','Synthetic PostgreSQL input comparison']);
   };
-  const capture=ref=>captureAssistantAfter601PgInput({ref,readGit,physical:false});
-  const current=await captureAssistantAfter601PgInput({ref:head,physical:false});
+  const capture=ref=>BALTIC_ACTIVE?captureHistoricalAfter601PgInput({ref,readGit}):
+    captureAssistantAfter601PgInput({ref,readGit,physical:false});
+  const current=await capture(head);
   assert.equal(current.kind,'AFTER601_ACTUAL_PG_INPUT_V1');
   const {CHECKPOINT_SCALAR_WALK_MIGRATION:append,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION:privacy,
     CHECKPOINT_BOUNDED_PRIVACY_MIGRATION:bounded,
@@ -3954,7 +3983,7 @@ test('after601 native input distinguishes a Pages edit from SQL and module-resol
   const pages='.github/workflows/reusable-weather-build.yml';
   assert.deepEqual(await capture(variant(pages,appendTo(pages,'\n# Synthetic Pages change\n'))),current);
 
-  const migration='supabase/migrations/'+ACTIVE_ASSISTANT_SUCCESSOR.migration().filename;
+  const migration='supabase/migrations/'+INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.migration().filename;
   const changedSql=await capture(variant(migration,appendTo(migration,'\n-- Synthetic SQL input change\n')));
   assert.notEqual(changedSql.inputSha256,current.inputSha256);
   await assert.rejects(capture(variant(migration,null)),new RegExp('complete current'+current.sqlFiles));

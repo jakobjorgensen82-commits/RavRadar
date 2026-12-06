@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -49,6 +50,8 @@ _WAVE_FIELDS = (
     ("VMDR", "sea_surface_wave_from_direction", "degree"),
 )
 _TEMP_FIELDS = (("thetao", "sea_water_potential_temperature", "degC"),)
+BALTIC_SST_202611 = "baltic-temperature-202611"
+SPATIAL_POLICY = json.loads(Path(__file__).with_name("copernicus-component-spatial-policy.json").read_text(encoding="utf-8"))
 CONTRACTS = {
     "nws-wave": ComponentContract("wave", "NWSHELF_ANALYSISFORECAST_WAV_004_014",
         "cmems_mod_nws_wav_anfc_1.5km_PT1H-i", "202511", _WAVE_FIELDS, (0,), (-48, 168)),
@@ -66,6 +69,9 @@ CONTRACTS = {
     "baltic-temperature": ComponentContract("waterTemperature", "BALTICSEA_ANALYSISFORECAST_PHY_003_006",
         "cmems_mod_bal_phy_anfc_PT1H-i", "202411",
         _TEMP_FIELDS, (0, 12), (-12, 216), 0.5),
+    BALTIC_SST_202611: ComponentContract("waterTemperature", "BALTICSEA_ANALYSISFORECAST_PHY_003_006",
+        "cmems_mod_bal_phy_anfc_PT1H-i", "202611", _TEMP_FIELDS, (0, 12), (-12, 216),
+        SPATIAL_POLICY["contracts"][BALTIC_SST_202611]["surfaceMaskDepthM"]),
 }
 _UNITS = {
     "m": {"m", "meter", "metre", "meters", "metres"},

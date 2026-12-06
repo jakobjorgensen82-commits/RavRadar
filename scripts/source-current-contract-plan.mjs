@@ -206,6 +206,10 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND,
     'node scripts/test-copernicus-component-index.mjs',
   ],
+  copernicusTemperature:[
+    'node scripts/test-copernicus-component-index.mjs',
+    'node scripts/test-copernicus-component-index.mjs --baltic-temperature',
+  ],
   sharing:[
     'node scripts/test-map-forecast-timeline.mjs',
     SHARE_PROJECTION_SOURCE_TEST,
@@ -584,6 +588,15 @@ const PATH_AREAS=freeze({
     'scripts/test-weather-component-runtime.mjs',
     'scripts/test-copernicus-component-index.mjs',
     'scripts/test-copernicus-component-cursor.py',
+  ],
+  copernicusTemperature:[
+    'scripts/lib/copernicus-component-index.mjs',
+    'scripts/lib/copernicus-component-spatial-policy.json',
+    'scripts/lib/copernicus_component_spatial.py',
+    'scripts/lib/copernicus_weather_components.py',
+    'scripts/run-copernicus-weather-components.py',
+    'scripts/test-copernicus-component-production.py',
+    'scripts/test-copernicus-weather-components.py',
   ],
   sharing:[
     SHARE_ZONE_BUNDLE_MODULE,'js/services/data-service.js','js/services/forecast-share-trust-index.js',

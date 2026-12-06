@@ -10,6 +10,7 @@ import {
 } from './copernicus-component-projection.mjs';
 
 const POLICY = JSON.parse(await fs.readFile(new URL('./copernicus-component-spatial-policy.json', import.meta.url), 'utf8'));
+const BALTIC_SST_202611 = 'baltic-temperature-202611';
 const authorities = new WeakMap();
 const indexes = new WeakMap();
 const RUNNER = fileURLToPath(new URL('../run-copernicus-weather-components.py', import.meta.url));
@@ -25,6 +26,7 @@ const PINNED = {
   'baltic-level': ['waterLevel', 'BALTICSEA_ANALYSISFORECAST_PHY_003_006', 'cmems_mod_bal_phy_anfc_PT1H-i', '202411'],
   'nws-temperature': ['waterTemperature', 'NWSHELF_ANALYSISFORECAST_PHY_004_013', 'cmems_mod_nws_phy-sst_anfc_1.5km-2D_PT1H-i', '202511'],
   'baltic-temperature': ['waterTemperature', 'BALTICSEA_ANALYSISFORECAST_PHY_003_006', 'cmems_mod_bal_phy_anfc_PT1H-i', '202411'],
+  [BALTIC_SST_202611]: ['waterTemperature', 'BALTICSEA_ANALYSISFORECAST_PHY_003_006', 'cmems_mod_bal_phy_anfc_PT1H-i', '202611'],
 };
 
 export function copernicusComponentUtcHour(value) {
@@ -92,6 +94,8 @@ export async function loadCopernicusComponentAuthority({ planPath, bankPath, cac
     const document = JSON.parse(await fs.readFile(output, 'utf8'));
     if (document.kind !== 'RAVRADAR_PRIVATE_CP_COMPONENT_AUTHORITY' || document.schemaVersion !== 1
       || document.originalBytesVerified !== true || document.spatialPolicy?.policyId !== POLICY.policyId
+      || document.balticTemperatureSpatialPolicy?.policyId !== POLICY.policyId
+      || !HASH.test(document.balticTemperatureSpatialPolicy.policySha256)
       || !Array.isArray(document.targets) || !Array.isArray(document.stage?.candidates)
       || !Array.isArray(document.stage?.privateSupportCandidates)) {
       throw new Error('CP_COMPONENT_BYTE_AUTHORITY_INVALID');
@@ -153,6 +157,8 @@ export function validateCopernicusComponentCandidates(candidates, { parts, autho
     const certificate = source?.spatialAdmission, witness = certificate?.witness;
     const staticEvidence = witness?.static;
     const staticPin = POLICY.contracts[source?.contractKey];
+    const newBalticTemperature = source?.contractKey === BALTIC_SST_202611;
+    const spatialPolicy = newBalticTemperature ? authorized.balticTemperatureSpatialPolicy : authorized.spatialPolicy;
     if (!part || !pin || !time || !verifyCopernicusComponentProjection(candidate)
       || !authorizedHashes.has(candidate.projection.projectionSha256) || !valuesValid(candidate)
       || source.provider !== 'copernicus' || candidate.component !== pin[0] || source.component !== pin[0]
@@ -164,13 +170,17 @@ export function validateCopernicusComponentCandidates(candidates, { parts, autho
       || source.distanceKm < 0 || source.distanceKm > Number(POLICY.maximumDistanceKm)
       || source.nativeValidTimes?.length !== 1 || copernicusComponentUtcHour(source.nativeValidTimes[0]) !== time
       || source.timeResolution !== 'native' || certificate.policyId !== POLICY.policyId
-      || certificate.policySha256 !== authorized.spatialPolicy.policySha256
+      || certificate.policySha256 !== spatialPolicy.policySha256
       || certificate.recordId !== source.recordId || certificate.targetRegistrySha256 !== source.targetRegistrySha256
       || ![source.recordId, source.requestSha256, source.subsetSha256, source.targetRegistrySha256].every(value => HASH.test(value))
       || !staticPin || staticEvidence.mask !== 1 || !finite(staticEvidence.depthM)
       || !(staticPin.depthComparison === '>=' ? staticEvidence.depthM >= Number(staticPin.minimumDepthM)
         : staticEvidence.depthM > Number(staticPin.minimumDepthM))
       || staticEvidence.request.datasetId !== staticPin.staticDatasetId || staticEvidence.request.datasetVersion !== staticPin.staticVersion
+      || (newBalticTemperature && (source.verticalLayerM !== staticPin.surfaceMaskDepthM
+        || staticEvidence.maskSurfaceDepthM !== source.verticalLayerM
+        || staticEvidence.policySha256 !== spatialPolicy.policySha256
+        || witness.dynamicRequest.datasetVersion !== pin[3]))
       || staticEvidence.request.datasetPart !== 'bathy' || staticEvidence.receipt.subsetSha256 !== staticEvidence.subsetSha256
       || witness.dynamicRequest.requestSha256 !== source.requestSha256
       || witness.dynamicReceipt.requestSha256 !== source.requestSha256 || witness.dynamicReceipt.subsetSha256 !== source.subsetSha256

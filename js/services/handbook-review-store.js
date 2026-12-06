@@ -1,5 +1,5 @@
-import { PUBLIC_CONFIG } from '../../config.js?v=4.0.603';
-import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.603&auth-tabs=20261129';
+import { PUBLIC_CONFIG } from '../../config.js?v=4.0.604';
+import { assertAuthIdentitySettled, authIdentityEpoch, authorizedFetch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.604&auth-tabs=20261129';
 
 // The old shared key has no attributable owner. Leave its bytes untouched.
 const DRAFT_KEY_PREFIX='ravradar-handbook-review-drafts-v2:';
