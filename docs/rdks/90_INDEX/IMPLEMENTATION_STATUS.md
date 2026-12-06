@@ -1,3 +1,7 @@
+## 6. december — prognosekontrollen i admin
+
+Sitetesten viste nul kystdele, fordi den læste et felt fra den tidligere pakkeform. Testen aflæser nu det verificerede antal og henter en zonepakke med fremtidige timer gennem zonepanelets normale læser. Den lokale læser er kontrolleret mod en udgivet prognose med 210 zoner, 673 kystdele og 115 fremtidige timer i den afprøvede zone. Testen skriver ingen produktionsdata. GitHub-kontrol og offentlig sitetest med rettelsen afventer.
+
 ## 5. december — SQL-filer beholder Git-linjeskift på Windows
 
 En lokal prøve af Pages-jobbets annullering stoppede, fordi Git havde konverteret en udstedt SQL-fil fra LF til CRLF ved checkout. Kontrollen læser filens faktiske bytes. Supabase-migrationer følger nu én fælles checkout-regel, så de bruger samme LF-linjeskift på Windows og Linux. Alle 93 migrationsfiler er sammenlignet byte for byte med de gemte Git-filer under Windows-indstillingen for CRLF. Alle ni prøver for Pages-annullering bestod lokalt, og ingen SQL-filer indgår i ændringen.

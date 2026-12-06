@@ -1,3 +1,7 @@
+## 4.0.603 — prognosekontrollen i admin
+
+Den samlede sitetest aflæser antallet af verificerede kystdele korrekt og henter en offentlig zoneprognose gennem den almindelige læser.
+
 ## Varsling efter verificeret loginregistrering
 
 Den eksisterende arbejdsgang kan klargøre automatisk varsling efter de to bekræftede logintrin og dokumenteret maillevering. Ved en afbrydelse kan den genbruge det gemte loginbevis fra GitHub og genlæse indstillingerne før en ny skrivning. Den daglige planlægning aktiveres særskilt. Reglen om to års inaktivitet og fristen på 30 dage består.

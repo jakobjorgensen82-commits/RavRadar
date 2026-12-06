@@ -1,3 +1,7 @@
+## 6. december — prognosekontrollen i admin
+
+Den offentlige prognose indeholder 210 zoner og 673 kystdele. Administrationens sitetest kunne fejlagtigt melde nul kystdele og ingen fremtidige timer, fordi den brugte en tidligere pakkeform. Rettelsen benytter den verificerede kystdelspakke og zonepanelets eksisterende læser. Den offentlige kontrol af rettelsen afventer.
+
 ## 4. december — klarmelding til den skrivefri loginprøve
 
 Forslaget viser et særskilt logintrin i GitHub efter førmålingen. Førmålingen opbevares privat i samme midlertidige job og fjernes, når kontrollen bruger den. Loginvinduet har op til to et halvt minut, og positivt svar kræver stadig én frisk session med samme bekræftede Auth-transaktion og uændret aktivitetsgrundlag. Prøven er skrivefri og giver ingen aktiveringsautoritet.
