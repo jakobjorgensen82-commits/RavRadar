@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { createReadStream, createWriteStream, constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip, createGunzip } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -362,8 +362,30 @@ async function unpackAuthenticatedProgress({ compressed, frame, folder, maximumP
 function progressReadsClosed(lifetime) {
   return lifetime.closed && (lifetime.packInvocation === null || privateWeatherPackJsonReadsClosed(lifetime.packInvocation));
 }
+
+async function measureCompactRemainder(files, relativePaths, lifetime) {
+  const wanted = new Set(relativePaths);
+  const selected = files.filter(file => wanted.has(file.relativePath));
+  if (selected.length !== relativePaths.length) fail('PROGRESS_PRESERVATION_UNPROVED');
+  const inventory = selected.map(({ relativePath, bytes, sha256 }) => ({ relativePath, bytes, sha256 }));
+  const header = Buffer.from(JSON.stringify(inventory) + '\n');
+  async function* framed() {
+    yield header;
+    yield* compactWeatherProgressBytes(selected, lifetime);
+  }
+  let gzipBytes = 0;
+  await pipeline(Readable.from(framed()), createGzip({ level: 1 }), new Writable({
+    write(chunk, _encoding, callback) {
+      gzipBytes += chunk.length;
+      callback();
+    },
+  }));
+  return { members: selected.length, originalBytes: selected.reduce((total, file) => total + file.bytes, 0),
+    inventoryBytes: header.length, gzipBytes };
+}
+
 async function inspectProgressBytes({ root, base, repository, key, snapshotVersion, snapshotKey,
-  maximumEncryptedBytes, maximumPackBytes, pythonExecutable }, inspect) {
+  maximumEncryptedBytes, maximumPackBytes, pythonExecutable, measureUnproved = false }, inspect) {
   let temporary = null;
   const lifetime = { closed: true, packInvocation: null };
   try {
@@ -377,6 +399,7 @@ async function inspectProgressBytes({ root, base, repository, key, snapshotVersi
     const { files, verifiedRoot, rawPackBytes } = await unpackAuthenticatedProgress({ compressed, frame,
       folder: temporary.folder, maximumPackBytes, pythonExecutable, lifetime });
     return await inspect({ root, files, verifiedRoot, temporaryDirectory: temporary.folder,
+      ...(measureUnproved ? { measureRemainder: relativePaths => measureCompactRemainder(files, relativePaths, lifetime) } : {}),
       baselineSha256: frame.baselineSha256, protectedBundleContentSha256: frame.protectedBundleContentSha256,
       capacity: Object.freeze({ encryptedBytes: frame.encryptedBytes, compressedBytes: (await fs.stat(compressed)).size,
         rawPackBytes, fileCount: files.length, ...(cipherSha256 ? { cipherSha256 } : {}) }) });
@@ -431,6 +454,7 @@ export async function compareAuthenticatedCompactProgress({
   encryptionKey = process.env.WEATHER_PROGRESS_ENCRYPTION_KEY,
   masterSecret = process.env.WEATHER_PROGRESS_MASTER_SECRET,
   pythonExecutable,
+  measureUnproved = false,
 } = {}, compare) {
   if (typeof compare !== 'function' || typeof archiveRoot !== 'string') fail('ARGUMENT_INVALID');
   repoIdentity(repository);
@@ -438,17 +462,27 @@ export async function compareAuthenticatedCompactProgress({
   const root = await rootPath(archiveRoot);
   const key = keyBytes(encryptionKey, { masterSecret, repository });
   return inspectProgressBytes({ root, base: null, repository, key, snapshotVersion: 3, snapshotKey,
-    maximumEncryptedBytes: MAX_CIPHER_BYTES, maximumPackBytes: WEATHER_PROGRESS_COMPACT_MAX_BYTES, pythonExecutable },
-  async ({ files, capacity, protectedBundleContentSha256 }) => {
+    maximumEncryptedBytes: MAX_CIPHER_BYTES, maximumPackBytes: WEATHER_PROGRESS_COMPACT_MAX_BYTES,
+    pythonExecutable, measureUnproved },
+  async ({ files, capacity, protectedBundleContentSha256, measureRemainder }) => {
     const members = files.map(({ relativePath, bytes, sha256 }) => ({ relativePath, bytes, sha256 }));
     const counts = await compare(members);
     if (!counts || counts.total !== members.length || !['identical', 'different', 'absent']
       .every(name => Number.isSafeInteger(counts[name]) && counts[name] >= 0)
       || counts.identical + counts.different + counts.absent !== counts.total) fail('PROGRESS_PRESERVATION_UNPROVED');
+    const remaining = counts.different + counts.absent;
+    let remainder;
+    if (measureRemainder && remaining > 0) {
+      if (!Array.isArray(counts.unprovedPaths) || counts.unprovedPaths.length !== remaining) {
+        fail('PROGRESS_PRESERVATION_UNPROVED');
+      }
+      remainder = await measureRemainder(counts.unprovedPaths);
+    }
     return Object.freeze({
       snapshotKey, originalBaselineBundle: protectedBundleContentSha256,
       cipherBytes: capacity.encryptedBytes, cipherSha256: capacity.cipherSha256,
       members: counts.total, identical: counts.identical, different: counts.different, absent: counts.absent,
+      ...(remainder ? { remainder } : {}),
     });
   });
 }
