@@ -612,6 +612,12 @@ async function frozenCheckpointFactory(repositoryRoot,profile=SOURCE601_ORIGINAL
 const nativeLedgerRows=async psql=>JSON.parse(await psql(
   'select json_agg(version order by version) from supabase_migrations.schema_migrations;'));
 
+function readNativeTripBindingPolicy(psql){
+  return psql("select (select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_score_quality_allowed(text,jsonb)'::regprocedure)"
+    +"||E'\\n-- calibration-truth-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_calibration_truth_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure)"
+    +"||E'\\n-- binding-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_binding_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure);");
+}
+
 async function readNative601AccountOff(psql,app,inactivity,append){
   const manual=JSON.parse(await psql(accountErasureCatalogQuery));
   verifyAccountErasureCatalogMetadata([{metadata:manual}],{source:app});
@@ -811,8 +817,7 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   assert.deepEqual(await readContract(),{...previousReadback,appliedMigrationVersion:migration.version,
     checkpointContract:{id:expected.id,definition:expected.definition}});
   const bindingPolicy=await expectedTripBindingPolicy({sourcePhase:profile.sourcePhase});
-  assert.equal(await psql("select encode(extensions.digest(convert_to(btrim(p.prosrc,E' \\r\\n\\t'),'UTF8'),'sha256'),'hex') from pg_proc p where p.oid="
-    +"'public.ravradar_trip_v3_binding_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure;"),bindingPolicy.sha256);
+  assert.equal(sha(await readNativeTripBindingPolicy(psql)),bindingPolicy.sha256);
   const alias=BALTIC_TEMPERATURE_ALIASES[1].name;
   const originalPayload="(select payload from native_checkpoint_payloads where name='baltic-original')";
   assert.equal(await psql('select public.'+alias+'('+originalPayload+','+literal(atHour(49))+');'),'t');
@@ -1340,9 +1345,7 @@ async function compareFixedSuccessor(profile,options){
     phase='READBACK';const contract=JSON.parse(await psql("set request.jwt.claim.role='service_role';set role service_role;select public."+CP+'contract();'));
     assert.deepEqual(contract.checkpointContract,{id:expected.checkpoint.id,definition:expected.checkpoint.definition});
     assert(Object.values(contract.checks).every(value=>value===true));
-    const trip=await psql("select (select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_score_quality_allowed(text,jsonb)'::regprocedure)"
-      +"||E'\\n-- calibration-truth-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_calibration_truth_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure)"
-      +"||E'\\n-- binding-function --\\n'||(select btrim(prosrc,E' \\r\\n\\t') from pg_proc where oid='public.ravradar_trip_v3_binding_allowed(text,jsonb,boolean,text,text,text,text)'::regprocedure);");
+    const trip=await readNativeTripBindingPolicy(psql);
     assert.equal(sha(trip),PINS.tripBindingPolicySha256);
     phase=profile===ASSISTANT_AFTER601_NATIVE_PROFILE?'ASSISTANT_AFTER601_INTERMEDIATE_RUNTIME':
       profile===ASSISTANT_AFTER599_NATIVE_PROFILE?'ASSISTANT_AFTER599_INTERMEDIATE_RUNTIME':profile===ASSISTANT_AFTER598_NATIVE_PROFILE?'ASSISTANT_AFTER598_INTERMEDIATE_RUNTIME':profile===ASSISTANT_AFTER597_NATIVE_PROFILE?'ASSISTANT_AFTER597_INTERMEDIATE_RUNTIME':'SCALAR597_INTERMEDIATE_RUNTIME';
