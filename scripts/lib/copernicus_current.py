@@ -52,6 +52,7 @@ DMI_VERIFIER_CONTRACT_ID = "dmi-native-current-provenance-v1"
 COMPONENT_PAIR = "same-time-cell-layer"
 HASH_PREFIX = "sha256:"
 
+# Keep the original tuples for schema-1 history and callers that read that vintage.
 COPERNICUS_SOURCE_CONTRACTS = {
     "copernicus-baltic-nemo": (
         "BALTICSEA_ANALYSISFORECAST_PHY_003_006",
@@ -64,6 +65,18 @@ COPERNICUS_SOURCE_CONTRACTS = {
         "202511",
     ),
 }
+
+
+def copernicus_source_contract(source: str, dataset_version: str | None = None) -> tuple[str, str, str]:
+    """Resolve the current request or an explicitly identified original vintage."""
+    if not isinstance(source, str) or source not in COPERNICUS_SOURCE_CONTRACTS:
+        raise ValueError("Copernicus current source is not pinned")
+    original = COPERNICUS_SOURCE_CONTRACTS[source]
+    if source == "copernicus-baltic-nemo" and dataset_version in (None, "202611"):
+        return original[0], original[1], "202611"
+    if dataset_version is None or dataset_version == original[2]:
+        return original
+    raise ValueError("Copernicus current dataset version is not pinned")
 
 
 def canonical_json(value: Any) -> str:
@@ -1223,10 +1236,14 @@ def make_acquisition(
     subset_sha256: str,
     record_count: int,
     request_contract_id: str = REQUEST_CONTRACT_ID,
+    dataset_version: str | None = None,
 ) -> dict[str, Any]:
-    contract = COPERNICUS_SOURCE_CONTRACTS.get(source)
-    if contract is None:
-        raise ValueError(f"Unsupported Copernicus source: {source}")
+    if request_contract_id == LEGACY_HISTORY_REQUEST_CONTRACT_ID:
+        contract = COPERNICUS_SOURCE_CONTRACTS.get(source)
+        if contract is None or dataset_version not in (None, contract[2]):
+            raise ValueError("Copernicus legacy history must keep its original dataset version")
+    else:
+        contract = copernicus_source_contract(source, dataset_version)
     target_rows = sorted(targets, key=lambda row: str(row["partId"]))
     value = {
         "status": "COMPLETE",
@@ -1282,9 +1299,19 @@ def _validate_acquisition(value: Any) -> dict[str, Any]:
         raise ValueError("Copernicus acquisition is not COMPLETE")
     if acquisition["requestContractId"] not in {REQUEST_CONTRACT_ID, LEGACY_HISTORY_REQUEST_CONTRACT_ID}:
         raise ValueError("Copernicus acquisition request contract is not pinned")
-    expected = COPERNICUS_SOURCE_CONTRACTS.get(acquisition["source"])
-    if expected is None or tuple(acquisition[key] for key in ("productId", "datasetId", "datasetVersion")) != expected:
+    source = acquisition["source"]
+    version = acquisition["datasetVersion"]
+    if not isinstance(version, str) or not version:
         raise ValueError("Copernicus acquisition source product/dataset/version is not pinned")
+    try:
+        expected = copernicus_source_contract(source, version)
+    except ValueError:
+        raise ValueError("Copernicus acquisition source product/dataset/version is not pinned") from None
+    if tuple(acquisition[key] for key in ("productId", "datasetId", "datasetVersion")) != expected:
+        raise ValueError("Copernicus acquisition source product/dataset/version is not pinned")
+    if (acquisition["requestContractId"] == LEGACY_HISTORY_REQUEST_CONTRACT_ID
+        and expected != COPERNICUS_SOURCE_CONTRACTS[source]):
+        raise ValueError("Copernicus legacy history must keep its original dataset version")
     acquisition_at = _parse_shadow_time(acquisition["acquisitionAt"])
     start = _hour(acquisition["requestStartAt"], "Copernicus request start")
     end = _hour(acquisition["requestEndAt"], "Copernicus request end")
@@ -1908,6 +1935,7 @@ def _migrate_schema1_history(
             canonical_legacy = {key: raw.get(key) for key in sorted(raw) if key != "capturedAt"}
             acquisition = make_acquisition(
                 source=source,
+                dataset_version=contract[2],
                 acquisition_at=captured_at,
                 request_start_at=valid_time,
                 request_end_at=valid_time,

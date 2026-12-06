@@ -8,7 +8,12 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib.copernicus_current import canonical_sha256, make_acquisition, make_record
+from lib.copernicus_current import canonical_sha256, empty_shadow, make_acquisition, make_record
+from lib.copernicus_current_donor_bank import (
+    _control_payload,
+    build_copernicus_donor_bank,
+    validate_copernicus_donor_bank,
+)
 from lib.copernicus_current_segment_journal import (
     append_segment_journal,
     load_segment_journal,
@@ -16,13 +21,15 @@ from lib.copernicus_current_segment_journal import (
 )
 from lib.copernicus_current_source_stage import (
     PINNED_PRODUCTS,
+    historical_admission_policy_sha256,
     make_source_attempt,
+    pinned_product_for_version,
     spatial_shards,
 )
 
 
-REFERENCE = datetime(2026, 9, 12, 1, tzinfo=timezone.utc)
-ACQUIRED_AT = datetime(2026, 9, 12, 1, 5, tzinfo=timezone.utc)
+REFERENCE = datetime(2026, 12, 6, 1, tzinfo=timezone.utc)
+ACQUIRED_AT = datetime(2026, 12, 6, 1, 5, tzinfo=timezone.utc)
 TARGET = {
     "partId": "fixture-segment-journal-part",
     "parentZoneId": "fixture-zone",
@@ -30,6 +37,8 @@ TARGET = {
     "waterPoint": [10.2, 56.2],
 }
 PRODUCT = PINNED_PRODUCTS[0]
+HISTORICAL_PRODUCT = pinned_product_for_version(PRODUCT["source"], "202411")
+assert HISTORICAL_PRODUCT is not None
 PAIR = {
     "partId": TARGET["partId"],
     "validTime": REFERENCE.isoformat().replace("+00:00", "Z"),
@@ -37,9 +46,10 @@ PAIR = {
 BASE_BANK_SHA256 = canonical_sha256({"fixture": "base-bank"})
 
 
-def fixture(*, positive: bool) -> tuple[dict, list[dict], dict]:
+def fixture(*, positive: bool, product: dict = PRODUCT) -> tuple[dict, list[dict], dict]:
     acquisition = make_acquisition(
-        source=PRODUCT["source"],
+        source=product["source"],
+        dataset_version=product["datasetVersion"],
         acquisition_at=ACQUIRED_AT,
         request_start_at=REFERENCE,
         request_end_at=REFERENCE,
@@ -66,8 +76,8 @@ def fixture(*, positive: bool) -> tuple[dict, list[dict], dict]:
     attempt = make_source_attempt(
         production_reference_at=REFERENCE,
         acquisition_at=ACQUIRED_AT,
-        product=PRODUCT,
-        shard_id=spatial_shards([TARGET], PRODUCT)[0]["shardId"],
+        product=product,
+        shard_id=spatial_shards([TARGET], product)[0]["shardId"],
         target_part_ids=[TARGET["partId"]],
         requested_pairs=[PAIR],
         subset_sha256=acquisition["subsetSha256"],
@@ -81,12 +91,8 @@ def fixture(*, positive: bool) -> tuple[dict, list[dict], dict]:
 with tempfile.TemporaryDirectory(prefix="ravradar-cp-segment-journal-") as raw:
     path = Path(raw) / "journal.json"
     journal = None
-    for positive in (True, False):
-        acquisition, records, attempt = fixture(positive=positive)
-        if not positive:
-            # Same acquisition clock with a distinct source payload remains a
-            # distinct immutable attempt and sorts deterministically by ID.
-            attempt = {**attempt}
+    for positive, product in ((True, HISTORICAL_PRODUCT), (False, PRODUCT)):
+        acquisition, records, attempt = fixture(positive=positive, product=product)
         journal = append_segment_journal(
             path,
             journal,
@@ -104,6 +110,27 @@ with tempfile.TemporaryDirectory(prefix="ravradar-cp-segment-journal-") as raw:
     )
     assert loaded == journal
     assert len(loaded["entries"]) == 2
+    assert {row["attempt"]["datasetVersion"] for row in loaded["entries"]} == {"202411", "202611"}
+
+    original = next(row for row in loaded["entries"] if row["records"])
+    original_shadow = {
+        **empty_shadow(ACQUIRED_AT),
+        "acquisitions": [original["acquisition"]],
+        "records": original["records"],
+    }
+    bank = build_copernicus_donor_bank(original_shadow, targets=[TARGET], attempts=[])
+    legacy_bank = {**bank, "admissionPolicySha256": historical_admission_policy_sha256()}
+    legacy_bank["controlSha256"] = canonical_sha256(_control_payload(legacy_bank))
+    legacy_bank["bankSha256"] = canonical_sha256({
+        key: value for key, value in legacy_bank.items() if key != "bankSha256"
+    })
+    assert validate_copernicus_donor_bank(legacy_bank, targets=[TARGET]) == legacy_bank
+    upgraded_bank = build_copernicus_donor_bank(
+        original_shadow, targets=[TARGET], attempts=[], previous_bank=legacy_bank,
+    )
+    assert upgraded_bank["admissionPolicySha256"] != legacy_bank["admissionPolicySha256"]
+    assert upgraded_bank["shadow"]["acquisitions"] == original_shadow["acquisitions"]
+    assert upgraded_bank["shadow"]["records"] == original_shadow["records"]
 
     try:
         load_segment_journal(
@@ -117,7 +144,8 @@ with tempfile.TemporaryDirectory(prefix="ravradar-cp-segment-journal-") as raw:
         raise AssertionError("A journal from another donor base must fail closed")
 
     tampered = copy.deepcopy(loaded)
-    tampered["entries"][0]["records"][0]["uMps"] = 9.9
+    original = next(row for row in tampered["entries"] if row["records"])
+    original["records"][0]["uMps"] = 9.9
     path.write_text(json.dumps(tampered), encoding="utf-8")
     try:
         load_segment_journal(

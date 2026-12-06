@@ -46,8 +46,10 @@ from lib.copernicus_current_source_stage import (
     validate_source_stage_progress,
     validate_reusable_source_stage,
     build_source_stage_progress,
+    historical_admission_policy_sha256,
     make_source_attempt,
     PINNED_PRODUCTS,
+    pinned_product_for_version,
     spatial_shards,
     stage_positive_evidence,
     select_source_order_admissible_records,
@@ -58,6 +60,7 @@ from lib.copernicus_current_donor_bank import (
     validate_copernicus_donor_bank, atomic_write_copernicus_donor_bank,
     load_copernicus_donor_bank,
     recover_copernicus_donor_bank, projected_donor_shadow,
+    _control_payload,
     _advance_validated_copernicus_donor_bank,
     _project_validated_donor_shadow,
 )
@@ -412,6 +415,26 @@ def has_forbidden_safe_key(value: object) -> bool:
     if isinstance(value, list):
         return any(has_forbidden_safe_key(item) for item in value)
     return False
+
+
+def historical_baltic_empty_attempt(attempt: dict) -> dict:
+    product = pinned_product_for_version(attempt["source"], "202411")
+    assert product is not None and attempt["parsedRecordCount"] == 0
+    acquired_at = datetime.fromisoformat(attempt["acquisitionAt"])
+    native_times = [datetime.fromisoformat(value) for value in attempt["observedNativeValidTimes"]]
+    acquisition = make_acquisition(
+        source=product["source"], dataset_version=product["datasetVersion"], acquisition_at=acquired_at,
+        request_start_at=datetime.fromisoformat(attempt["requestStartAt"]),
+        request_end_at=datetime.fromisoformat(attempt["requestEndAt"]), targets=[TARGET],
+        native_valid_times=native_times, subset_sha256=attempt["subsetSha256"], record_count=0,
+    )
+    return make_source_attempt(
+        production_reference_at=datetime.fromisoformat(attempt["productionReferenceAt"]),
+        acquisition_at=acquired_at, product=product, shard_id=spatial_shards([TARGET], product)[0]["shardId"],
+        target_part_ids=attempt["targetPartIds"], requested_pairs=attempt["requestedPairs"],
+        subset_sha256=acquisition["subsetSha256"], acquisition_id=acquisition["acquisitionId"],
+        parsed_record_count=0, observed_native_valid_times=acquisition["nativeValidTimes"],
+    )
 
 
 def checkpoint_only_cli_transaction_regression(
@@ -1462,8 +1485,11 @@ with tempfile.TemporaryDirectory(prefix="ravradar-cop-source-stage-") as raw_roo
     legacy.pop("excludedRecordRefsSha256")
     for key in ("positiveAdmissions", "admissionAttempts", "admissionPolicySha256"):
         legacy.pop(key)
+    legacy["attempts"] = [historical_baltic_empty_attempt(progress_document["attempts"][0])]
+    legacy["attemptsSha256"] = canonical_sha256(legacy["attempts"])
     legacy["sourceStageId"] = canonical_sha256({k: v for k, v in legacy.items() if k != "sourceStageId"})
-    assert rebase(legacy)["attempts"] == progress_document["attempts"]
+    legacy_rebound = rebase(legacy)
+    assert legacy_rebound["attempts"] == [] and legacy_rebound["missingPairCount"] == 1
 
     def shifted_matrix(hours, matrix=fresh_registry):
         shifted = copy.deepcopy(matrix)
@@ -2446,9 +2472,23 @@ with tempfile.TemporaryDirectory(prefix="ravradar-cop-source-stage-") as raw_roo
     legacy_v4.update(schemaVersion=4, contractId="copernicus-current-source-stage-ready-v4")
     for key in ("positiveAdmissions", "admissionAttempts", "admissionPolicySha256"):
         legacy_v4.pop(key)
+    new_baltic_attempt = next(row for row in amm15_stage["attempts"] if row["source"] == "copernicus-baltic-nemo")
+    old_baltic_attempt = historical_baltic_empty_attempt(new_baltic_attempt)
+    legacy_v4["attempts"] = [
+        old_baltic_attempt if row["attemptId"] == new_baltic_attempt["attemptId"] else row
+        for row in legacy_v4["attempts"]
+    ]
+    legacy_v4["attemptsSha256"] = canonical_sha256(legacy_v4["attempts"])
+    for product in legacy_v4["products"]:
+        if product["source"] == old_baltic_attempt["source"]:
+            product["datasetVersion"] = old_baltic_attempt["datasetVersion"]
+            product["successfulAttemptsSha256"] = canonical_sha256([old_baltic_attempt["attemptId"]])
+    legacy_v4["productsSha256"] = canonical_sha256(legacy_v4["products"])
     for evidence in legacy_v4["sourceOrderEvidence"]:
         for key in ("recordId", "acquisitionId", "admissionId"):
             evidence.pop(key)
+        if evidence["attemptId"] == new_baltic_attempt["attemptId"]:
+            evidence["attemptId"] = old_baltic_attempt["attemptId"]
         evidence["evidenceSha256"] = canonical_sha256({key: value for key, value in evidence.items()
                                                       if key != "evidenceSha256"})
     legacy_v4["sourceOrderEvidenceSha256"] = canonical_sha256(legacy_v4["sourceOrderEvidence"])
@@ -2457,8 +2497,46 @@ with tempfile.TemporaryDirectory(prefix="ravradar-cop-source-stage-") as raw_roo
     migrated_bank = legacy_donor_bank(
         amm15_shadow_document, legacy_v4, targets=[TARGET],
         shadow_sha256=file_sha256(amm15 / "shadow.json"))
-    assert migrated_bank["positiveAdmissions"] == donor_bank["positiveAdmissions"]
-    assert migrated_bank["admissionAttempts"] == donor_bank["admissionAttempts"]
+    assert migrated_bank["shadow"]["records"] == donor_bank["shadow"]["records"]
+    assert {row["recordId"] for row in migrated_bank["positiveAdmissions"]} == amm15_record_ids
+    assert all(row["admissionPolicySha256"] == historical_admission_policy_sha256()
+               for row in migrated_bank["positiveAdmissions"])
+    assert migrated_bank["admissionAttempts"] == sorted(legacy_v4["attempts"], key=lambda row: row["attemptId"])
+
+    # Replay old durable receipts before the first active 202611 donor is committed.
+    historical_replay = root / "historical-segment-replay"
+    historical_replay.mkdir()
+    prepare(historical_replay)
+    historical_shadow = empty_shadow(REFERENCE)
+    historical_bank = build_copernicus_donor_bank(historical_shadow, targets=[TARGET], attempts=[])
+    historical_bank["admissionPolicySha256"] = historical_admission_policy_sha256()
+    historical_bank["controlSha256"] = canonical_sha256(_control_payload(historical_bank))
+    historical_bank["bankSha256"] = canonical_sha256({
+        key: value for key, value in historical_bank.items() if key != "bankSha256"
+    })
+    historical_bank_path = historical_replay / "copernicus-current-donor-bank.json"
+    write(historical_replay / "shadow.json", historical_shadow)
+    atomic_write_copernicus_donor_bank(historical_bank_path, historical_bank, targets=[TARGET])
+    historical_journal_path = historical_replay / "copernicus-current-segment-journal.json"
+    historical_journal = None
+    for attempt in legacy_v4["attempts"]:
+        acquisition_id = attempt["acquisitionId"]
+        records = [row for row in amm15_shadow_document["records"] if row["acquisitionId"] == acquisition_id]
+        acquisition = next((row for row in amm15_shadow_document["acquisitions"]
+                            if row["acquisitionId"] == acquisition_id), None)
+        historical_journal = RUNNER_MODULE.append_segment_journal(
+            historical_journal_path, historical_journal, base_bank_sha256=historical_bank["bankSha256"],
+            production_reference_at=REFERENCE, targets=[TARGET], acquisition=acquisition, records=records,
+            attempt=attempt,
+        )
+    replay_result = run_runner(historical_replay, None, checkpoint_only=True)
+    assert replay_result.returncode == 0, replay_result.stdout + replay_result.stderr
+    recovered = load_copernicus_donor_bank(historical_bank_path, targets=[TARGET])
+    assert recovered["positiveAdmissions"] == migrated_bank["positiveAdmissions"]
+    assert recovered["admissionAttempts"] == migrated_bank["admissionAttempts"]
+    replay_stage = json.loads((historical_replay / "source-stage.json").read_text(encoding="utf-8"))
+    assert replay_stage["attempts"] == [] and replay_stage["missingPairCount"] == 0
+    assert not historical_journal_path.exists()
 
     original_record = next(row for row in donor_bank["shadow"]["records"] if row["recordId"] in amm15_record_ids)
     newer_acquisition = make_acquisition(

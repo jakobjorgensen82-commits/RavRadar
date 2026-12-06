@@ -444,6 +444,18 @@ assert.equal(controlledLiveCurrentEnabled({
 const copRecord = { hourly: [{ time: REFERENCE, currentUMps: null, currentVMps: null }] };
 const mergedCop = mergeLiveCurrentPilotIntoRecord(copRecord, copPart, live);
 assert.equal(mergedCop.hourly[0].currentUMps, 0.3);
+const newBalticLive = structuredClone(live);
+const newBalticEntry = newBalticLive.entries.find(entry => entry.recordId === copEntry.recordId);
+newBalticEntry.datasetVersion = '202611';
+newBalticEntry.recordProjectionSha256 = copernicusLiveRecordProjectionSha256(newBalticEntry);
+assert.equal(mergeLiveCurrentPilotIntoRecord(copRecord, copPart, newBalticLive).hourly[0].currentUMps, 0.3,
+  'an authenticated 202611 projection must pass through the normal live adapter');
+const unknownBalticLive = structuredClone(newBalticLive);
+const unknownBalticEntry = unknownBalticLive.entries.find(entry => entry.recordId === copEntry.recordId);
+unknownBalticEntry.datasetVersion = '202612';
+unknownBalticEntry.recordProjectionSha256 = copernicusLiveRecordProjectionSha256(unknownBalticEntry);
+assert.equal(mergeLiveCurrentPilotIntoRecord(copRecord, copPart, unknownBalticLive).hourly[0].currentUMps, null,
+  'a matching projection digest must not admit an unpinned dataset version');
 const sanitizedCop = verifiedIntegratedPartHourly(
   mergedCop,
   { zones: {} },

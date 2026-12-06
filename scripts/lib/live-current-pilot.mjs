@@ -15,12 +15,12 @@ const COPERNICUS_SOURCE_CONTRACTS = new Map([
   ['copernicus-baltic-nemo', Object.freeze({
     productId: 'BALTICSEA_ANALYSISFORECAST_PHY_003_006',
     datasetId: 'cmems_mod_bal_phy_anfc_PT1H-i',
-    datasetVersion: '202411',
+    datasetVersions: Object.freeze(['202411', '202611']),
   })],
   ['copernicus-nws-amm15', Object.freeze({
     productId: 'NWSHELF_ANALYSISFORECAST_PHY_004_013',
     datasetId: 'cmems_mod_nws_phy-cur_anfc_1.5km-3D_PT1H-i',
-    datasetVersion: '202511',
+    datasetVersions: Object.freeze(['202511']),
   })],
 ]);
 const REGIONAL_SOURCE = 'dmi-dkss-lf-regional-proxy';
@@ -418,6 +418,15 @@ export function copernicusLiveRecordProjectionSha256(entry) {
   return payload === null ? null : canonicalSha256(payload);
 }
 
+function isPinnedCopernicusDataset(entry) {
+  const contract = COPERNICUS_SOURCE_CONTRACTS.get(entry?.source);
+  return Boolean(contract && entry.productId === contract.productId
+    && entry.datasetId === contract.datasetId
+    && contract.datasetVersions.includes(entry.datasetVersion)
+    && !(entry.datasetVersion === '202611'
+      && entry.requestContractId === COPERNICUS_LEGACY_HISTORY_REQUEST_CONTRACT_ID));
+}
+
 function verifiedCopernicusRecordProjection(entry) {
   if (!SHA256_PATTERN.test(entry?.recordProjectionSha256 ?? '')) return false;
   return copernicusLiveRecordProjectionSha256(entry) === entry.recordProjectionSha256;
@@ -596,11 +605,7 @@ function buildCopernicusDocumentProof(document) {
       || Date.parse(validTime) > Date.parse(rangeEndAt)
       || Date.parse(acquisitionAt) > Date.parse(sealedAt)
       || !verifiedCopernicusRecordProjection(entry)) return null;
-    const contract = COPERNICUS_SOURCE_CONTRACTS.get(entry.source);
-    if (!contract
-      || entry.productId !== contract.productId
-      || entry.datasetId !== contract.datasetId
-      || entry.datasetVersion !== contract.datasetVersion
+    if (!isPinnedCopernicusDataset(entry)
       || entry.componentPair !== 'same-time-cell-layer'
       || entry.interpolation !== false
       || entry.vectorSemanticsVersion !== 4
@@ -1309,7 +1314,6 @@ function buildAdvisoryDocumentProof(document) {
       assignment: identity,
     });
     const validTime = identity?.validTime;
-    const contract = COPERNICUS_SOURCE_CONTRACTS.get(entry?.source);
     const key = identity ? `${identity.validTime}\u0000${identity.partId}` : null;
     if (!identity
       || entry.closureContractId !== CURRENT_OPERATIONAL_CLOSURE_CONTRACT_ID
@@ -1324,10 +1328,7 @@ function buildAdvisoryDocumentProof(document) {
       || entry.capturedAt !== entry.acquisitionAt
       || ![COPERNICUS_REQUEST_CONTRACT_ID, COPERNICUS_LEGACY_HISTORY_REQUEST_CONTRACT_ID]
         .includes(entry.requestContractId)
-      || !contract
-      || entry.productId !== contract.productId
-      || entry.datasetId !== contract.datasetId
-      || entry.datasetVersion !== contract.datasetVersion
+      || !isPinnedCopernicusDataset(entry)
       || entry.componentPair !== 'same-time-cell-layer'
       || entry.interpolation !== false
       || entry.vectorSemanticsVersion !== 4
@@ -1593,11 +1594,7 @@ export function verifiedLivePilotSource(source, part, { requireStatus = false } 
     && String(source.provider ?? '').toLowerCase() === 'copernicus'
     && COPERNICUS_SOURCES.has(source.source)
   ) {
-    const contract = COPERNICUS_SOURCE_CONTRACTS.get(source.source);
-    if (!contract
-      || source.productId !== contract.productId
-      || source.datasetId !== contract.datasetId
-      || source.datasetVersion !== contract.datasetVersion
+    if (!isPinnedCopernicusDataset(source)
       || source.acquisitionStatus !== 'COMPLETE'
       || source.componentPair !== 'same-time-cell-layer'
       || source.selectionPolicyId !== COPERNICUS_SELECTION_POLICY_ID
