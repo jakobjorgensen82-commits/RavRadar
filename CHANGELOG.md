@@ -7517,3 +7517,7 @@ sikkert. Målrettede tests består lokalt, men den præcise årsag til de
 ## 7. november 2026 — intern vedligeholdelse på 4.0.598
 
 Den eksisterende vejrdiagnose får en lukket læsevej til vandstandsmetadata fra én tidligere, autentificeret pakke. Den hjælper med at skelne manglende gemte endepunkter fra tab senere i behandlingen. Den ændrer ingen vejrdata, scorer, brugerfunktioner eller modelbindinger. Årsag og faktisk driftseffekt afventer den normale kvalifikation og den afgrænsede læsning. Se RDKS' afsnit om gemt vandstandsgrundlag.
+
+## 4.0.603 — assistentkontrollen i admin
+
+Sitetesten bruger assistentens eksisterende genvejsspørgsmål, forventer den gældende afgrænsning og kræver en konkret lokal rangliste med tidspunkter.
