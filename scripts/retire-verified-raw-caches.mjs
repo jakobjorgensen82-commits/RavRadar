@@ -86,7 +86,7 @@ export async function readRawRotationGithubMetadata(route, token, {request = fet
   const resource = metadataResource(route.slice(prefix.length).split('?', 1)[0]);
   const report = category => reportFailure('RAW_CACHE_ROTATION_GITHUB_READ ' + resource + ' ' + category);
 
-  async function readOnce(retryTimeout) {
+  async function readOnce(retryAvailable) {
     const signal = AbortSignal.timeout(8_000);
     let response;
     try {
@@ -98,12 +98,17 @@ export async function readRawRotationGithubMetadata(route, token, {request = fet
     } catch (error) {
       const timedOut = signal.aborted || error?.name === 'TimeoutError';
       report(timedOut ? 'request-timeout' : 'transport-unavailable');
-      if (timedOut && retryTimeout) return readOnce(false);
+      if (timedOut && resource === 'workflow-jobs' && retryAvailable) return readOnce(false);
       throw error;
     }
     if (!response.ok) {
       const status = response.status;
       report(Number.isInteger(status) && status >= 100 && status <= 599 ? 'http-' + status : 'http-unknown');
+      if (resource === 'cache-usage' && retryAvailable && [502, 503, 504].includes(status)) {
+        void response.body?.cancel().catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return readOnce(false);
+      }
       requireScope(false);
     }
     try {
@@ -111,12 +116,12 @@ export async function readRawRotationGithubMetadata(route, token, {request = fet
     } catch (error) {
       const timedOut = signal.aborted || error?.name === 'TimeoutError';
       report(timedOut ? 'body-timeout' : 'unreadable-body');
-      if (timedOut && retryTimeout) return readOnce(false);
+      if (timedOut && resource === 'workflow-jobs' && retryAvailable) return readOnce(false);
       throw error;
     }
   }
 
-  return readOnce(resource === 'workflow-jobs');
+  return readOnce(true);
 }
 
 export function canRequestFreshWeatherAfterRawHold(decision) {

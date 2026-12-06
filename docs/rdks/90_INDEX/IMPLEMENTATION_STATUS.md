@@ -1,3 +1,7 @@
+## 6. december — cacheoprydning efter den almindelige vejrudgivelse
+
+Vejrkørsel #465 udgav den nye prognose. GitHub afviste derefter det skrivefri opslag af cacheforbruget med HTTP 502, så den gamle råcache blev bevaret. Kandidaten genlæser forbruget én gang ved 502, 503 eller 504. Ved fortsat afslag stopper oprydningen sikkert. Lokal kontraktprøve dækker første afslag efterfulgt af gyldig aflæsning og to afslag. GitHub-kontrol og almindelig driftsverifikation afventer.
+
 ## 6. december — prognosekontrollen i admin
 
 Sitetesten viste nul kystdele, fordi den læste et felt fra den tidligere pakkeform. Testen aflæser nu det verificerede antal og henter en zonepakke med fremtidige timer gennem zonepanelets normale læser. Den lokale læser er kontrolleret mod en udgivet prognose med 210 zoner, 673 kystdele og 115 fremtidige timer i den afprøvede zone. Testen skriver ingen produktionsdata. GitHub-kontrol og offentlig sitetest med rettelsen afventer.
