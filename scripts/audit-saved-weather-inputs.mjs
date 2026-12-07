@@ -2827,7 +2827,9 @@ export async function auditHistoricalPairedEpochCatalogs({ pins, checkKeeper = f
     sharedListedPartSizesLargestFirst: matchingHistoricalEpochPartSizes(first, second).sort((a, b) => b - a) };
 }
 
-export async function auditHistoricalKeeperLifecycle({ accountId, token, fetchImpl = globalThis.fetch }) {
+export async function auditHistoricalKeeperLifecycle({ accountId, token, expirationHeaderPresent,
+  fetchImpl = globalThis.fetch }) {
+  if (typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
   if (!/^[a-f0-9]{32}$/.test(accountId ?? '') || typeof token !== 'string' || !token || /[\r\n]/.test(token)) {
     fail('HISTORICAL_EPOCH_LIFECYCLE_ACCESS');
   }
@@ -2851,7 +2853,9 @@ export async function auditHistoricalKeeperLifecycle({ accountId, token, fetchIm
     const groupPrefix = sharedWeatherEpochPartPath('0'.repeat(64)).split('/part-')[0] + '/';
     const couldExpireKeeper = rules.some(rule => rule.enabled && Object.hasOwn(rule, 'deleteObjectsTransition')
       && (groupPrefix.startsWith(rule.conditions.prefix) || rule.conditions.prefix.startsWith(groupPrefix)));
-    return { status: 'HISTORICAL_EPOCH_LIFECYCLE_CONFIG_CHECKED', couldExpireKeeper, rules: rules.length };
+    const status = couldExpireKeeper || expirationHeaderPresent ? 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT'
+      : 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR';
+    return { status, couldExpireKeeper, expirationHeaderPresent, rules: rules.length };
   } catch {
     return { status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus: null };
   }
@@ -3014,7 +3018,12 @@ async function runHistoricalCatalogAudit(mode, env) {
         fetchImpl: (url, request) => fetch(url, { ...request, signal: deadline }) });
       console.log(JSON.stringify(result));
     } else if (compare) {
-      console.log(JSON.stringify(await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, checkKeeper, fetchImpl: readOnly })));
+      const result = await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, checkKeeper, fetchImpl: readOnly });
+      if (checkKeeper) {
+        if (!path.isAbsolute(env.GITHUB_OUTPUT ?? '')) fail('HISTORICAL_EPOCH_KEEPER_READBACK');
+        await fs.appendFile(env.GITHUB_OUTPUT, 'keeper_expiration=' + result.keeper.expirationHeaderPresent + '\n');
+      }
+      console.log(JSON.stringify(result));
     } else {
       const archives = await loadHistoricalPairedEpochCatalogs(marker.pins, readOnly, {});
       for (const { pin } of archives) {

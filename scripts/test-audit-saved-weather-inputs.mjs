@@ -140,7 +140,8 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
   const token = 'fixed-test-token';
   const expire = prefix => ({ enabled: true, conditions: { prefix },
     deleteObjectsTransition: { condition: { type: 'Age', maxAge: 86400 } } });
-  const inspect = (rules, status = 200) => auditHistoricalKeeperLifecycle({ accountId, token,
+  const inspect = (rules, status = 200, expirationHeaderPresent = false) => auditHistoricalKeeperLifecycle({
+    accountId, token, expirationHeaderPresent,
     async fetchImpl(url, request) {
       assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + accountId
         + '/r2/buckets/ravradar-private-production-runtime/lifecycle');
@@ -155,8 +156,14 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
   });
   const stable = await inspect([expire('unrelated/'), { ...expire(''), enabled: false },
     { enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: {} }]);
-  assert.deepEqual(stable, { status: 'HISTORICAL_EPOCH_LIFECYCLE_CONFIG_CHECKED', couldExpireKeeper: false, rules: 3 });
-  for (const prefix of ['', 'bundles/', key]) assert.equal((await inspect([expire(prefix)])).couldExpireKeeper, true);
+  assert.deepEqual(stable, { status: 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR', couldExpireKeeper: false,
+    expirationHeaderPresent: false, rules: 3 });
+  for (const prefix of ['', 'bundles/', key]) {
+    assert.equal((await inspect([expire(prefix)])).status, 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT');
+  }
+  assert.deepEqual(await inspect([], 200, true), { status: 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT',
+    couldExpireKeeper: false, expirationHeaderPresent: true, rules: 0 });
+  await assert.rejects(auditHistoricalKeeperLifecycle({ accountId, token }), /HISTORICAL_EPOCH_KEEPER_READBACK/);
   assert.equal((await inspect([expire('')], 403)).httpStatus, 403);
   assert.equal((await inspect(null)).status, 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
   assert.equal((await inspect([{ ...expire(''), conditions: null }])).status, 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');

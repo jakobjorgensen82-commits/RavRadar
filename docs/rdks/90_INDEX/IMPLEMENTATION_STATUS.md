@@ -1,6 +1,6 @@
 ## 7. december — kontrollér udløb for vejrarkivets fælles dele
 
-De to historiske vejrarkiver er gendannet i et isoleret GitHub-job med den samme fysiske fælleskopi. Den skrivefri arkivlæser kan særskilt kontrollere de aktuelle udløbsregler og læse fælleskopiens egne udløbsoplysninger fra det private lager. Samme kontrol opgør størrelsen af de identiske katalogdele uden at hente dem. Udløbsopslaget bruger den eksisterende Cloudflare-adgang i sit eget trin. Prøven ændrer ingen lagerindstillinger eller arkivdele. Den faktiske aflæsning af udløbsreglerne afventer.
+De to historiske vejrarkiver er gendannet i et isoleret GitHub-job med den samme fysiske fælleskopi. Den skrivefri arkivlæser kan særskilt kontrollere de aktuelle udløbsregler og læse fælleskopiens egne udløbsoplysninger fra det private lager. Samme kontrol opgør størrelsen af de identiske katalogdele uden at hente dem. Udløbsopslaget bruger den eksisterende Cloudflare-adgang i sit eget trin. Prøven består kun, hvis både udløbsreglerne og den genlæste arkivdel viser, at delen ikke har automatisk udløb. Prøven ændrer ingen lagerindstillinger eller arkivdele. Den faktiske aflæsning af udløbsreglerne afventer.
 
 ## 7. december — én verificeret fælleskopi af en vejrarkivdel
 
