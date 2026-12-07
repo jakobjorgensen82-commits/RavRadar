@@ -2321,20 +2321,31 @@ async function dumpFiles(c,p,phase=null){
   const startedAt=new Date().toISOString();
   for(let i=0;i<names.length;i++)await command(c,'DUMP_'+i,'supabase',[...dumpArguments,...flags[i],'--file',path.join(dir,names[i])],{cwd:p.dir,audit});
   const completedAt=new Date().toISOString();
-  await audit();const bytes=[],files=[];for(const name of names){const file=path.join(dir,name),before=await fs.lstat(file,{bigint:true});
+  await audit();const bytes=[],files=[];for(const name of names){const file=path.join(dir,name);
+    if(phase!==null){
+      // The CLI uses the runner umask for outputs. The ordinary archive reader
+      // only accepts private SQL files, even in this disposable local fixture.
+      const handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW||0));
+      try{
+        const stat=await handle.stat();
+        need(stat.isFile()&&stat.nlink===1,'DUMP_FILE');
+        await handle.chmod(0o600);
+      }finally{await handle.close();}
+    }
+    const before=await fs.lstat(file,{bigint:true});
     need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n,'DUMP_FILE');
     const value=await fs.readFile(file),after=await fs.lstat(file,{bigint:true});
     for(const key of ['dev','ino','size','mtimeNs','ctimeNs'])need(before[key]===after[key],'DUMP_CHANGED');
     need(BigInt(value.length)===before.size,'DUMP_LENGTH');
     const descriptor={bytes:value.length,sha256:sha(value)};
-    bytes.push(value);files.push({file:name,...descriptor});
-    if(phase===null)c.dumps.push({name,...descriptor});
+    if(phase===null){bytes.push(value);c.dumps.push({name,...descriptor});}
+    else files.push({file:name,...descriptor});
   }
   if(phase===null)return bytes;
   const captureWindow={startedAt,completedAt};
   const manifestSha256=sha(Buffer.from(JSON.stringify(files)));
   const indexCommitmentSha256=sha(Buffer.from(JSON.stringify(['OWNED_SYNTHETIC_DUMP',phase,manifestSha256,captureWindow])));
-  return {directory:dir,files,bytes,captureWindow,manifestSha256,indexCommitmentSha256,comparisonSide:phase};
+  return {directory:dir,files,captureWindow,manifestSha256,indexCommitmentSha256,comparisonSide:phase};
 }
 
 const COPY_IDENTIFIER='"(?:[^"\\r\\n]|"")+"';
@@ -2880,9 +2891,10 @@ function readArchiveRelationPreflight(c,stage,bytes,exit){
   if(exit===0&&c.archiveNotValidCheckExpected?.has(phase))readArchiveNotValidCheckReport(c,phase,bytes);
   return report;
 }
-async function verifyArchiveDataParity(c,p,archive){
+async function verifyArchiveDataParity(c,p,archive,runLocalSql=null){
   const expected={},input=archiveParitySql(c,archive,expected);
-  const raw=c.archive?await command(c,'ARCHIVE_DATA_PARITY','docker',archiveBootstrapPsqlArguments(c,p),{input,maxMs:90_000,archivePsql:true})
+  const raw=runLocalSql?await runLocalSql(input)
+    :c.archive?await command(c,'ARCHIVE_DATA_PARITY','docker',archiveBootstrapPsqlArguments(c,p),{input,maxMs:90_000,archivePsql:true})
     :await psql(c,p,'SYNTHETIC_ARCHIVE_DATA_PARITY',input);
   const actual=JSON.parse(raw.toString('utf8').trim());
   assert.deepEqual(actual,{status:'PASS',scope:'AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES',tables:expected.tableCount,rows:expected.rowCount,sequences:expected.sequenceCount});
@@ -3417,18 +3429,24 @@ async function captureSyntheticErasurePair(c,p){
     generation:archiveReplayGeneration(target.createdAt),tripRowsDeleted:storage.deletedCount};
 }
 
+function runSyntheticErasureRestoreSql(c,p,stage,input,inputLines=null,run=command){
+  return run(c,stage,'docker',archiveBootstrapPsqlArguments(c,p,true),{input,inputLines,maxMs:90_000,archivePsql:true});
+}
+
 async function restoreSyntheticErasureDump(c,p,dump,evidenceRoot){
   await stopSyntheticErasureAuth(c,p);
   assert.equal(await query(c,p,'SYNTHETIC_ERASURE_FRESH_TARGET',`select to_jsonb(
     (select count(*)=0 from auth.users) and to_regclass('public.account_erasure_operations') is null
       and to_regclass('supabase_migrations.schema_migrations') is null);`),true);
-  await psql(c,p,'SYNTHETIC_ERASURE_RESTORE',restoreBytes(dump.bytes.slice(0,3)));
-  await psql(c,p,'SYNTHETIC_ERASURE_RESTORE_HISTORY',restoreBytes(dump.bytes.slice(3),true));
-  const parityContext={...c,root:evidenceRoot};
-  c.stage='SYNTHETIC_ARCHIVE_DATA_PARITY';
-  const parity=await verifyArchiveDataParity(parityContext,p,dump);
+  const evidence={...c,root:evidenceRoot};
+  const inputLines={next:1,ranges:new Map(),roleLineClasses:null};
+  await runSyntheticErasureRestoreSql(c,p,'SYNTHETIC_ERASURE_RESTORE',materializedRestoreBytes(evidence,dump,false,inputLines),inputLines);
+  const historyLines={next:1,ranges:new Map()};
+  await psql(c,p,'SYNTHETIC_ERASURE_RESTORE_HISTORY',materializedRestoreBytes(evidence,dump,true,historyLines),historyLines);
+  const parity=await verifyArchiveDataParity(evidence,p,dump,
+    input=>runSyntheticErasureRestoreSql(c,p,'SYNTHETIC_ERASURE_DATA_PARITY',input));
   const {archiveManagedAuthTriggerSql,readArchiveManagedAuthTriggerReport}=await import('./lib/pg-restore-managed-auth-triggers.mjs');
-  const report=readArchiveManagedAuthTriggerReport(await psql(c,p,'SYNTHETIC_ERASURE_RESTORE_AUTH_TRIGGER',
+  const report=readArchiveManagedAuthTriggerReport(await runSyntheticErasureRestoreSql(c,p,'SYNTHETIC_ERASURE_RESTORE_AUTH_TRIGGER',
     await archiveManagedAuthTriggerSql({compareJournal:true})));
   assert(['ORIGINAL','REATTACHED'].includes(report.erasureUuid));
   return parity;
@@ -3462,7 +3480,7 @@ async function verifySyntheticErasureDumps(c,projects){
     const {
       readArchivedAccountErasureReplayTargetSql,stageArchivedAccountErasureReplaySql,fenceArchivedAccountErasureReplaySql,
     }=await import('./lib/pg-restore-account-erasure-comparison.mjs');
-    const invoke=(stage,sql)=>psql(scoped,p,stage,Buffer.concat([verifiedCopy,Buffer.from(sql+'\n')]));
+    const invoke=(stage,sql)=>runSyntheticErasureRestoreSql(scoped,p,stage,Buffer.concat([verifiedCopy,Buffer.from(sql+'\n')]));
     const commitment=sha(Buffer.from(JSON.stringify(['RavRadar/SupabaseArchiveErasureReplay/v1',
       restored.indexCommitmentSha256,journal.indexCommitmentSha256,operationId,targetId,generation])));
     const binding=readArchiveReplayTarget(await invoke('SYNTHETIC_ERASURE_REPLAY_READ',
@@ -4078,7 +4096,7 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       await assert.rejects(()=>verifyArchiveVendorBootstrap(c,p,true),error=>error.code==='ARCHIVE_VENDOR_MIGRATION_CEILING');
     });
   });
-  test('B9 role control uses only the existing socket admin transport in the exact owned synthetic B',()=>{
+  test('B9 role control and erasure restore use the existing socket admin transport in the exact owned synthetic B',async()=>{
     const c={archive:false,owner:'123-1',root:os.tmpdir(),images:{auth:{id:'sha256:'+'3'.repeat(64)}}};
     const p={side:'B',id:'rr_restore_123_1_b',dir:path.join(c.root,'B'),db:'a'.repeat(64),network:'rr-restore-123-1-b',
       networkId:'b'.repeat(64),startAttempted:true,networkCreated:true,nativeStorageBootstrap:true,closed:false};
@@ -4087,11 +4105,23 @@ ${syntheticNativeActivityInstrumentationSql()}`);
     assert(args.includes('--file=-')===false);assert(args[5].includes('--username=supabase_admin'));
     assert(args[5].includes('--single-transaction'));assert(args[5].includes('--file=-'));
     assert(args.at(-1).includes("session_user <> 'supabase_admin' OR current_user <> 'supabase_admin'"));
+    const tracked={next:1,ranges:new Map()};
+    const input=(async function*(){yield Buffer.from('COPY "storage"."objects" ("id") FROM stdin;\n');})();
+    let restored=false;
+    await runSyntheticErasureRestoreSql(c,p,'SYNTHETIC_ERASURE_RESTORE',input,tracked,async(ctx,stage,bin,argv,options)=>{
+      assert.equal(ctx,c);assert.equal(stage,'SYNTHETIC_ERASURE_RESTORE');assert.equal(bin,'docker');
+      assert.deepEqual(argv,args);
+      assert.deepEqual(options,{input,inputLines:tracked,maxMs:90_000,archivePsql:true});
+      restored=true;
+    });
+    assert.equal(restored,true);
     assert.throws(()=>archiveBootstrapPsqlArguments(c,p),error=>error.code==='ARCHIVE_BOOTSTRAP_TARGET');
     for(const [context,project]of [[{...c,archive:true},p],[{...c,owner:'123-2'},p],[{...c,images:null},p],
       [c,{...p,side:'A'}],[c,{...p,id:'other'}],[c,{...p,dir:c.root}],[c,{...p,db:'other'}],
       [c,{...p,networkId:'other'}],[c,{...p,nativeStorageBootstrap:false}],[c,{...p,closed:true}]])
       assert.throws(()=>archiveBootstrapPsqlArguments(context,project,true),error=>error.code==='NATIVE_ACTIVITY_B9_TRANSPORT');
+    assert.throws(()=>runSyntheticErasureRestoreSql({...c,archive:true},p,'SYNTHETIC_ERASURE_RESTORE',input,tracked),
+      {code:'NATIVE_ACTIVITY_B9_TRANSPORT'});
     assert.throws(()=>archiveBootstrapPsqlArguments(c,p,'yes'),error=>error.code==='NATIVE_ACTIVITY_B9_TRANSPORT');
     const target='20000000-0000-4000-8000-000000000001',event={user_id:target,claims:{sub:target,custom:{unchanged:true}}};
     const text=nativeActivityB9RoleInput('supabase_auth_admin','token-hook',event).toString();
