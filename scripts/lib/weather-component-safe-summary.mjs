@@ -181,6 +181,21 @@ export function safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRow
 // H = authorised native hold, D/C/O = DMI/Copernicus/Open-Meteo, - = no input row.
 // M in recoveryInputs means that multiple candidate categories were present.
 const HOUR_MS = 3600000;
+const CURRENT_HISTORY_COMPARISON_PARTS = new Set([
+  'dk-b03-04-national-part-01',
+  'dk-b03-04-national-part-02',
+  'dk-b03-04-national-part-03',
+  'dk-b03-04-national-part-04',
+  'dk-b03-07-national-part-02',
+  'dk-b10-21-national-part-01',
+  'dk-b10-21-national-part-02',
+  'dk-b10-21-national-part-03',
+]);
+
+export function shouldCompareCurrentHistoryPart(zoneId, partId) {
+  return zoneId === 'DK-B05-17' || CURRENT_HISTORY_COMPARISON_PARTS.has(partId);
+}
+
 function selectedCurrentInput(row) {
   if (!row) return '-';
   if (row.currentStateOnlyHold?.status === 'verified-derived-state-only') return 'H';
