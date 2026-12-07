@@ -75,6 +75,8 @@ assert.deepEqual(sourceCommandsForChangedPaths([
   'python -B scripts/test-copernicus-segment-journal.py',
   'node scripts/test-current-operational-live-adapter.mjs',
 ]);
+assert.deepEqual(sourceCommandsForChangedPaths(['scripts/test-copernicus-range-runner-v2.py']),
+  ['python -B scripts/test-copernicus-range-runner-v2.py']);
 const dmiFixture='scripts/test-dmi-native-provenance.py';
 assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
 const directPythonTests=['scripts/test-dmi-transactional-checkpoint.py',

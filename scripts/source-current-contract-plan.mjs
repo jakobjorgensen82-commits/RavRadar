@@ -854,6 +854,7 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/lib/live-current-pilot.mjs':['node scripts/test-current-operational-live-adapter.mjs'],
   'scripts/run-copernicus-current-pilot.py':[COPERNICUS_STAGE_SOURCE_TEST,COPERNICUS_RANGE_SOURCE_TEST],
   'scripts/test-copernicus-current-source-stage.py':[COPERNICUS_STAGE_SOURCE_TEST],
+  'scripts/test-copernicus-range-runner-v2.py':[COPERNICUS_RANGE_SOURCE_TEST],
   'scripts/test-copernicus-segment-journal.py':[COPERNICUS_SEGMENT_JOURNAL_SOURCE_TEST],
   'scripts/test-current-operational-live-builder.py':[COPERNICUS_LIVE_BUILDER_SOURCE_TEST],
   'scripts/run-copernicus-current-pilot-with-retry.py':COMMANDS.dmiCollectionRecovery,
