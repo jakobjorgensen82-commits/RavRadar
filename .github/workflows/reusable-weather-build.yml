@@ -1765,6 +1765,39 @@ jobs:
             [[ "$QUICK_PROGRESS_SOURCE" =~ ^[0-9]+-[1-9][0-9]*$ ]]
           fi
 
+      # Keep the existing ordinary path. A historical maintenance job must
+      # first prove its exact supported predecessor and raw baseline.
+      - name: Select supervised providers and compact progress for this run
+        id: ordinary-provider-progress
+        if: always()
+        shell: bash
+        env:
+          MANAGED_PROVIDER_PROGRESS: ${{
+            env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' &&
+            (
+              steps.operational-action.outputs.action == 'integrated' ||
+              (
+                steps.operational-action.outputs.action == 'integrated-historical-maintenance' &&
+                steps.operational-model.outputs.model == 'integrated' &&
+                steps.operational-model.outputs.binding_current == 'false' &&
+                steps.private-runtime-install.outcome == 'success' &&
+                steps.private-runtime-install.outputs.raw_baseline_proved == 'true' &&
+                steps.dmi-part-continuity-donor.outputs.continuity_schema == '2' &&
+                steps.assistant-later-h0-source.outputs.required == 'true' &&
+                steps.assistant-later-h0-prepare.outcome == 'success' &&
+                steps.private-runtime-state.outputs.available == 'true' &&
+                steps.historical-wave-transition.outputs.required != 'true' &&
+                steps.exact-weather-recovery.outputs.required != 'true' &&
+                steps.weather-source-handoff.outputs.reused != 'true'
+              )
+            ) && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          case "$MANAGED_PROVIDER_PROGRESS" in
+            true|false) printf "enabled=%s\n" "$MANAGED_PROVIDER_PROGRESS" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
       - name: Restore encrypted private weather progress only
         id: component-progress-cache
         continue-on-error: true
@@ -1776,9 +1809,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .cache/weather-private-progress.encrypted
-          key: ${{ format('weather-private-progress-encrypted-v{0}-{1}-main-{2}', env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && 3 || 2, runner.os, inputs.quick_progress_source || format('{0}-{1}', github.run_id, github.run_attempt)) }}
+          key: ${{ format('weather-private-progress-encrypted-v{0}-{1}-main-{2}', steps.ordinary-provider-progress.outputs.enabled == 'true' && 3 || 2, runner.os, inputs.quick_progress_source || format('{0}-{1}', github.run_id, github.run_attempt)) }}
           restore-keys: |
-            ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && format('weather-private-progress-encrypted-v3-{0}-main-', runner.os) || '' }}
+            ${{ steps.ordinary-provider-progress.outputs.enabled == 'true' && format('weather-private-progress-encrypted-v3-{0}-main-', runner.os) || '' }}
             ${{ !inputs.quick_confirmation && inputs.quick_progress_source == '' && format('weather-private-progress-encrypted-v2-{0}-main-', runner.os) || '' }}
 
       - name: Bind optional progress to the exact protected baseline
@@ -1794,7 +1827,7 @@ jobs:
           WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           QUICK_PROTECTED_BASELINE: ${{ inputs.quick_confirmation && inputs.quick_progress_source == 'protected-current' }}
           MATCHED_PROGRESS_KEY: ${{ steps.component-progress-cache.outputs.cache-matched-key }}
-          ORDINARY_PROGRESS: ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
+          ORDINARY_PROGRESS: ${{ steps.ordinary-provider-progress.outputs.enabled == 'true' }}
           CHECKPOINT_ONLY: ${{ inputs.checkpoint_only }}
         run: |
           set -euo pipefail
@@ -2747,7 +2780,7 @@ jobs:
         run: |
           if test "${{ inputs.current_family_cold_start }}" = true; then
             node scripts/run-current-family-cold-start.mjs run-dmi
-          elif test "$RAVRADAR_ORDINARY_PROVIDER_CLOSURE" = true && test "${{ steps.operational-action.outputs.action }}" = integrated; then
+          elif test "${{ steps.ordinary-provider-progress.outputs.enabled }}" = true; then
             exec python -B scripts/run-ordinary-provider-cgroup.py dmi ${{ (steps.historical-wave-transition.outputs.required == 'true' || steps.dmi-recovery-budget.outputs.extended == 'true') && '4140' || '3240' }} --
           else
             python -u scripts/run-dmi-bulk-supervised.py
@@ -2804,7 +2837,7 @@ jobs:
 
       - name: Require physically stopped ordinary DMI before reading or saving its result
         id: dmi-producer-closure
-        if: always() && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && steps.dmi-bulk.outcome != '' && steps.dmi-bulk.outcome != 'skipped'
+        if: always() && steps.ordinary-provider-progress.outputs.enabled == 'true' && steps.dmi-bulk.outcome != '' && steps.dmi-bulk.outcome != 'skipped'
         shell: bash
         env:
           PRODUCER_CLOSED: ${{ steps.dmi-bulk.outputs.ordinary_dmi_producer_closed }}
@@ -2850,7 +2883,7 @@ jobs:
 
       - name: Reconfirm exact main before shared DMI GRIB cache
         id: dmi-progress-write-authority
-        if: (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.dmi-producer-closure.outcome == 'success') && (inputs.current_family_cold_start != true || steps.dmi-bulk.outputs.current_family_cold_producer_closed == 'true') && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && steps.dmi-bulk.outcome != 'cancelled' && steps.dmi-bulk.outcome != 'skipped')
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-producer-closure.outcome == 'success') && (inputs.current_family_cold_start != true || steps.dmi-bulk.outputs.current_family_cold_producer_closed == 'true') && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && steps.dmi-bulk.outcome != 'cancelled' && steps.dmi-bulk.outcome != 'skipped')
         shell: bash
         env:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
@@ -2887,7 +2920,7 @@ jobs:
           key: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Require finalized RAW storage before using newly acquired DMI data
-        if: ${{ (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && !cancelled() && inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') && steps.dmi-raw-save.outputs.saved != 'true' }}
+        if: ${{ (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && !cancelled() && inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') && steps.dmi-raw-save.outputs.saved != 'true' }}
         shell: bash
         run: |
           echo '::error::New DMI inputs cannot become a protected baseline without a finalized RAW cache.'
@@ -2952,7 +2985,7 @@ jobs:
 
       - name: Inspect operational WAM handoff before state initialization
         id: wam-bootstrap-readiness
-        if: (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && ((steps.operational-action.outputs.action == 'integrated-cutover' && steps.legacy-bootstrap.outputs.required == 'true' && steps.ravscore-wave-bootstrap-target.outcome == 'success') || steps.historical-wave-transition.outputs.required == 'true'))
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && ((steps.operational-action.outputs.action == 'integrated-cutover' && steps.legacy-bootstrap.outputs.required == 'true' && steps.ravscore-wave-bootstrap-target.outcome == 'success') || steps.historical-wave-transition.outputs.required == 'true'))
         continue-on-error: true
         shell: bash
         env:
@@ -3085,7 +3118,7 @@ jobs:
           COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
         run: |
           provider=(python scripts/run-copernicus-current-pilot-with-retry.py)
-          if test "$RAVRADAR_ORDINARY_PROVIDER_CLOSURE" = true && test "${{ steps.operational-action.outputs.action }}" = integrated; then
+          if test "${{ steps.ordinary-provider-progress.outputs.enabled }}" = true; then
             provider=(python -B scripts/run-ordinary-provider-cgroup.py copernicus 1560 --)
           fi
           exec "${provider[@]}" \
@@ -3102,7 +3135,7 @@ jobs:
 
       - name: Require physically stopped ordinary Copernicus before reading its source stage
         id: copernicus-fill-closure
-        if: always() && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && steps.copernicus-fill.outcome != '' && steps.copernicus-fill.outcome != 'skipped'
+        if: always() && steps.ordinary-provider-progress.outputs.enabled == 'true' && steps.copernicus-fill.outcome != '' && steps.copernicus-fill.outcome != 'skipped'
         shell: bash
         env:
           PRODUCER_CLOSED: ${{ steps.copernicus-fill.outputs.copernicus_producer_closed }}
@@ -3147,14 +3180,14 @@ jobs:
             --critical-only
             ${{ inputs.checkpoint_only && '--reuse-only' || '' }}
           )
-          if test "$RAVRADAR_ORDINARY_PROVIDER_CLOSURE" = true && test "${{ steps.operational-action.outputs.action }}" = integrated; then
+          if test "${{ steps.ordinary-provider-progress.outputs.enabled }}" = true; then
             exec python -B scripts/run-ordinary-provider-cgroup.py open-meteo -- "${args[@]}"
           fi
           exec python scripts/fill-open-meteo-current-fallback.py "${args[@]}"
 
       - name: Require physically stopped ordinary Open-Meteo before reading its checkpoint
         id: open-meteo-fill-closure
-        if: always() && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && steps.open-meteo-fill.outcome != '' && steps.open-meteo-fill.outcome != 'skipped'
+        if: always() && steps.ordinary-provider-progress.outputs.enabled == 'true' && steps.open-meteo-fill.outcome != '' && steps.open-meteo-fill.outcome != 'skipped'
         shell: bash
         env:
           PRODUCER_CLOSED: ${{ steps.open-meteo-fill.outputs.open_meteo_producer_closed }}
@@ -3165,7 +3198,7 @@ jobs:
           fi
 
       - name: Preserve safe weather acquisition diagnostics before terminal gates
-        if: (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || (steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success')) && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && steps.weather-source-handoff.outputs.reused != 'true' && steps.dmi-bulk.outcome != 'skipped' && steps.dmi-bulk.outcome != '')
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && (steps.ordinary-provider-progress.outputs.enabled != 'true' || (steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success')) && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && steps.weather-source-handoff.outputs.reused != 'true' && steps.dmi-bulk.outcome != 'skipped' && steps.dmi-bulk.outcome != '')
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -3181,7 +3214,7 @@ jobs:
             data/diagnostics/open-meteo-current-fetch.json
 
       - name: Require verified Open-Meteo residual checkpoint before closure
-        if: (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && (steps.weather-source-handoff.outputs.reused == 'true' || steps.open-meteo-fill.outcome != 'skipped'))
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && inputs.completed_private_runtime != true && (always() && steps.preflight.outputs.should_run == 'true' && (steps.weather-source-handoff.outputs.reused == 'true' || steps.open-meteo-fill.outcome != 'skipped'))
         shell: bash
         run: |
           set -euo pipefail
@@ -3362,7 +3395,7 @@ jobs:
           COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
         run: |
           provider=(python scripts/run-copernicus-current-pilot-with-retry.py)
-          if test "$RAVRADAR_ORDINARY_PROVIDER_CLOSURE" = true && test "${{ steps.operational-action.outputs.action }}" = integrated; then
+          if test "${{ steps.ordinary-provider-progress.outputs.enabled }}" = true; then
             provider=(python -B scripts/run-ordinary-provider-cgroup.py copernicus 380 --)
           fi
           exec "${provider[@]}" \
@@ -3378,7 +3411,7 @@ jobs:
             --authoritative-targets data/live/coastal-parts-v2.json
       - name: Require physically stopped ordinary Copernicus after optional quality work
         id: copernicus-next-run-refresh-closure
-        if: always() && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' && steps.copernicus-next-run-refresh.outcome != '' && steps.copernicus-next-run-refresh.outcome != 'skipped'
+        if: always() && steps.ordinary-provider-progress.outputs.enabled == 'true' && steps.copernicus-next-run-refresh.outcome != '' && steps.copernicus-next-run-refresh.outcome != 'skipped'
         shell: bash
         env:
           PRODUCER_CLOSED: ${{ steps.copernicus-next-run-refresh.outputs.copernicus_producer_closed }}
@@ -3405,15 +3438,15 @@ jobs:
         # An early restore/short-confirmation failure must never publish a new
         # run-id checkpoint that is only a copy of older progress. At least the
         # first real supplier step must have been attempted.
-        if: (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || ((steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success') && (steps.copernicus-next-run-refresh.outcome == '' || steps.copernicus-next-run-refresh.outcome == 'skipped' || steps.copernicus-next-run-refresh-closure.outcome == 'success'))) && (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.dmi-producer-closure.outcome == 'success') && (inputs.current_family_cold_start != true || steps.dmi-bulk.outputs.current_family_cold_producer_closed == 'true') && inputs.completed_private_runtime != true && (always() && github.ref == 'refs/heads/main' && steps.preflight.outputs.should_run == 'true' && steps.component-progress-restore.outcome == 'success' && steps.component-progress-restore.outputs.captured == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure'))
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && (steps.ordinary-provider-progress.outputs.enabled != 'true' || ((steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success') && (steps.copernicus-next-run-refresh.outcome == '' || steps.copernicus-next-run-refresh.outcome == 'skipped' || steps.copernicus-next-run-refresh-closure.outcome == 'success'))) && (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-producer-closure.outcome == 'success') && (inputs.current_family_cold_start != true || steps.dmi-bulk.outputs.current_family_cold_producer_closed == 'true') && inputs.completed_private_runtime != true && (always() && github.ref == 'refs/heads/main' && steps.preflight.outputs.should_run == 'true' && steps.component-progress-restore.outcome == 'success' && steps.component-progress-restore.outputs.captured == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure'))
         continue-on-error: true
         timeout-minutes: 4
         shell: bash
         env:
           WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           # Nonterminal DMI fallback continues with a successful job status.
-          TERMINAL_PROGRESS_SAVE: ${{ job.status == 'failure' && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
-          ORDINARY_PROGRESS: ${{ env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true' && steps.operational-action.outputs.action == 'integrated' }}
+          TERMINAL_PROGRESS_SAVE: ${{ job.status == 'failure' && steps.ordinary-provider-progress.outputs.enabled == 'true' }}
+          ORDINARY_PROGRESS: ${{ steps.ordinary-provider-progress.outputs.enabled == 'true' }}
         run: |
           set -euo pipefail
           if test "$TERMINAL_PROGRESS_SAVE" = true; then
@@ -3789,7 +3822,7 @@ jobs:
       - name: Run release governance gate after refreshed data validation
         continue-on-error: true
         id: release-gate
-        if: (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && (env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE != 'true' || steps.operational-action.outputs.action != 'integrated' || ((steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success') && (steps.copernicus-next-run-refresh.outcome == '' || steps.copernicus-next-run-refresh.outcome == 'skipped' || steps.copernicus-next-run-refresh-closure.outcome == 'success'))) && always() && steps.preflight.outputs.should_run == 'true' && steps.operational-action.outputs.action != 'integrated-cutover'
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && (steps.ordinary-provider-progress.outputs.enabled != 'true' || ((steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success') && (steps.copernicus-next-run-refresh.outcome == '' || steps.copernicus-next-run-refresh.outcome == 'skipped' || steps.copernicus-next-run-refresh-closure.outcome == 'success'))) && always() && steps.preflight.outputs.should_run == 'true' && steps.operational-action.outputs.action != 'integrated-cutover'
         run: npm run release:gate:production
 
       - name: Upload payload-free production validation reports

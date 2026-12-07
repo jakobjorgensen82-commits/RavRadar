@@ -335,6 +335,16 @@ const compactStock = step('Measure room for the compact weather checkpoint', cur
 const compactUpload = step('Upload the physically closed terminal encrypted weather stage', currentBuildWorkflow);
 assert.match(compactStock, /terminal_cipher_handoff.*snapshotVersion == 3/s);
 assert.match(compactStock, /--admit-progress-upload/);
+const managedProgress = step('Select supervised providers and compact progress for this run', currentBuildWorkflow);
+const actualRestore = step('Restore encrypted private weather progress only', currentBuildWorkflow);
+const actualBinding = step('Bind optional progress to the exact protected baseline', currentBuildWorkflow);
+const actualSeal = step('Encrypt newly saved private weather progress before later production steps', currentBuildWorkflow);
+assert.ok(currentBuildWorkflow.indexOf(managedProgress) < currentBuildWorkflow.indexOf(actualRestore));
+assert.match(actualRestore, /steps\.ordinary-provider-progress\.outputs\.enabled == 'true'.*weather-private-progress-encrypted-v3-/);
+assert.match(actualBinding, /ORDINARY_PROGRESS: .*steps\.ordinary-provider-progress\.outputs\.enabled == 'true'/);
+assert.match(actualSeal, /TERMINAL_PROGRESS_SAVE: .*job\.status == 'failure' && steps\.ordinary-provider-progress\.outputs\.enabled == 'true'/);
+assert.match(actualSeal, /ORDINARY_PROGRESS: .*steps\.ordinary-provider-progress\.outputs\.enabled == 'true'/);
+assert.match(actualSeal, /terminal-progress-seal 240/);
 assert.match(compactUpload, /snapshotVersion != 3 \|\| steps\.terminal-progress-stock\.outputs\.progress_upload_allowed == 'true'/);
 assert.match(step('Bind optional progress to the exact protected baseline', currentBuildWorkflow), /MATCHED_PROGRESS_KEY[\s\S]*--snapshot-version 3/);
 assert.match(step('Bind optional progress to the exact protected baseline', currentBuildWorkflow),

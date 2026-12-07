@@ -14,6 +14,12 @@ Den almindelige vejrberegning genbruger sin eksisterende private observation for
 
 Udvælgelsen af kystdele til strømhistorikrapporten ligger sammen med rapportens øvrige kode. Sammenligningen før og efter flytningen gav samme udvalg for alle 673 kystdele. I en lokal planprøve valgte en ændring af én rapportkystdel seks eksisterende kontroller. Den faktiske ændring i #1285 valgte 35, da udvælgelsen lå i den centrale vejrkode.
 
+## 7. december — gem vejrfremdrift i samme format ved verificeret modelovergang
+
+Vejrkørsler #470 og #471 valgte det ældre checkpointformat. Det stoppede på størrelsesgrænsen for kildefiler, så der blev ingen ekstra privat checkpointkopi i nogen af kørslerne. DMI-rådata blev gemt i begge. Den almindelige #472 pakkede den kompakte kopi og holdt uploaden tilbage, fordi den eksisterende rotation endnu ikke kunne gennemføres sikkert.
+
+Kandidaten bruger den eksisterende procesovervågning og kompakte gemning ved en ordinær, verificeret modelovergang. Forgængeren og rågrundlaget skal være bekræftet først. De faktiske leverandørprocesser skal være lukket, og genlæsning kræver samme gemte udgangspunkt. Den normale tilbagefaldsvej, kontrol af ledig plads og særskilte tilladelser til rådata, punktaktivering og rotation består. Denne ændring er under afprøvning.
+
 ## 7. december — vandstandsprioritering ved en normal modelovergang
 
 Vejrkørsel #471 blev offentliggjort med ny strøm fra Østersøen. Før de fire yderste timer manglede vandstand i 1.404 af 23.940 zonetimer for hver jagtform. Den eksisterende plan for sene DMI-vandstandsfiler blev slået fra, fordi kørslen byggede videre på en anden, verificeret modelversion. DMI havde et komplet katalog. RavRadar nåede ikke de relevante filer inden for tidsbudgettet.
