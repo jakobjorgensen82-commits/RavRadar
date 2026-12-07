@@ -402,7 +402,7 @@ export async function assertSource599OriginSnapshotData(options) {
 }
 `;
 
-const recentOriginalRelease=profile===SOURCE603_ORIGINAL_DATA_PROFILE?603:profile===SOURCE601_ORIGINAL_DATA_PROFILE?601:null;
+const recentOriginalRelease=profile.originalRelease??null;
 const ASSERTION_SUFFIX=recentOriginalRelease!==null
   ?SOURCE_599_ASSERTION_SUFFIX.replaceAll('source599OriginData',`source${recentOriginalRelease}OriginData`)
     .replaceAll('assertSource599OriginSnapshotData',`assertSource${recentOriginalRelease}OriginSnapshotData`)
@@ -484,15 +484,14 @@ async function withSource(useVerifiedSource){
       if(!written.has(file))await materialize(file);
     }
     await exactTree(root,[...written].sort(),index,gitReference);
-    const builderArgs=profile===SOURCE603_ORIGINAL_DATA_PROFILE?['--assistant-after601','--check']:
-      profile===SOURCE601_ORIGINAL_DATA_PROFILE?['--assistant-after599','--check']:
+    const builderArgs=profile.builderArgs??(
       (profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE)?['--assistant-after598','--check']:
       (profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE)?['--assistant-after597','--check']:
       (profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE)?['--scalar597-later-h0','--check']:
       (profile===SOURCE594_CODE_PROFILE||profile===SOURCE594_ORIGINAL_DATA_PROFILE)?['--installed593-origin591-successor','--check']:
       profile===FROZEN591?['--public590-successor','--check']:
       profile===FROZEN590?['--public588-successor','--check']:
-      profile===FROZEN588?['--public587-successor','--check']:['--check'];
+      profile===FROZEN588?['--public587-successor','--check']:['--check']);
     const checked=await execute(process.execPath,[path.join(root,BUILDER),...builderArgs],{cwd:root,env:fixedEnv(),timeout:60000,maxBuffer:1024*1024});
     assert.equal(checked.stdout.trim(),profile.builderChecked);
     const continuation=await importCapsuleLeaf(T);
@@ -762,6 +761,8 @@ export const SOURCE601_ORIGINAL_DATA_PROFILE=Object.freeze({
   partPipelineSha256:SOURCE599_CODE_SOURCE_PROVENANCE.partPipelineSha256,
   candidateFiles:101,integratedFiles:100,
   builder:'scripts/build-assistant-later-h0-successor.mjs',
+  originalRelease:601,
+  builderArgs:Object.freeze(['--assistant-after599','--check']),
   builderChecked:'Præcis assistentkilde efter599 kontrolleret; ingen installation eller tilstandsoptagelse.',
   assertion:'scripts/lib/established-native-current-origin-601-assertion.mjs',
   temporaryPrefix:'rr-source-a601-data-',
@@ -785,6 +786,8 @@ export const SOURCE603_ORIGINAL_DATA_PROFILE=Object.freeze({
   partPipelineSha256:SOURCE601_ORIGINAL_DATA_PROFILE.partPipelineSha256,
   candidateFiles:93,integratedFiles:92,
   builder:'scripts/build-assistant-later-h0-successor.mjs',
+  originalRelease:603,
+  builderArgs:Object.freeze(['--assistant-after601','--check']),
   builderChecked:'Præcis originalbevarende 601-kilde, migration og invers genlæsning består.',
   assertion:'scripts/lib/established-native-current-origin-603-assertion.mjs',
   temporaryPrefix:'rr-source-a603-data-',
