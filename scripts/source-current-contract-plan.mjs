@@ -691,6 +691,7 @@ const PATH_AREAS=freeze({
   ],
   savedWeatherAudit:[
     '.github/workflows/audit-saved-weather-inputs.yml',
+    '.github/workflows/read-paired-weather-epoch-catalogs.yml',
     'scripts/audit-saved-weather-inputs.mjs',
     'scripts/test-audit-saved-weather-inputs.mjs',
     'scripts/audit-b358-water-level-trend.mjs',

@@ -1525,3 +1525,26 @@ test('compact overlap is a manual exclusive exact restore with credentials limit
   assert.doesNotMatch(job.slice(0, privateRead), /secrets\./);
   assert.match(job.slice(privateRead), /audit-saved-weather-inputs\.mjs compact-archive-overlap\n/);
 });
+
+test('paired October catalog read uses exact receipts with split credentials and separate scheduling', async () => {
+  const workflow = (await fs.promises.readFile(new URL('../.github/workflows/read-paired-weather-epoch-catalogs.yml', import.meta.url), 'utf8'))
+    .replace(/\r\n/g, '\n');
+  const job = auditWorkflowJob(workflow, 'read-paired-catalogs');
+  assert.match(workflow, /group: ravradar-paired-epoch-catalog-read-v1\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(job, /if: inputs\.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' && github\.ref == 'refs\/heads\/main'/);
+  const proof = job.indexOf('id: source-proof');
+  const authorizer = job.indexOf('name: Verify the two pinned historical GitHub receipts');
+  const read = job.indexOf('name: Read exact R2 catalogs');
+  assert.ok(proof >= 0 && proof < authorizer && authorizer < read);
+  assert.match(job.slice(proof, authorizer), /test "\$EXPECTED_MAIN_HEAD" = "\$GITHUB_SHA"/);
+  assert.match(job.slice(authorizer, read), /test "\$SOURCE_REQUIRED" = false/);
+  assert.match(job.slice(authorizer, read), /paired-epoch-catalogs-authorize/);
+  assert.match(job.slice(authorizer, read), /runId: '38877518847', jobId: 116899764278/);
+  assert.match(job.slice(authorizer, read), /runId: '38885455059', jobId: 116925602179/);
+  assert.match(job.slice(authorizer, read), /timeout: 20_000, maxBuffer: 8 \* 1024 \* 1024/);
+  assert.doesNotMatch(job.slice(0, read), /secrets\./);
+  assert.match(job.slice(read), /audit-saved-weather-inputs\.mjs paired-epoch-catalogs\n/);
+  assert.doesNotMatch(job.slice(read), /GITHUB_TOKEN|SUPABASE_/);
+  assert.match(job.slice(read), /if: always\(\)\n\s+run: rm -f -- "\$\{RUNNER_TEMP:\?\}\/ravradar-historical-paired-epoch-locators\.json"/);
+  assert.doesNotMatch(workflow, /actions\/(?:cache|upload-artifact)|supabase db|wrangler deploy|(?:contents|actions|pages|id-token): write/);
+});
