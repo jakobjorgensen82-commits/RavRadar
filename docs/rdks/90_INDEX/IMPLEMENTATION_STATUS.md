@@ -2,6 +2,10 @@
 
 En lokal kandidat klargør en særskilt, manuelt startet arbejdsgang til at gemme én fælleskopi fra de to historiske vejrarkiver. Katalogerne, den gennemførte gendannelsesprøve, de eksisterende lagerreserver, delens længde og SHA-256 skal stemme. Prøven vælger den mindste fælles del, og et nyt forsøg kontrollerer samme faste nøgle. Den nye del oprettes kun, hvis pladsen er målt og nøglen er tom. Signeret genlæsning og afvist anonym adgang kræves før en kvittering. Begge oprindelige kataloger og alle arkivdele bevares. Læsning alene bruger fortsat sin eksisterende arbejdsgang.
 
+## 7. december — pladsgrænse ved særlige uploads af DMI-rådata
+
+Den almindelige vejrhentning og dens godkendte genforsøg bruger allerede den målte pladsgrænse. Kandidaten bruger også den eksisterende pladsberegning, når et særskilt godkendt forløb skal skrive nye DMI-råfiler gennem den samme arbejdsgang. Ved manglende plads eller mislykket gemning standser den nye behandling inden beregning. Den automatiske sletning efter verificeret udgivelse følger sin eksisterende proces. De målrettede lokale prøver består. GitHub-kontrol og levering afventes.
+
 ## 7. december — mål bytes til den manglende arkivrest
 
 Den skrivefri sammenligning af #429 med det forseglede #428-arkiv måler også den samlede rå størrelse og den faktiske gzip-størrelse for de originale #429-medlemmer, der afviger eller mangler. Gzip-målet omfatter medlemslisten i det eksisterende pakkeformat. En eventuel kryptering kommer oveni. Sammenligningen afgiver kun status og samlede tal. Rotation kræver stadig bevis for, at alle #429-medlemmer er bevaret.
@@ -14,7 +18,7 @@ En særskilt skrivefri kontrol henter de to eksakte kvitteringer fra GitHub og s
 
 En lokal kandidat til den parrede historiske arkivlæser bruger den normale sti først. Når det private lager bekræfter, at netop en arkivdel mangler, kan læseren prøve en fælles del med samme SHA-256 og verificeret privat adgang. Den eksisterende gendannelse kontrollerer stadig længden, de oprindelige filer, katalogets hash og tidspunkt. To isolerede testarkiver er gendannet med den fælles del og deres egne kataloger. Faktisk genlæsning af de historiske arkiver, gemning af en fælles original og en eventuel oprydning kræver efterfølgende bevis.
 
-Den særskilte arkivlæser kan forberede en skrivefri gendannelsesprøve i en midlertidig mappe. Begge oprindelige kataloger og gendannelsestidspunkter kontrolleres. For hver fælles del, identificeret ved længde og SHA-256, lader prøven den valgte originalsti fremstå som manglende. Den læser de samme bytes fra den anden gruppes verificerede private kopi. Begge gendannelser skal have bekræftet hver valgt del, før prøven kan bestå. Den frosne kontrol af vejrpakken, checkpointet og de offentlige filer bruger de arkiverede originaler. Prøven registrerer kun samlede resultater og benytter ingen egentlig fælles lageradresse. En senere oprydning kræver en separat bekræftelse af den fysiske fælles kopi og gendannelse via den. Den faktiske prøve afventer.
+Den særskilte arkivlæser kan forberede en skrivefri gendannelsesprøve i en midlertidig mappe. Begge oprindelige kataloger og gendannelsestidspunkter kontrolleres. For hver fælles del, identificeret ved længde og SHA-256, lader prøven den valgte originalsti fremstå som manglende. Den læser de samme bytes fra den anden gruppes verificerede private kopi. Begge gendannelser skal have bekræftet hver valgt del, før prøven kan bestå. Den frosne kontrol af vejrpakken, checkpointet og de offentlige filer bruger de arkiverede originaler. Prøven registrerer kun samlede resultater og benytter ingen egentlig fælles lageradresse. En senere oprydning kræver en separat bekræftelse af den fysiske fælles kopi og gendannelse via den. Begge historiske arkiver blev gendannet skrivefrit i kørsel 47858242784. Hver af de 24 fælles dele blev genlæst i begge retninger.
 
 ## 7. december — afgrænset strømhistorik ved Bornholm
 

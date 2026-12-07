@@ -315,7 +315,52 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
   assert.match(admission, /steps\.dmi-progress-write-authority\.outcome == 'success'/);
   assert.match(save, /steps\.dmi-raw-upload-admission\.outputs\.raw_upload_budget_bytes != ''/);
   assert.match(save, /archive_limit: \$\{\{ steps\.dmi-raw-upload-admission\.outputs\.raw_upload_budget_bytes \}\}/);
-  assert.match(save, /inputs\.enforce_raw_cache_rotation != true \|\| \(steps\.dmi-raw-upload-admission\.outcome == 'success'/);
+  const enabled = (block, context) => {
+    const condition = (block.match(/^        if: >-\n((?:          .*\n)+)/m)?.[1]
+      ?? block.match(/^        if: (.*)$/m)?.[1]).trim().replace(/^\$\{\{\s*|\s*\}\}$/g, '');
+    const expression = condition.replace(/\bsteps\.([a-z]+(?:-[a-z]+)+)\./g, 'steps["$1"].');
+    return Boolean(runInNewContext(expression, context));
+  };
+  const makeContext = ({ rotating, managed = rotating, closed = 'success',
+    measured = 'success', budget = '3000000000',
+    writer = 'success', completed = false, saved = '', isCancelled = false } = {}) => ({
+    inputs: { enforce_raw_cache_rotation: rotating, completed_private_runtime: completed },
+    cancelled: () => isCancelled,
+    steps: {
+      'ordinary-provider-progress': { outputs: { enabled: managed ? 'true' : 'false' } },
+      preflight: { outputs: { should_run: 'true' } },
+      'dmi-bulk': { outcome: 'success' },
+      'dmi-producer-closure': { outcome: closed },
+      'dmi-progress-write-authority': { outcome: writer },
+      'dmi-cache-api-prepare': { outcome: 'success', outputs: { distribution_ready: 'true' } },
+      'dmi-raw-upload-admission': { outcome: measured, outputs: { raw_upload_budget_bytes: budget } },
+      'dmi-raw-save': { outputs: { saved } },
+    },
+  });
+  for (const rotating of [true, false]) {
+    const allowed = makeContext({ rotating });
+    assert.equal(enabled(admission, allowed), true);
+    assert.equal(enabled(save, allowed), true);
+    assert.equal(enabled(admission, makeContext({ rotating, writer: 'failure' })), false);
+    assert.equal(enabled(admission, makeContext({ rotating, completed: true, writer: 'skipped' })), false);
+    assert.equal(enabled(save, makeContext({ rotating, isCancelled: true })), false);
+    for (const stopped of [{ budget: '' }, { measured: 'failure', budget: '' }]) {
+      const context = makeContext({ ...stopped, rotating });
+      assert.equal(enabled(save, context), false, 'RAW cannot save without measured room');
+      assert.equal(enabled(finalization, context), true, 'Fresh DMI is not continued after a refused RAW save');
+    }
+    assert.equal(enabled(finalization, makeContext({ rotating, saved: 'true' })), false);
+  }
+  assert.equal(enabled(finalization, makeContext({ rotating: false, writer: 'skipped', measured: 'skipped', budget: '' })), false);
+  const transition = makeContext({ rotating: false, managed: true, budget: '' });
+  assert.equal(enabled(admission, transition), true);
+  assert.equal(enabled(save, transition), false);
+  assert.equal(enabled(finalization, transition), true);
+  const interrupted = makeContext({ rotating: false, managed: true, closed: 'failure',
+    writer: 'skipped', measured: 'skipped', budget: '' });
+  assert.equal(enabled(admission, interrupted), false);
+  assert.equal(enabled(save, interrupted), false);
+  assert.equal(enabled(finalization, interrupted), false);
   assert.match(finalization, /\(steps\.dmi-bulk\.outcome == 'success' \|\| steps\.dmi-bulk\.outcome == 'failure'\) && steps\.dmi-raw-save\.outputs\.saved != 'true'/);
   assert.match(finalization, /exit 1/);
   assert.doesNotMatch(scoring.match(/^        if:.*$/m)?.[0] ?? '', /always\(|!cancelled\(/);
