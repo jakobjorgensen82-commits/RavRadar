@@ -53,7 +53,8 @@ import {ASSISTANT_LATER_H0_BEFORE as OLD,ASSISTANT_LATER_H0_ALIASES as ALIASES,
   ASSISTANT_AFTER601_BEFORE,ASSISTANT_AFTER601_ALIASES,readAssistantAfter599CanonicalSource,assistantAfter601CheckpointContractFromBase,
   ASSISTANT_AFTER601_BINDING,ASSISTANT_AFTER601_OUTPUT,assistantAfter601Migration,readAssistantAfter601CanonicalSource,
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,BALTIC_TEMPERATURE_BEFORE,
-  BALTIC_TEMPERATURE_ALIASES,balticTemperatureCheckpointContractFromBase}
+  BALTIC_TEMPERATURE_ALIASES,balticTemperatureCheckpointContractFromBase,
+  BALTIC_CURRENT_ALIASES,balticCurrentCheckpointContractFromBase}
   from './lib/assistant-later-h0-successor-source.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),CP='ravradar_ravscore_checkpoint_';
 const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
@@ -157,10 +158,6 @@ const BALTIC_TEMPERATURE_SUCCESSOR=Object.freeze({
   kind:'BALTIC_TEMPERATURE_SUCCESSOR_STRUCTURE',
 });
 
-const BALTIC_CURRENT_ALIASES=Object.freeze([
-  Object.freeze({name:CP+'ask604_state_valid',signature:'(jsonb,text)'}),
-  Object.freeze({name:CP+'ask604_payload_valid',signature:'(jsonb,timestamptz)'}),
-]);
 const BALTIC_CURRENT_PREDECESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
 const BALTIC_CURRENT_SUCCESSOR=Object.freeze({
   previous:Object.freeze({...BALTIC_CURRENT_PREDECESSOR.binding,
@@ -168,17 +165,7 @@ const BALTIC_CURRENT_SUCCESSOR=Object.freeze({
   aliases:BALTIC_CURRENT_ALIASES,previousRelease:604,validatorCount:53,
   previousReadbackVersion:BALTIC_CURRENT_PREDECESSOR.binding.version,
   readPredecessor:BALTIC_CURRENT_PREDECESSOR.readCanonicalSource,
-  checkpointFromBase(source,base){
-    const predecessor=balticTemperatureCheckpointContractFromBase(source,base);
-    const appended=BALTIC_CURRENT_ALIASES.map(({name},index)=>{
-      const whole=definition(source,name);
-      const role=['state','payload'][index];
-      const body=whole.slice(whole.indexOf('as $$')+5,whole.lastIndexOf('$$;')).trim();
-      return `\n-- assistant-later-h0-original604-${role}-validator --\n${body}`;
-    }).join('');
-    const text=predecessor.definition+appended;
-    return Object.freeze({id:predecessor.id,definition:text,sha256:sha(text)});
-  },
+  checkpointFromBase:balticCurrentCheckpointContractFromBase,
   contractTail:"    || E'\\n-- assistant-later-h0-original603-payload-validator --\\n' || v_ask603_payload_definition;",
   kind:'BALTIC_CURRENT_SUCCESSOR_STRUCTURE',
 });

@@ -1411,4 +1411,21 @@ export const INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR=Object.freeze({
   },
 });
 
+export const BALTIC_CURRENT_ALIASES=Object.freeze([
+  Object.freeze({name:'ravradar_ravscore_checkpoint_ask604_state_valid',signature:'(jsonb,text)'}),
+  Object.freeze({name:'ravradar_ravscore_checkpoint_ask604_payload_valid',signature:'(jsonb,timestamptz)'}),
+]);
+
+export function balticCurrentCheckpointContractFromBase(source,base){
+  const predecessor=balticTemperatureCheckpointContractFromBase(source,base);
+  const appended=BALTIC_CURRENT_ALIASES.map(({name},index)=>{
+    const whole=nativeOriginalContinuityDefinition(source,name);
+    const role=['state','payload'][index];
+    const body=whole.slice(whole.indexOf('as $$')+5,whole.lastIndexOf('$$;')).trim();
+    return `\n-- assistant-later-h0-original604-${role}-validator --\n${body}`;
+  }).join('');
+  const text=predecessor.definition+appended;
+  return Object.freeze({id:predecessor.id,definition:text,sha256:sha(text)});
+}
+
 export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
