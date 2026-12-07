@@ -36,6 +36,7 @@ from lib.copernicus_current import (
     load_shadow_with_salvage,
     load_targets,
     make_acquisition,
+    copernicus_source_contract,
     make_coverage_collection,
     make_record,
     merge_cache_evidence,
@@ -63,6 +64,9 @@ from lib.copernicus_current_source_stage import (
     _build_source_stage_progress_from_validated_shadow,
     eligible_target,
     make_source_attempt,
+    historical_admission_policy_sha256,
+    historical_positive_admissions_from_attempts,
+    source_attempt_product,
     stage_positive_evidence,
     safe_source_stage_summary,
     select_source_order_admissible_records,
@@ -755,6 +759,14 @@ def acquire_shard_rows(
     part/time request remains fatal.  The caller checkpoints returned siblings
     and derives the residual from the full original request.
     """
+    source = product["source"]
+    dataset_version = product.get("datasetVersion")
+    if not isinstance(dataset_version, str) or (
+        product.get("productId"), product.get("datasetId"), dataset_version
+    ) != copernicus_source_contract(source, dataset_version):
+        raise ValueError("Copernicus subset source product/dataset/version is not pinned")
+    if fixture_directory is None and dataset_version != copernicus_source_contract(source)[2]:
+        raise ValueError("Copernicus live current requests require the current dataset version")
     native_times = sorted({
         value for values in times_by_part.values() for value in values
     })
@@ -781,6 +793,13 @@ def acquire_shard_rows(
     raw_records: list[dict[str, Any]] = []
     import xarray as xr
     with xr.open_dataset(path) as dataset:
+        for field, expected in (
+            ("product_id", product["productId"]),
+            ("dataset_id", product["datasetId"]),
+            ("dataset_version", dataset_version),
+        ):
+            if field in dataset.attrs and dataset.attrs[field] != expected:
+                raise RuntimeError("Copernicus subset identity differs from its pinned request")
         model_references = extract_subset_model_references(dataset, subset_sha256)
         # Validate the complete provider structure before an absent requested
         # hour can be interpreted as an honest no-record.  Persist only native
@@ -800,7 +819,7 @@ def acquire_shard_rows(
                 source=product["source"],
                 product_id=product["productId"],
                 dataset_id=product["datasetId"],
-                dataset_version=product["datasetVersion"],
+                dataset_version=dataset_version,
                 expected_times=times_by_part[target["partId"]],
             ))
         for row in raw_records:
@@ -1401,7 +1420,8 @@ def journal_for_donor_projection(
     required = {(row["partId"], row["validTime"]) for row in required_pairs}
     retained = [
         row for row in attempts
-        if any(
+        if source_attempt_product(row) is not None
+        and any(
             (pair["partId"], pair["validTime"]) in required
             for pair in row["requestedPairs"]
         )
@@ -1460,6 +1480,7 @@ def current_reference_attempt_pairs(
         (pair["partId"], pair["validTime"])
         for attempt in attempts
         if attempt["source"] == source
+        and source_attempt_product(attempt) is not None
         and attempt["productionReferenceAt"] == reference_at
         for pair in attempt["requestedPairs"]
     }
@@ -1624,6 +1645,7 @@ def fill_bounded_advisory_history(
                     )
                     acquisition = make_acquisition(
                         source=product["source"],
+                        dataset_version=product["datasetVersion"],
                         acquisition_at=acquisition_at,
                         request_start_at=native_times[0],
                         request_end_at=native_times[-1],
@@ -1969,6 +1991,7 @@ def run_bounded_operational_refresh(
                 request_end = native_times[-1]
                 acquisition = make_acquisition(
                     source=source,
+                    dataset_version=product["datasetVersion"],
                     acquisition_at=acquisition_at,
                     request_start_at=request_start,
                     request_end_at=request_end,
@@ -2390,16 +2413,6 @@ def main() -> int:
             target_identities=target_identities,
             reference=reference,
         )
-        if restored_segment_journal is not None:
-            for entry in restored_segment_journal["entries"]:
-                source_attempts = replace_stale_shard_attempt(
-                    source_attempts,
-                    entry["attempt"],
-                )
-        # Authenticated replay witnesses precede positive certification. They
-        # must not be lost when the disposable H0 negative journal is filtered.
-        if late_acquisition:
-            invocation_attempts = list(source_attempts)
         merged_acquisitions, merged_records = merge_cache_evidence(
             donor_state["shadow"],
             journal_acquisitions,
@@ -2414,6 +2427,36 @@ def main() -> int:
             "records": merged_records,
             "collections": [],
         }
+        positive = stage_positive_evidence(donor_state)
+        if restored_segment_journal is not None:
+            replayed_attempts = [entry["attempt"] for entry in restored_segment_journal["entries"]]
+            historical_policy = historical_admission_policy_sha256()
+            if donor_state["admissionPolicySha256"] == historical_policy:
+                prior_attempts = (
+                    original_stage["attempts"]
+                    if reusable_stage is not None
+                    and original_stage.get("admissionPolicySha256", historical_policy) == historical_policy
+                    else []
+                )
+                retained_ids = {row["acquisitionId"] for row in merged_acquisitions}
+                historical_attempts = {
+                    row["attemptId"]: row for row in [*prior_attempts, *replayed_attempts]
+                    if row["parsedRecordCount"] == 0 or row["acquisitionId"] in retained_ids
+                }
+                # The verified old journal may still prove an original AMM15
+                # pair, but its Baltic requests cannot close a new 202611 need.
+                positive = stage_positive_evidence(historical_positive_admissions_from_attempts(
+                    records=merged_records, acquisitions=merged_acquisitions, targets=authoritative_targets,
+                    attempts=list(historical_attempts.values()), **positive,
+                ))
+            else:
+                # The active bank is sealed before acquisition. Keep its receipts
+                # until their positive tuples are certified, even after the H0 window.
+                for attempt in replayed_attempts:
+                    if source_attempt_product(attempt) is not None:
+                        source_attempts = replace_stale_shard_attempt(source_attempts, attempt)
+        if late_acquisition:
+            invocation_attempts = list(source_attempts)
         # Keep the authenticated base separate from the rebuilt candidate. The
         # strict transaction updates the base object only after all three
         # prepared documents have passed verification and durable commit.
@@ -2426,8 +2469,7 @@ def main() -> int:
             )
         donor_state = build_copernicus_donor_bank(
             merged_shadow, targets=authoritative_targets, attempts=source_attempts,
-            previous_bank=donor_state, production_reference_at=reference,
-            **stage_positive_evidence(donor_state),
+            previous_bank=donor_state, production_reference_at=reference, **positive,
         )
         if args.checkpoint_only:
             print(
@@ -2737,6 +2779,7 @@ def main() -> int:
                     postprocess_started = time.monotonic()
                     acquisition = make_acquisition(
                         source=product["source"],
+                        dataset_version=product["datasetVersion"],
                         acquisition_at=acquisition_at,
                         request_start_at=start,
                         request_end_at=end,

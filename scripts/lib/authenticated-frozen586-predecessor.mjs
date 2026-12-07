@@ -18,7 +18,8 @@ import {withAuthenticated586PredecessorSource,withAuthenticated587PredecessorSou
   withSource598OriginalDataSource,assertSource598OriginalDataSourceSelected,SOURCE598_CODE_SOURCE_PROVENANCE,
   withSource599OriginalDataSource,assertSource599OriginalDataSourceSelected,SOURCE599_CODE_SOURCE_PROVENANCE,
   withSource601OriginalDataSource,SOURCE601_ORIGINAL_DATA_PROFILE,
-  withSource603OriginalDataSource,SOURCE603_ORIGINAL_DATA_PROFILE}
+  withSource603OriginalDataSource,SOURCE603_ORIGINAL_DATA_PROFILE,
+  withSource604OriginalDataSource,SOURCE604_ORIGINAL_DATA_PROFILE}
   from '../check-assistant-later-h0-predecessor-source.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
@@ -26,7 +27,7 @@ const exec=promisify(callbackExec),failedCloses=new Map();
 // Ukendt fysisk FD-lukning blokerer samme sti på tværs af begge familier.
 // Opaque snapshots og friskhedsfunktioner tilhører derimod kun én fast profil.
 function fixedSnapshot(profile){
-  assert(profile===FROZEN586||profile===FROZEN587||profile===FROZEN588||profile===FROZEN590||profile===FROZEN591||profile===SOURCE_FROZEN594||profile===SOURCE_FROZEN597||profile===SOURCE_FROZEN598||profile===SOURCE_FROZEN599||profile===SOURCE_FROZEN601||profile===SOURCE_FROZEN603,'FROZEN_PREDECESSOR_UNKNOWN_PROFILE');
+  assert(profile===FROZEN586||profile===FROZEN587||profile===FROZEN588||profile===FROZEN590||profile===FROZEN591||profile===SOURCE_FROZEN594||profile===SOURCE_FROZEN597||profile===SOURCE_FROZEN598||profile===SOURCE_FROZEN599||profile===SOURCE_FROZEN601||profile===SOURCE_FROZEN603||profile===SOURCE_FROZEN604,'FROZEN_PREDECESSOR_UNKNOWN_PROFILE');
   const contexts=new WeakMap(),refreshers=new WeakMap();
   const SOURCE=profile.sourceHead;
 const SHA=/^[a-f0-9]{64}$/, HEAD=/^[a-f0-9]{40}$/, MB=1024*1024;
@@ -119,7 +120,7 @@ async function fixedPaths(){
 }
 async function readAuthenticatedPredecessor(){
   need(arguments.length===0,'ARGUMENTS');
-  const conditionsMaximum=profile===FROZEN591||profile===SOURCE_FROZEN594||profile===SOURCE_FROZEN597||profile===SOURCE_FROZEN598||profile===SOURCE_FROZEN599||profile===SOURCE_FROZEN601||profile===SOURCE_FROZEN603
+  const conditionsMaximum=profile===FROZEN591||profile===SOURCE_FROZEN594||profile===SOURCE_FROZEN597||profile===SOURCE_FROZEN598||profile===SOURCE_FROZEN599||profile===SOURCE_FROZEN601||profile===SOURCE_FROZEN603||profile===SOURCE_FROZEN604
     ?PRIVATE_CONDITIONS_MAX_BYTES:256*MB;
   // These normal workflow paths select already restored immutable B; they are
   // not authority. No consumed 0200/140000 upgrade flag is reused as permission.
@@ -431,4 +432,19 @@ const snapshot603=fixedSnapshot(SOURCE_FROZEN603);
 export const source603OriginalPredecessor=Object.freeze({
   withSource:withSource603OriginalDataSource,
   read:snapshot603.read,snapshot:snapshot603.snapshot,fresh:snapshot603.fresh,
+});
+
+const SOURCE_FROZEN604=Object.freeze({
+  sourceHead:SOURCE604_ORIGINAL_DATA_PROFILE.head,
+  requiredSha:Object.freeze([SOURCE604_ORIGINAL_DATA_PROFILE.originSha256,
+    SOURCE604_ORIGINAL_DATA_PROFILE.partPipelineSha256]),
+  withSource:withSource604OriginalDataSource,
+  assertionPath:SOURCE604_ORIGINAL_DATA_PROFILE.assertion,
+  assertionExport:'assertSource604OriginSnapshotData',
+  temporaryPrefix:'rr-source604-snapshot-',errorPrefix:'SOURCE604_PREDECESSOR_'});
+const snapshot604=fixedSnapshot(SOURCE_FROZEN604);
+
+export const source604OriginalPredecessor=Object.freeze({
+  withSource:withSource604OriginalDataSource,
+  read:snapshot604.read,snapshot:snapshot604.snapshot,fresh:snapshot604.fresh,
 });

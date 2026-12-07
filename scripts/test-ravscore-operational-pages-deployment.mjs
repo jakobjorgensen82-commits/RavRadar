@@ -2740,7 +2740,7 @@ async function ordinaryReadinessRuntimeFixture(readiness) {
     DEFAULT_CUTOVER_SOURCE_PHASE,expectedTripBindingPolicy,expectedTripActiveAdmissionPolicy,
     expectedCheckpointCasContract,expectedCheckpointScalarWalkContract}=
     await import('./integrated-cutover-readiness.mjs');
-  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
+  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
   const expectedPolicy=await expectedTripBindingPolicy(),expectedActiveAdmissionPolicy=await expectedTripActiveAdmissionPolicy();
   // Match the installed checkpoint contract returned by the current database.
   const expectedCheckpointContract=DEFAULT_CUTOVER_SOURCE_PHASE==='assistant-after601-successor'
@@ -2785,8 +2785,9 @@ async function ordinaryReadinessRuntimeFixture(readiness) {
 // Before 4.0.604 the SQL uses a fixed checkpoint readback marker, even
 // when the actual installed binding migration has a newer ledger version.
 const previousCheckpointMarker=LATEST_RAVSCORE_BINDING_MIGRATION.version;
-const checkpointMigrationVersion=DEFAULT_CUTOVER_SOURCE_PHASE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.sourcePhase
-  ?INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.migration().version:previousCheckpointMarker;
+const currentBaltic=[INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR]
+  .find(profile=>profile.sourcePhase===DEFAULT_CUTOVER_SOURCE_PHASE);
+const checkpointMigrationVersion=currentBaltic?.migration().version??previousCheckpointMarker;
 const checkpointDatabaseReadback = {
   schemaVersion: 'ravscore-checkpoint-db-v1',
   appliedMigrationVersion: checkpointMigrationVersion,

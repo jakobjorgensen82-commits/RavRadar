@@ -239,6 +239,7 @@ cop_target = {
 record_id = canonical_sha256({"fixture": "record"})
 advisory_record_id = canonical_sha256({"fixture": "advisory-record"})
 acquisition_id = canonical_sha256({"fixture": "acquisition"})
+advisory_acquisition_id = canonical_sha256({"fixture": "advisory-acquisition"})
 cop_assignment = {
     "partId": cop_target["partId"],
     "validTime": REFERENCE_TEXT,
@@ -255,13 +256,19 @@ acquisition = {
     "acquisitionAt": REFERENCE_TEXT,
     "status": "COMPLETE",
     "requestContractId": "copernicus-current-multitime-bounded-spatial-shards-v1",
+    "datasetVersion": "202611",
+}
+advisory_acquisition = {
+    **acquisition,
+    "acquisitionId": advisory_acquisition_id,
+    "datasetVersion": "202411",
 }
 
 
-def record(record_identity: str, valid_time: str) -> dict:
+def record(record_identity: str, valid_time: str, source_acquisition_id: str) -> dict:
     return {
         "recordId": record_identity,
-        "acquisitionId": acquisition_id,
+        "acquisitionId": source_acquisition_id,
         "partId": cop_target["partId"],
         "validTime": valid_time,
         "gridPoint": [0.0, 0.0],
@@ -278,7 +285,7 @@ advisory_ref = {
     "partId": cop_target["partId"],
     "validTime": SOURCE_TEXT,
     "recordId": advisory_record_id,
-    "acquisitionId": acquisition_id,
+    "acquisitionId": advisory_acquisition_id,
     "source": "copernicus-baltic-nemo",
 }
 advisory_assignment = {
@@ -292,8 +299,11 @@ advisory_assignment = {
 }
 cache = {
     "collections": [],
-    "acquisitions": [acquisition],
-    "records": [record(record_id, REFERENCE_TEXT), record(advisory_record_id, SOURCE_TEXT)],
+    "acquisitions": [acquisition, advisory_acquisition],
+    "records": [
+        record(record_id, REFERENCE_TEXT, acquisition_id),
+        record(advisory_record_id, SOURCE_TEXT, advisory_acquisition_id),
+    ],
 }
 cop_closure_proof = {
     **closure_proof,
@@ -307,6 +317,7 @@ with patch.object(builder, "validate_shadow", return_value=cache):
         cop_closure_proof,
     )
 assert len(operational) == 1 and operational[0]["closureAssignmentSha256"] == HASH_B
+assert operational[0]["datasetVersion"] == "202611"
 assert seal is None
 assert (
     len(advisory) == 1
@@ -316,6 +327,7 @@ assert advisory[0]["closureAssignmentSha256"] == advisory_assignment["assignment
 assert advisory[0]["collectionId"] == cop_closure_proof["closureId"]
 assert advisory[0]["validTime"] == SOURCE_TEXT
 assert advisory[0]["source"] == "copernicus-baltic-nemo"
+assert advisory[0]["datasetVersion"] == "202411"
 assert advisory[0]["interpolation"] is False
 
 # An honest partial Open-Meteo checkpoint is sealed over both its successful

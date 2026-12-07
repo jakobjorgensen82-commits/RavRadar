@@ -24,8 +24,8 @@ from .copernicus_current import (
     valid_sha256,
 )
 from .copernicus_current_source_stage import (
-    PINNED_PRODUCTS,
     _validate_attempt,
+    pinned_product_for_version,
 )
 from .copernicus_target_identity import target_fingerprint
 
@@ -123,10 +123,9 @@ def _validate_entry(
         raise ValueError("COPERNICUS_SEGMENT_JOURNAL_RECORD_COUNT_INVALID")
 
     attempt = entry["attempt"]
-    product = next(
-        (row for row in PINNED_PRODUCTS if row["source"] == attempt.get("source")),
-        None,
-    )
+    if not isinstance(attempt, dict):
+        raise ValueError("COPERNICUS_SEGMENT_JOURNAL_ATTEMPT_INVALID")
+    product = pinned_product_for_version(attempt.get("source"), attempt.get("datasetVersion"))
     if product is None:
         raise ValueError("COPERNICUS_SEGMENT_JOURNAL_SOURCE_INVALID")
     requested = attempt.get("requestedPairs")

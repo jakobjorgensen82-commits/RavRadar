@@ -8,7 +8,9 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFile as callbackExec} from 'node:child_process';
 import {promisify,isDeepStrictEqual as equal} from 'node:util';
-import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,requireAssistantAfter597Output,requireAssistantAfter598Output,requireAssistantAfter599Output} from './lib/assistant-later-h0-successor-source.mjs';
+import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,
+  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR,
+  requireAssistantAfter597Output,requireAssistantAfter598Output,requireAssistantAfter599Output} from './lib/assistant-later-h0-successor-source.mjs';
 import {withAuthenticated587PredecessorSource,withAuthenticated588PredecessorSource,withAuthenticated590PredecessorSource,withAuthenticated591PredecessorSource,withSource594OriginalDataSource,withSource597OriginalDataSource,withSource598OriginalDataSource,withSource599OriginalDataSource} from './check-assistant-later-h0-predecessor-source.mjs';
 import {readAuthenticatedFrozen587Predecessor,assertAuthenticatedFrozen587Snapshot,
   assertAuthenticatedFrozen587SnapshotFresh,readAuthenticatedFrozen588Predecessor,
@@ -20,7 +22,8 @@ import {readAuthenticatedFrozen587Predecessor,assertAuthenticatedFrozen587Snapsh
   readAuthenticatedSource598Predecessor,assertAuthenticatedSource598Snapshot,assertAuthenticatedSource598SnapshotFresh,readAuthenticatedSource599Predecessor,assertAuthenticatedSource599Snapshot,assertAuthenticatedSource599SnapshotFresh,
   source601OriginalPredecessor,source603OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
 import {assertRestoredOriginalInventory} from './migrate-post-cutover-private-runtime.mjs';
-import {assertAssistantPublic587SuccessorMigrationPlan,assertAssistantPublic588SuccessorMigrationPlan,assertAssistantPublic590SuccessorMigrationPlan,assertAssistantPublic591SuccessorMigrationPlan,assertInstalled593Original591MigrationPlan,assertScalar597LaterH0MigrationPlan,assertAssistantAfter597MigrationPlan,assertAssistantAfter598MigrationPlan,assertAssistantAfter599MigrationPlan,assertAssistantAfter601MigrationPlan,assertBalticTemperatureMigrationPlan} from './integrated-cutover-readiness.mjs';
+import {assertAssistantPublic587SuccessorMigrationPlan,assertAssistantPublic588SuccessorMigrationPlan,assertAssistantPublic590SuccessorMigrationPlan,assertAssistantPublic591SuccessorMigrationPlan,assertInstalled593Original591MigrationPlan,assertScalar597LaterH0MigrationPlan,assertAssistantAfter597MigrationPlan,assertAssistantAfter598MigrationPlan,assertAssistantAfter599MigrationPlan,assertAssistantAfter601MigrationPlan,assertBalticTemperatureMigrationPlan,
+  assertBalticCurrentMigrationPlan} from './integrated-cutover-readiness.mjs';
 import {inspectDmiForecastFile,readDmiForecastRecord} from './lib/dmi-forecast-file.mjs';
 import {unpackDmiPartContinuity,assertDmiPartContinuityTotalSize} from './lib/dmi-part-continuity.mjs';
 import {createProtectedDmiNativeCurrentInspector} from './lib/protected-dmi-native-current-proofs.mjs';
@@ -31,7 +34,8 @@ import {ravScoreModelBinding as candidateBinding} from './rollback-assets/ravsco
 import {privateRuntimeContractHashes} from './private-production-runtime-workflow.mjs';
 import {ownFileDescriptorIdentity,ownedFileDescriptorClosed} from './lib/private-weather-component-pack.mjs';
 // Ingen caller-/miljøvalgt familie. Begge profiler beholder deres egne opaque handles.
-assert(['assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor','baltic-temperature-successor'].includes(ACTIVE.sourcePhase));
+assert(['assistant-public587-successor','assistant-public588-successor','assistant-public590-successor','assistant-public591-successor','assistant-installed593-origin591-successor','scalar597-later-h0-original594-successor','assistant-mixed-after597-successor','assistant-after598-successor','assistant-after599-successor','assistant-after601-successor','baltic-temperature-successor',
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR.sourcePhase].includes(ACTIVE.sourcePhase));
 export function assistantAfter597PrewritePredecessor(){
   assert.equal(arguments.length,0,'Ingen caller-valgt originalfamilie');
   requireAssistantAfter597Output(); // Uudstedt gren stopper før filer, B/S eller læseklienter.
@@ -58,7 +62,9 @@ export function assistantAfter601PrewritePredecessor(){
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.requireOutput();
   return Object.freeze({...source601OriginalPredecessor,plan:assertAssistantAfter601MigrationPlan});
 }
-const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR
+const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_BALTIC_CURRENT_SUCCESSOR
+  ?Object.freeze({...source603OriginalPredecessor,plan:assertBalticCurrentMigrationPlan}):
+  ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR
   ?Object.freeze({...source603OriginalPredecessor,plan:assertBalticTemperatureMigrationPlan}):
   ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR?assistantAfter601PrewritePredecessor():
   ACTIVE.sourcePhase==='assistant-after599-successor'?assistantAfter599PrewritePredecessor():

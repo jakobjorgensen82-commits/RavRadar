@@ -53,7 +53,8 @@ import {ASSISTANT_LATER_H0_BEFORE as OLD,ASSISTANT_LATER_H0_ALIASES as ALIASES,
   ASSISTANT_AFTER601_BEFORE,ASSISTANT_AFTER601_ALIASES,readAssistantAfter599CanonicalSource,assistantAfter601CheckpointContractFromBase,
   ASSISTANT_AFTER601_BINDING,ASSISTANT_AFTER601_OUTPUT,assistantAfter601Migration,readAssistantAfter601CanonicalSource,
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,BALTIC_TEMPERATURE_BEFORE,
-  BALTIC_TEMPERATURE_ALIASES,balticTemperatureCheckpointContractFromBase}
+  BALTIC_TEMPERATURE_ALIASES,balticTemperatureCheckpointContractFromBase,
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR,BALTIC_CURRENT_BEFORE,BALTIC_CURRENT_ALIASES,balticCurrentCheckpointContractFromBase}
   from './lib/assistant-later-h0-successor-source.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),CP='ravradar_ravscore_checkpoint_';
 const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
@@ -150,14 +151,26 @@ const ASSISTANT_AFTER601=Object.freeze({
 const BALTIC_TEMPERATURE_SUCCESSOR=Object.freeze({
   previous:BALTIC_TEMPERATURE_BEFORE,aliases:BALTIC_TEMPERATURE_ALIASES,
   previousRelease:603,validatorCount:51,
+  previousReadbackVersion:'20260920220000',
   readPredecessor:readBounded603CanonicalSource,
   checkpointFromBase:balticTemperatureCheckpointContractFromBase,
   contractTail:"    || E'\\n-- assistant-later-h0-original601-payload-validator --\\n' || v_ask601_payload_definition;",
   kind:'BALTIC_TEMPERATURE_SUCCESSOR_STRUCTURE',
 });
 
+const BALTIC_CURRENT_PREDECESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+const BALTIC_CURRENT_SUCCESSOR=Object.freeze({
+  previous:BALTIC_CURRENT_BEFORE,
+  aliases:BALTIC_CURRENT_ALIASES,previousRelease:604,validatorCount:53,
+  previousReadbackVersion:BALTIC_CURRENT_PREDECESSOR.binding.version,
+  readPredecessor:BALTIC_CURRENT_PREDECESSOR.readCanonicalSource,
+  checkpointFromBase:balticCurrentCheckpointContractFromBase,
+  contractTail:"    || E'\\n-- assistant-later-h0-original603-payload-validator --\\n' || v_ask603_payload_definition;",
+  kind:'BALTIC_CURRENT_SUCCESSOR_STRUCTURE',
+});
+
 function fixedProfile(profile){
-  assert(profile===LEGACY586||profile===PUBLIC587||profile===PUBLIC588||profile===PUBLIC590||profile===PUBLIC591||profile===INSTALLED593_ORIGINAL591||profile===SCALAR597_LATER_H0||profile===ASSISTANT_AFTER597||profile===ASSISTANT_AFTER598||profile===ASSISTANT_AFTER599||profile===ASSISTANT_AFTER601||profile===BALTIC_TEMPERATURE_SUCCESSOR,'ASSISTANT_SUCCESSOR_UNKNOWN_PROFILE');
+  assert(profile===LEGACY586||profile===PUBLIC587||profile===PUBLIC588||profile===PUBLIC590||profile===PUBLIC591||profile===INSTALLED593_ORIGINAL591||profile===SCALAR597_LATER_H0||profile===ASSISTANT_AFTER597||profile===ASSISTANT_AFTER598||profile===ASSISTANT_AFTER599||profile===ASSISTANT_AFTER601||profile===BALTIC_TEMPERATURE_SUCCESSOR||profile===BALTIC_CURRENT_SUCCESSOR,'ASSISTANT_SUCCESSOR_UNKNOWN_PROFILE');
   return profile;
 }
 function metadata(source,next,inventory,OLD){
@@ -176,6 +189,12 @@ export async function prepareAssistantLaterH0SuccessorStructure({version}){
 export async function prepareBalticTemperatureSuccessorStructure({version}){
   assert.equal(arguments.length,1);
   return prepareStructure(BALTIC_TEMPERATURE_SUCCESSOR,version);
+}
+
+// Draft against the exact candidate SQL. It does not prove installation or an original 604 weather generation.
+export async function prepareBalticCurrentSuccessorStructure({version}){
+  assert.equal(arguments.length,1);
+  return prepareStructure(BALTIC_CURRENT_SUCCESSOR,version);
 }
 export async function prepareAssistantPublic587SuccessorStructure(options){
   assert.equal(arguments.length,1);
@@ -321,12 +340,15 @@ async function prepareStructure(profile,version){
   add('ravradar_trip_v3_binding_allowed',trip);
   const casBefore=definition(before,CP+'cas'),prefix='    elsif p_target_reference > v_central_reference\n';
   const at=casBefore.indexOf(prefix);assert(at>=0);
-  const branch=prefix+"      and p_payload ->> 'continuationStateContractSha256' = '"+next.T+"'\n"
-    +'      and public.'+payloadAlias+'(v_payload,v_central_reference)\n    then\n'
-    +'      -- Authenticated immutable'+profile.previousRelease+' predecessor; only a strictly LATER ordinary generation.\n'
-    +'      v_central_is_compatible_predecessor := false;\n';
-  const cas=casBefore.slice(0,at)+branch+casBefore.slice(at);
-  assert.equal(cas.replace(branch,''),casBefore,'Whole normal CAS inverse; same-target code is untouched');
+  const predecessorValidators=[[profile.previousRelease,payloadAlias]];
+  if(profile===BALTIC_CURRENT_SUCCESSOR)predecessorValidators.push([603,CP+'ask603_payload_valid']);
+  const branches=predecessorValidators.map(([release,validator])=>
+    prefix+"      and p_payload ->> 'continuationStateContractSha256' = '"+next.T+"'\n"
+    +'      and public.'+validator+'(v_payload,v_central_reference)\n    then\n'
+    +'      -- Authenticated immutable'+release+' predecessor; only a strictly LATER ordinary generation.\n'
+    +'      v_central_is_compatible_predecessor := false;\n').join('');
+  const cas=casBefore.slice(0,at)+branches+casBefore.slice(at);
+  assert.equal(cas.replace(branches,''),casBefore,'Whole normal CAS inverse; same-target code is untouched');
   add(CP+'cas',cas);
   const contractBefore=definition(before,CP+'contract'),vars=['v_ask'+profile.previousRelease+'_state_definition','v_ask'+profile.previousRelease+'_payload_definition'];
   let contract=once(contractBefore,'declare\n','declare\n  '+vars.join(' text;\n  ')+' text;\n');
@@ -340,9 +362,9 @@ async function prepareStructure(profile,version){
   const tail=profile.contractTail;
   contract=once(contract,tail,tail.slice(0,-1)+vars.map((v,i)=>"\n    || E'\\n-- assistant-later-h0-original"+profile.previousRelease+"-"
     +(i===0?'state':'payload')+"-validator --\\n' || "+v).join('')+';');
-  if(profile===BALTIC_TEMPERATURE_SUCCESSOR){
+  if(profile.previousReadbackVersion){
     const readback=ledger=>"where m.version::text = '"+ledger+"'\n    ) then '";
-    contract=once(contract,readback(OLD.version)+"20260920220000' else null end,",
+    contract=once(contract,readback(OLD.version)+profile.previousReadbackVersion+"' else null end,",
       readback(version)+version+"' else null end,");
   }else{
     contract=once(contract,"where m.version::text = '"+OLD.version+"'","where m.version::text = '"+version+"'");
@@ -548,12 +570,22 @@ function balticTemperatureInstalledLedgerGuard(version){
   ];
 }
 
+function balticCurrentInstalledLedgerGuard(version){
+  const previous=BALTIC_CURRENT_PREDECESSOR.binding.version;
+  assert(version>previous);
+  return [
+    ...balticTemperatureInstalledLedgerGuard(version),
+    `  if not exists(select 1 from supabase_migrations.schema_migrations where version::text=${literal(previous)}) then raise exception 'BALTIC_CURRENT_EXACT_604_REQUIRED'; end if;`,
+  ];
+}
+
 function wrap(core,prior,profile=LEGACY586){
   fixedProfile(profile);const OLD=profile.previous;
   assert.equal(core.kind,profile.kind);
   assert(core.wholeCanonicalInverse&&!core.sameH0Capability&&!core.numericalSqlRulesChanged);
   assert.equal(sha(prior.canonicalSource),OLD.canonicalSha256);assert.equal(prior.statisticsSchemaVersion,2);
-  const checkpointOnly=profile===BALTIC_TEMPERATURE_SUCCESSOR;
+  const balticCurrent=profile===BALTIC_CURRENT_SUCCESSOR;
+  const checkpointOnly=profile===BALTIC_TEMPERATURE_SUCCESSOR||balticCurrent;
   const names=checkpointOnly
     ? [...core.changes.map(row=>row.name),CP+'candidate_state_valid',CP+'has_forbidden_key']
     : [...prior.canonicalSource.matchAll(/^create or replace function public\.((?:ravradar_ravscore_checkpoint_[a-z0-9_]+)|version_admin_document|ravradar_trip_v3_binding_allowed)\(/gm)].map(m=>m[1]);
@@ -575,7 +607,8 @@ function wrap(core,prior,profile=LEGACY586){
   const prefix=['do $assistant_later_h0_successor$',
     checkpointOnly?'declare original_catalog jsonb; after_catalog jsonb;':
     'declare original_catalog jsonb; after_catalog jsonb; account_observed jsonb; function_name text;','begin',
-    ...(checkpointOnly?balticTemperatureInstalledLedgerGuard(core.nextBinding.version):
+    ...(balticCurrent?balticCurrentInstalledLedgerGuard(core.nextBinding.version):
+      checkpointOnly?balticTemperatureInstalledLedgerGuard(core.nextBinding.version):
       profile===ASSISTANT_AFTER601?assistantAfter601InstalledLedgerGuard(core.nextBinding.version):
       profile===ASSISTANT_AFTER599?assistantAfter599InstalledLedgerGuard():[
     "  if (select max(version::text) from supabase_migrations.schema_migrations) is distinct from '"+OLD.version+"' then raise exception 'ASSISTANT_LATER_H0_EXACT_INSTALLED"+profile.previousRelease+"_REQUIRED'; end if;"]),
@@ -584,13 +617,15 @@ function wrap(core,prior,profile=LEGACY586){
       "  if not exists(select 1 from supabase_migrations.schema_migrations where version::text='20261013230000') then raise exception 'ASSISTANT_LATER_H0_INSTALLED230_REQUIRED'; end if;",
       '  lock table public.account_activity_journal,public.account_statistics_preferences in access share mode;',
     ])].join('\n');
-  const migration=[checkpointOnly?'-- Baltic surface temperature successor from the bounded 603 checkpoint.':
+  const migration=[balticCurrent?'-- Baltic current successor from the 604 checkpoint.':
+    checkpointOnly?'-- Baltic surface temperature successor from the bounded 603 checkpoint.':
     '-- Original-preserving post'+profile.previousRelease+' assistant strictly-later-H0 successor; SOURCE ONLY.',
     '-- Existing'+profile.previousRelease+' and older originals/projections and ALL numerical SQL guards preserved.',
     'begin;',"set local statement_timeout = '55s';","set local lock_timeout = '5s';",prefix,...absent,
     ...definitions.map(definitionGuard),...accountChecks,'  '+snapshot+' into original_catalog;',...ddl,
     ...names.map(name=>definitionGuard(definition(core.canonicalSource,name))),...core.aliases.map(row=>definitionGuard(row.definition)),
     ...accountChecks,'  '+snapshot+' into after_catalog;',
+    balticCurrent?"  if after_catalog is distinct from original_catalog then raise exception 'BALTIC_CURRENT_FUNCTION_PROPERTIES_CHANGED'; end if;":
     checkpointOnly?"  if after_catalog is distinct from original_catalog then raise exception 'BALTIC_TEMPERATURE_FUNCTION_PROPERTIES_CHANGED'; end if;":
       "  if after_catalog is distinct from original_catalog then raise exception 'ASSISTANT_LATER_H0_ORIGINAL_PROPERTIES_OR_ACCOUNT_CHANGED'; end if;",
     'end;\n$assistant_later_h0_successor$;',"notify pgrst, 'reload schema';",'commit;',''].join('\n\n').replace(/\n+$/,'\n');
@@ -705,20 +740,31 @@ export async function buildBalticTemperatureBindingSuccessor(options){
   return wrap(core,await readBounded603CanonicalSource(),BALTIC_TEMPERATURE_SUCCESSOR);
 }
 
+export async function buildBalticCurrentBindingSuccessor(options){
+  assert.equal(arguments.length,1);
+  assert(options&&Object.getPrototypeOf(options)===Object.prototype);
+  assert.deepEqual(Object.keys(options),['version']);
+  const core=await prepareBalticCurrentSuccessorStructure(options);
+  return wrap(core,await BALTIC_CURRENT_SUCCESSOR.readPredecessor(),BALTIC_CURRENT_SUCCESSOR);
+}
+
 async function main(){
   const args=process.argv.slice(2);
-  if(args[0]==='--baltic-temperature'||(args[0]==='--active'&&ACTIVE_ASSISTANT_SUCCESSOR===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR)){
+  if(args[0]==='--baltic-temperature'||args[0]==='--baltic-current'||(args[0]==='--active'
+      &&[INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR].includes(ACTIVE_ASSISTANT_SUCCESSOR))){
     assert.equal(args.length,2);assert(['--check','--write'].includes(args[1]));
-    const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+    const current=args[0]==='--baltic-current'||(args[0]==='--active'&&ACTIVE_ASSISTANT_SUCCESSOR===INACTIVE_BALTIC_CURRENT_SUCCESSOR);
+    const profile=current?INACTIVE_BALTIC_CURRENT_SUCCESSOR:INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+    const build=current?buildBalticCurrentBindingSuccessor:buildBalticTemperatureBindingSuccessor;
+    const result=await build({version:profile.requireBinding().version});
     const binding=profile.requireBinding();
-    const result=await buildBalticTemperatureBindingSuccessor({version:binding.version});
     assert.deepEqual(result.nextBinding,binding);
     assert.deepEqual(scalar597Output(result),profile.requireOutput());
     const file=path.join(ROOT,'supabase/migrations',profile.migration().filename);
     if(args[1]==='--write')await fs.writeFile(file,result.migration,{flag:'wx'});
     else assert.deepEqual(await fs.readFile(file),Buffer.from(result.migration));
     assert.equal((await profile.readCanonicalSource()).canonicalSource,result.canonicalSource);
-    console.log('Præcis efterfølger til det gemte 603-vejr, migration og genlæsning består.');
+    console.log('Præcis efterfølger til det gemte '+profile.originalStateFamily+'-vejr, migration og genlæsning består.');
     return;
   }
   if(args[0]==='--active'&&ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='assistant-after601-successor')

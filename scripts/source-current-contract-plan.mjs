@@ -84,6 +84,10 @@ const MAP_FORECAST_PANEL_SOURCE_TEST='node --test scripts/test-map-forecast-pane
 const WEATHER_COMPONENT_RUNTIME_SOURCE_COMMAND='node --test scripts/test-weather-component-runtime.mjs scripts/test-open-meteo-part-bank.mjs scripts/test-open-meteo-part-runtime.mjs scripts/test-open-meteo-normal-component-chain.mjs';
 
 const OPERATIONAL_PYTHON_SOURCE_TEST='node --test scripts/test-current-operational-python-contracts.mjs';
+const COPERNICUS_LIVE_BUILDER_SOURCE_TEST='python -B scripts/test-current-operational-live-builder.py';
+const COPERNICUS_STAGE_SOURCE_TEST='python -B scripts/test-copernicus-current-source-stage.py';
+const COPERNICUS_SEGMENT_JOURNAL_SOURCE_TEST='python -B scripts/test-copernicus-segment-journal.py';
+const COPERNICUS_RANGE_SOURCE_TEST='python -B scripts/test-copernicus-range-runner-v2.py';
 
 export const CURRENT_CONTRACT_COMMANDS=freeze({
   core:[
@@ -842,6 +846,17 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/release-gate.mjs':['node --test scripts/test-release-gate-error-aggregation.mjs'],
   'scripts/verify-ravscore-operational-pages-deployment.mjs':[PAGES_PUBLIC_VERIFICATION_COMMAND,SHARE_PROJECTION_SOURCE_TEST],
   [WEATHER_BUILD]:[...COMMANDS.pages,...COMMANDS.pagesArtifact,RAW_CACHE_ROTATION_SOURCE_COMMAND],
+  'scripts/build-live-current-pilot.py':[COPERNICUS_LIVE_BUILDER_SOURCE_TEST],
+  'scripts/lib/copernicus_current.py':[COPERNICUS_LIVE_BUILDER_SOURCE_TEST,COPERNICUS_RANGE_SOURCE_TEST],
+  'scripts/lib/copernicus_current_donor_bank.py':[COPERNICUS_STAGE_SOURCE_TEST,COPERNICUS_RANGE_SOURCE_TEST],
+  'scripts/lib/copernicus_current_segment_journal.py':[COPERNICUS_SEGMENT_JOURNAL_SOURCE_TEST],
+  'scripts/lib/copernicus_current_source_stage.py':[COPERNICUS_STAGE_SOURCE_TEST,COPERNICUS_RANGE_SOURCE_TEST],
+  'scripts/lib/live-current-pilot.mjs':['node scripts/test-current-operational-live-adapter.mjs'],
+  'scripts/run-copernicus-current-pilot.py':[COPERNICUS_STAGE_SOURCE_TEST,COPERNICUS_RANGE_SOURCE_TEST],
+  'scripts/test-copernicus-current-source-stage.py':[COPERNICUS_STAGE_SOURCE_TEST],
+  'scripts/test-copernicus-range-runner-v2.py':[COPERNICUS_RANGE_SOURCE_TEST],
+  'scripts/test-copernicus-segment-journal.py':[COPERNICUS_SEGMENT_JOURNAL_SOURCE_TEST],
+  'scripts/test-current-operational-live-builder.py':[COPERNICUS_LIVE_BUILDER_SOURCE_TEST],
   'scripts/run-copernicus-current-pilot-with-retry.py':COMMANDS.dmiCollectionRecovery,
   'scripts/run-dmi-bulk-supervised.py':[...COMMANDS.dmiBudget,...COMMANDS.dmiCollectionRecovery],
   'scripts/run-ordinary-provider-cgroup.py':[

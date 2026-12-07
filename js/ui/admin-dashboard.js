@@ -1,36 +1,36 @@
-import { mountPrivateTripStudyCard } from './admin-private-trip-study.js?v=4.0.604&study=frozen-replay-noise-20261106&auth-tabs=20261129';
-import { PUBLIC_CONFIG } from '../../config.js?v=4.0.604';
-import { analyzeObservations } from '../services/learning-analysis.js?v=4.0.604&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203';
-import { historicalSummary } from '../services/historical-analysis.js?v=4.0.604&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203';
-import { loadZoneRegistry } from '../services/zone-registry.js?v=4.0.604';
-import { recommendWaterStationBracket } from '../core/water-station-routing.js?v=4.0.604';
-import { loadAdminDocument, readAdminDocumentNow, queueAdminDocumentSave, saveAdminDocumentNow, onAdminSaveStatus, centralAdminStorageEnabled, adminStorageHealth } from '../services/admin-document-store.js?v=4.0.604&auth-tabs=20261129';
-import { listProfiles, savePermissions, PERMISSIONS, EXPERT_PERMISSIONS, myAccess, hasPermission } from '../services/permissions-service.js?v=4.0.604&auth-tabs=20261129';
-import { authEnabled, currentSession, requireFreshSession, testConnection, signOut, authIdentityEpoch, onAuthChange, authorizedFetch } from '../services/auth-service.js?v=4.0.604&auth-tabs=20261129';
-import { loadAdminTripCount } from '../services/admin-trip-count.js?v=4.0.604&ui=admin-current-data-20261028&auth-tabs=20261129';
-import { loadAdminAccountCategories, filterAdminAccountProfiles } from '../services/admin-account-categories.js?v=4.0.604&ui=admin-current-data-20261028&auth-tabs=20261129';
-import { mountOwnerAccountErasure } from './admin-account-erasure.js?v=4.0.604';
-import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.604';
-import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.604';
-import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.604&points=complete-revision-20261130';
-import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.604&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129&acceptance=admin-readonly-20261203&check=admin-forecast-check-20261206&assistant-check=20261206';
-import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.604&auth-tabs=20261129&review-owner=20261203&review-retry=20261203';
-import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.604&report=scope-20261108&auth-tabs=20261129';
-import { decodeRuntimeDiagnosticsEnvelope } from '../services/protected-runtime-envelope.js?v=4.0.604';
-import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.604';
-import { projectAdminObservationDto } from '../services/calibration-eligibility.js?v=4.0.604';
+import { mountPrivateTripStudyCard } from './admin-private-trip-study.js?v=4.0.605&study=frozen-replay-noise-20261106&auth-tabs=20261129';
+import { PUBLIC_CONFIG } from '../../config.js?v=4.0.605';
+import { analyzeObservations } from '../services/learning-analysis.js?v=4.0.605&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { historicalSummary } from '../services/historical-analysis.js?v=4.0.605&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { loadZoneRegistry } from '../services/zone-registry.js?v=4.0.605';
+import { recommendWaterStationBracket } from '../core/water-station-routing.js?v=4.0.605';
+import { loadAdminDocument, readAdminDocumentNow, queueAdminDocumentSave, saveAdminDocumentNow, onAdminSaveStatus, centralAdminStorageEnabled, adminStorageHealth } from '../services/admin-document-store.js?v=4.0.605&auth-tabs=20261129';
+import { listProfiles, savePermissions, PERMISSIONS, EXPERT_PERMISSIONS, myAccess, hasPermission } from '../services/permissions-service.js?v=4.0.605&auth-tabs=20261129';
+import { authEnabled, currentSession, requireFreshSession, testConnection, signOut, authIdentityEpoch, onAuthChange, authorizedFetch } from '../services/auth-service.js?v=4.0.605&auth-tabs=20261129';
+import { loadAdminTripCount } from '../services/admin-trip-count.js?v=4.0.605&ui=admin-current-data-20261028&auth-tabs=20261129';
+import { loadAdminAccountCategories, filterAdminAccountProfiles } from '../services/admin-account-categories.js?v=4.0.605&ui=admin-current-data-20261028&auth-tabs=20261129';
+import { mountOwnerAccountErasure } from './admin-account-erasure.js?v=4.0.605';
+import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.605';
+import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.605';
+import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.605&points=complete-revision-20261130';
+import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.605&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129&acceptance=admin-readonly-20261203&check=admin-forecast-check-20261206&assistant-check=20261206';
+import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.605&auth-tabs=20261129&review-owner=20261203&review-retry=20261203';
+import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.605&report=scope-20261108&auth-tabs=20261129';
+import { decodeRuntimeDiagnosticsEnvelope } from '../services/protected-runtime-envelope.js?v=4.0.605';
+import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.605';
+import { projectAdminObservationDto } from '../services/calibration-eligibility.js?v=4.0.605';
 import {
  applyAdminObservationModelPolicy,
  resolveAdminActivePublicRavScore,
-} from './admin-active-ravscore.js?v=4.0.604';
+} from './admin-active-ravscore.js?v=4.0.605';
 import {
  loadConditions,
  loadDataManifest,
  loadPublicStartupSnapshot,
  loadZones,
-} from '../services/data-service.js?v=4.0.604&ui=admin-model-startup-20261101&map=plain-map-v3-20261104';
+} from '../services/data-service.js?v=4.0.605&ui=admin-model-startup-20261101&map=plain-map-v3-20261104';
 
-const VERSION='4.0.604';
+const VERSION='4.0.605';
 const SITE_TEST_MODE=new URLSearchParams(location.search).has('ravradarAdminSiteTest');
 const WATER_ROUTING_KEY='ravradar-water-station-routing-v1';
 const DIRECTION_REVIEW_KEY='ravradar-direction-reviews-v1';

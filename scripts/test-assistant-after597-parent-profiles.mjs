@@ -10,7 +10,7 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-predecessor','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-predecessor','--baltic-temperature-current','--baltic-current-predecessor'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_PREDECESSOR_MODE=currentArguments[0]==='--after601-predecessor';
@@ -166,6 +166,31 @@ if(currentArguments[0]==='--baltic-temperature-current'){
     assert.equal(profile.before.T,source.runtimeContracts.continuationStateContractSha256);
     await assert.rejects(reader.withSource(()=>{ throw Error('unexpected source read'); },{head:source.head}));
     await assert.rejects(reader.read({family:'601'}),/SOURCE603_PREDECESSOR_ARGUMENTS/);
+  });
+}else if(currentArguments[0]==='--baltic-current-predecessor'){
+  const [{SOURCE604_ORIGINAL_DATA_PROFILE:source},{source604OriginalPredecessor:reader}]=await Promise.all([
+    import('./check-assistant-later-h0-predecessor-source.mjs'),
+    import('./lib/authenticated-frozen586-predecessor.mjs'),
+  ]);
+  test('Baltic current separates the original 603 forecast from the installed 604 SQL',async()=>{
+    const temperature=currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+    const profile=currentSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR;
+    const binding=temperature.requireBinding();
+    assert.equal(profile.originalStateFamily,'603');
+    assert.deepEqual(profile.before,temperature.before);
+    assert.deepEqual(profile.databaseBefore,{...binding,canonicalSha256:temperature.requireOutput().canonicalSha256});
+    assert.equal(binding.I,source.integrated);
+    assert.equal(binding.C,source.candidate);
+    assert.equal(binding.T,source.runtimeContracts.continuationStateContractSha256);
+    await assert.rejects(reader.withSource(()=>{}, {head:source.head}));
+    await assert.rejects(reader.read({family:'603'}),/SOURCE604_PREDECESSOR_ARGUMENTS/);
+    const fake={descriptor:{sourceHead:source.head}};
+    assert.throws(()=>reader.snapshot(fake),/SOURCE604_PREDECESSOR_HANDLE/);
+    await assert.rejects(reader.fresh(fake),/SOURCE604_PREDECESSOR_HANDLE/);
+  });
+  test('the same 604 source validates whole synthetic B and S and rejects differing state',async t=>{
+    await verifyNormalContinuationData(t,{withSource:reader.withSource,head:source.head,
+      assertionPath:source.assertion,assertion:'assertSource604OriginSnapshotData',family:'604'});
   });
 }else if(AFTER601_PREDECESSOR_MODE){
   const [{SOURCE601_ORIGINAL_DATA_PROFILE:profile},{source601OriginalPredecessor:reader}]=await Promise.all([
