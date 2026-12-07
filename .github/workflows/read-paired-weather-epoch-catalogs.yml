@@ -4,13 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "READ-EXACT-159-160-EPOCH-CATALOGS or RESTORE-EXACT-159-160-EPOCH-ARCHIVES or VERIFY-EXACT-159-160-EPOCH-KEEPER or READ-EXACT-159-160-EPOCH-RETENTION"
+        description: "READ-EXACT-159-160-EPOCH-CATALOGS or RESTORE-EXACT-159-160-EPOCH-ARCHIVES or RESTORE-EXACT-159-160-EPOCH-AS-STORED or VERIFY-EXACT-159-160-EPOCH-KEEPER or READ-EXACT-159-160-EPOCH-RETENTION"
         required: true
         type: string
       expected_main_head:
         description: "Eksakt main-commit med grøn kildekontrol"
         required: true
         type: string
+      keeper_slot:
+        description: "Kontrollér den mindste del eller alle store dele til og med det valgte trin."
+        type: choice
+        default: smallest
+        options:
+          - smallest
+          - largest-1
+          - largest-2
+          - largest-3
 
 permissions:
   contents: read
@@ -30,6 +39,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' ||
        inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' ||
+       inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-AS-STORED' ||
        inputs.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER' ||
        inputs.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION')
     name: Read or restore two pinned historical weather archives
@@ -59,42 +69,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_REQUIRED: ${{ steps.source-proof.outputs.required }}
+          RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS: ${{ (inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-AS-STORED' || inputs.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER') && secrets.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS || '' }}
         run: |
           set -euo pipefail
           test "$SOURCE_REQUIRED" = false
-          node --input-type=module <<'JS' | node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs-authorize
-          import { execFileSync } from 'node:child_process';
-          const repository = 'jakobjorgensen82-commits/RavRadar';
-          const sources = [
-            { runId: '38877518847', jobId: 116899764278, targetReferenceAt: '2026-10-16T09:00:00.000Z' },
-            { runId: '38885455059', jobId: 116925602179, targetReferenceAt: '2026-10-16T10:00:00.000Z' },
-          ];
-          const env = { PATH: process.env.PATH, GH_TOKEN: process.env.GITHUB_TOKEN,
-            GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat' };
-          function onlyValue(log, name) {
-            const matches = [...log.matchAll(new RegExp(`\\s${name}:[ \\t]*([a-f0-9]{64})[ \\t\\r]*$`, 'gm'))];
-            const values = new Set(matches.map(match => match[1]));
-            if (values.size !== 1) throw new Error('locator');
-            return values.values().next().value;
-          }
-          try {
-            if (process.env.GITHUB_REPOSITORY !== repository || !env.GH_TOKEN) throw new Error('scope');
-            const pinned = sources.map(source => {
-              const log = execFileSync('gh', ['run', 'view', source.runId, '--repo', repository,
-                '--job', String(source.jobId), '--log'], {
-                env, encoding: 'utf8', timeout: 20_000, maxBuffer: 8 * 1024 * 1024,
-                stdio: ['ignore', 'pipe', 'pipe'],
-              });
-              return { ...source,
-                archiveId: onlyValue(log, 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE_ID'),
-                archiveCatalogSha256: onlyValue(log, 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE_CATALOG_SHA256') };
-            });
-            process.stdout.write(JSON.stringify(pinned));
-          } catch {
-            console.error('PAIRED_EPOCH_LOCATOR_LOG_READ_CLOSED');
-            process.exitCode = 1;
-          }
-          JS
+          node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs-authorize
       - name: Read exact R2 catalogs and report identity and storage overlap
         id: catalog-read
         if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' || inputs.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION'
@@ -105,7 +84,7 @@ jobs:
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
       - name: Verify both complete archives in isolated runner storage
-        if: inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' || inputs.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER'
+        if: inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' || inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-AS-STORED' || inputs.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER'
         timeout-minutes: 32
         run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs-restore
         env:
@@ -120,14 +99,18 @@ jobs:
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           KEEPER_EXPIRATION: ${{ steps.catalog-read.outputs.keeper_expiration }}
+          KEEPER_SELECTION_SHA256: ${{ steps.catalog-read.outputs.keeper_selection_sha256 }}
         run: |
           node --input-type=module <<'JS'
           import { auditHistoricalKeeperLifecycle } from './scripts/audit-saved-weather-inputs.mjs';
           const expiration = process.env.KEEPER_EXPIRATION;
-          if (expiration !== 'true' && expiration !== 'false') throw new Error('HISTORICAL_EPOCH_KEEPER_READBACK');
+          const selectionSha256 = process.env.KEEPER_SELECTION_SHA256;
+          if ((expiration !== 'true' && expiration !== 'false') || !/^[a-f0-9]{64}$/.test(selectionSha256 ?? '')) {
+            throw new Error('HISTORICAL_EPOCH_KEEPER_READBACK');
+          }
           const result = await auditHistoricalKeeperLifecycle({ accountId: process.env.RAVRADAR_R2_ACCOUNT_ID,
             token: process.env.CLOUDFLARE_API_TOKEN, expirationHeaderPresent: expiration === 'true' });
-          console.log(JSON.stringify(result));
+          console.log(JSON.stringify({ ...result, selectionSha256 }));
           if (result.status !== 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR') process.exitCode = 1;
           JS
       - name: Remove the private locator handoff

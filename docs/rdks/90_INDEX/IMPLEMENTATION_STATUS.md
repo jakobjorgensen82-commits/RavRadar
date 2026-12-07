@@ -1,3 +1,19 @@
+## 7. december — afgrænset udfasning af dubletter i to vejrarkiver
+
+Den lokale kandidat udfaser kun de to oprindelige kopier af én navngiven stor arkivdel gennem den eksisterende lås for vejrskrivere. Kravene omfatter en afsluttet gendannelsesprøve med den varige private kvittering for samme udvalgte fællesdele og samme kode, de aktuelle udløbsregler og en ny signeret kontrol af fælleskopi og originaldele. Den aktuelle hovedgren bekræftes igen før sletning. Hver sletning kræver en efterfølgende signeret bekræftelse af fravær, før næste sletning kan begynde. Ved uklart svar kan en ny kørsel kun fortsætte fra en frisk aflæsning. Katalogerne og fælleskopien er uden for slettevejen. Den faktiske udfasning forudsætter godkendelse, og begge arkiver skal genlæses bagefter.
+
+## 7. december — bevar vejrarkivernes identitet efter udløb af GitHub-logs
+
+Den skrivefri prøve af begge lagrede arkiver bruger en privat kopi af de oprindelige katalogkvitteringer. Koden kontrollerer den samlede kvitterings SHA-256 og den forventede produktion for hvert arkiv. Den aflæser fortsat den aktuelle hovedgren og kontrollerer hvert katalog og hver fil under gendannelse. Historiske kørselslogs og jobopslag er ikke længere en forudsætning for denne ene gendannelsesvej. Kvitteringen skal monteres og prøves på GitHub før en faktisk driftsbekræftelse.
+
+## 7. december — genlæs begge vejrarkiver, som de faktisk ligger i R2
+
+Den normale arkivlæser kan hente en verificeret fælleskopi ved et faktisk svar om, at den oprindelige del mangler. Den særskilte skrivefri gendannelsesprøve kan nu afprøve begge godkendte kataloger direkte mod lageret med samme læser og kontrol af de oprindelige filer. Kravene til adgang, størrelse, kontrolsum og isoleret gendannelse gælder. Den eksisterende prøve af udvalgte fællesdele med simuleret fravær er stadig tilgængelig. Ingen arkivdele er fjernet, og fysisk afprøvning af den nye arbejdsgang afventer.
+
+## 7. december — gem og gendan større fælles vejrarkivdele
+
+De tre største fælles dele har en fast rækkefølge i de to verificerede arkivkataloger. Hver skriverkørsel gemmer højst én del og måler plads og reservationer på ny. Genoptagelse genlæser den samme fælles del. Ved næste gendannelsesprøve skal begge uændrede arkivkataloger kunne gendannes med alle fælles dele frem til det valgte trin. En kontrolsum knytter skrivning, udløbskontrol og gendannelse til samme udvalg. Ændringen giver ingen adgang til at fjerne arkivdele.
+
 ## 7. december — genlæsning af GitHubs status ved råcacheoprydning
 
 I #475 beholdt RavRadar alle tre råkopier, da GitHubs oversigt over aktive kørsler ikke kunne verificeres. Byggejobbet viste derefter den generelle fejltekst for en ukendt kvittering, selv om stopkvitteringen kunne genlæses. Koden skelner nu mellem et bekræftet stop og en ugyldig kvittering. Hvis listen over aktive kørsler stadig viser en bekræftet afsluttet kørsel, ventes kort på en ny, fuld aflæsning. Ved fortsat usikkerhed bevares kopierne. Loggen viser en fast fejlkategori uden at dele statusopslagets indhold.
