@@ -217,19 +217,26 @@ test('historical epoch scratch fallback signs the actual alternate key and prese
   const primary = { path: 'bundles/sha256/' + primaryId + '/part-001-' + digest + '.json.gz.part',
     sha256: digest, bytes: part.length };
   const alternate = { ...primary, path: primary.path.replace(primaryId, alternateId) };
-  function exercise({ payload = part, anonymousStatus = 403 } = {}) {
+  const nextPart = Buffer.from('second distinct part');
+  const nextSha = crypto.createHash('sha256').update(nextPart).digest('hex');
+  const nextPrimary = { path: primary.path.replace('part-001-' + digest, 'part-002-' + nextSha),
+    sha256: nextSha, bytes: nextPart.length };
+  const nextAlternate = { ...nextPrimary, path: nextPrimary.path.replace(primaryId, alternateId) };
+  const pairs = [{ primary, alternate }, { primary: nextPrimary, alternate: nextAlternate }];
+  function exercise({ payload = part, anonymousStatus = 403, partPairs = pairs } = {}) {
     const calls = [];
     const storage = createHistoricalEpochVerificationStorage({
-      archiveId: primaryId, alternateArchiveId: alternateId, primary, alternate,
+      archiveId: primaryId, alternateArchiveId: alternateId, partPairs,
       accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret', delayImpl: async () => {},
       async fetchImpl(url, request) {
         const target = new URL(url), signed = new Headers(request.headers).has('authorization');
-        assert.equal(target.pathname, '/' + policy.bucketId + '/' + alternate.path);
+        const wanted = [alternate, nextAlternate].find(item => target.pathname === '/' + policy.bucketId + '/' + item.path);
+        assert.ok(wanted);
         assert.equal(request.method, 'GET');
         assert.equal(request.body, undefined);
         assert.equal(request.redirect, 'manual');
-        calls.push(signed ? 'real-signed-alternate-get' : 'real-anonymous-alternate-get');
-        return signed ? new Response(payload) : new Response(null, { status: anonymousStatus });
+        calls.push([wanted.path, signed ? 'real-signed-alternate-get' : 'real-anonymous-alternate-get']);
+        return signed ? new Response(wanted === alternate ? payload : nextPart) : new Response(null, { status: anonymousStatus });
       },
     });
     return { ...storage, calls };
@@ -238,14 +245,19 @@ test('historical epoch scratch fallback signs the actual alternate key and prese
   const valid = exercise();
   assert.throws(valid.assertAlternateUsed, /ALTERNATE_NOT_PROVED/);
   assert.deepEqual(await valid.storage.download(primary.path), part);
+  assert.throws(valid.assertAlternateUsed, /ALTERNATE_NOT_PROVED/, 'One restored part cannot verify both');
+  assert.deepEqual(await valid.storage.download(nextPrimary.path), nextPart);
   valid.assertAlternateUsed();
-  assert.deepEqual(valid.calls, ['real-signed-alternate-get', 'real-anonymous-alternate-get']);
+  assert.deepEqual(valid.calls, [alternate.path, nextAlternate.path].flatMap(key => [
+    [key, 'real-signed-alternate-get'], [key, 'real-anonymous-alternate-get'],
+  ]));
+  assert.throws(() => exercise({ partPairs: [pairs[0], pairs[0]] }), /PART_SCOPE/);
   await assert.rejects(valid.storage.download(primary.path), error => error.cause?.message === 'HISTORICAL_EPOCH_RESTORE_REPEATED_ABSENCE');
 
   const corrupt = exercise({ payload: Buffer.alloc(part.length, 23) });
   await assert.rejects(corrupt.storage.download(primary.path), error => error.cause?.message === 'HISTORICAL_EPOCH_RESTORE_ALTERNATE_DIGEST');
   assert.ok(corrupt.calls.length > 0);
-  assert.ok(corrupt.calls.every(call => call === 'real-signed-alternate-get'));
+  assert.ok(corrupt.calls.every(([key, kind]) => key === alternate.path && kind === 'real-signed-alternate-get'));
   const publicCopy = exercise({ anonymousStatus: 206 });
   await assert.rejects(publicCopy.storage.download(primary.path), /WEATHER_STATE_EPOCH_ARCHIVE_REQUIRED/);
 });
