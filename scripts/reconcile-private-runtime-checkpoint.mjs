@@ -40,7 +40,7 @@ import { PRIVATE_CONDITIONS_MAX_BYTES } from './lib/bounded-json-writer.mjs';
 
 import {withAuthenticated591PredecessorSource,withSource594OriginalDataSource,withSource597OriginalDataSource,withSource598OriginalDataSource,withSource599OriginalDataSource}
   from './check-assistant-later-h0-predecessor-source.mjs';
-import {source601OriginalPredecessor,source603OriginalPredecessor,source604OriginalPredecessor}
+import {source601OriginalPredecessor,source603OriginalPredecessor}
   from './lib/authenticated-frozen586-predecessor.mjs';
 import {ASSISTANT_LATER_H0_BINDING as ASSISTANT_LATER_FAMILY,
   ASSISTANT_PUBLIC587_SUCCESSOR_BINDING as ASSISTANT_PUBLIC587_FAMILY,
@@ -65,7 +65,7 @@ const AFTER601_PAIRED_ROUTE=Object.freeze({profile:INACTIVE_ASSISTANT_AFTER601_S
 const BALTIC_TEMPERATURE_PAIRED_ROUTE=Object.freeze({profile:INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,
   withSource:source603OriginalPredecessor.withSource,label:'603'});
 const BALTIC_CURRENT_PAIRED_ROUTE=Object.freeze({profile:INACTIVE_BALTIC_CURRENT_SUCCESSOR,
-  withSource:source604OriginalPredecessor.withSource,label:'604'});
+  withSource:source603OriginalPredecessor.withSource,label:'603'});
 const activeAssistantPairedRoute=[AFTER599_PAIRED_ROUTE,AFTER601_PAIRED_ROUTE,BALTIC_TEMPERATURE_PAIRED_ROUTE,
   BALTIC_CURRENT_PAIRED_ROUTE]
   .find(route=>route.profile===ACTIVE_ASSISTANT_SUCCESSOR);

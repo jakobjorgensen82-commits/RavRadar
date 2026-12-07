@@ -1,5 +1,5 @@
-import { getLocalObservations } from "../services/observation-service.js?v=4.0.604&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
-import { t } from "../i18n.js?v=4.0.604";
+import { getLocalObservations } from "../services/observation-service.js?v=4.0.605&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
+import { t } from "../i18n.js?v=4.0.605";
 
 function legacyTripCount() {
   try {

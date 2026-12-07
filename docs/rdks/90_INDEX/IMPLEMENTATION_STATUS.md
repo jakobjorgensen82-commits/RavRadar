@@ -2,7 +2,7 @@
 
 Den nye Copernicus-serie `202611` bruges til nye strømopslag i den baltiske reserve. De to strømkomponenter bindes til samme modeltime, vandcelle og dybde. En gyldig tidligere prøve fra `202411` beholder sin identitet og kan genlæses som historik. DMI er førstevalg. Den eksisterende kombination af kildeprioritet, godkendte vandpunkter og afstandsgrænser bestemmer fortsat, om en reserveprøve må bruges.
 
-Den lokale prøve gennemførte generation, genlæsning og kontrol af den ene nye SQL-migration. Den afviste ændrede gamle definitioner, blandede modelbindinger og samme prognosetime. Før aktivering kræves et gemt checkpoint og en offentlig prognose fra samme ordinære 4.0.604-kørsel samt den målrettede PostgreSQL-prøve i GitHub. Første ordinære udgivelse dokumenterer den nye strømkildes faktiske dækning.
+Den lokale prøve gennemførte generation, genlæsning og kontrol af den ene nye SQL-migration. Den afviste ændrede gamle definitioner, blandede modelbindinger og samme prognosetime. Vejrkørsel #470 stoppede efter hentning, fordi den normale beregning ikke genkendte 4.0.603 som en tilladt gemt prognose. 4.0.605 forbinder den eksisterende bekræftede læser til beregningen. Forberedelsen genlæser den ægte 4.0.603-prognose og dens checkpoint. SQL-migrationen bygger videre på den faktisk installerede 4.0.604-migration. Den målrettede PostgreSQL-prøve i GitHub samt den efterfølgende normale udgivelse dokumenterer overgangen. Første ordinære udgivelse dokumenterer den nye strømkildes faktiske dækning.
 
 ## 6. december — reservestart når månedsrapporten stoppede før skrivning
 

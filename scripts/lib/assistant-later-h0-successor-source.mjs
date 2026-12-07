@@ -1431,8 +1431,8 @@ export function balticCurrentCheckpointContractFromBase(source,base){
 
 export const BALTIC_CURRENT_BEFORE=Object.freeze({...BALTIC_TEMPERATURE_BINDING,
   canonicalSha256:BALTIC_TEMPERATURE_OUTPUT.canonicalSha256});
-const BALTIC_CURRENT_BINDING=null;
-const BALTIC_CURRENT_OUTPUT=null;
+const BALTIC_CURRENT_BINDING=Object.freeze({"version":"20261207020212","C":"098fcdd38da8351da5a978d622ca15bf2ec169eb4382825b3f7e6330e6c8b93a","I":"9526f95fdd939130743a299ff0c3b67be3ee0de2395825bf5fd52e67c36d0962","T":"e718449d8dc4ee9941780ef669080b66d27d648e94fa6dc5022056723a7e057e"});
+const BALTIC_CURRENT_OUTPUT=Object.freeze({"migrationSha256":"156baab5b0fb89c5256ecd861ec6d942ac953499ce8e67e52a40ce83b9283bdf","canonicalSha256":"de82334a3d1d474a8a002ea51ec13f1d558db71893bc938d9e3e3aa073a27d50","checkpointContractSha256":"5671c5a6f9327097632175171eeff38acce7147605d238d211df2086aab4724d","tripBindingPolicySha256":"f23bccca5ab2d0f071a2f358f3a276d0b2d94ea17c577c4b8065e1b2e463838c"});
 
 function requireBalticCurrentBinding(){
   assert.equal(arguments.length,0);
@@ -1474,8 +1474,8 @@ async function readBalticCurrentCanonicalSource(options){
 }
 
 export const INACTIVE_BALTIC_CURRENT_SUCCESSOR=Object.freeze({
-  sourcePhase:'baltic-current-successor',before:BALTIC_CURRENT_BEFORE,
-  databaseBefore:BALTIC_CURRENT_BEFORE,originalStateFamily:'604',
+  sourcePhase:'baltic-current-successor',before:BALTIC_TEMPERATURE_BEFORE,
+  databaseBefore:BALTIC_CURRENT_BEFORE,originalStateFamily:'603',
   binding:BALTIC_CURRENT_BINDING,output:BALTIC_CURRENT_OUTPUT,
   requireBinding:requireBalticCurrentBinding,requireOutput:requireBalticCurrentOutput,
   requireRelease(){assert.equal(arguments.length,0);requireBalticCurrentOutput();return '4.0.605';},
@@ -1483,14 +1483,14 @@ export const INACTIVE_BALTIC_CURRENT_SUCCESSOR=Object.freeze({
   readPredecessorCanonicalSource:readBalticTemperatureCanonicalSource,
   assertTarget(descriptor,targetReferenceAt){
     assert.equal(arguments.length,2);
-    return assertAssistantSuccessorTarget(descriptor,targetReferenceAt,BALTIC_CURRENT_BEFORE,'BALTIC_CURRENT');
+    return assertAssistantSuccessorTarget(descriptor,targetReferenceAt,BALTIC_TEMPERATURE_BEFORE,'BALTIC_CURRENT');
   },
   assertCaller:assertAssistantPublic591SuccessorCaller,
   assertCheckpointInverse(old,incoming,next){
     assert.equal(arguments.length,3);requireBalticCurrentOutput();
     assert.deepEqual(next,requireBalticCurrentBinding());
-    return assertAssistantCheckpointInverse(old,incoming,next,BALTIC_CURRENT_BEFORE,'604');
+    return assertAssistantCheckpointInverse(old,incoming,next,BALTIC_TEMPERATURE_BEFORE,'603');
   },
 });
 
-export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_CURRENT_SUCCESSOR;

@@ -5,7 +5,7 @@ import {
   createTripStartRecord,
   migrateLegacyUnattestedTripEvidence,
   migrateLegacyUnattestedTripStart
-} from './trip-evidence-contract.js?v=4.0.604';
+} from './trip-evidence-contract.js?v=4.0.605';
 
 // An already open older page still reads and writes the v2 keys.
 const ACTIVE_KEY = 'ravradar-trip-evidence-v3-active';

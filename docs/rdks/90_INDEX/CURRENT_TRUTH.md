@@ -1,6 +1,6 @@
 ## 7. december — strømreserven i Østersøen
 
-Den forberedte 4.0.605 bruger Copernicus `202611` til nye strømsvar. Tidligere strømprøver beholder deres registrerede kilde. Revisionens faktiske drift og dækning måles ved en ordinær vejrlevering. Se håndbog 89.362.
+Den forberedte 4.0.605 bruger Copernicus `202611` til nye strømsvar. Tidligere strømprøver beholder deres registrerede kilde. Første ordinære 4.0.604-kørsel #470 stoppede ved genbrug af den gemte 4.0.603-prognose. 4.0.605 forbinder den korrekte læser og bruger den ægte 4.0.603-prognose med den allerede installerede SQL fra 4.0.604. Drift og dækning måles ved en ordinær vejrlevering. Se håndbog 89.362.
 
 ## 7. december — afsluttede opgaver for Fur og månedsrapporten
 

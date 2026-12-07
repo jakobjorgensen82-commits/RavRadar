@@ -1,8 +1,8 @@
-import { assertTripEvidencePrivacy, toObservationTripColumns } from './trip-evidence-contract.js?v=4.0.604';
-import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted, readPriorPendingTripEvidence } from './trip-evidence-store.js?v=4.0.604&trip-owner=20261129';
+import { assertTripEvidencePrivacy, toObservationTripColumns } from './trip-evidence-contract.js?v=4.0.605';
+import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted, readPriorPendingTripEvidence } from './trip-evidence-store.js?v=4.0.605&trip-owner=20261129';
 
-import { assertAuthIdentitySettled, authIdentityEpoch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.604&auth-tabs=20261129';
-import { getLocalObservations, getTripsMissingOutbox, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.604&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { assertAuthIdentitySettled, authIdentityEpoch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.605&auth-tabs=20261129';
+import { getLocalObservations, getTripsMissingOutbox, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.605&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
 
 function sameUploadedTripValue(left, right) {
   if (left === right) return true;

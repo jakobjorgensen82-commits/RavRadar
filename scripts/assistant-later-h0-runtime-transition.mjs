@@ -20,7 +20,7 @@ import {readAuthenticatedFrozen587Predecessor,assertAuthenticatedFrozen587Snapsh
   readAuthenticatedSource594Predecessor,assertAuthenticatedSource594Snapshot,
   readAuthenticatedSource597Predecessor,assertAuthenticatedSource597Snapshot,
   readAuthenticatedSource598Predecessor,assertAuthenticatedSource598Snapshot,readAuthenticatedSource599Predecessor,assertAuthenticatedSource599Snapshot,
-  source601OriginalPredecessor,source603OriginalPredecessor,source604OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
+  source601OriginalPredecessor,source603OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
 import {describeCurrentProtectedPrivateProductionRuntime,describeTargetProtectedPrivateProductionRuntime,createProtectedPrivateRuntimeClients} from './protected-private-production-runtime.mjs';
 import {migratePostCutoverPrivateRuntime,assertMetadataOnlyMigrationResult,assertRestoredOriginalInventory,
   assertExactRuntimeInventory,validatePredecessorIdentity} from './migrate-post-cutover-private-runtime.mjs';
@@ -52,7 +52,7 @@ export function assistantAfter601RuntimePredecessor(){
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR.requireOutput();
   return source601OriginalPredecessor;
 }
-const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_BALTIC_CURRENT_SUCCESSOR?source604OriginalPredecessor:
+const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_BALTIC_CURRENT_SUCCESSOR?source603OriginalPredecessor:
   ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR?source603OriginalPredecessor:
   ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR?assistantAfter601RuntimePredecessor():
   ACTIVE.sourcePhase==='assistant-after599-successor'?assistantAfter599RuntimePredecessor():

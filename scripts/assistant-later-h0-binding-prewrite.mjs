@@ -20,7 +20,7 @@ import {readAuthenticatedFrozen587Predecessor,assertAuthenticatedFrozen587Snapsh
   readAuthenticatedSource594Predecessor,assertAuthenticatedSource594Snapshot,assertAuthenticatedSource594SnapshotFresh,
   readAuthenticatedSource597Predecessor,assertAuthenticatedSource597Snapshot,assertAuthenticatedSource597SnapshotFresh,
   readAuthenticatedSource598Predecessor,assertAuthenticatedSource598Snapshot,assertAuthenticatedSource598SnapshotFresh,readAuthenticatedSource599Predecessor,assertAuthenticatedSource599Snapshot,assertAuthenticatedSource599SnapshotFresh,
-  source601OriginalPredecessor,source603OriginalPredecessor,source604OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
+  source601OriginalPredecessor,source603OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
 import {assertRestoredOriginalInventory} from './migrate-post-cutover-private-runtime.mjs';
 import {assertAssistantPublic587SuccessorMigrationPlan,assertAssistantPublic588SuccessorMigrationPlan,assertAssistantPublic590SuccessorMigrationPlan,assertAssistantPublic591SuccessorMigrationPlan,assertInstalled593Original591MigrationPlan,assertScalar597LaterH0MigrationPlan,assertAssistantAfter597MigrationPlan,assertAssistantAfter598MigrationPlan,assertAssistantAfter599MigrationPlan,assertAssistantAfter601MigrationPlan,assertBalticTemperatureMigrationPlan,
   assertBalticCurrentMigrationPlan} from './integrated-cutover-readiness.mjs';
@@ -63,7 +63,7 @@ export function assistantAfter601PrewritePredecessor(){
   return Object.freeze({...source601OriginalPredecessor,plan:assertAssistantAfter601MigrationPlan});
 }
 const ACTIVE_PREDECESSOR=ACTIVE===INACTIVE_BALTIC_CURRENT_SUCCESSOR
-  ?Object.freeze({...source604OriginalPredecessor,plan:assertBalticCurrentMigrationPlan}):
+  ?Object.freeze({...source603OriginalPredecessor,plan:assertBalticCurrentMigrationPlan}):
   ACTIVE===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR
   ?Object.freeze({...source603OriginalPredecessor,plan:assertBalticTemperatureMigrationPlan}):
   ACTIVE===INACTIVE_ASSISTANT_AFTER601_SUCCESSOR?assistantAfter601PrewritePredecessor():

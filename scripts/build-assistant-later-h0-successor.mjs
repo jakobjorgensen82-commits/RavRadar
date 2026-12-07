@@ -340,12 +340,15 @@ async function prepareStructure(profile,version){
   add('ravradar_trip_v3_binding_allowed',trip);
   const casBefore=definition(before,CP+'cas'),prefix='    elsif p_target_reference > v_central_reference\n';
   const at=casBefore.indexOf(prefix);assert(at>=0);
-  const branch=prefix+"      and p_payload ->> 'continuationStateContractSha256' = '"+next.T+"'\n"
-    +'      and public.'+payloadAlias+'(v_payload,v_central_reference)\n    then\n'
-    +'      -- Authenticated immutable'+profile.previousRelease+' predecessor; only a strictly LATER ordinary generation.\n'
-    +'      v_central_is_compatible_predecessor := false;\n';
-  const cas=casBefore.slice(0,at)+branch+casBefore.slice(at);
-  assert.equal(cas.replace(branch,''),casBefore,'Whole normal CAS inverse; same-target code is untouched');
+  const predecessorValidators=[[profile.previousRelease,payloadAlias]];
+  if(profile===BALTIC_CURRENT_SUCCESSOR)predecessorValidators.push([603,CP+'ask603_payload_valid']);
+  const branches=predecessorValidators.map(([release,validator])=>
+    prefix+"      and p_payload ->> 'continuationStateContractSha256' = '"+next.T+"'\n"
+    +'      and public.'+validator+'(v_payload,v_central_reference)\n    then\n'
+    +'      -- Authenticated immutable'+release+' predecessor; only a strictly LATER ordinary generation.\n'
+    +'      v_central_is_compatible_predecessor := false;\n').join('');
+  const cas=casBefore.slice(0,at)+branches+casBefore.slice(at);
+  assert.equal(cas.replace(branches,''),casBefore,'Whole normal CAS inverse; same-target code is untouched');
   add(CP+'cas',cas);
   const contractBefore=definition(before,CP+'contract'),vars=['v_ask'+profile.previousRelease+'_state_definition','v_ask'+profile.previousRelease+'_payload_definition'];
   let contract=once(contractBefore,'declare\n','declare\n  '+vars.join(' text;\n  ')+' text;\n');

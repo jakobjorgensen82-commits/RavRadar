@@ -172,12 +172,13 @@ if(currentArguments[0]==='--baltic-temperature-current'){
     import('./check-assistant-later-h0-predecessor-source.mjs'),
     import('./lib/authenticated-frozen586-predecessor.mjs'),
   ]);
-  test('the Baltic current predecessor binds its 604 source and rejects invented snapshots',async()=>{
+  test('Baltic current separates the original 603 forecast from the installed 604 SQL',async()=>{
     const temperature=currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
     const profile=currentSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR;
     const binding=temperature.requireBinding();
-    assert.equal(profile.originalStateFamily,'604');
-    assert.deepEqual(profile.before,{...binding,canonicalSha256:temperature.requireOutput().canonicalSha256});
+    assert.equal(profile.originalStateFamily,'603');
+    assert.deepEqual(profile.before,temperature.before);
+    assert.deepEqual(profile.databaseBefore,{...binding,canonicalSha256:temperature.requireOutput().canonicalSha256});
     assert.equal(binding.I,source.integrated);
     assert.equal(binding.C,source.candidate);
     assert.equal(binding.T,source.runtimeContracts.continuationStateContractSha256);

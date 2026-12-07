@@ -1,10 +1,10 @@
-import { getLocalObservations } from './observation-service.js?v=4.0.604&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
-import { ravScoreModelBinding } from '../core/ravscore-model-contract.js?v=4.0.604';
+import { getLocalObservations } from './observation-service.js?v=4.0.605&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { ravScoreModelBinding } from '../core/ravscore-model-contract.js?v=4.0.605';
 import {
   observationOrigin,
   calibrationEligibilityIssues,
   isCalibrationEligibleForBinding,
-} from './calibration-eligibility.js?v=4.0.604';
+} from './calibration-eligibility.js?v=4.0.605';
 const finite=v=>typeof v==='number'&&Number.isFinite(v);
 const found=row=>row.result&&!['none','no'].includes(row.result);
 const average=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null;

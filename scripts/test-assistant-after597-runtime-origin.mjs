@@ -31,7 +31,8 @@ const {ACTIVE_ASSISTANT_SUCCESSOR,INACTIVE_SCALAR597_LATER_H0_SUCCESSOR,
 const {assistantAfter597RuntimePredecessor}=await import('./assistant-later-h0-runtime-transition.mjs');
 const {isScalar597OriginParentBinding,assertScalar597OriginParentMetadata,
   isAssistantAfter597OriginParentBinding,assertAssistantAfter597OriginParentMetadata,
-  assertAssistantAfter597OriginTarget}=await import('./lib/established-native-current-origin.mjs');
+  assertAssistantAfter597OriginTarget,assertEstablishedLaterOriginParentMetadata,
+  assertEstablishedLaterOriginTarget}=await import('./lib/established-native-current-origin.mjs');
 const {assistantAfter597ReconcileParent,requiresPrivateRuntimeCheckpointReconcile,
   privateRuntimeCheckpointReconcileFailureDiagnostic}=await import('./reconcile-private-runtime-checkpoint.mjs');
 
@@ -55,7 +56,12 @@ if(currentArguments[0]==='--baltic-temperature-current'||BALTIC_CURRENT_ORIGIN_M
     const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
     assert.equal(profile,BALTIC_CURRENT_ORIGIN_MODE?currentSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR:
       currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
-    assert.equal(profile.originalStateFamily,BALTIC_CURRENT_ORIGIN_MODE?'604':'603');
+    assert.equal(profile.originalStateFamily,'603');
+    if(BALTIC_CURRENT_ORIGIN_MODE){
+      assert.deepEqual(profile.databaseBefore,currentSource.BALTIC_CURRENT_BEFORE);
+      assert.equal(profile.databaseBefore.version,currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireBinding().version);
+      assert.notEqual(profile.before.I,profile.databaseBefore.I);
+    }
     const strictlyLater=BALTIC_CURRENT_ORIGIN_MODE?/BALTIC_CURRENT_STRICTLY_LATER/:/BALTIC_TEMPERATURE_STRICTLY_LATER/;
     const original={productionReferenceAt:H0,modelBinding:{modelBundleSha256:profile.before.I},
       contractHashes:{continuationStateContractSha256:profile.before.T}};
@@ -64,6 +70,32 @@ if(currentArguments[0]==='--baltic-temperature-current'||BALTIC_CURRENT_ORIGIN_M
     assert.throws(()=>profile.assertTarget(original,'2026-11-04T08:30:00.000Z'));
     assert.throws(()=>profile.assertTarget({...original,modelBinding:{modelBundleSha256:profile.binding.I}},later));
   });
+  if(BALTIC_CURRENT_ORIGIN_MODE){
+    const {SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}=
+      await import('./check-assistant-later-h0-predecessor-source.mjs');
+    test('normal established Baltic origin admits exact 603 and 604 metadata only at a later full hour',()=>{
+      const families=[SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE];
+      for(const [index,source] of families.entries()){
+        const other=families[1-index];
+        const parentDescriptor={productionReferenceAt:H0,modelBinding:{modelBundleSha256:source.integrated},
+          contractHashes:{continuationStateContractSha256:source.runtimeContracts.continuationStateContractSha256}};
+        const parentCheckpoint={candidateGRollbackCompanion:{modelBinding:{modelBundleSha256:source.candidate}}};
+        assert.equal(assertEstablishedLaterOriginTarget(parentDescriptor,later),true);
+        assert.equal(assertEstablishedLaterOriginParentMetadata(parentDescriptor,parentCheckpoint),true);
+        for(const target of [H0,'2026-11-04T03:00:00.000Z','2026-11-04T08:30:00.000Z']){
+          assert.throws(()=>assertEstablishedLaterOriginTarget(parentDescriptor,target),/LATER_TARGET/);
+        }
+        const mixedDescriptor={...parentDescriptor,contractHashes:other.runtimeContracts};
+        const mixedCheckpoint={candidateGRollbackCompanion:{modelBinding:{modelBundleSha256:other.candidate}}};
+        assert.throws(()=>assertEstablishedLaterOriginTarget(mixedDescriptor,later),/FIXED_ORIGINAL_BINDING/);
+        assert.throws(()=>assertEstablishedLaterOriginParentMetadata(mixedDescriptor,parentCheckpoint),/FIXED_ORIGINAL_BINDING/);
+        assert.throws(()=>assertEstablishedLaterOriginParentMetadata(parentDescriptor,mixedCheckpoint),/FIXED_ORIGINAL_BINDING/);
+        const unknown={...parentDescriptor,modelBinding:{modelBundleSha256:'0'.repeat(64)}};
+        assert.throws(()=>assertEstablishedLaterOriginTarget(unknown,later),/UNSUPPORTED_ATTESTED_FAMILY/);
+        assert.throws(()=>assertEstablishedLaterOriginParentMetadata(unknown,parentCheckpoint),/UNSUPPORTED_ATTESTED_FAMILY/);
+      }
+    });
+  }
 }else if(AFTER601_ORIGIN_MODE){
   const origin=await import('./lib/established-native-current-origin.mjs');
   const {SOURCE601_ORIGINAL_DATA_PROFILE:old601}=await import('./check-assistant-later-h0-predecessor-source.mjs');

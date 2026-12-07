@@ -21,7 +21,7 @@ import {assertFrozen591CompactRuntimeContracts} from './lib/assistant-public591-
 import {FROZEN591_CODE_SOURCE_PROVENANCE as ORIGINAL591,SOURCE594_CODE_SOURCE_PROVENANCE as ORIGINAL594,withSource597CodeParent,withSource598CodeParent,withSource599CodeParent,withSource601OriginalDataSource,SOURCE603_ORIGINAL_DATA_PROFILE,
   SOURCE604_ORIGINAL_DATA_PROFILE}
   from './check-assistant-later-h0-predecessor-source.mjs';
-import {source603OriginalPredecessor,source604OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
+import {source603OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
 import {
   PRIVATE_PUBLIC_HOUR_DELIVERY_PACK_FILE,
   PRIVATE_WEATHER_COMPONENT_PACK_FILE,
@@ -33,8 +33,11 @@ import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
 // exact genuine591 -> issued593 pair failed before suppliers in production.
 assert([HISTORICAL,SCALAR,AFTER597,AFTER598,AFTER599,AFTER601,BALTIC,BALTIC_CURRENT].includes(ACTIVE));
 assert.equal(HISTORICAL.requireRelease(),'4.0.594');
-assert.equal(BALTIC_CURRENT.originalStateFamily,'604');
+assert.equal(BALTIC_CURRENT.originalStateFamily,'603');
 assert.deepEqual([BALTIC_CURRENT.before.I,BALTIC_CURRENT.before.C,BALTIC_CURRENT.before.T],
+  [SOURCE603_ORIGINAL_DATA_PROFILE.integrated,SOURCE603_ORIGINAL_DATA_PROFILE.candidate,
+    SOURCE603_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256]);
+assert.deepEqual([BALTIC_CURRENT.databaseBefore.I,BALTIC_CURRENT.databaseBefore.C,BALTIC_CURRENT.databaseBefore.T],
   [SOURCE604_ORIGINAL_DATA_PROFILE.integrated,SOURCE604_ORIGINAL_DATA_PROFILE.candidate,
     SOURCE604_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256]);
 if(BALTIC_CURRENT.binding===null){
@@ -54,10 +57,8 @@ const genuine594={
 };
 assert.notEqual(originalContracts.publicProjectionContractSha256,genuine594.publicProjectionContractSha256);
 assert.equal(assertFrozen591CompactRuntimeContracts(originalContracts,genuine594),true);
-const balticOriginal=ACTIVE===BALTIC_CURRENT ? SOURCE604_ORIGINAL_DATA_PROFILE :
-  ACTIVE===BALTIC ? SOURCE603_ORIGINAL_DATA_PROFILE : null;
-if(balticOriginal)assert.equal(activeAssistantRuntimePredecessor(),
-  ACTIVE===BALTIC_CURRENT ? source604OriginalPredecessor : source603OriginalPredecessor);
+const balticOriginal=[BALTIC,BALTIC_CURRENT].includes(ACTIVE) ? SOURCE603_ORIGINAL_DATA_PROFILE : null;
+if(balticOriginal)assert.equal(activeAssistantRuntimePredecessor(),source603OriginalPredecessor);
 if(balticOriginal||[AFTER599,AFTER601].includes(ACTIVE)){
   const withOriginal=balticOriginal ? activeAssistantRuntimePredecessor().withSource
     : ACTIVE===AFTER601 ? withSource601OriginalDataSource : withSource599CodeParent;

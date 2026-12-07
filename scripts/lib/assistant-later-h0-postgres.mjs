@@ -751,8 +751,9 @@ export async function exerciseBalticCurrentSuccessor(options){
   profile.requireOutput();
   const temperature=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
   assert.equal(profile.databaseBefore.version,temperature.migration().version);
+  assert.equal(profile.originalStateFamily,'603');
   return exerciseBalticSuccessor(options,profile,{
-    aliases:BALTIC_CURRENT_ALIASES,source:SOURCE604_ORIGINAL_DATA_PROFILE,withSource:withSource604OriginalDataSource,
+    aliases:BALTIC_CURRENT_ALIASES,source:SOURCE603_ORIGINAL_DATA_PROFILE,withSource:withSource603OriginalDataSource,
     previousReadback:profile.databaseBefore.version,
     readPreviousContract:()=>expectedCheckpointCasContract({sourcePhase:temperature.sourcePhase}),
     requiredPriorBinding:temperature,
@@ -764,6 +765,7 @@ async function exerciseBalticSuccessor({psql,runSql,root,sourceDocumentAt,atHour
   const next=profile.requireBinding(),pins=profile.requireOutput(),migration=profile.migration();
   const {version,C,I,T}=profile.before;
   const parentModelBinding={version,C,I,T};
+  const priorBinding=fixtureSource.requiredPriorBinding;
   assert.equal(await psql("select current_user || ':' || current_database() || ':' || current_setting('listen_addresses');"),
     'rr_native_test:postgres:');
   assert.equal(await psql("select to_regclass('public.admin_documents') is null and inet_server_addr() is null;"),'t');
@@ -771,10 +773,21 @@ async function exerciseBalticSuccessor({psql,runSql,root,sourceDocumentAt,atHour
     profile.readPredecessorCanonicalSource(),profile.readCanonicalSource(),
     fs.readFile(path.join(ROOT,'supabase/migrations',migration.filename),'utf8'),
   ]);
-  assert.equal(sha(before.canonicalSource),profile.before.canonicalSha256);
+  assert.equal(sha(before.canonicalSource),(priorBinding?profile.databaseBefore:profile.before).canonicalSha256);
   assert.equal(sha(after.canonicalSource),pins.canonicalSha256);
   assert.equal(sha(sql),pins.migrationSha256);
   assertAssistantLaterH0TransactionBounds(sql);
+  let initialSource=before,priorMigration,priorSql;
+  if(priorBinding){
+    priorMigration=priorBinding.migration();
+    [initialSource,priorSql]=await Promise.all([
+      priorBinding.readPredecessorCanonicalSource(),
+      fs.readFile(path.join(ROOT,'supabase/migrations',priorMigration.filename),'utf8'),
+    ]);
+    assert.equal(sha(initialSource.canonicalSource),priorBinding.before.canonicalSha256);
+    assert.equal(sha(priorSql),priorBinding.requireOutput().migrationSha256);
+    assertAssistantLaterH0TransactionBounds(priorSql);
+  }
 
   // Build just the authoritative installed checkpoint surface in the owned DB.
   // The ledger below declares the fixture prerequisites and does not attest a
@@ -796,14 +809,12 @@ create policy fixture_admin_read on public.admin_documents for select to authent
 create table public.native_checkpoint_payloads(name text primary key,payload jsonb not null);
 grant select on public.admin_documents,public.admin_document_versions to service_role,authenticated;
 grant select on public.native_checkpoint_payloads to service_role,anon,authenticated;`);
-  await psql(before.canonicalSource);
+  await psql(initialSource.canonicalSource);
   await psql(`create trigger native_checkpoint_version before update on public.admin_documents
   for each row execute function public.version_admin_document();`);
-  const priorBinding=fixtureSource.requiredPriorBinding;
   const predecessors=[priorBinding?.before.version??version,CHECKPOINT_SCALAR_WALK_MIGRATION.version,
     CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version,
     priorBinding?.databaseBefore.version??profile.databaseBefore.version];
-  if(priorBinding)predecessors.push(profile.databaseBefore.version);
   const ledgerValues=predecessors.map(value=>'('+literal(value)+')').join(',');
   await psql('insert into supabase_migrations.schema_migrations values '+ledgerValues+';');
 
@@ -817,14 +828,16 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
       +text+'$baltic_temperature_fixture$::jsonb);');
     return JSON.parse(text);
   };
-  const original=await fixtureSource.withSource(async repositoryRoot=>{
-    const old=await frozenCheckpointFactory(repositoryRoot,fixtureSource.source);
-    assert.equal(old.atHour(49),atHour(49));
-    return fixture('baltic-original',49,old.sourceDocumentAt,old.saveRavScoreContinuationCheckpoint,repositoryRoot);
+  const freezeOriginal=(name,source,withSource)=>withSource(async repositoryRoot=>{
+    const frozen=await frozenCheckpointFactory(repositoryRoot,source);
+    assert.equal(frozen.atHour(49),atHour(49));
+    return fixture(name,49,frozen.sourceDocumentAt,frozen.saveRavScoreContinuationCheckpoint,repositoryRoot);
   });
+  const original=await freezeOriginal('baltic-original',fixtureSource.source,fixtureSource.withSource);
   const same=await fixture('baltic-same',49,sourceDocumentAt,saveCheckpoint,ROOT);
   const later=await fixture('baltic-later',50,sourceDocumentAt,saveCheckpoint,ROOT);
   profile.assertCheckpointInverse(original,same,next);
+  assert.equal(later.partCount,673);
   const storedDigest="select encode(extensions.digest(convert_to(row_to_json(d)::text,'UTF8'),'sha256'),'hex')"
     +" from public.admin_documents d where document_key="+literal(KEY)+";";
   await psql(reset('baltic-original'));
@@ -833,6 +846,15 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   const role=(name)=>`set request.jwt.claim.role='${name}';set role ${name};`;
   const readContract=async()=>JSON.parse(await psql(role('service_role')+'select public.'+CP+'contract();'));
   const oldContract=await fixtureSource.readPreviousContract();
+  if(priorBinding){
+    // The local database must actually execute the unchanged 604 append.
+    // Its ledger designation alone cannot attest an installed predecessor.
+    assert(!(await nativeLedgerRows(psql)).includes(priorMigration.version));
+    await psql(priorSql);
+    await psql('insert into supabase_migrations.schema_migrations values('+literal(priorMigration.version)+');');
+    assert.equal(await psql(storedDigest),oldDigest);
+    assert.deepEqual(await nativeLedgerRows(psql),[...predecessors,priorMigration.version].sort());
+  }
   const previousReadback=await readContract();
   assert.equal(previousReadback.appliedMigrationVersion,fixtureSource.previousReadback);
   assert.deepEqual(previousReadback.checkpointContract,{id:oldContract.id,definition:oldContract.definition});
@@ -860,12 +882,16 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
     checkpointContract:{id:expected.id,definition:expected.definition}});
   const bindingPolicy=await expectedTripBindingPolicy({sourcePhase:profile.sourcePhase});
   assert.equal(sha(await readNativeTripBindingPolicy(psql)),bindingPolicy.sha256);
-  const alias=fixtureSource.aliases[1].name;
-  const originalPayload="(select payload from native_checkpoint_payloads where name='baltic-original')";
-  assert.equal(await psql('select public.'+alias+'('+originalPayload+','+literal(atHour(49))+');'),'t');
+  const originalAlias=(priorBinding?BALTIC_TEMPERATURE_ALIASES:fixtureSource.aliases)[1].name;
+  const assertOriginal=(name,alias)=>psql('select public.'+alias
+    +'((select payload from native_checkpoint_payloads where name='+literal(name)+'),'+literal(atHour(49))+');');
+  assert.equal(await assertOriginal('baltic-original',originalAlias),'t');
   assert.equal(await psql(role('authenticated')+"select count(*) from admin_documents where document_key='"+KEY+"';"),'0');
-  for(const name of ['anon','authenticated']){
-    assert.equal(await psql("select has_function_privilege('"+name+"','public."+alias+"(jsonb,timestamptz)','execute');"),'f');
+  const privateAliases=new Set([originalAlias,fixtureSource.aliases[1].name]);
+  for(const alias of privateAliases){
+    for(const name of ['anon','authenticated']){
+      assert.equal(await psql("select has_function_privilege('"+name+"','public."+alias+"(jsonb,timestamptz)','execute');"),'f');
+    }
   }
   const invoke=(name,hour,expectedVersion,subject='service_role')=>runSql(role(subject)+'select '+CAS+'('
     +expectedVersion+','+literal(atHour(hour))+',(select payload from native_checkpoint_payloads where name='+literal(name)+'));');
@@ -880,12 +906,26 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   }
   assert.equal(await psql('select public.'+CP+"payload_valid(jsonb_set(payload,'{privacy,coordinates}','true'::jsonb,true),"
     +literal(atHour(50))+") from native_checkpoint_payloads where name='baltic-later';"),'f');
-  const published=await invoke('baltic-later',50,1);
-  assert.equal(published.code,0);
-  assert.equal(JSON.parse(published.stdout).disposition,'updated');
-  assert.equal(await psql("select d.version=2 and d.payload=f.payload"
-    +" from public.admin_documents d join public.native_checkpoint_payloads f on f.name='baltic-later'"
-    +" where d.document_key="+literal(KEY)+";"),'t');
+  async function verifyLaterPublication(){
+    const published=await invoke('baltic-later',50,1);
+    assert.equal(published.code,0);
+    assert.equal(JSON.parse(published.stdout).disposition,'updated');
+    assert.equal(await psql("select d.version=2 and d.payload=f.payload"
+      +" from public.admin_documents d join public.native_checkpoint_payloads f on f.name='baltic-later'"
+      +" where d.document_key="+literal(KEY)+";"),'t');
+  }
+  await verifyLaterPublication();
+  if(priorBinding){
+    await freezeOriginal('baltic-original-604',SOURCE604_ORIGINAL_DATA_PROFILE,withSource604OriginalDataSource);
+    assert.equal(await assertOriginal('baltic-original-604',fixtureSource.aliases[1].name),'t');
+    await psql(reset('baltic-original-604'));
+    const compatibilityDigest=await psql(storedDigest);
+    const sameHour=await invoke('baltic-same',49,1);
+    assert.notEqual(sameHour.code,0);
+    assert.equal(sameHour.sqlState,'22023');
+    assert.equal(await psql(storedDigest),compatibilityDigest);
+    await verifyLaterPublication();
+  }
   assert.equal(await psql('select count(*) from admin_document_versions;'),'0');
   return {kind:fixtureSource.kind,sqlExecuted:true,migrationVersion:migration.version,
     migrationSha256:pins.migrationSha256,parentModelBinding,currentModelBinding:next,partCount:later.partCount,
