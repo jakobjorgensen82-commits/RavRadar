@@ -14,12 +14,15 @@ offline cache; a missing warm cache is a prerequisite failure, never a skip.
 The owner-SIGKILL case covers action-process loss only, not runner destruction.
 The staged cipher case proves local sealing, SDK transport and normal restore.
 None proves hosted durability, full runner loss or all-writer exclusion.
+The opt-in cross-runner modes transfer only a synthetic v3 ciphertext and its
+manifest. Use an artifact from the same Actions run and successful producer job.
 """
 from __future__ import annotations
 
 import argparse
 import ctypes
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -436,6 +439,126 @@ def runtime_environment():
             if key in {'PATH', 'LD_LIBRARY_PATH', 'LIBRARY_PATH', 'LANG', 'LC_ALL', 'LC_CTYPE'}}
 
 
+CROSS_RUNNER_DIRECTORY = 'ravradar-cross-runner-proof'
+CROSS_RUNNER_CIPHER = 'weather-progress-v3.synthetic.encrypted'
+CROSS_RUNNER_MANIFEST = 'manifest.json'
+CROSS_RUNNER_MAX_BYTES = 64 * 1024
+STAGED_FIXTURE_REPOSITORY = 'owner/stage-fixture'
+STAGED_FIXTURE_KEY = 'Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M='
+
+
+def cross_runner_context(directory):
+    if (os.environ.get('GITHUB_ACTIONS'), os.environ.get('RUNNER_ENVIRONMENT'), os.environ.get('ImageOS')) != (
+            'true', 'github-hosted', 'ubuntu24'):
+        raise RuntimeError('CROSS_RUNNER_HOSTED_UBUNTU_REQUIRED')
+    temp = Path(os.environ.get('RUNNER_TEMP', ''))
+    if not temp.is_absolute() or temp.resolve(strict=True) != temp or directory != temp / CROSS_RUNNER_DIRECTORY:
+        raise RuntimeError('CROSS_RUNNER_FIXTURE_DIRECTORY_INVALID')
+    run = os.environ.get('GITHUB_RUN_ID', '')
+    attempt = os.environ.get('GITHUB_RUN_ATTEMPT', '')
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
+    head = subprocess.run(['git', 'rev-parse', 'HEAD^{commit}'], cwd=ROOT, env=runtime_environment(),
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True).stdout.decode('ascii').strip()
+    if not (re.fullmatch(r'[1-9][0-9]{0,18}', run) and re.fullmatch(r'[1-9][0-9]{0,9}', attempt)
+            and re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', boot)
+            and re.fullmatch(r'[0-9a-f]{40}', head)):
+        raise RuntimeError('CROSS_RUNNER_IDENTITY_INVALID')
+    return {'runId': run, 'runAttempt': attempt, 'sourceHead': head,
+            'bootSha256': hashlib.sha256(f'{run}:{boot}'.encode('ascii')).hexdigest()}
+
+
+def cross_runner_manifest(cipher, identity):
+    magic = b'RR-WEATHER-PRIVATE-PROGRESS-3\n'
+    if not (cipher.startswith(magic) and len(magic) + 34 < len(cipher) <= CROSS_RUNNER_MAX_BYTES):
+        raise RuntimeError('CROSS_RUNNER_SYNTHETIC_CIPHER_INVALID')
+    value = {'kind': 'RAVRADAR_SYNTHETIC_TERMINAL_PROGRESS_FIXTURE', 'schemaVersion': 1,
+             'snapshotVersion': 3, 'productionAuthority': False, 'sdkFinalizeVerified': True,
+             'cipherBytes': len(cipher), 'cipherSha256': hashlib.sha256(cipher).hexdigest(), **identity}
+    return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+
+
+def export_cross_runner_fixture(directory, cipher, identity):
+    manifest = cross_runner_manifest(cipher, identity)
+    directory.mkdir(mode=0o700)
+    for name, payload in ((CROSS_RUNNER_CIPHER, cipher), (CROSS_RUNNER_MANIFEST, manifest)):
+        with (directory / name).open('xb') as output:
+            output.write(payload)
+
+
+def read_cross_runner_fixture(directory, identity):
+    if not stat.S_ISDIR(directory.lstat().st_mode) or {member.name for member in directory.iterdir()} != {
+            CROSS_RUNNER_MANIFEST, CROSS_RUNNER_CIPHER}:
+        raise RuntimeError('CROSS_RUNNER_FIXTURE_MEMBERS_INVALID')
+
+    def bounded_member(name, maximum):
+        member = directory / name
+        file_info = member.lstat()
+        if not stat.S_ISREG(file_info.st_mode) or file_info.st_nlink != 1 or file_info.st_size > maximum:
+            raise RuntimeError('CROSS_RUNNER_FIXTURE_MEMBER_INVALID')
+        with member.open('rb') as stream:
+            actual_info = os.fstat(stream.fileno())
+            data = stream.read(maximum + 1)
+        if not os.path.samestat(file_info, actual_info) or len(data) != file_info.st_size:
+            raise RuntimeError('CROSS_RUNNER_FIXTURE_MEMBER_CHANGED')
+        return data
+
+    manifest = bounded_member(CROSS_RUNNER_MANIFEST, 1024)
+    cipher = bounded_member(CROSS_RUNNER_CIPHER, CROSS_RUNNER_MAX_BYTES)
+    producer_boot = json.loads(manifest)['bootSha256']
+    if not re.fullmatch(r'[0-9a-f]{64}', producer_boot) or producer_boot == identity['bootSha256']:
+        raise RuntimeError('CROSS_RUNNER_DIFFERENT_BOOT_REQUIRED')
+    if manifest != cross_runner_manifest(cipher, {**identity, 'bootSha256': producer_boot}):
+        raise RuntimeError('CROSS_RUNNER_FIXTURE_MANIFEST_MISMATCH')
+    return cipher
+
+
+def verify_cross_runner_restore(directory, identity):
+    cipher = read_cross_runner_fixture(directory, identity)
+    with tempfile.TemporaryDirectory(prefix='rr-cross-runner-restore-', dir=directory.parent) as temp:
+        environment = runtime_environment()
+        environment.update(RUNNER_TEMP=temp, GITHUB_REPOSITORY=STAGED_FIXTURE_REPOSITORY,
+                           WEATHER_PROGRESS_ENCRYPTION_KEY=STAGED_FIXTURE_KEY, PYTHONDONTWRITEBYTECODE='1')
+        script = ROOT / 'scripts/weather-component-progress-cache.mjs'
+        for matching in (True, False):
+            root = Path(temp) / ('matching' if matching else 'different')
+            conditions = root / 'data/live/conditions.json'
+            conditions.parent.mkdir(parents=True)
+            original = b'{"fixture":true}\n' if matching else b'{"fixture":false}\n'
+            conditions.write_bytes(original)
+            snapshot = root / '.cache/weather-private-progress.encrypted'
+            snapshot.parent.mkdir()
+            snapshot.write_bytes(cipher)
+            base = root / 'base.json'
+
+            def invoke(mode, *args):
+                report = root / f'{mode}.json'
+                subprocess.run([str(NODE24), str(script), mode, '--root', str(root), '--base', str(base),
+                                '--report', str(report), *args], cwd=root, env=environment,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True)
+                return json.loads(report.read_bytes())
+
+            captured = invoke('capture-base', '--protected-bundle-sha256', 'a' * 64)
+            if captured.get('captured') is not True:
+                raise RuntimeError('CROSS_RUNNER_FIXTURE_BASE_CAPTURE_FAILED')
+            result = invoke('restore', '--snapshot-version', '3', '--snapshot-key',
+                            'weather-private-progress-encrypted-v3-Linux-main-17-1')
+            expected = ('RESTORED', 'ENCRYPTED_PROGRESS_RESTORED') if matching else ('CACHE_MISS', 'BASELINE_MISMATCH')
+            if ((result.get('status'), result.get('code')) != expected or result.get('restored') is not matching
+                    or any(result.get(flag) is not False for flag in (
+                        'productionAuthority', 'privatePayloadIncluded', 'requiresProtectedRestore'))
+                    or conditions.read_bytes() != original or snapshot.read_bytes() != cipher):
+                raise RuntimeError('CROSS_RUNNER_FIXTURE_RESTORE_RESULT_UNPROVED')
+            cursor = root / '.cache/weather-component-fallback-cursor.json'
+            candidate = root / '.cache/dmi-candidate-progress.json'
+            if matching:
+                expected_candidate = json.dumps({'staged': True, 'fixture': 'x' * 8192},
+                                                separators=(',', ':')).encode('ascii')
+                if cursor.read_bytes() != b'{"staged":true}' or candidate.read_bytes() != expected_candidate:
+                    raise RuntimeError('CROSS_RUNNER_FIXTURE_RESTORED_BYTES_MISMATCH')
+            elif os.path.lexists(cursor) or os.path.lexists(candidate):
+                raise RuntimeError('CROSS_RUNNER_FIXTURE_WRONG_BASE_CHANGED_WORKSPACE')
+
+
 def fixture_control_environment():
     uid = os.geteuid()
     bus = Path(f'/run/user/{uid}/bus')
@@ -773,8 +896,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
 
     def official_chain(self, *, finalize_ok, ciphertext=False, archive_limit=None,
                        archive_refusal=None, archive_capacity_skipped=False, staged_roundtrip=False,
-                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2):
-        import hashlib
+                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2, export_cipher=False):
         import random
         import resource
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -785,6 +907,9 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
             self.assertTrue(ciphertext and getattr(self, '_cipher_sdk_parent_loss', None) is None)
         self.assertIn(snapshot_version, (2, 3))
         self.assertTrue(snapshot_version == 2 or staged_roundtrip)
+        if export_cipher:
+            self.assertTrue(staged_roundtrip and snapshot_version == 3 and finalize_ok
+                            and lease_wait is None and not staged_hold_cohort)
         self.assertFalse(staged_hold_cohort and (not staged_roundtrip or finalize_ok))
         if lease_wait is not None:
             self.assertIn(lease_wait, ('acquire', 'release', 'after-unlink'))
@@ -1268,8 +1393,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 seal_environment = runtime_environment()
                 seal_environment.update({
                     'RUNNER_TEMP': environment['RUNNER_TEMP'], 'GITHUB_RUN_ID': '17', 'GITHUB_RUN_ATTEMPT': '1',
-                    'GITHUB_REPOSITORY': 'owner/stage-fixture',
-                    'WEATHER_PROGRESS_ENCRYPTION_KEY': 'Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M=',
+                    'GITHUB_REPOSITORY': STAGED_FIXTURE_REPOSITORY,
+                    'WEATHER_PROGRESS_ENCRYPTION_KEY': STAGED_FIXTURE_KEY,
                 })
                 seal_base = root / 'stage-source-base.json'
                 restore_base = root / 'stage-restore-base.json'
@@ -1451,6 +1576,9 @@ console.log(result.sha256);
                     self.assertIn(b'reason=WEATHER_CIPHER_TERMINAL_CONTROLLER_REFUSED\n',
                                   small(root / 'stderr'))
                     return
+                if export_cipher:
+                    self.assertEqual(calls, ['create', 'put', 'finalize'])
+                    return staged_cipher
                 download_env = {name: environment[name] for name in ('RUNNER_TEMP', 'INPUT_KEY',
                     'ACTIONS_CACHE_SERVICE_V2', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN')}
                 download_env.update(runtime_environment(), GITHUB_WORKSPACE=str(restore_root),
@@ -1883,9 +2011,14 @@ if __name__ == '__main__':
                         help='Only real npm prepare cases; requires the fixed warm offline cache')
     parser.add_argument('--terminal-deadline-only', action='store_true',
                         help='Only the held-Finalize deadline case on a genuinely aged Linux boot')
+    parser.add_argument('--export-cross-runner-fixture', type=Path,
+                        help='Export only the finalized synthetic v3 fixture under RUNNER_TEMP')
+    parser.add_argument('--read-cross-runner-fixture', type=Path,
+                        help='Restore and reject the synthetic v3 fixture on a different boot of the same Actions run')
     args = parser.parse_args()
-    if sum((args.official_sdk_only, args.distribution_only, args.terminal_deadline_only)) > 1:
-        parser.error('Select at most one native class')
+    if sum(map(bool, (args.official_sdk_only, args.distribution_only, args.terminal_deadline_only,
+                     args.export_cross_runner_fixture, args.read_cross_runner_fixture))) > 1:
+        parser.error('Select at most one native case or fixture mode')
     if sys.platform != 'linux':
         raise SystemExit('NATIVE_LINUX_REQUIRED; syntax-only on other platforms, never PASS')
     NODE24 = Path(args.node24_path).resolve(strict=True)
@@ -1895,6 +2028,21 @@ if __name__ == '__main__':
         stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
     if not version.stdout.startswith(b'v24.') or version.stderr:
         raise SystemExit('ACTUAL_NODE24_REQUIRED; PATH Node22 is not evidence')
+    directory = args.export_cross_runner_fixture or args.read_cross_runner_fixture
+    if directory is not None:
+        identity = cross_runner_context(directory)
+        if args.export_cross_runner_fixture is not None:
+            if os.path.lexists(directory):
+                raise SystemExit('CROSS_RUNNER_EXPORT_DIRECTORY_ALREADY_PRESENT')
+            case = OwnedRawSaveOfficialSdkNative('test_official_sdk_staged_cipher_restores_in_normal_workspace')
+            cipher = case.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True,
+                                         snapshot_version=3, export_cipher=True)
+            export_cross_runner_fixture(directory, cipher, identity)
+            print('SYNTHETIC_TERMINAL_V3_FINALIZED_AND_EXPORTED')
+        else:
+            verify_cross_runner_restore(directory, identity)
+            print('SYNTHETIC_TERMINAL_V3_DIFFERENT_BOOT_RESTORED_AND_WRONG_BASE_REFUSED')
+        raise SystemExit(0)
     selected = ['OwnedRawDistributionNative'] if args.distribution_only else (
         ['OwnedRawSaveOfficialSdkNative'] if args.official_sdk_only else (
             ['OwnedRawSaveOfficialSdkNative.terminal_deadline_evidence'] if args.terminal_deadline_only else []))

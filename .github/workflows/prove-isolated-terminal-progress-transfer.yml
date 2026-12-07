@@ -1,0 +1,75 @@
+name: Prove isolated terminal weather progress transfer
+
+on:
+  push:
+    branches:
+      - codex/terminal-progress-cross-runner-proof-20261207
+
+# One synthetic run outside the ordinary delivery workflow.
+cache-mode: none
+permissions:
+  contents: read
+
+jobs:
+  produce:
+    name: Seal and finalize the synthetic progress on the first runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install only the locked cache client used by the fixture
+        working-directory: .github/actions/save-owned-dmi-grib
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Export only the finalized fixture
+        run: |
+          set -euo pipefail
+          python -B scripts/test-owned-dmi-grib-save-native.py \
+            --node24-path "$(command -v node)" \
+            --export-cross-runner-fixture "$RUNNER_TEMP/ravradar-cross-runner-proof"
+      - name: Transfer the synthetic bytes only within this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: terminal-progress-v3-isolated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ravradar-cross-runner-proof/manifest.json
+            ${{ runner.temp }}/ravradar-cross-runner-proof/weather-progress-v3.synthetic.encrypted
+          retention-days: 1
+          if-no-files-found: error
+
+  consume:
+    name: Verify the ordinary reader on a different runner
+    needs: produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: terminal-progress-v3-isolated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ravradar-cross-runner-proof
+      - name: Check different boot, matching restore, and wrong baseline refusal
+        run: |
+          set -euo pipefail
+          python -B scripts/test-owned-dmi-grib-save-native.py \
+            --node24-path "$(command -v node)" \
+            --read-cross-runner-fixture "$RUNNER_TEMP/ravradar-cross-runner-proof"
