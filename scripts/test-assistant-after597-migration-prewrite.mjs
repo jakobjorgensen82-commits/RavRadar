@@ -8,10 +8,12 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-plan','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-plan',
+  '--baltic-temperature-current','--baltic-current-plan'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_PLAN_MODE=currentArguments[0]==='--after601-plan';
+const BALTIC_CURRENT_PLAN_MODE=currentArguments[0]==='--baltic-current-plan';
 const currentSource=await import('./lib/assistant-later-h0-successor-source.mjs');
 if(AFTER598_CURRENT_MODE){
   currentSource.requireAssistantAfter598Output();currentSource.requireAssistantAfter598Release();
@@ -49,11 +51,13 @@ if(AFTER599_CURRENT_MODE){
   const {verifyAssistantAfter599SourceTarget}=await import('./national584-source-evidence.mjs');
   await verifyAssistantAfter599SourceTarget();
 }
-if(currentArguments[0]==='--baltic-temperature-current'){
+if(currentArguments[0]==='--baltic-temperature-current'||BALTIC_CURRENT_PLAN_MODE){
   test('Baltic normal prewrite installs only its own migration after the real privacy migrations',async()=>{
     const ready=await import('./integrated-cutover-readiness.mjs');
     const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
-    assert.equal(profile,currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
+    assert.equal(profile,BALTIC_CURRENT_PLAN_MODE?currentSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR:
+      currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
+    const verifyPlan=BALTIC_CURRENT_PLAN_MODE?ready.assertBalticCurrentMigrationPlan:ready.assertBalticTemperatureMigrationPlan;
     const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS}=await import('./lib/account-automatic-off-source.mjs');
     const rows=[...ready.REQUIRED_CUTOVER_MIGRATIONS,ready.CHECKPOINT_SCALAR_WALK_MIGRATION,
       ready.TRIP_ERASURE_RECOVERY_SQL,...ACCOUNT_AUTOMATIC_OFF_MIGRATIONS,
@@ -64,13 +68,20 @@ if(currentArguments[0]==='--baltic-temperature-current'){
       version+' | '+(previous.some(row=>row.version===version)?version:'')+' | ').join('\n');
     const pending='DRY RUN: migrations will *not* be pushed to the database.\nWould push these migrations:\n • '
       +migration.filename+'\nFinished supabase db push.\n';
-    const plan=await ready.assertBalticTemperatureMigrationPlan({migrationListText:list(installed),dryRunText:pending});
+    const plan=await verifyPlan({migrationListText:list(installed),dryRunText:pending});
     assert.deepEqual(plan.pendingVersions,[migration.version]);
-    assert.deepEqual((await ready.assertBalticTemperatureMigrationPlan({migrationListText:list(rows),dryRunText:upToDate})).pendingVersions,[]);
+    assert.deepEqual((await verifyPlan({migrationListText:list(rows),dryRunText:upToDate})).pendingVersions,[]);
     const missingPrivacy=installed.filter(row=>row.version!==ready.CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version);
     assert(missingPrivacy.length<installed.length);
-    await assert.rejects(ready.assertBalticTemperatureMigrationPlan({migrationListText:list(missingPrivacy),dryRunText:pending}),/Checkpoint privacy requires its exact source and installed predecessors/);
-    await assert.rejects(ready.assertBalticTemperatureMigrationPlan({migrationListText:list(installed),dryRunText:upToDate}));
+    await assert.rejects(verifyPlan({migrationListText:list(missingPrivacy),dryRunText:pending}),/Checkpoint privacy requires its exact source and installed predecessors/);
+    await assert.rejects(verifyPlan({migrationListText:list(installed),dryRunText:upToDate}));
+    if(BALTIC_CURRENT_PLAN_MODE){
+      const {version}=currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireBinding();
+      assert.equal(profile.databaseBefore.version,version);
+      assert(installed.some(row=>row.version===version));
+      const missing604=installed.filter(row=>row.version!==version);
+      await assert.rejects(verifyPlan({migrationListText:list(missing604),dryRunText:pending}));
+    }
   });
 }else if(AFTER601_PLAN_MODE){
   const ready=await import('./integrated-cutover-readiness.mjs');

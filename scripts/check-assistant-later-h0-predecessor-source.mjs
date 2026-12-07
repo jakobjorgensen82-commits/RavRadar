@@ -11,7 +11,7 @@ import {promisify} from 'node:util';
 const execute=promisify(callbackExec);
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 function fixedSource(profile){
-  assert(profile===FROZEN586||profile===FROZEN587||profile===FROZEN588||profile===FROZEN590||profile===FROZEN591||profile===SOURCE594_CODE_PROFILE||profile===SOURCE594_ORIGINAL_DATA_PROFILE||profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE||profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE||profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE||profile===SOURCE601_ORIGINAL_DATA_PROFILE||profile===SOURCE603_ORIGINAL_DATA_PROFILE,'FROZEN_SOURCE_UNKNOWN_PROFILE');
+  assert(profile===FROZEN586||profile===FROZEN587||profile===FROZEN588||profile===FROZEN590||profile===FROZEN591||profile===SOURCE594_CODE_PROFILE||profile===SOURCE594_ORIGINAL_DATA_PROFILE||profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE||profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE||profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE||profile===SOURCE601_ORIGINAL_DATA_PROFILE||profile===SOURCE603_ORIGINAL_DATA_PROFILE||profile===SOURCE604_ORIGINAL_DATA_PROFILE,'FROZEN_SOURCE_UNKNOWN_PROFILE');
   const HEAD=profile.head,TREE=profile.tree;
 const C='scripts/rollback-assets/ravscore-model-bundle.generated.js';
 const I='js/core/ravscore-model-bundle.generated.js';
@@ -402,7 +402,7 @@ export async function assertSource599OriginSnapshotData(options) {
 }
 `;
 
-const recentOriginalRelease=profile===SOURCE603_ORIGINAL_DATA_PROFILE?603:profile===SOURCE601_ORIGINAL_DATA_PROFILE?601:null;
+const recentOriginalRelease=profile.originalRelease??null;
 const ASSERTION_SUFFIX=recentOriginalRelease!==null
   ?SOURCE_599_ASSERTION_SUFFIX.replaceAll('source599OriginData',`source${recentOriginalRelease}OriginData`)
     .replaceAll('assertSource599OriginSnapshotData',`assertSource${recentOriginalRelease}OriginSnapshotData`)
@@ -484,15 +484,14 @@ async function withSource(useVerifiedSource){
       if(!written.has(file))await materialize(file);
     }
     await exactTree(root,[...written].sort(),index,gitReference);
-    const builderArgs=profile===SOURCE603_ORIGINAL_DATA_PROFILE?['--assistant-after601','--check']:
-      profile===SOURCE601_ORIGINAL_DATA_PROFILE?['--assistant-after599','--check']:
+    const builderArgs=profile.builderArgs??(
       (profile===SOURCE599_CODE_PROFILE||profile===SOURCE599_ORIGINAL_DATA_PROFILE)?['--assistant-after598','--check']:
       (profile===SOURCE598_CODE_PROFILE||profile===SOURCE598_ORIGINAL_DATA_PROFILE)?['--assistant-after597','--check']:
       (profile===SOURCE597_CODE_PROFILE||profile===SOURCE597_ORIGINAL_DATA_PROFILE)?['--scalar597-later-h0','--check']:
       (profile===SOURCE594_CODE_PROFILE||profile===SOURCE594_ORIGINAL_DATA_PROFILE)?['--installed593-origin591-successor','--check']:
       profile===FROZEN591?['--public590-successor','--check']:
       profile===FROZEN590?['--public588-successor','--check']:
-      profile===FROZEN588?['--public587-successor','--check']:['--check'];
+      profile===FROZEN588?['--public587-successor','--check']:['--check']);
     const checked=await execute(process.execPath,[path.join(root,BUILDER),...builderArgs],{cwd:root,env:fixedEnv(),timeout:60000,maxBuffer:1024*1024});
     assert.equal(checked.stdout.trim(),profile.builderChecked);
     const continuation=await importCapsuleLeaf(T);
@@ -762,6 +761,8 @@ export const SOURCE601_ORIGINAL_DATA_PROFILE=Object.freeze({
   partPipelineSha256:SOURCE599_CODE_SOURCE_PROVENANCE.partPipelineSha256,
   candidateFiles:101,integratedFiles:100,
   builder:'scripts/build-assistant-later-h0-successor.mjs',
+  originalRelease:601,
+  builderArgs:Object.freeze(['--assistant-after599','--check']),
   builderChecked:'Præcis assistentkilde efter599 kontrolleret; ingen installation eller tilstandsoptagelse.',
   assertion:'scripts/lib/established-native-current-origin-601-assertion.mjs',
   temporaryPrefix:'rr-source-a601-data-',
@@ -785,6 +786,8 @@ export const SOURCE603_ORIGINAL_DATA_PROFILE=Object.freeze({
   partPipelineSha256:SOURCE601_ORIGINAL_DATA_PROFILE.partPipelineSha256,
   candidateFiles:93,integratedFiles:92,
   builder:'scripts/build-assistant-later-h0-successor.mjs',
+  originalRelease:603,
+  builderArgs:Object.freeze(['--assistant-after601','--check']),
   builderChecked:'Præcis originalbevarende 601-kilde, migration og invers genlæsning består.',
   assertion:'scripts/lib/established-native-current-origin-603-assertion.mjs',
   temporaryPrefix:'rr-source-a603-data-',
@@ -803,6 +806,37 @@ export const SOURCE603_ORIGINAL_DATA_PROFILE=Object.freeze({
     continuationStateContractSha256:'5727f060e28abce3a95082a4f969422e147d9804b909b764df892b9d36ea0fb9',
     fullRuntimeContractSha256:SOURCE601_ORIGINAL_DATA_PROFILE.runtimeContracts.fullRuntimeContractSha256,
     publicProjectionContractSha256:'24e95d442450769ff233e42aa4b100842c353c8d28735defbbfef5d5457c99ec',
+  }),
+});
+
+
+// Source code for the temperature-family originals. The same producer's
+// authenticated descriptor, saved checkpoint and public receipt are separate.
+export const SOURCE604_ORIGINAL_DATA_PROFILE=Object.freeze({
+  head:'3bba3f59120ca666be1ab23791cbe7b2b60e328d',
+  tree:'009a901cf58d610f0224d4c40f0dcecd34fdd0c5',
+  originSha256:SOURCE603_ORIGINAL_DATA_PROFILE.originSha256,
+  partPipelineSha256:SOURCE603_ORIGINAL_DATA_PROFILE.partPipelineSha256,
+  candidateFiles:93,integratedFiles:92,
+  builder:'scripts/build-assistant-later-h0-successor.mjs',
+  originalRelease:604,
+  builderArgs:Object.freeze(['--baltic-temperature','--check']),
+  builderChecked:'Præcis efterfølger til det gemte 603-vejr, migration og genlæsning består.',
+  assertion:'scripts/lib/established-native-current-origin-604-assertion.mjs',
+  temporaryPrefix:'rr-source-a604-data-',
+  candidate:'0791208ef050f39474b0d1fe1134db1dd0781873855bca08c3e626ebddd09279',
+  integrated:'44f1d7b74f8315b951f1a596eb7f65daa19f2f3156dd0156d05ba6f8621e91f5',
+  additionalMigrations:Object.freeze([...SOURCE603_ORIGINAL_DATA_PROFILE.additionalMigrations,
+    Object.freeze({path:'supabase/migrations/20261126152500_checkpoint_scalar_privacy_walk.sql',
+      sha256:'23f863a6ba9d3cebdae3944f010fb0517b632200cc2c4eac89e84efc59e78df2'}),
+    Object.freeze({path:'supabase/migrations/20261128104500_checkpoint_distinct_privacy_keys.sql',
+      sha256:'eec837073d416f2a8affb3922884835e1d4f4e43bf6f6eaf4f0f09fa82906a05'}),
+    Object.freeze({path:'supabase/migrations/20261128104600_checkpoint_bounded_privacy_scan.sql',
+      sha256:'c64ce4aae7af06891b88aa7a9e46df4ed09ed24bb20045e78b6b4e126d2b8151'}),
+    Object.freeze({path:'supabase/migrations/20261206173700_baltic_temperature_bound_successor.sql',
+      sha256:'c8b2f2cbd9bd5c1a2448c5df13b6c3edacb115bdb7c28fc1c04e6bd58bc66dc1'})]),
+  runtimeContracts:Object.freeze({...SOURCE603_ORIGINAL_DATA_PROFILE.runtimeContracts,
+    continuationStateContractSha256:'1bf039cc70f5aee16e1091756a5367d3af32ef2bbd3ae965a65c3305d533f2b5',
   }),
 });
 
@@ -950,6 +984,7 @@ const source599Code=fixedSource(SOURCE599_CODE_PROFILE);
 const source599OriginalData=fixedSource(SOURCE599_ORIGINAL_DATA_PROFILE);
 export const withSource601OriginalDataSource=fixedSource(SOURCE601_ORIGINAL_DATA_PROFILE);
 export const withSource603OriginalDataSource=fixedSource(SOURCE603_ORIGINAL_DATA_PROFILE);
+export const withSource604OriginalDataSource=fixedSource(SOURCE604_ORIGINAL_DATA_PROFILE);
 export function assertSource599CodeSourceSelected(){
   assert.equal(arguments.length,0,'No caller-selected599 CODE source');
   const source=SOURCE599_CODE_SOURCE_PROVENANCE;

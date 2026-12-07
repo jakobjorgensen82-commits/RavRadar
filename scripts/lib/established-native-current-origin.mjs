@@ -30,7 +30,8 @@ import { assertAuthenticatedFrozen584Snapshot } from './authenticated-frozen584-
 import { withAuthenticated584PredecessorSource } from '../check-account-statistics-assistant-predecessor-source.mjs';
 import { assertAuthenticatedFrozen585Snapshot } from './authenticated-frozen585-predecessor.mjs';
 import { withAuthenticated585PredecessorSource } from '../check-native-original-continuity-predecessor-source.mjs';
-import { SOURCE601_ORIGINAL_DATA_PROFILE } from '../check-assistant-later-h0-predecessor-source.mjs';
+import { SOURCE601_ORIGINAL_DATA_PROFILE, SOURCE603_ORIGINAL_DATA_PROFILE, SOURCE604_ORIGINAL_DATA_PROFILE }
+  from '../check-assistant-later-h0-predecessor-source.mjs';
 
 import {readAuthenticatedFrozen586Predecessor,assertAuthenticatedFrozen586Snapshot,
   readAuthenticatedFrozen587Predecessor,assertAuthenticatedFrozen587Snapshot,
@@ -41,7 +42,7 @@ import {readAuthenticatedFrozen586Predecessor,assertAuthenticatedFrozen586Snapsh
   readAuthenticatedSource597Predecessor,assertAuthenticatedSource597Snapshot,assertAuthenticatedSource597SnapshotFresh,
   readAuthenticatedSource598Predecessor,assertAuthenticatedSource598Snapshot,assertAuthenticatedSource598SnapshotFresh,
   readAuthenticatedSource599Predecessor,assertAuthenticatedSource599Snapshot,assertAuthenticatedSource599SnapshotFresh,
-  source601OriginalPredecessor}
+  source601OriginalPredecessor,source603OriginalPredecessor,source604OriginalPredecessor}
   from './authenticated-frozen586-predecessor.mjs';
 
 export const ESTABLISHED_NATIVE_CURRENT_SEMANTIC_CONTRACT = 'established-native-current-continuation-v1';
@@ -75,13 +76,18 @@ const ASSISTANT_AFTER599_PARENT=Object.freeze({
   reader:Object.freeze({read:readAuthenticatedSource599Predecessor,
     snapshot:assertAuthenticatedSource599Snapshot,fresh:assertAuthenticatedSource599SnapshotFresh}),
 });
-const ASSISTANT_AFTER601_PARENT=Object.freeze({
-  family:'601',
-  binding:Object.freeze({I:SOURCE601_ORIGINAL_DATA_PROFILE.integrated,C:SOURCE601_ORIGINAL_DATA_PROFILE.candidate,
-    T:SOURCE601_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256}),
-  reader:source601OriginalPredecessor,
-});
-const ASSISTANT_LATER_PARENTS=Object.freeze([ASSISTANT_AFTER599_PARENT,ASSISTANT_AFTER601_PARENT]);
+function fixedAssistantOriginParent(family,profile,reader){
+  return Object.freeze({family,reader,binding:Object.freeze({
+    I:profile.integrated,C:profile.candidate,T:profile.runtimeContracts.continuationStateContractSha256,
+  })});
+}
+const ASSISTANT_AFTER601_PARENT=fixedAssistantOriginParent('601',SOURCE601_ORIGINAL_DATA_PROFILE,source601OriginalPredecessor);
+const ASSISTANT_LATER_PARENTS=Object.freeze([
+  ASSISTANT_AFTER599_PARENT,
+  ASSISTANT_AFTER601_PARENT,
+  fixedAssistantOriginParent('603',SOURCE603_ORIGINAL_DATA_PROFILE,source603OriginalPredecessor),
+  fixedAssistantOriginParent('604',SOURCE604_ORIGINAL_DATA_PROFILE,source604OriginalPredecessor),
+]);
 const KIND = 'PRIVATE_ESTABLISHED_NATIVE_CURRENT_ORIGIN';
 const SHA = /^[a-f0-9]{64}$/, HEAD = /^[a-f0-9]{40}$/;
 const MB = 1024 * 1024, MAX_ATTEST = 16 * 1024, MAX_CONDITIONS = 256 * MB;
@@ -1340,6 +1346,11 @@ export function assertAssistantAfter599OriginParentMetadata(descriptor,checkpoin
 export function assertAssistantAfter601OriginParentMetadata(descriptor,checkpoint){
   return assertAssistantLaterOriginParentMetadata(ASSISTANT_AFTER601_PARENT,descriptor,checkpoint);
 }
+export function assertEstablishedLaterOriginParentMetadata(descriptor,checkpoint){
+  const parent=assistantLaterOriginParent(descriptor?.modelBinding);
+  need(arguments.length===2&&parent!==undefined,'UNSUPPORTED_ATTESTED_FAMILY');
+  return assertAssistantLaterOriginParentMetadata(parent,descriptor,checkpoint);
+}
 export function assertAssistantAfter598OriginTarget(descriptor,target){
   need(arguments.length===2&&isAssistantAfter598OriginParentBinding(descriptor?.modelBinding)
     &&descriptor.contractHashes?.continuationStateContractSha256===ASSISTANT_AFTER598_ORIGINAL598.T,'598_FIXED_ORIGINAL_BINDING');
@@ -1360,6 +1371,11 @@ export function assertAssistantAfter599OriginTarget(descriptor,target){
 export function assertAssistantAfter601OriginTarget(descriptor,target){
   need(arguments.length===2,'601_FIXED_ORIGINAL_BINDING');
   return assertAssistantLaterOriginTarget(ASSISTANT_AFTER601_PARENT,descriptor,target);
+}
+export function assertEstablishedLaterOriginTarget(descriptor,target){
+  const parent=assistantLaterOriginParent(descriptor?.modelBinding);
+  need(arguments.length===2&&parent!==undefined,'UNSUPPORTED_ATTESTED_FAMILY');
+  return assertAssistantLaterOriginTarget(parent,descriptor,target);
 }
 async function readAssistantFrozen598LaterOrigin({descriptor,before,request,conditions,central,parts,currentSource}){
   // En uændret598-model kan ikke aktivere overgangen. Den normale controller
@@ -1410,12 +1426,12 @@ async function readAssistantLaterOrigin(parent,{descriptor,before,request,condit
   const familyError=reason=>parent.family+'_'+reason;
   need(assistantLaterOriginParent(descriptor.modelBinding)===parent
     &&currentSource.integrated!==parent.binding.I,familyError('FAMILY'));
-  assertAssistantLaterOriginTarget(parent,descriptor,process.env.RAVRADAR_PRODUCTION_TARGET_HOUR);
+  assertEstablishedLaterOriginTarget(descriptor,process.env.RAVRADAR_PRODUCTION_TARGET_HOUR);
   const original=await parent.reader.read();
   const snapshot=parent.reader.snapshot(original);
   need(same(snapshot.descriptor,descriptor)&&same(snapshot.centralContract,central),familyError('ORIGINAL_CHANGED'));
   const contracts=await privateRuntimeContractHashes(),I=ravScoreModelBinding(),C=candidateBinding();
-  assertAssistantLaterOriginParentMetadata(parent,descriptor,snapshot.checkpoint);
+  assertEstablishedLaterOriginParentMetadata(descriptor,snapshot.checkpoint);
   need(I.modelBundleSha256===currentSource.integrated&&C.modelBundleSha256===currentSource.candidate
     &&contracts.continuationStateContractSha256===currentSource.continuation
     &&C.modelBundleSha256!==snapshot.checkpoint.candidateGRollbackCompanion.modelBinding.modelBundleSha256

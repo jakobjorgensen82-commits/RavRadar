@@ -1,3 +1,9 @@
+## 89.362 — Strøm fra Copernicus i Østersøen
+
+Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611.
+
+De to strømkomponenter skal komme fra samme modeltime, vandcelle og dybdelag. En prøve med data fra overfladen vises med den tilhørende kvalitet. Den gemte strømhistorik bevarer oplysninger om den modeludgave, der leverede data. En ny prognose kan bygge videre på den senest gemte 4.0.603-prognose ved en senere prognosetime.
+
 ## 89.361 — Vandtemperatur fra Copernicus i Østersøen
 
 RavRadar kan hente vandtemperatur fra det øverste lag i Copernicus’ nye Østersøserie. Laget ligger cirka 0,50 meter nede. Læseren kræver, at havmasken og temperaturen bruger det samme verificerede lag, og at cellen er godkendt som vand.
@@ -353,13 +359,13 @@ Dette er en forberedt kildeændring. Kodekvalifikation, faktisk fjernelse, maila
 Den nye V4-kandidat vælger normale mål fra PR'ens faktiske merge-base til dens præcise head. Før tidligere godkendte områder kan genbruges, kvalificerer den den mergede bases faktiske producent, job, hele typede kvittering, træ og afsluttende upload samt senere negativ evidens. Den normale forbruger udføres på basens rigtige Git-checkout; kandidaten gendannes og kontrolleres bagefter. En verificeret direkte sammenfatning hindrer rekursiv genåbning af hele forfaderkæden. V3 beholder sin oprindelige kumulative betydning. Manglende eller udløbet basekvittering vælger kendte kumulative mål; konkret FAIL, modstrid eller ukendt kvalifikation stopper. PostgreSQL og C/I/T kvalificeres fortsat selvstændigt mod deres autentiske, uændrede input; ingen ny databaseprøve påstås.
 
 <!-- ravradar-derived-source-bindings-v1:begin -->
-## Afledt kildeidentitet — RavScore 4.0.604
+## Afledt kildeidentitet — RavScore 4.0.605
 
-4.0.604 er låst med `modelContractSha256=a226e7d10f5c9fa94e122c0e4e3dc1367f1d5e44e763593e4568ac8a3ed1b14b` og `modelBundleSha256=44f1d7b74f8315b951f1a596eb7f65daa19f2f3156dd0156d05ba6f8621e91f5` over 92 kanonisk normaliserede transitive implementeringsfiler og de deklarerede forbrugere.
+4.0.605 er låst med `modelContractSha256=a226e7d10f5c9fa94e122c0e4e3dc1367f1d5e44e763593e4568ac8a3ed1b14b` og `modelBundleSha256=9526f95fdd939130743a299ff0c3b67be3ee0de2395825bf5fd52e67c36d0962` over 92 kanonisk normaliserede transitive implementeringsfiler og de deklarerede forbrugere.
 
-Inaktiv Candidate G: `modelContractSha256=c73dac1b4376005e792580791d84eb79c9370e905a2a7fd0bdee857506a20cf8` og `modelBundleSha256=0791208ef050f39474b0d1fe1134db1dd0781873855bca08c3e626ebddd09279` over 93 transitive filer.
+Inaktiv Candidate G: `modelContractSha256=c73dac1b4376005e792580791d84eb79c9370e905a2a7fd0bdee857506a20cf8` og `modelBundleSha256=098fcdd38da8351da5a978d622ca15bf2ec169eb4382825b3f7e6330e6c8b93a` over 93 transitive filer.
 
-Fortsættelse: `continuationStateContractSha256=1bf039cc70f5aee16e1091756a5367d3af32ef2bbd3ae965a65c3305d533f2b5` (`1bf039cc…`) over 12 normaliserede kildefiler med `utf8-bomless-lf-v2`.
+Fortsættelse: `continuationStateContractSha256=e718449d8dc4ee9941780ef669080b66d27d648e94fa6dc5022056723a7e057e` (`e718449d…`) over 12 normaliserede kildefiler med `utf8-bomless-lf-v2`.
 
 Autoriteten er version.json.releaseContract.modelBindings og de aktuelle genererede manifester. Dette er afledt kildeidentitet. Identiteten beviser ikke i sig selv PostgreSQL-kvalifikation, installation eller offentlig levering. Tidligere daterede oplysninger nedenfor er historik.
 <!-- ravradar-derived-source-bindings-v1:end -->
@@ -2712,7 +2718,7 @@ En særskilt, dokumenteret Storage-formatkant rettes samtidig: immutable upload 
 
 # RavRadar Håndbog
 
-**Håndbogsversion:** 4.0.604
+**Håndbogsversion:** 4.0.605
 
 **Lokal kildebinding — 29. oktober 2026, RavScore 4.0.591, ikke installeret:** Den integrerede model er offentlig som modeltype under den særskilt leverede 4.0.590. Den nye assistentefterfølger er lokalt udstedt og er endnu ikke samlet kvalificeret, installeret eller offentliggjort.
 

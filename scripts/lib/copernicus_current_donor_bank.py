@@ -21,7 +21,7 @@ from .copernicus_current import (
 )
 from .copernicus_target_identity import target_fingerprint
 from .copernicus_current_source_stage import (
-    admission_policy_sha256, merge_positive_admissions,
+    admission_policy_sha256, historical_admission_policy_sha256, merge_positive_admissions,
     original_stage_positive_evidence, select_source_order_admissible_records,
     stage_positive_evidence, validate_positive_admissions,
 )
@@ -79,10 +79,12 @@ def _manifest(shadow: dict[str, Any], positive: dict[str, Any]) -> dict[str, Any
 def _validate_control(document: Any, *, targets: list[dict[str, Any]]) -> dict[str, Any]:
     if not isinstance(document, dict) or set(document) != BANK_FIELDS:
         raise ValueError("COPERNICUS_DONOR_BANK_ENVELOPE_INVALID")
+    historical_policy = historical_admission_policy_sha256()
+    policy = document["admissionPolicySha256"]
     if (type(document["schemaVersion"]) is not int or document["schemaVersion"] != 1
         or document["kind"] != BANK_KIND or document["contractId"] != BANK_CONTRACT
         or document["targetRegistrySha256"] != target_fingerprint(targets)
-        or document["admissionPolicySha256"] != admission_policy_sha256()
+        or policy not in (historical_policy, admission_policy_sha256())
         or not valid_sha256(document["bankSha256"])
         or document["controlSha256"] != canonical_sha256(_control_payload(document))
         or document["manifestSha256"] != canonical_sha256(document["manifest"])):
@@ -126,6 +128,10 @@ def _validate_control(document: Any, *, targets: list[dict[str, Any]]) -> dict[s
     validate_positive_admissions(document["positiveAdmissions"], document["admissionAttempts"],
                                  records=manifest["records"], acquisitions=manifest["acquisitions"],
                                  targets=targets)
+    if policy == historical_policy and any(
+        row["admissionPolicySha256"] != historical_policy for row in document["positiveAdmissions"]
+    ):
+        raise ValueError("COPERNICUS_DONOR_HISTORICAL_CERTIFICATE_POLICY_INVALID")
     masks = document["sourceMasks"]
     if not isinstance(masks, list):
         raise ValueError("COPERNICUS_DONOR_MASKS_INVALID")
@@ -152,6 +158,11 @@ def validate_copernicus_donor_bank(document: Any, *, targets: list[dict[str, Any
     if bank["bankSha256"] != canonical_sha256({key: value for key, value in bank.items() if key != "bankSha256"}):
         raise ValueError("COPERNICUS_DONOR_BANK_CONTENT_INVALID")
     shadow = validate_shadow(bank["shadow"], {row["partId"]: row for row in targets}, require_collection=False)
+    if bank["admissionPolicySha256"] == historical_admission_policy_sha256() and any(
+        row["datasetVersion"] != COPERNICUS_SOURCE_CONTRACTS[row["source"]][2]
+        for row in shadow["acquisitions"]
+    ):
+        raise ValueError("COPERNICUS_DONOR_HISTORICAL_ACQUISITION_POLICY_INVALID")
     if bank["manifest"] != _manifest(shadow, bank):
         raise ValueError("COPERNICUS_DONOR_BANK_LEAF_MEMBERSHIP_INVALID")
     validate_positive_admissions(bank["positiveAdmissions"], bank["admissionAttempts"],
@@ -375,12 +386,15 @@ def recover_copernicus_donor_bank(document: Any, *, targets: list[dict[str, Any]
             raw_acquisitions.setdefault(row["acquisitionId"], []).append(row)
     acquisitions = {}
     validated_acquisitions = {}
+    historical = bank["admissionPolicySha256"] == historical_admission_policy_sha256()
     for key, expected in expected_acquisitions.items():
         candidates = raw_acquisitions.get(key, [])
         try:
             if len(candidates) != 1:
                 raise ValueError("Missing or duplicate original acquisition")
             validated = _validate_acquisition(candidates[0])
+            if historical and validated["datasetVersion"] != COPERNICUS_SOURCE_CONTRACTS[validated["source"]][2]:
+                raise ValueError("Acquisition belongs to a later donor policy")
             if any(candidates[0][field] != expected[field] for field in MANIFEST_ACQUISITION_FIELDS):
                 raise ValueError("Acquisition differs from original membership")
             validated_acquisitions[key] = validated

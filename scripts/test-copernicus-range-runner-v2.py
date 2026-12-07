@@ -98,23 +98,19 @@ def check_operational_rotation_cadence() -> None:
             acquisition = REFERENCE + timedelta(minutes=15 * quarter + 7, seconds=19)
             for source, shards in shards_by_source.items():
                 count = len(shards)
-                # Hourly service at an unchanged quarter must visit EVERY head,
-                # not just the even half of the 34-shard Baltic queue.
-                hourly_heads = [head_by_source(acquisition + timedelta(hours=hour))[source]
-                                for hour in range(count)]
-                assert set(hourly_heads) == set(range(count))
+                # The ordinary four-hour schedule must cover every head,
+                # including the even-length Baltic queue.
+                slot_heads = [head_by_source(acquisition + timedelta(hours=4 * slot))[source]
+                              for slot in range(count)]
+                assert set(slot_heads) == set(range(count))
                 assert all((second - first) % count == 1
-                           for first, second in zip(hourly_heads, hourly_heads[1:]))
-                # Quarter-hour service spreads across four bands, including
-                # starts on each quarter and passage through UTC hour boundaries.
-                run_count = 4 * ((count + 3) // 4 + 1)
-                quarter_heads = [head_by_source(acquisition + timedelta(minutes=15 * step))[source]
-                                 for step in range(run_count)]
-                assert set(quarter_heads) == set(range(count))
-                assert len(set(quarter_heads[:4])) == 4
-                # The forecast reference stays REFERENCE; a +15min retry is
-                # ordered by acquisition time and therefore moves immediately.
-                assert quarter_heads[0] != quarter_heads[1]
+                           for first, second in zip(slot_heads, slot_heads[1:]))
+                # Variation in the DMI run time must leave the head alone
+                # until the same four-hour UTC boundary as the next cron slot.
+                before_boundary = REFERENCE + timedelta(hours=3, minutes=59, seconds=59)
+                after_boundary = before_boundary + timedelta(seconds=1)
+                assert head_by_source(before_boundary)[source] == slot_heads[0]
+                assert head_by_source(after_boundary)[source] == slot_heads[1]
             ordered = order_at(acquisition)
             assert ordered == order_at(acquisition, reverse=True)
             assert [row["product"]["source"] for row in ordered[:18]] == [
@@ -134,7 +130,7 @@ def check_operational_rotation_cadence() -> None:
                 heads = head_by_source(base)
                 for source, shards in shards_by_source.items():
                     count = len(shards)
-                    expected = (int(base.timestamp() // 3600) + count // 4 + outer + github - 1) % count
+                    expected = (int(base.timestamp() // (4 * 3600)) + outer + github - 1) % count
                     assert heads[source] == expected
         for bad in (0, -1, True, "34"):
             try:
@@ -471,6 +467,7 @@ with tempfile.TemporaryDirectory(prefix="ravradar-copernicus-range-runner-") as 
     (shim_folder / "copernicusmarine.py").write_text(
         "import os\n"
         "from types import SimpleNamespace\n"
+        "class DatasetUpdating(RuntimeError):\n    pass\n"
         "def subset(**kwargs):\n"
         "    if kwargs['dataset_id'].startswith('cmems_mod_nws'):\n"
         "        if kwargs['start_datetime'].isoformat() == os.environ['TEST_FAILED_START']:\n"

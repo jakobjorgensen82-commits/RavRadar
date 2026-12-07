@@ -18,13 +18,13 @@ from pathlib import Path
 from typing import Any
 
 from lib.copernicus_current import (
-    COPERNICUS_SOURCE_CONTRACTS,
     DMI_VERIFIER_CONTRACT_ID,
     OPERATIONAL_SEAL_CONTRACT_ID,
     RECORD_PROJECTION_CONTRACT_ID,
     MODEL_REFERENCE_PROJECTION_CONTRACT_ID,
     SELECTION_POLICY_ID,
     canonical_sha256,
+    copernicus_source_contract,
     file_sha256,
     live_record_projection_sha256,
     validate_shadow,
@@ -332,7 +332,9 @@ def copernicus_entries(
         if target is None:
             raise RuntimeError("COPERNICUS_CLOSURE_RECORD_INVALID")
         source = acquisition["source"]
-        product_id, dataset_id, dataset_version = COPERNICUS_SOURCE_CONTRACTS[source]
+        product_id, dataset_id, dataset_version = copernicus_source_contract(
+            source, acquisition["datasetVersion"],
+        )
         grid = canonical_point(row["gridPoint"])
         distance = float(row["distanceKm"])
         depth = float(row["verticalLayerM"])
@@ -399,7 +401,9 @@ def copernicus_entries(
             if target is None:
                 raise RuntimeError("COPERNICUS_ADVISORY_RECORD_INVALID")
             source = acquisition["source"]
-            product_id, dataset_id, dataset_version = COPERNICUS_SOURCE_CONTRACTS[source]
+            product_id, dataset_id, dataset_version = copernicus_source_contract(
+                source, acquisition["datasetVersion"],
+            )
             depth = float(row["verticalLayerM"])
             entry = {
                 "recordProjectionContractId": RECORD_PROJECTION_CONTRACT_ID,

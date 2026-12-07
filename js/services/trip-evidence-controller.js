@@ -1,6 +1,6 @@
-import { openTripEvidenceDialog } from '../ui/trip-evidence-dialog.js?v=4.0.604&trip-test=20261125&trip-hour=20261129';
-import { t } from '../i18n.js?v=4.0.604';
-import { authIdentityEpoch, currentSession } from './auth-service.js?v=4.0.604&auth-tabs=20261129';
+import { openTripEvidenceDialog } from '../ui/trip-evidence-dialog.js?v=4.0.605&trip-test=20261125&trip-hour=20261129';
+import { t } from '../i18n.js?v=4.0.605';
+import { authIdentityEpoch, currentSession } from './auth-service.js?v=4.0.605&auth-tabs=20261129';
 import {
   beginTripEvidence,
   discardActiveTripEvidence,
@@ -8,8 +8,8 @@ import {
   loadActiveTripEvidence,
   listPendingTripEvidence,
   markTripEvidenceStopped
-} from './trip-evidence-store.js?v=4.0.604&trip-owner=20261129';
-import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.604&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
+} from './trip-evidence-store.js?v=4.0.605&trip-owner=20261129';
+import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.605&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
 
 export function createTripEvidenceController({ storage = null, openDialog = openTripEvidenceDialog, persist = null } = {}) {
   if (typeof openDialog !== 'function') throw new Error('Turformularen mangler.');

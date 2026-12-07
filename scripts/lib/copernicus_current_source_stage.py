@@ -51,32 +51,59 @@ SPATIAL_SHARD_LATITUDE_DEGREES = 0.75
 SPATIAL_SHARD_MAX_TARGETS = 24
 SPATIAL_SHARD_POLICY_ID = "fixed-grid-1.25lon-0.75lat-max24-v1"
 
-PINNED_PRODUCTS: tuple[dict[str, Any], ...] = (
-    {
-        "source": "copernicus-baltic-nemo",
-        "productId": "BALTICSEA_ANALYSISFORECAST_PHY_003_006",
-        "datasetId": "cmems_mod_bal_phy_anfc_PT1H-i",
-        "datasetVersion": "202411",
-        "minimumLongitude": 9.041582107543945,
-        "maximumLongitude": 30.208656311035156,
-        "minimumLatitude": 53.008296966552734,
-        "maximumLatitude": 65.8909912109375,
-        "targetMinimumLongitude": 8.94,
-        "targetMaximumLongitude": 16.0,
-    },
-    {
-        "source": "copernicus-nws-amm15",
-        "productId": "NWSHELF_ANALYSISFORECAST_PHY_004_013",
-        "datasetId": "cmems_mod_nws_phy-cur_anfc_1.5km-3D_PT1H-i",
-        "datasetVersion": "202511",
-        "minimumLongitude": -16.0,
-        "maximumLongitude": 13.0,
-        "minimumLatitude": 46.0,
-        "maximumLatitude": 62.74324035644531,
-        "targetMinimumLongitude": 7.5,
-        "targetMaximumLongitude": 9.5,
-    },
-)
+_BALTIC_202411 = {
+    "source": "copernicus-baltic-nemo",
+    "productId": "BALTICSEA_ANALYSISFORECAST_PHY_003_006",
+    "datasetId": "cmems_mod_bal_phy_anfc_PT1H-i",
+    "datasetVersion": "202411",
+    "minimumLongitude": 9.041582107543945,
+    "maximumLongitude": 30.208656311035156,
+    "minimumLatitude": 53.008296966552734,
+    "maximumLatitude": 65.8909912109375,
+    "targetMinimumLongitude": 8.94,
+    "targetMaximumLongitude": 16.0,
+}
+_BALTIC_202611 = {
+    **_BALTIC_202411,
+    "datasetVersion": "202611",
+    "minimumLongitude": 9.041532516479492,
+    "maximumLongitude": 30.20798683166504,
+    "minimumLatitude": 53.00829315185547,
+    "maximumLatitude": 65.89141845703125,
+}
+_AMM15_202511 = {
+    "source": "copernicus-nws-amm15",
+    "productId": "NWSHELF_ANALYSISFORECAST_PHY_004_013",
+    "datasetId": "cmems_mod_nws_phy-cur_anfc_1.5km-3D_PT1H-i",
+    "datasetVersion": "202511",
+    "minimumLongitude": -16.0,
+    "maximumLongitude": 13.0,
+    "minimumLatitude": 46.0,
+    "maximumLatitude": 62.74324035644531,
+    "targetMinimumLongitude": 7.5,
+    "targetMaximumLongitude": 9.5,
+}
+_HISTORICAL_PRODUCTS = (_BALTIC_202411, _AMM15_202511)
+PINNED_PRODUCTS: tuple[dict[str, Any], ...] = (_BALTIC_202611, _AMM15_202511)
+_PRODUCTS_BY_VERSION = {(row["source"], row["datasetVersion"]): row for row in (*PINNED_PRODUCTS, _BALTIC_202411)}
+
+
+def pinned_product_for_version(source: Any, dataset_version: Any) -> dict[str, Any] | None:
+    if not isinstance(source, str) or not isinstance(dataset_version, str):
+        return None
+    return _PRODUCTS_BY_VERSION.get((source, dataset_version))
+
+
+def source_attempt_product(attempt: Any, *, historical: bool = False) -> dict[str, Any] | None:
+    """Resolve an exact attempt version; only historical readers admit 202411."""
+    if not isinstance(attempt, dict):
+        return None
+    product = pinned_product_for_version(attempt.get("source"), attempt.get("datasetVersion"))
+    if (product is None or (not historical and product is _BALTIC_202411)
+        or any(attempt.get(key) != product[key] for key in ("productId", "datasetId"))):
+        return None
+    return product
+
 
 LEGACY_ATTEMPT_FIELDS = {
     "attemptId", "status", "productionReferenceAt", "acquisitionAt",
@@ -151,19 +178,43 @@ POSITIVE_ADMISSION_FIELDS = {
     "source", "targetRegistrySha256", "admissionPolicySha256",
     "sourceAttemptId", "prerequisiteAttemptId",
 }
-ADMISSION_CONTRACT_ID = "copernicus-record-bound-positive-admission-v1"
+LEGACY_ADMISSION_CONTRACT_ID = "copernicus-record-bound-positive-admission-v1"
+ADMISSION_CONTRACT_ID = "copernicus-record-bound-positive-admission-baltic-202611-v2"
 
 
-def admission_policy_sha256() -> str:
-    """Donor admission policy; pinned physical provider rules are unchanged."""
-    return canonical_sha256({
-        "contractId": ADMISSION_CONTRACT_ID,
+def _admission_policy(contract_id: str, products: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+    policy = {
+        "contractId": contract_id,
         "requestContractId": REQUEST_CONTRACT_ID,
         "selectionPolicyId": SELECTION_POLICY_ID,
         "candidateConflictPolicyId": CANDIDATE_CONFLICT_POLICY_ID,
         "spatialShardPolicyId": SPATIAL_SHARD_POLICY_ID,
-        "products": list(PINNED_PRODUCTS),
-    })
+        "products": list(products),
+    }
+    if contract_id == ADMISSION_CONTRACT_ID:
+        policy["balticTargetLatitudeBounds"] = [_BALTIC_202411["minimumLatitude"], _BALTIC_202411["maximumLatitude"]]
+    return policy
+
+
+_HISTORICAL_ADMISSION_POLICY_SHA256 = canonical_sha256(_admission_policy(LEGACY_ADMISSION_CONTRACT_ID, _HISTORICAL_PRODUCTS))
+_ACTIVE_ADMISSION_POLICY_SHA256 = canonical_sha256(_admission_policy(ADMISSION_CONTRACT_ID, PINNED_PRODUCTS))
+_ADMISSION_POLICY_PRODUCTS = {
+    _HISTORICAL_ADMISSION_POLICY_SHA256: {row["source"]: row for row in _HISTORICAL_PRODUCTS},
+    _ACTIVE_ADMISSION_POLICY_SHA256: {row["source"]: row for row in PINNED_PRODUCTS},
+}
+
+
+def admission_policy_sha256() -> str:
+    return _ACTIVE_ADMISSION_POLICY_SHA256
+
+
+def historical_admission_policy_sha256() -> str:
+    return _HISTORICAL_ADMISSION_POLICY_SHA256
+
+
+def supported_admission_policy_sha256(value: Any) -> bool:
+    """Permit the exact old and new envelopes for immutable donor reads."""
+    return isinstance(value, str) and value in _ADMISSION_POLICY_PRODUCTS
 
 
 class CopernicusSourceStageError(ValueError):
@@ -233,9 +284,11 @@ def eligible_target(target: dict[str, Any], product: dict[str, Any]) -> bool:
         or any(isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(float(item)) for item in point)
     ):
         raise CopernicusSourceStageError("Target point is invalid")
+    # Native request bounds may move without expanding or shrinking the target domain.
+    latitude_bounds = _BALTIC_202411 if product["source"] == SOURCE_ORDER_PREREQUISITE_SOURCE else product
     return bool(
         float(product["targetMinimumLongitude"]) <= float(point[0]) <= float(product["targetMaximumLongitude"])
-        and float(product["minimumLatitude"]) <= float(point[1]) <= float(product["maximumLatitude"])
+        and float(latitude_bounds["minimumLatitude"]) <= float(point[1]) <= float(latitude_bounds["maximumLatitude"])
     )
 
 
@@ -457,6 +510,7 @@ def _validate_attempt(
             )
     rebuilt_acquisition = make_acquisition(
         source=product["source"],
+        dataset_version=product["datasetVersion"],
         acquisition_at=acquisition_at,
         request_start_at=_time(attempt["requestStartAt"], "Attempt request start", exact_hour=True),
         request_end_at=_time(attempt["requestEndAt"], "Attempt request end", exact_hour=True),
@@ -496,10 +550,9 @@ def validate_positive_admissions(
     """
     if not isinstance(admissions, list) or not isinstance(witnesses, list):
         raise CopernicusSourceStageError("Positive admission arrays are malformed")
-    products = {row["source"]: row for row in PINNED_PRODUCTS}
     witness_by_id: dict[str, dict[str, Any]] = {}
     for raw in witnesses:
-        product = products.get(raw.get("source")) if isinstance(raw, dict) else None
+        product = source_attempt_product(raw, historical=True)
         if product is None:
             raise CopernicusSourceStageError("Positive witness product is unknown")
         witness = _validate_attempt(
@@ -524,7 +577,6 @@ def validate_positive_admissions(
     acquisitions_by_id = {row["acquisitionId"]: row for row in acquisitions}
     targets_by_id = {row["partId"]: row for row in targets}
     registry_sha = target_fingerprint(targets)
-    policy_sha = admission_policy_sha256()
     used_witnesses: set[str] = set()
     seen_records: set[str] = set()
     for raw in admissions:
@@ -534,6 +586,11 @@ def validate_positive_admissions(
         source_witness = witness_by_id.get(certificate["sourceAttemptId"])
         if record is None or acquisition is None:
             raise CopernicusSourceStageError("Positive admission is detached from its tuple")
+        policy_sha = certificate["admissionPolicySha256"]
+        if not supported_admission_policy_sha256(policy_sha):
+            raise CopernicusSourceStageError("Positive admission policy is unknown")
+        products = _ADMISSION_POLICY_PRODUCTS[policy_sha]
+        source_product = products.get(acquisition["source"])
         pair = (certificate["partId"], certificate["validTime"])
         if (
             certificate["recordId"] in seen_records
@@ -541,21 +598,24 @@ def validate_positive_admissions(
             or pair != (record["partId"], record["validTime"])
             or certificate["source"] != acquisition["source"]
             or certificate["targetRegistrySha256"] != registry_sha
-            or certificate["admissionPolicySha256"] != policy_sha
+            or source_product is None
+            or acquisition.get("datasetVersion", source_product["datasetVersion"]) != source_product["datasetVersion"]
             or certificate["admissionId"] != canonical_sha256({
                 key: value for key, value in certificate.items() if key != "admissionId"
             })
         ):
             raise CopernicusSourceStageError("Positive admission tuple/policy binding is invalid")
         target = targets_by_id.get(pair[0])
-        if target is None or not eligible_target(target, products[acquisition["source"]]):
+        if target is None or not eligible_target(target, source_product):
             raise CopernicusSourceStageError("Positive admission target is outside its product")
         prerequisite_id = certificate["prerequisiteAttemptId"]
+        baltic = products[SOURCE_ORDER_PREREQUISITE_SOURCE]
         needs_baltic = (acquisition["source"] == SOURCE_ORDER_SELECTED_SOURCE
-                        and eligible_target(target, products[SOURCE_ORDER_PREREQUISITE_SOURCE]))
+                        and eligible_target(target, baltic))
         if source_witness is not None:
             if (source_witness["acquisitionId"] != acquisition["acquisitionId"]
                 or source_witness["source"] != acquisition["source"]
+                or source_witness["datasetVersion"] != source_product["datasetVersion"]
                 or pair not in witness_pairs[source_witness["attemptId"]]):
                 raise CopernicusSourceStageError("Positive source witness is detached")
             used_witnesses.add(source_witness["attemptId"])
@@ -566,6 +626,7 @@ def validate_positive_admissions(
             if (
                 prerequisite is None
                 or prerequisite["source"] != SOURCE_ORDER_PREREQUISITE_SOURCE
+                or prerequisite["datasetVersion"] != baltic["datasetVersion"]
                 or pair not in witness_pairs[prerequisite_id]
                 or prerequisite["productionReferenceAt"] != source_witness["productionReferenceAt"]
                 or _time(prerequisite["acquisitionAt"], "Prerequisite acquisition")
@@ -592,6 +653,40 @@ def merge_positive_admissions(
     positive_admissions: list[dict[str, Any]] | None = None,
     admission_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    return _merge_positive_admissions(
+        records=records, acquisitions=acquisitions, targets=targets, attempts=attempts,
+        positive_admissions=positive_admissions, admission_attempts=admission_attempts,
+        policy_sha=admission_policy_sha256(),
+    )
+
+
+def historical_positive_admissions_from_attempts(
+    *,
+    records: list[dict[str, Any]],
+    acquisitions: list[dict[str, Any]],
+    targets: list[dict[str, Any]],
+    attempts: list[dict[str, Any]],
+    positive_admissions: list[dict[str, Any]] | None = None,
+    admission_attempts: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Project only positive proof from an already authenticated 202411 journal."""
+    return _merge_positive_admissions(
+        records=records, acquisitions=acquisitions, targets=targets, attempts=attempts,
+        positive_admissions=positive_admissions, admission_attempts=admission_attempts,
+        policy_sha=historical_admission_policy_sha256(),
+    )
+
+
+def _merge_positive_admissions(
+    *,
+    records: list[dict[str, Any]],
+    acquisitions: list[dict[str, Any]],
+    targets: list[dict[str, Any]],
+    attempts: list[dict[str, Any]],
+    positive_admissions: list[dict[str, Any]] | None,
+    admission_attempts: list[dict[str, Any]] | None,
+    policy_sha: str,
+) -> dict[str, Any]:
     """Keep exact existing certificates; mint only acquisition-bound new ones.
 
     Old witnesses are exclusively for their existing certificates. They are
@@ -608,7 +703,7 @@ def merge_positive_admissions(
     certificates = {row["recordId"]: row for row in retained}
     source_attempts: dict[str, list[dict[str, Any]]] = {}
     baltic_by_pair: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    product_by_source = {row["source"]: row for row in PINNED_PRODUCTS}
+    product_by_source = _ADMISSION_POLICY_PRODUCTS[policy_sha]
     for raw in attempts:
         product = product_by_source.get(raw.get("source"))
         if product is None:
@@ -626,7 +721,6 @@ def merge_positive_admissions(
     target_by_id = {row["partId"]: row for row in targets}
     acquisition_by_id = {row["acquisitionId"]: row for row in acquisitions}
     registry_sha = target_fingerprint(targets)
-    policy_sha = admission_policy_sha256()
     for record in records:
         if record["recordId"] in certificates:
             continue
@@ -689,8 +783,9 @@ def project_positive_evidence(positive: dict[str, Any], required_pairs: list[dic
 
 
 def _validate_stage_positive(stage: dict[str, Any], shadow: dict[str, Any],
-                             targets: list[dict[str, Any]]) -> None:
-    if stage.get("admissionPolicySha256") != admission_policy_sha256():
+                             targets: list[dict[str, Any]], *,
+                             policy_sha: str = _ACTIVE_ADMISSION_POLICY_SHA256) -> None:
+    if stage.get("admissionPolicySha256") != policy_sha:
         raise CopernicusSourceStageError("Positive admission policy binding differs")
     validate_positive_admissions(stage.get("positiveAdmissions"), stage.get("admissionAttempts"),
                                  records=shadow["records"], acquisitions=shadow["acquisitions"],
@@ -746,7 +841,10 @@ def original_stage_positive_evidence(
                       for row in _canonical_pairs(attempt.get("requestedPairs"), "Original attempt pairs")}
     # Legacy ordering is source/shard only. Individual immutable attempts are
     # validated before migration to the new deterministic effective journal.
-    product_by_source = {row["source"]: row for row in PINNED_PRODUCTS}
+    policy_sha = stage.get("admissionPolicySha256") if version == current else historical_admission_policy_sha256()
+    if not supported_admission_policy_sha256(policy_sha):
+        raise CopernicusSourceStageError("Original source journal policy is unknown")
+    product_by_source = _ADMISSION_POLICY_PRODUCTS[policy_sha]
     attempts = [_validate_attempt(attempt, reference=reference, required_set=original_pairs,
                                   targets=targets, product=product_by_source[attempt["source"]],
                                   acquisitions=shadow["acquisitions"])
@@ -754,10 +852,10 @@ def original_stage_positive_evidence(
     if len({row["attemptId"] for row in attempts}) != len(attempts):
         raise CopernicusSourceStageError("Original attempts are duplicated")
     if version == current:
-        _validate_stage_positive(stage, shadow, targets)
-    positive = merge_positive_admissions(
+        _validate_stage_positive(stage, shadow, targets, policy_sha=policy_sha)
+    positive = _merge_positive_admissions(
         records=shadow["records"], acquisitions=shadow["acquisitions"], targets=targets,
-        attempts=attempts, **stage_positive_evidence(stage),
+        attempts=attempts, policy_sha=policy_sha, **stage_positive_evidence(stage),
     )
     return positive, attempts
 
@@ -772,7 +870,7 @@ def _derive_products(
     for product in PINNED_PRODUCTS:
         eligible_ids = {str(row["partId"]) for row in targets if eligible_target(row, product)}
         domain_pairs = [row for row in required_pairs if row["partId"] in eligible_ids]
-        source_attempts = [row for row in attempts if row["source"] == product["source"]]
+        source_attempts = [row for row in attempts if source_attempt_product(row) is product]
         attempted_pairs = sorted(
             [{"partId": part_id, "validTime": valid_time}
              for part_id, valid_time in {
@@ -818,7 +916,7 @@ def _source_order_evidence(
     )
     admission_by_record = {row["recordId"]: row for row in positive_admissions or []}
     current_attempt_ids = {row["attemptId"] for row in attempts
-                           if row["source"] == SOURCE_ORDER_PREREQUISITE_SOURCE
+                           if source_attempt_product(row) is baltic
                            and row["productionReferenceAt"] == utc_iso(production_reference_at)}
 
     evidence: list[dict[str, Any]] = []
@@ -984,10 +1082,9 @@ def _validate_attempts(
 ) -> list[dict[str, Any]]:
     if not isinstance(attempts_raw, list):
         raise CopernicusSourceStageError("Copernicus source-stage attempts are malformed")
-    product_by_source = {row["source"]: row for row in PINNED_PRODUCTS}
     attempts: list[dict[str, Any]] = []
     for raw in attempts_raw:
-        product = product_by_source.get(str(raw.get("source") or "")) if isinstance(raw, dict) else None
+        product = source_attempt_product(raw)
         if product is None:
             raise CopernicusSourceStageError("Copernicus source-stage contains an unknown product")
         attempts.append(_validate_attempt(
@@ -1252,7 +1349,8 @@ def rebase_source_stage_progress(
     current_pairs = {(row["partId"], row["validTime"]) for row in registry["operationalRequiredPairs"]}
     acquisition_ids = {row["acquisitionId"] for row in shadow["acquisitions"]}
     retained = [attempt for attempt in original_attempts if
-        any((pair["partId"], pair["validTime"]) in current_pairs for pair in attempt["requestedPairs"])
+        source_attempt_product(attempt) is not None
+        and any((pair["partId"], pair["validTime"]) in current_pairs for pair in attempt["requestedPairs"])
         and 0 <= (reference - _time(attempt["productionReferenceAt"], "Attempt reference")).total_seconds()
             <= FUTURE_ACQUISITION_FRESHNESS_HOURS * 3600
         and abs((reference - _time(attempt["acquisitionAt"], "Attempt acquisition")).total_seconds())

@@ -7,7 +7,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {FROZEN590_CODE_SOURCE_PROVENANCE,assertFrozen590CodeSourceSelected,
   FROZEN591_CODE_SOURCE_PROVENANCE,assertFrozen591CodeSourceSelected,assertSource597CodeSourceSelected,assertSource598CodeSourceSelected,assertSource599CodeSourceSelected,
-  SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE}
+  SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}
   from '../check-assistant-later-h0-predecessor-source.mjs';
 import {NATIVE_ORIGINAL_CONTINUITY_BINDING,NATIVE_ORIGINAL_CONTINUITY_OUTPUT,
   readNativeOriginalContinuityCanonicalSource,nativeOriginalContinuityDefinition}
@@ -113,7 +113,7 @@ export async function readAssistantLaterH0CanonicalSource(options){
   return readFixedCanonicalSource(ISSUED587_SOURCE,options,pins,migration);
 }
 async function readFixedCanonicalSource(profile,options,pins,migration){
-  assert(profile===ISSUED587_SOURCE||profile===PUBLIC587_SUCCESSOR_SOURCE||profile===PUBLIC588_SUCCESSOR_SOURCE||profile===PUBLIC590_SUCCESSOR_SOURCE||profile===PUBLIC591_SUCCESSOR_SOURCE||profile===INSTALLED593_ORIGINAL591_SOURCE||profile===SCALAR597_LATER_H0_SOURCE||profile===ASSISTANT_AFTER597_SOURCE||profile===ASSISTANT_AFTER598_SOURCE||profile===ASSISTANT_AFTER599_SOURCE||profile===ASSISTANT_AFTER601_SOURCE||profile===BALTIC_TEMPERATURE_SOURCE,'ASSISTANT_SUCCESSOR_UNKNOWN_SOURCE_PROFILE');
+  assert(profile===ISSUED587_SOURCE||profile===PUBLIC587_SUCCESSOR_SOURCE||profile===PUBLIC588_SUCCESSOR_SOURCE||profile===PUBLIC590_SUCCESSOR_SOURCE||profile===PUBLIC591_SUCCESSOR_SOURCE||profile===INSTALLED593_ORIGINAL591_SOURCE||profile===SCALAR597_LATER_H0_SOURCE||profile===ASSISTANT_AFTER597_SOURCE||profile===ASSISTANT_AFTER598_SOURCE||profile===ASSISTANT_AFTER599_SOURCE||profile===ASSISTANT_AFTER601_SOURCE||profile===BALTIC_TEMPERATURE_SOURCE||profile===BALTIC_CURRENT_SOURCE,'ASSISTANT_SUCCESSOR_UNKNOWN_SOURCE_PROFILE');
   let migrationsDirectory=path.join(ROOT,'supabase/migrations');
   if(options!==undefined){assert(options&&Object.getPrototypeOf(options)===Object.prototype);
     assert.deepEqual(Object.keys(options),['migrationsDirectory']);assert(path.isAbsolute(options.migrationsDirectory));
@@ -1411,4 +1411,86 @@ export const INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR=Object.freeze({
   },
 });
 
-export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+export const BALTIC_CURRENT_ALIASES=Object.freeze([
+  Object.freeze({name:'ravradar_ravscore_checkpoint_ask604_state_valid',signature:'(jsonb,text)'}),
+  Object.freeze({name:'ravradar_ravscore_checkpoint_ask604_payload_valid',signature:'(jsonb,timestamptz)'}),
+]);
+
+export function balticCurrentCheckpointContractFromBase(source,base){
+  const predecessor=balticTemperatureCheckpointContractFromBase(source,base);
+  const appended=BALTIC_CURRENT_ALIASES.map(({name},index)=>{
+    const whole=nativeOriginalContinuityDefinition(source,name);
+    const role=['state','payload'][index];
+    const body=whole.slice(whole.indexOf('as $$')+5,whole.lastIndexOf('$$;')).trim();
+    return `\n-- assistant-later-h0-original604-${role}-validator --\n${body}`;
+  }).join('');
+  const text=predecessor.definition+appended;
+  return Object.freeze({id:predecessor.id,definition:text,sha256:sha(text)});
+}
+
+
+export const BALTIC_CURRENT_BEFORE=Object.freeze({...BALTIC_TEMPERATURE_BINDING,
+  canonicalSha256:BALTIC_TEMPERATURE_OUTPUT.canonicalSha256});
+const BALTIC_CURRENT_BINDING=Object.freeze({"version":"20261207020212","C":"098fcdd38da8351da5a978d622ca15bf2ec169eb4382825b3f7e6330e6c8b93a","I":"9526f95fdd939130743a299ff0c3b67be3ee0de2395825bf5fd52e67c36d0962","T":"e718449d8dc4ee9941780ef669080b66d27d648e94fa6dc5022056723a7e057e"});
+const BALTIC_CURRENT_OUTPUT=Object.freeze({"migrationSha256":"156baab5b0fb89c5256ecd861ec6d942ac953499ce8e67e52a40ce83b9283bdf","canonicalSha256":"de82334a3d1d474a8a002ea51ec13f1d558db71893bc938d9e3e3aa073a27d50","checkpointContractSha256":"5671c5a6f9327097632175171eeff38acce7147605d238d211df2086aab4724d","tripBindingPolicySha256":"f23bccca5ab2d0f071a2f358f3a276d0b2d94ea17c577c4b8065e1b2e463838c"});
+
+function requireBalticCurrentBinding(){
+  assert.equal(arguments.length,0);
+  const binding=BALTIC_CURRENT_BINDING;
+  assert(binding&&Object.isFrozen(binding),'BALTIC_CURRENT_BINDING_UNISSUED');
+  assert.match(binding.version,/^[0-9]{14}$/);
+  assert(binding.version>BALTIC_CURRENT_BEFORE.version);
+  for(const key of ['C','I','T'])assert.match(binding[key],/^[a-f0-9]{64}$/);
+  assert.equal(new Set(['C','I','T'].flatMap(key=>[binding[key],BALTIC_CURRENT_BEFORE[key]])).size,6);
+  assert.equal(SOURCE604_ORIGINAL_DATA_PROFILE.candidate,BALTIC_CURRENT_BEFORE.C);
+  assert.equal(SOURCE604_ORIGINAL_DATA_PROFILE.integrated,BALTIC_CURRENT_BEFORE.I);
+  assert.equal(SOURCE604_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256,BALTIC_CURRENT_BEFORE.T);
+  return binding;
+}
+
+function requireBalticCurrentOutput(){
+  assert.equal(arguments.length,0);
+  requireBalticCurrentBinding();
+  const output=BALTIC_CURRENT_OUTPUT;
+  assert(output&&Object.isFrozen(output),'BALTIC_CURRENT_SQL_UNISSUED');
+  assert.deepEqual(Object.keys(output).sort(),['canonicalSha256','checkpointContractSha256','migrationSha256','tripBindingPolicySha256']);
+  for(const value of Object.values(output))assert.match(value,/^[a-f0-9]{64}$/);
+  return output;
+}
+
+function balticCurrentMigration(){
+  assert.equal(arguments.length,0);
+  const {version}=requireBalticCurrentBinding();
+  const id=version+'_baltic_current_bound_successor';
+  return Object.freeze({version,id,filename:id+'.sql'});
+}
+
+const BALTIC_CURRENT_SOURCE=Object.freeze({
+  readPredecessor:readBalticTemperatureCanonicalSource,aliases:BALTIC_CURRENT_ALIASES,previousRelease:604,
+});
+async function readBalticCurrentCanonicalSource(options){
+  assert(arguments.length<=1);
+  return readFixedCanonicalSource(BALTIC_CURRENT_SOURCE,options,requireBalticCurrentOutput(),balticCurrentMigration());
+}
+
+export const INACTIVE_BALTIC_CURRENT_SUCCESSOR=Object.freeze({
+  sourcePhase:'baltic-current-successor',before:BALTIC_TEMPERATURE_BEFORE,
+  databaseBefore:BALTIC_CURRENT_BEFORE,originalStateFamily:'603',
+  binding:BALTIC_CURRENT_BINDING,output:BALTIC_CURRENT_OUTPUT,
+  requireBinding:requireBalticCurrentBinding,requireOutput:requireBalticCurrentOutput,
+  requireRelease(){assert.equal(arguments.length,0);requireBalticCurrentOutput();return '4.0.605';},
+  migration:balticCurrentMigration,readCanonicalSource:readBalticCurrentCanonicalSource,
+  readPredecessorCanonicalSource:readBalticTemperatureCanonicalSource,
+  assertTarget(descriptor,targetReferenceAt){
+    assert.equal(arguments.length,2);
+    return assertAssistantSuccessorTarget(descriptor,targetReferenceAt,BALTIC_TEMPERATURE_BEFORE,'BALTIC_CURRENT');
+  },
+  assertCaller:assertAssistantPublic591SuccessorCaller,
+  assertCheckpointInverse(old,incoming,next){
+    assert.equal(arguments.length,3);requireBalticCurrentOutput();
+    assert.deepEqual(next,requireBalticCurrentBinding());
+    return assertAssistantCheckpointInverse(old,incoming,next,BALTIC_TEMPERATURE_BEFORE,'603');
+  },
+});
+
+export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_CURRENT_SUCCESSOR;

@@ -1,10 +1,10 @@
 {
-  "version": "4.0.604",
-  "releasedAt": "2026-12-06T18:12:34.652Z",
-  "minimumSupportedVersion": "4.0.604",
+  "version": "4.0.605",
+  "releasedAt": "2026-12-07T02:02:37.888Z",
+  "minimumSupportedVersion": "4.0.605",
   "releaseContract": {
     "schemaVersion": "ravradar-release-contract-v1",
-    "releaseVersion": "4.0.604",
+    "releaseVersion": "4.0.605",
     "modelBindings": {
       "integrated": {
         "modelId": "RRS-COASTAL-PROCESS-INTEGRATED-1.1.0",
@@ -17,7 +17,7 @@
         "bestTimePolicyId": "score-history-water-tie-earliest-v3",
         "presentationPolicyId": "score-bands-35-55-75-exceptional90-v1",
         "modelContractSha256": "a226e7d10f5c9fa94e122c0e4e3dc1367f1d5e44e763593e4568ac8a3ed1b14b",
-        "modelBundleSha256": "44f1d7b74f8315b951f1a596eb7f65daa19f2f3156dd0156d05ba6f8621e91f5"
+        "modelBundleSha256": "9526f95fdd939130743a299ff0c3b67be3ee0de2395825bf5fd52e67c36d0962"
       },
       "candidateGRollback": {
         "modelId": "RRS-CANDIDATE-G-CURRENT-LED-WAVE-MOBILISATION-RESEARCH-3",
@@ -30,7 +30,7 @@
         "bestTimePolicyId": "score-water-tie-earliest-v2",
         "presentationPolicyId": "score-bands-35-55-75-exceptional90-v1",
         "modelContractSha256": "c73dac1b4376005e792580791d84eb79c9370e905a2a7fd0bdee857506a20cf8",
-        "modelBundleSha256": "0791208ef050f39474b0d1fe1134db1dd0781873855bca08c3e626ebddd09279"
+        "modelBundleSha256": "098fcdd38da8351da5a978d622ca15bf2ec169eb4382825b3f7e6330e6c8b93a"
       }
     },
     "publicManifestAuthority": {

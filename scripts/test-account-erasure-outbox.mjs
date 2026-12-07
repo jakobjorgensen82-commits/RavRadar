@@ -10,11 +10,13 @@ const source=readAccountErasureSource();
 async function verifyInstalledBalticAccountLedger(cutover, laterAppMigrations) {
  const path=await import('node:path');
  const {tmpdir}=await import('node:os');
- const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR:profile}=await import('./lib/assistant-later-h0-successor-source.mjs');
+ const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR:temperature,INACTIVE_BALTIC_CURRENT_SUCCESSOR:current}=await import('./lib/assistant-later-h0-successor-source.mjs');
  const {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS:automatic}=await import('./lib/account-automatic-off-source.mjs');
- assert.equal(cutover.DEFAULT_CUTOVER_SOURCE_PHASE,profile.sourcePhase);
+ const successors=[temperature.migration()];
+ if(cutover.DEFAULT_CUTOVER_SOURCE_PHASE===current.sourcePhase)successors.push(current.migration());
+ else assert.equal(cutover.DEFAULT_CUTOVER_SOURCE_PHASE,temperature.sourcePhase);
  const required=cutover.REQUIRED_CUTOVER_MIGRATIONS;
- assert.deepEqual(required,[...cutover.assistantAfter601RequiredMigrations(),profile.migration()]);
+ assert.deepEqual(required,[...cutover.assistantAfter601RequiredMigrations(),...successors]);
  const original=[...required,cutover.CHECKPOINT_SCALAR_WALK_MIGRATION];
  const installed=[cutover.TRIP_ERASURE_RECOVERY_SQL,...automatic,
   cutover.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION,cutover.CHECKPOINT_BOUNDED_PRIVACY_MIGRATION,...laterAppMigrations];
@@ -25,7 +27,7 @@ async function verifyInstalledBalticAccountLedger(cutover, laterAppMigrations) {
  const ledger=(options={})=>header+rows([...original,...installed],options);
  const noop='DRY RUN: migrations will *not* be pushed to the database.\nRemote database is up to date.';
  const parent=await fs.promises.realpath(tmpdir());
- const workdir=await fs.promises.mkdtemp(path.join(parent,'rr-account-ledger-604-'));
+ const workdir=await fs.promises.mkdtemp(path.join(parent,'rr-baltic-account-ledger-'));
  try{
   const {migrationsDirectory}=await cutover.prepareTemporarySupabaseCutoverWorkdir({workdir});
   const historicalOption=laterAppMigrations.length?'includeAccountNoticeDeliverySource':'includeAutomaticAccountOffSource';
@@ -47,7 +49,9 @@ async function verifyInstalledBalticAccountLedger(cutover, laterAppMigrations) {
   for(const {version} of installed){
    assert.throws(()=>cutover.assertSupabaseMigrationsApplied(ledger({pending:version})));
   }
-  await assert.rejects(plan(ledger({omitted:profile.migration().version})),/required local migration|Missing exact assistant/);
+  for(const {version} of successors){
+   await assert.rejects(plan(ledger({omitted:version})),/required local migration|Missing exact assistant/);
+  }
   const predecessor=laterAppMigrations[0]??cutover.CHECKPOINT_DISTINCT_PRIVACY_MIGRATION;
   await assert.rejects(plan(ledger({omitted:predecessor.version})),/requires|installed/);
   const last=installed.at(-1);
@@ -56,7 +60,7 @@ async function verifyInstalledBalticAccountLedger(cutover, laterAppMigrations) {
  }finally{
   const owned=await fs.promises.realpath(workdir);
   assert.equal(path.dirname(owned),parent);
-  assert(path.basename(owned).startsWith('rr-account-ledger-604-'));
+  assert(path.basename(owned).startsWith('rr-baltic-account-ledger-'));
   await fs.promises.rm(owned,{recursive:true,force:true});
  }
 }
@@ -388,7 +392,7 @@ test('current79 app qualification CLI refuses before transport without the norma
 test('the active ledger treats OFF account migrations as installed dependencies',async()=>{
  const path=await import('node:path'),os=await import('node:os');
  const cutover=await import('./integrated-cutover-readiness.mjs');
- if(cutover.DEFAULT_CUTOVER_SOURCE_PHASE==='baltic-temperature-successor'){
+ if(['baltic-temperature-successor','baltic-current-successor'].includes(cutover.DEFAULT_CUTOVER_SOURCE_PHASE)){
   const app=[...cutover.ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS,cutover.ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION];
   assert.deepEqual(cutover.REQUIRED_CUTOVER_MIGRATIONS.slice(66,69),app);
   await verifyInstalledBalticAccountLedger(cutover,[]);
@@ -641,7 +645,7 @@ test('account notice and related schema changes obey the active migration ledger
     assertStatisticsPreferenceProfileShareMigrationPlan, assertSupabaseMigrationsApplied,
     hydrateTemporaryRemoteMigrationHistory, prepareTemporarySupabaseCutoverWorkdir,
   } = cutover;
-  if (cutover.DEFAULT_CUTOVER_SOURCE_PHASE === 'baltic-temperature-successor') {
+  if (['baltic-temperature-successor','baltic-current-successor'].includes(cutover.DEFAULT_CUTOVER_SOURCE_PHASE)) {
     const {ACCOUNT_AUTOMATIC_ADMISSION_MIGRATION:admission} = await import('./lib/account-session-activity-guard-source.mjs');
     await verifyInstalledBalticAccountLedger(cutover,[notice,expert,backup,guard,share,admission]);
     return;

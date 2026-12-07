@@ -81,6 +81,12 @@ const AFTER601_RELEASE_CHECKS=Object.freeze({
   'scripts/test-assistant-after597-runtime-origin.mjs':['scripts/test-assistant-after597-runtime-origin.mjs','--after601-origin'],
   'scripts/test-assistant-after597-sync-binding.mjs':['scripts/test-assistant-after597-sync-binding.mjs','--after601-setup'],
 });
+const BALTIC_CURRENT_RELEASE_MODES=Object.freeze({
+  'scripts/test-assistant-after597-migration-prewrite.mjs':'--baltic-current-plan',
+  'scripts/test-assistant-after597-parent-profiles.mjs':'--baltic-current-predecessor',
+  'scripts/test-assistant-after597-runtime-origin.mjs':'--baltic-current-origin',
+  'scripts/test-assistant-after597-sync-binding.mjs':'--baltic-current-setup',
+});
 export function assistantAfter601SourceArguments(file){
   return Object.hasOwn(AFTER601_RELEASE_CHECKS,file)?[...AFTER601_RELEASE_CHECKS[file]]:undefined;
 }
@@ -88,10 +94,15 @@ export const ASSISTANT_AFTER601_SOURCE_COMMANDS=Object.freeze(
   Object.values(AFTER601_RELEASE_CHECKS).map(args=>['node',...args].join(' ')),
 );
 export function releaseGateTestArguments(file){
-  if(ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='baltic-temperature-successor'&&Object.hasOwn(AFTER601_RELEASE_CHECKS,file)){
+  const phase=ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase;
+  if(['baltic-temperature-successor','baltic-current-successor'].includes(phase)
+    &&Object.hasOwn(AFTER601_RELEASE_CHECKS,file)){
     if(file==='scripts/test-assistant-after597-fixed-generator.mjs')
       return ['scripts/build-assistant-later-h0-successor.mjs','--active','--check'];
-    return [file,'--baltic-temperature-current'];
+    if(phase==='baltic-current-successor'&&Object.hasOwn(BALTIC_CURRENT_RELEASE_MODES,file))
+      return [file,BALTIC_CURRENT_RELEASE_MODES[file]];
+    if(phase==='baltic-temperature-successor')return [file,'--baltic-temperature-current'];
+    throw new Error('BALTIC_CURRENT_RELEASE_TEST_MODE_MISSING');
   }
   if(ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='assistant-after601-successor'){
     const args=assistantAfter601SourceArguments(file);

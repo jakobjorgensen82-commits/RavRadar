@@ -1,3 +1,11 @@
+## 7. december — vejrberegningen stoppede ved genbrug af en gemt prognose
+
+Vejrkørsel #470 hentede vejr fra DMI, Copernicus og Open-Meteo. Beregningen stoppede, fordi den normale læser ikke genkendte 4.0.603 som en tilladt gemt prognose. DMI-rådata blev gemt, og den tidligere prognose forblev offentlig. 4.0.605 forbinder den eksisterende bekræftede læser med beregningstrinnet og bevarer 4.0.604-migrationen i databasen. Afslut når en normal kørsel har genbrugt de gemte originaler og bekræftet en ny offentlig prognose. [Vejrkørsel #470](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47721807634)
+
+## 7. december — udfasning af Copernicus’ ældre strømserie i Østersøen
+
+Copernicus angiver 12. januar 2027 kl. 13.00 UTC som udfasningstidspunkt for `202411`. Overgangen til `202611` er klargjort og afprøvet lokalt. PostgreSQL-prøven og første ordinære levering afventer. Overgangen skal gennemføres i december, så drift og almindelig overvågning kan fortsætte uden Codex i januar. [Copernicus’ produktkatalog](https://data.marine.copernicus.eu/product/BALTICSEA_ANALYSISFORECAST_PHY_003_006/description)
+
 ## 6. december — Copernicus-temperatur i Østersøen
 
 Østersøseriens øverste lag ligger på 0,5016462206840515 m. Den tidligere læser afviser laget ved at kræve 0,5 m. Kandidaten bruger det verificerede lag i både havmaske og temperatur. Den almindelige kvalifikation og første offentlige vejrpakke med rettelsen afventer. Den ældre timeseries udfasning 12. januar 2027 kræver særskilt kontrol af strømreserven. Se håndbog 89.361.
