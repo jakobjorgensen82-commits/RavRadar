@@ -4,6 +4,8 @@ Den skrivefri sammenligning af #429 med det forseglede #428-arkiv måler også d
 
 Den samme skrivefri gennemgang aflæser størrelsen af vejrspanden gennem den eksisterende R2-adapter. Den viser samlet plads og antal objekter fordelt på vejrgenerationer, det kompakte arkiv, driftsbeviser og øvrige objekter. Antal og størrelse stemmes af mod den normale pladsaflæsning. Objektstier og indhold udskrives ikke. Opgørelsen giver ingen tilladelse til sletning. Den aktuelle lagergrænse og reservationerne gælder fortsat.
 
+To dokumenterede arkiver fra 16. oktober blev gemt med forskellige prognosetidspunkter som mål. Den eksisterende arkiveringskode gemmer delene under hver gruppes egen identitet, selv når originalerne har samme indhold. Lageraflæsningen tæller derfor mulige identiske dele på tværs af grupper. Den genlæser højst seks par med en samlet listet størrelse på højst 150 MB på hver side. Rapporten oplyser mulige og bytekontrollerede størrelser særskilt. Gendannelse og sletteret kræver fortsat individuel bevaring af hvert arkivs identitet og en faktisk afprøvet læsevej.
+
 ## 7. december — afgrænset strømhistorik ved Bornholm
 
 Den kontrollerede udgivelse #471 viste 36 af 48 strømhistoriktimer i Bornholm sydøst og Dueodde ved prognosens start. Senere i samme prognose havde Dueodde Strand fuld historik, mens Balka Strand stadig kunne være zonens bedste kystdel og begrænsede den viste historik. Den observation afgrænser, hvilken kystdel der skal undersøges.

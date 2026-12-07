@@ -16,7 +16,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as protectedApi from './protected-private-production-runtime.mjs';
 import { buildSupabaseAdminHeaders } from './lib/supabase-admin-rest.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
-import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup } from './lib/operational-evidence-r2-slots.mjs';
+import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup, privateWeatherArchivePartSha,
+  PRIVATE_WEATHER_PUBLICATION_POLICY } from './lib/operational-evidence-r2-slots.mjs';
 import { LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
@@ -2531,6 +2532,38 @@ const COMPACT_OVERLAP_DISABLED_INPUTS = new Map([
     'component_summary_dataset_id', 'component_summary_reference_at'].map(name => [name, '']),
 ]);
 
+async function verifySharedWeatherParts(candidates, fetchImpl, options) {
+  const maximumReadBytesPerCopy = 150_000_000;
+  const maximumPairs = 6;
+  const policy = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY;
+  const deadline = AbortSignal.timeout(90_000);
+  let attemptedBytes = 0;
+  let pairs = 0;
+  let verifiedBytes = 0;
+  let unverifiedPairs = 0;
+  for (const { bytes, sha256, paths } of candidates) {
+    if (pairs >= maximumPairs || deadline.aborted) break;
+    if (attemptedBytes + bytes > maximumReadBytesPerCopy) continue;
+    pairs += 1;
+    attemptedBytes += bytes;
+    const reader = createR2PrivateRuntimeStorage({ ...options, bucketId: policy.bucketId,
+      maximumObjectBytes: bytes, bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes,
+      fetchImpl: (url, request) => {
+        if (request?.method !== 'GET' || request.body !== undefined) fail('COMPACT_OVERLAP_READ_ONLY');
+        return fetchImpl(url, { ...request, signal: deadline });
+      },
+    });
+    const verify = async objectPath => {
+      const actual = await reader.download(objectPath);
+      return actual.length === bytes && crypto.createHash('sha256').update(actual).digest('hex') === sha256;
+    };
+    const results = await Promise.allSettled(paths.map(verify));
+    if (results.every(result => result.status === 'fulfilled' && result.value === true)) verifiedBytes += bytes;
+    else unverifiedPairs += 1;
+  }
+  return { pairs, verifiedBytes, unverifiedPairs };
+}
+
 export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch, ...options } = {}) {
   const maximumListingBytes = 2_000_000;
   const pages = [];
@@ -2558,6 +2591,8 @@ export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch
 
   const keys = new Set();
   const groups = new Map();
+  const partCopies = new Map();
+  const maximumPartBytes = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes;
   const categories = Object.fromEntries(['weatherArchives', 'compactArchive', 'operationalEvidence', 'other']
     .map(name => [name, { objects: 0, bytes: 0 }]));
   let listedBytes = 0;
@@ -2578,6 +2613,16 @@ export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch
       if (group) {
         groups.set(group, (groups.get(group) ?? 0) + bytes);
         category = categories.weatherArchives;
+        // A catalog can use a group hash as its name. Only a part's final
+        // digest describes its stored bytes. Repeated parts in one group do
+        // not show that the bytes exist in a separate archive.
+        if (key.endsWith('.json.gz.part') && bytes > 0 && bytes <= maximumPartBytes) {
+          const sha256 = privateWeatherArchivePartSha(key);
+          const identity = `${sha256}:${bytes}`;
+          const entry = partCopies.get(identity) ?? { bytes, sha256, copies: new Map() };
+          entry.copies.set(group, key);
+          partCopies.set(identity, entry);
+        }
       } else if (key.startsWith('operational-evidence/compact-progress-preservation/v1/')) {
         category = categories.compactArchive;
       } else if (key.startsWith('operational-evidence/')) {
@@ -2589,8 +2634,14 @@ export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch
     }
   }
   if (usedBytes !== listedBytes || objectCount !== keys.size) fail('COMPACT_BUCKET_LISTING_INVALID');
+  const sharedParts = [...partCopies.values()].filter(entry => entry.copies.size > 1);
+  const additionalListedCopyBytes = sharedParts.reduce((total, entry) => total + (entry.copies.size - 1) * entry.bytes, 0);
+  const sample = sharedParts.map(({ bytes, sha256, copies }) => ({ bytes, sha256, paths: [...copies.values()].slice(0, 2) }))
+    .sort((left, right) => right.bytes - left.bytes || left.sha256.localeCompare(right.sha256));
+  const verifiedParts = await verifySharedWeatherParts(sample, fetchImpl, options);
   return { usedBytes, objectCount, categories, weatherArchiveGroups: groups.size,
-    largestWeatherArchiveGroupBytes: Math.max(0, ...groups.values()) };
+    largestWeatherArchiveGroupBytes: Math.max(0, ...groups.values()),
+    sharedParts: { listedPartIdentities: sharedParts.length, additionalListedCopyBytes, ...verifiedParts } };
 }
 
 export async function verifyCompact429ArchiveSource({ getJson }) {
