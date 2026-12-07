@@ -1512,6 +1512,7 @@ test('compact overlap is a manual exclusive exact restore with credentials limit
   assert.ok(job?.startsWith(`    if: inputs.confirmation == '${confirmation}'`));
   assert.match(workflow, /group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
   assert.match(job, /timeout-minutes: 7/);
+  assert.match(job, /uses: actions\/checkout@v7\n        with:\n          fetch-depth: 0\n          persist-credentials: false/);
   assert.match(job, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
   assert.match(job, /uses: actions\/cache\/restore@v6/);
   assert.match(job, /fail-on-cache-miss: true/);
