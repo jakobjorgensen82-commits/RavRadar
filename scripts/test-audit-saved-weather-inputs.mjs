@@ -13,7 +13,8 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
-  verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs } from './audit-saved-weather-inputs.mjs';
+  verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs,
+  auditHistoricalKeeperLifecycle } from './audit-saved-weather-inputs.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
@@ -132,8 +133,38 @@ test('compact archive bucket audit confirms shared bytes only after both groups 
     pairs: 1, verifiedBytes: 0, unverifiedPairs: 1 });
 });
 
+test('weather archive lifecycle reads only fixed EU metadata and handles matching expiry', async () => {
+  const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
+  const key = sharedWeatherEpochPartPath('2'.repeat(64));
+  const accountId = 'a'.repeat(32);
+  const token = 'fixed-test-token';
+  const expire = prefix => ({ enabled: true, conditions: { prefix },
+    deleteObjectsTransition: { condition: { type: 'Age', maxAge: 86400 } } });
+  const inspect = (rules, status = 200) => auditHistoricalKeeperLifecycle({ accountId, token,
+    async fetchImpl(url, request) {
+      assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + accountId
+        + '/r2/buckets/ravradar-private-production-runtime/lifecycle');
+      assert.equal(request.method, 'GET');
+      assert.equal(request.redirect, 'error');
+      assert.equal(request.body, undefined);
+      const headers = new Headers(request.headers);
+      assert.equal(headers.get('cf-r2-jurisdiction'), 'eu');
+      assert.equal(headers.get('authorization'), 'Bearer ' + token);
+      return Response.json({ success: true, errors: [], result: { rules } }, { status });
+    },
+  });
+  const stable = await inspect([expire('unrelated/'), { ...expire(''), enabled: false },
+    { enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: {} }]);
+  assert.deepEqual(stable, { status: 'HISTORICAL_EPOCH_LIFECYCLE_CONFIG_CHECKED', couldExpireKeeper: false, rules: 3 });
+  for (const prefix of ['', 'bundles/', key]) assert.equal((await inspect([expire(prefix)])).couldExpireKeeper, true);
+  assert.equal((await inspect([expire('')], 403)).httpStatus, 403);
+  assert.equal((await inspect(null)).status, 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
+  assert.equal((await inspect([{ ...expire(''), conditions: null }])).status, 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
+});
+
 test('historical paired epoch audit binds both complete catalogs and reports only physical size matches', async () => {
   const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+  const wirePart = value => Buffer.from(value.slice(0, 17));
   const orderedJson = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   function fixture(number, run, job, target, checkpoint = 'fixed checkpoint') {
@@ -152,7 +183,7 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
     const bObjects = [{ ...originalBObjects[0], localFile: 'original-b-000.part',
       archivedObjectPath: partPath(0, originalBObjects[0].objectSha256) }];
     const files = originalFiles.map((original, index) => {
-      const digest = sha('wire:' + original.sha256);
+      const digest = sha(wirePart(original.sha256));
       return { ...original, localFile: 'original-file-' + String(index).padStart(3, '0') + '.bin',
         encoding: 'GZIP_CHUNKS_OF_EXACT_ORIGINAL_BYTES', chunks: [{ objectPath: partPath(index + 1, digest),
           bytes: 17, sha256: digest, rawBytes: original.bytes, rawSha256: original.sha256 }] };
@@ -160,18 +191,19 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
     const compressed = gzipSync(orderedJson({ ...identity, archiveId, bObjects, files }));
     return { pin: { kind: 'AUTHENTICATED_GH_HISTORICAL_WEATHER_EPOCH_LOCATOR_V1', number, run, job, attempt: 1,
       target, archiveId, catalogSha256: sha(compressed) }, compressed, catalogKey: root + '.json.gz',
-      parts: [[bObjects[0].archivedObjectPath, originalBObjects[0].objectBytes],
+      keeperSha: files[0].chunks[0].sha256, keeperBody: wirePart(originalFiles[0].sha256), parts: [[bObjects[0].archivedObjectPath, originalBObjects[0].objectBytes],
         ...files.map(file => [file.chunks[0].objectPath, file.chunks[0].bytes])] };
   }
   const first = fixture(159, 38877518847, 116899764278, '2026-10-16T09:00:00Z');
   const second = fixture(160, 38885455059, 116925602179, '2026-10-16T10:00:00Z');
   const credentialFixture = { accountId: 'a'.repeat(32), accessKeyId: 'test-key', secretAccessKey: 'test-secret' };
   const calls = [];
-  const invoke = async (second, pins = [first.pin, second.pin]) => {
+  const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
+  const invoke = async (second, pins = [first.pin, second.pin], checkKeeper = false) => {
     const sizes = new Map([[first.catalogKey, first.compressed.length], [second.catalogKey, second.compressed.length],
       ...first.parts, ...second.parts.slice(1)]);
     sizes.set(second.parts[1][0], 18);
-    return auditHistoricalPairedEpochCatalogs({ ...credentialFixture, pins, async fetchImpl(url, request) {
+    return auditHistoricalPairedEpochCatalogs({ ...credentialFixture, pins, checkKeeper, async fetchImpl(url, request) {
       assert.equal(request.method, 'GET');
       assert.equal(request.redirect, 'manual');
       assert.equal(request.body, undefined);
@@ -183,6 +215,11 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
         return new Response('<ListBucketResult><IsTruncated>false</IsTruncated>' + [...sizes].map(([key, bytes]) => '<Contents><Key>' + key + '</Key><Size>' + bytes + '</Size></Contents>').join('') + '</ListBucketResult>');
       }
       const key = target.pathname.split('/').slice(2).join('/');
+      if (checkKeeper && key === sharedWeatherEpochPartPath(first.keeperSha)) {
+        assert.ok(signed);
+        calls.push('keeper');
+        return new Response(first.keeperBody, {headers: {'x-amz-expiration': 'fixed-test-expiration'}});
+      }
       const item = [first, second].find(archive => archive.catalogKey === key);
       assert.ok(item, 'Part payloads are outside the read-only catalog qualification');
       calls.push(signed ? 'catalog' : 'denial');
@@ -197,6 +234,11 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
   assert.deepEqual(output.archive160, { catalogSizeMatches: true, parts: 8, sizeMatches: 6, missing: 1, sizeMismatches: 1 });
   assert.deepEqual(output.sharedCatalogParts, { parts: 8, bytes: 192 });
   assert.deepEqual(output.sharedListedParts, { parts: 6, bytes: 102 });
+  const retention = await invoke(second, undefined, true);
+  assert.deepEqual(retention.keeper, { bytes: 17, expirationHeaderPresent: true });
+  assert.deepEqual(retention.sharedListedPartSizesLargestFirst, Array(6).fill(17));
+  assert.equal(calls.at(-1), 'keeper');
+  assert.ok(!JSON.stringify(retention).includes(first.keeperSha));
   const displayed = JSON.stringify(output);
   for (const secret of [first.pin.archiveId, second.pin.catalogSha256, 'fixture-original-pointer', 'original-S.json'])
     assert.ok(!displayed.includes(secret));
