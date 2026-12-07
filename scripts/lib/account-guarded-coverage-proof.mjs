@@ -179,6 +179,7 @@ const NOTICE_WORKFLOW = '.github/workflows/test-owner-notice-mail.yml';
 const NOTICE_PROBE_STEP = 'Open one fixed temporary owner window and remove only that probe';
 const NOTICE_SEND_MARKER = 'ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED';
 const NOTICE_DELIVERY_MARKER = 'ACCOUNT_INACTIVITY_TEST_DELIVERY_SIGNATURE_VERIFIED';
+const NOTICE_CALLBACK_GRACE_MS = 15 * 60_000;
 const NOTICE_LOGS_URL = 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/analytics/endpoints/logs';
 const ISO_SECOND = /^[1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -203,7 +204,7 @@ function readNoticeDeliveryMarkers(envelope) {
 // A one-shot proof from the existing owner workflow and callback. No delivery
 // state can be written by this reader, even if the logs contain several events.
 export async function readVerifiedInactivityTestDelivery({
-  runId: requestedRunId, sourceHead, githubToken, supabaseToken, fetchImpl = globalThis.fetch,
+  runId: requestedRunId, sourceHead, githubToken, supabaseToken, fetchImpl = globalThis.fetch, now = Date.now(),
 } = {}) {
   const runId = typeof requestedRunId === 'number' && Number.isSafeInteger(requestedRunId)
     ? String(requestedRunId) : requestedRunId;
@@ -224,11 +225,16 @@ export async function readVerifiedInactivityTestDelivery({
   'ACCOUNT_NOTICE_DELIVERY_JOB');
   successfulStep(job.steps, NOTICE_PROBE_STEP);
   const start = noticeProbeTime(job.started_at);
-  const end = noticeProbeTime(job.completed_at) + 1_000;
-  need(end > start && end - start <= 20 * 60_000, 'ACCOUNT_NOTICE_DELIVERY_WINDOW');
+  const sendEnd = noticeProbeTime(job.completed_at) + 1_000;
+  // The provider receipt can arrive after the temporary sender has been removed.
+  const readEnd = Math.min(sendEnd + NOTICE_CALLBACK_GRACE_MS, (Math.floor(now / 1_000) + 1) * 1_000);
+  need(sendEnd > start && sendEnd - start <= 20 * 60_000 && readEnd >= sendEnd,
+    'ACCOUNT_NOTICE_DELIVERY_WINDOW');
 
+  const isoSecond = millis => new Date(millis).toISOString().replace('.000Z', 'Z');
   const startIso = job.started_at;
-  const endIso = new Date(end).toISOString().replace('.000Z', 'Z');
+  const sendEndIso = isoSecond(sendEnd);
+  const endIso = isoSecond(readEnd);
   const kinds = NOTICE_SEND_MARKER + '|' + NOTICE_DELIVERY_MARKER;
   const statuses = 'COMPLETE|REFUSED|RETRY|UNRESOLVED';
   const sqlTime = value => value.slice(0, -1).replace('T', ' ');
@@ -243,7 +249,8 @@ FROM logs
 WHERE source = 'function_logs'
   AND timestamp >= '${sqlTime(startIso)}'
   AND timestamp < '${sqlTime(endIso)}'
-  AND match(event_message, '^(${NOTICE_SEND_MARKER} [a-f0-9]{64}|${NOTICE_DELIVERY_MARKER} [a-f0-9]{64} (${statuses}))[[:space:]]*$')
+  AND ((timestamp < '${sqlTime(sendEndIso)}' AND match(event_message, '^${NOTICE_SEND_MARKER} [a-f0-9]{64}[[:space:]]*$'))
+    OR match(event_message, '^${NOTICE_DELIVERY_MARKER} [a-f0-9]{64} (${statuses})[[:space:]]*$'))
 LIMIT 5`);
   let markers;
   try {

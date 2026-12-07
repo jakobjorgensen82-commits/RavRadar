@@ -178,8 +178,9 @@ test('binds one accepted real test template to the signed callback from the same
   const sent = { kind: 'ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED', providerSha256: 'c'.repeat(64), outcome: '' };
   const delivered = { ...sent, kind: 'ACCOUNT_INACTIVITY_TEST_DELIVERY_SIGNATURE_VERIFIED', outcome: 'RETRY' };
   const reads = [];
-  const read = ({ runResponse = run, jobResponse = job, result = [sent,delivered] } = {}) =>
-    readVerifiedInactivityTestDelivery({ runId: RUN, sourceHead: identity.sourceHead,
+  const read = ({ runResponse = run, jobResponse = job, result = [sent,delivered],
+    observedAt = '2026-12-07T04:30:00Z', expectedEnd = '2026-12-07T04:25:01Z' } = {}) =>
+    readVerifiedInactivityTestDelivery({ runId: RUN, sourceHead: identity.sourceHead, now: Date.parse(observedAt),
       githubToken: TOKEN, supabaseToken: 'synthetic-supabase',
       async fetchImpl(url, options) {
         reads.push(url);
@@ -194,7 +195,9 @@ test('binds one accepted real test template to the signed callback from the same
         assert.match(scope.pathname, /\/analytics\/endpoints\/logs$/);
         assert.equal(options.headers.authorization, 'Bearer synthetic-supabase');
         assert.equal(scope.searchParams.get('iso_timestamp_start'), job.started_at);
-        assert.equal(scope.searchParams.get('iso_timestamp_end'), '2026-12-07T04:10:01Z');
+        assert.equal(scope.searchParams.get('iso_timestamp_end'), expectedEnd);
+        assert.ok(scope.searchParams.get("sql").includes("timestamp < '2026-12-07 04:10:01' AND match(event_message, '^ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED"));
+        assert.ok(scope.searchParams.get("sql").includes("OR match(event_message, '^ACCOUNT_INACTIVITY_TEST_DELIVERY_SIGNATURE_VERIFIED"));
         assert.match(scope.searchParams.get('sql'), /LIMIT 5$/);
         assert.match(scope.searchParams.get('sql'), /AS providerSha256/);
         return Response.json({ result });
@@ -203,6 +206,7 @@ test('binds one accepted real test template to the signed callback from the same
   const result = await read();
   assert.deepEqual(result, identity);
   assert.ok(Object.isFrozen(result));
+  assert.deepEqual(await read({ observedAt: '2026-12-07T04:13:59Z', expectedEnd: '2026-12-07T04:14:00Z' }), identity);
   for (const result of [[sent], [sent, sent], [sent, delivered, delivered],
     [sent, { ...delivered, providerSha256: 'd'.repeat(64) }],
     [sent, { ...delivered, outcome: 'COMPLETE' }], [sent, { ...delivered, newField: true }]]) {
