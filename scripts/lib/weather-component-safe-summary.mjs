@@ -206,6 +206,71 @@ function selectedCurrentInput(row) {
       : provenance.provider === 'open-meteo' ? 'O' : 'V';
 }
 
+const BALTIC_CURRENT = 'copernicus-baltic-nemo';
+const seriesCounts = () => ({ series202611: 0, series202411: 0, other: 0, unattributed: 0 });
+
+export function createBalticCurrentSeriesObservation() {
+  return { parts: 0, partsWithH0Continuation: 0, forecast: seriesCounts(),
+    replayInH0History: seriesCounts(), carriedH0HoursWithoutOriginalAttribution: 0 };
+}
+
+function currentSeries(source) {
+  if (source?.status !== 'verified' || !source.source || !source.provider) return 'unattributed';
+  if (source.source !== BALTIC_CURRENT) return 'other';
+  if (source.provider === 'copernicus' && source.datasetId === 'cmems_mod_bal_phy_anfc_PT1H-i'
+    && (source.datasetVersion === '202611' || source.datasetVersion === '202411')) {
+    return 'series' + source.datasetVersion;
+  }
+  return 'unattributed';
+}
+
+// Observe the normal scored input. Replay intentionally compacts the source, so only
+// a time with the same attribution across all contributing originals can name a series.
+export function observeBalticCurrentSeries(summary, { referenceAt, hourly, scores, stateRows, recoverySources }) {
+  const referenceMs = Date.parse(referenceAt);
+  if (!Number.isFinite(referenceMs)) return;
+  const start = new Date(referenceMs - 48 * HOUR_MS).toISOString();
+  const end = new Date(referenceMs + RAVSCORE_PUBLIC_FORECAST_HOURS * HOUR_MS).toISOString();
+  const scoreByTime = new Map(scores.map(score => [score.time, score.ravScoreModel?.publicContext]));
+  const continuation = stateRows.find(row => row.time === referenceAt)?.continuationState;
+  const history = new Set((continuation?.currentEvidence ?? [])
+    .filter(row => row.time > start && row.time < referenceAt && Number.isFinite(row.strength)).map(row => row.time));
+  const replay = new Set();
+  summary.parts += 1;
+  summary.partsWithH0Continuation += Number(Boolean(continuation));
+  for (const row of hourly) {
+    if (row.time < referenceAt) {
+      if (history.has(row.time) && row.currentProvenance?.status === 'verified') replay.add(row.time);
+      continue;
+    }
+    if (row.time >= end || row.currentStateOnlyHold) continue;
+    const source = row.currentProvenance;
+    const context = scoreByTime.get(row.time);
+    const selected = context?.currentReferenceProvenance;
+    if (source?.status === 'verified' && context?.currentVerified === true
+      && context.currentReferenceAt === row.time && selected?.status === 'verified'
+      && source.provider === selected.provider && source.source === selected.source) {
+      summary.forecast[currentSeries(source)] += 1;
+    }
+  }
+  summary.carriedH0HoursWithoutOriginalAttribution += history.size - replay.size;
+  if (!replay.size) return;
+  const candidates = new Map();
+  for (const entry of recoverySources) {
+    const rows = entry?.record?.hourly;
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      if (!replay.has(row.time) || ![row.currentUMps, row.currentVMps, row.currentSpeedMps, row.currentDirectionDeg]
+        .some(Number.isFinite)) continue;
+      const source = row.currentProvenance?.status === 'verified' ? row.currentProvenance : row.sources?.current;
+      const series = currentSeries(source);
+      const existing = candidates.get(row.time);
+      candidates.set(row.time, !existing || existing === series ? series : 'unattributed');
+    }
+  }
+  for (const time of replay) summary.replayInH0History[candidates.get(time) ?? 'unattributed'] += 1;
+}
+
 export function safeCurrentHistoryComparison({
   referenceAt, stateRows, previousEvidence, recoverySources, recoveryHourly, selectedHourly,
 }) {

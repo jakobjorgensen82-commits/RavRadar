@@ -18,6 +18,7 @@ import { buildWeatherComponentNeeds } from './lib/weather-component-needs.mjs';
 import {
   observeLf7ReplayCurrentCollections, safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
   safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
+  createBalticCurrentSeriesObservation, observeBalticCurrentSeries,
 } from './lib/weather-component-safe-summary.mjs';
 import { buildPublicWeatherSourceAge } from '../js/core/ravscore-public-weather-source-age.js';
 import { PRIVATE_RUNTIME_PRODUCER_SOURCE_FILES } from './private-production-runtime-workflow.mjs';
@@ -1139,4 +1140,36 @@ test('source age distinguishes unknown supplier issuance from verified weather a
   assert.equal(safeWeatherSourceAgeComparison({
     weatherSourceAge: { ...age, knownCount: age.knownCount - 1 }, partSourceRows: rows,
   }), null);
+});
+
+test('Baltic current counts require the score reference and unambiguous replay inside verified H0 history', () => {
+  const referenceAt = '2026-12-07T16:00:00.000Z';
+  const hour = offset => new Date(Date.parse(referenceAt) + offset * 3_600_000).toISOString();
+  const baltic = datasetVersion => ({ status: 'verified', provider: 'copernicus',
+    source: 'copernicus-baltic-nemo', datasetId: 'cmems_mod_bal_phy_anfc_PT1H-i', datasetVersion });
+  const old = baltic('202411');
+  const current = baltic('202611');
+  const other = { status: 'verified', provider: 'dmi', source: 'fixture-dmi' };
+  const inputs = (offset, source) => ({ time: hour(offset), currentUMps: 0.125, currentVMps: 0.5, currentProvenance: source });
+  const score = (offset, source, reference = offset) => ({ time: hour(offset), ravScoreModel: { publicContext: {
+    currentVerified: true, currentReferenceAt: hour(reference), currentReferenceProvenance: source,
+  } } });
+  const summary = createBalticCurrentSeriesObservation();
+  observeBalticCurrentSeries(summary, { referenceAt,
+    hourly: [inputs(0, current), inputs(1, old), { ...inputs(2, current), currentStateOnlyHold: {} },
+      inputs(3, current), inputs(4, current), inputs(118, current),
+      ...[-1, -2, -3, -5].map(offset => ({ time: hour(offset), currentProvenance: { status: 'verified' } }))],
+    scores: [score(0, current), score(1, old), score(2, current), score(3, current, 2),
+      score(4, other), score(118, current)],
+    stateRows: [{ time: referenceAt, continuationState: { currentEvidence: [
+      ...[-1, -2, -3, -4].map(offset => ({ time: hour(offset), strength: 0.8 })),
+      { time: hour(-5), strength: null },
+    ] } }],
+    recoverySources: [{ record: { hourly: [inputs(-1, old), inputs(-2, old), inputs(-3, other), inputs(-5, old)] } },
+      { record: { hourly: [inputs(-2, current)] } }],
+  });
+  assert.deepEqual(summary, { parts: 1, partsWithH0Continuation: 1,
+    forecast: { series202611: 1, series202411: 1, other: 0, unattributed: 0 },
+    replayInH0History: { series202611: 0, series202411: 1, other: 1, unattributed: 1 },
+    carriedH0HoursWithoutOriginalAttribution: 1 });
 });
