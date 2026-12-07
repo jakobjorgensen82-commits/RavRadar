@@ -1,3 +1,7 @@
+## 7. december — pladsgrænse ved særlige uploads af DMI-rådata
+
+Den almindelige vejrhentning og dens godkendte genforsøg bruger allerede den målte pladsgrænse. Kandidaten bruger også den eksisterende pladsberegning, når et særskilt godkendt forløb skal skrive nye DMI-råfiler gennem den samme arbejdsgang. Ved manglende plads eller mislykket gemning standser den nye behandling inden beregning. Den automatiske sletning efter verificeret udgivelse følger sin eksisterende proces. De målrettede lokale prøver består. GitHub-kontrol og levering afventes.
+
 ## 7. december — mål bytes til den manglende arkivrest
 
 Den skrivefri sammenligning af #429 med det forseglede #428-arkiv måler også den samlede rå størrelse og den faktiske gzip-størrelse for de originale #429-medlemmer, der afviger eller mangler. Gzip-målet omfatter medlemslisten i det eksisterende pakkeformat. En eventuel kryptering kommer oveni. Sammenligningen afgiver kun status og samlede tal. Rotation kræver stadig bevis for, at alle #429-medlemmer er bevaret.
