@@ -10,6 +10,8 @@ En særskilt skrivefri kontrol henter de to eksakte kvitteringer fra GitHub og s
 
 En lokal kandidat til den parrede historiske arkivlæser bruger den normale sti først. Når det private lager bekræfter, at netop en arkivdel mangler, kan læseren prøve en fælles del med samme SHA-256 og verificeret privat adgang. Den eksisterende gendannelse kontrollerer stadig længden, de oprindelige filer, katalogets hash og tidspunkt. To isolerede testarkiver er gendannet med den fælles del og deres egne kataloger. Faktisk genlæsning af de historiske arkiver, gemning af en fælles original og en eventuel oprydning kræver efterfølgende bevis.
 
+Den særskilte arkivlæser kan forberede en skrivefri gendannelsesprøve i en midlertidig mappe. Begge oprindelige kataloger og gendannelsestidspunkter kontrolleres. Prøven lader én identisk del fremstå som manglende for hver læser og læser de samme bytes fra den anden gruppes verificerede private kopi. Den frosne kontrol af vejrpakken, checkpointet og de offentlige filer bruger de arkiverede originaler. Prøven registrerer kun samlede resultater og benytter ingen egentlig fælles lageradresse. En senere oprydning kræver en separat bekræftelse af den fysiske fælles kopi og gendannelse via den. Den faktiske prøve afventer.
+
 ## 7. december — afgrænset strømhistorik ved Bornholm
 
 Den kontrollerede udgivelse #471 viste 36 af 48 strømhistoriktimer i Bornholm sydøst og Dueodde ved prognosens start. Senere i samme prognose havde Dueodde Strand fuld historik, mens Balka Strand stadig kunne være zonens bedste kystdel og begrænsede den viste historik. Den observation afgrænser, hvilken kystdel der skal undersøges.

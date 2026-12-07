@@ -2673,7 +2673,7 @@ function historicalEpochCatalogPins(pins) {
       || !/^[a-f0-9]{64}$/.test(pin.archiveId ?? '') || !/^[a-f0-9]{64}$/.test(pin.catalogSha256 ?? '')) {
       fail('HISTORICAL_EPOCH_SCOPE');
     }
-    return { archiveId: pin.archiveId, catalogSha256: pin.catalogSha256, target };
+    return { archiveId: pin.archiveId, catalogSha256: pin.catalogSha256, target, observedAt: pin.observedAt };
   });
 }
 
@@ -2765,7 +2765,7 @@ function summarizeHistoricalEpochParts(archives, objectSizes) {
     sharedListedParts: totals(first.parts.filter(sizeMatches), second.parts.filter(sizeMatches)) };
 }
 
-export async function auditHistoricalPairedEpochCatalogs({ pins, fetchImpl = globalThis.fetch, ...options } = {}) {
+async function loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options) {
   const exact = historicalEpochCatalogPins(pins);
   if (exact[0].archiveId === exact[1].archiveId) fail('HISTORICAL_EPOCH_SCOPE');
   const bucketId = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId;
@@ -2784,8 +2784,13 @@ export async function auditHistoricalPairedEpochCatalogs({ pins, fetchImpl = glo
   for (const [key, pin] of keys) {
     const archive = historicalEpochInventory(pin, await reader.download(key));
     if (!(await reader.anonymousReadDenial(key)).denied) fail('HISTORICAL_EPOCH_CATALOG_PRIVACY');
-    archives.push(archive);
+    archives.push({ ...archive, pin });
   }
+  return archives;
+}
+
+export async function auditHistoricalPairedEpochCatalogs({ pins, fetchImpl = globalThis.fetch, ...options } = {}) {
+  const archives = await loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options);
   const { objectSizes } = await readCompactArchiveBucketListing(fetchImpl, options);
   return summarizeHistoricalEpochParts(archives, objectSizes);
 }
@@ -2835,15 +2840,19 @@ async function authorizeHistoricalCatalogRead(env, markers) {
     const [run, job] = await Promise.all([get('/actions/runs/' + pin.run + '/attempts/1'), get('/actions/jobs/' + pin.job)]);
     const head = HISTORICAL_PRODUCER_HEADS[index];
     const step = job?.steps?.find(item => item.number === 26);
+    const completion = Date.parse(step?.completed_at);
+    const elapsed = completion - Date.parse(pin.target);
     if (run?.id !== pin.run || run.run_number !== pin.number || run.run_attempt !== 1 || run.head_sha !== head
       || run.repository?.full_name !== HISTORICAL_CATALOG_REPOSITORY || run.head_branch !== 'main' || run.event !== 'workflow_dispatch'
       || run.path !== '.github/workflows/run-current-weather-once.yml' || run.status !== 'completed' || run.conclusion !== 'failure'
       || job?.id !== pin.job || job.run_id !== pin.run || job.run_attempt !== 1 || job.head_sha !== head
       || job.name !== 'Build and prepare weather production through reusable workflow / build-and-prepare'
       || job.status !== 'completed' || step?.conclusion !== 'success'
-      || step.name !== 'Authenticate the epoch archive and install only its verified NEW working baseline') {
+      || step.name !== 'Authenticate the epoch archive and install only its verified NEW working baseline'
+      || !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 90 * 60 * 1000) {
       fail('HISTORICAL_EPOCH_PRODUCER_UNVERIFIED');
     }
+    pin.observedAt = new Date(completion).toISOString();
   }
   await fs.writeFile(markers, JSON.stringify({ head: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, pins }),
     { flag: 'wx', mode: 0o600 });
@@ -2853,31 +2862,52 @@ async function authorizeHistoricalCatalogRead(env, markers) {
 async function runHistoricalCatalogAudit(mode, env) {
   let inputs;
   try { inputs = JSON.parse(env.EPOCH_CATALOG_INPUTS ?? ''); } catch { fail('HISTORICAL_EPOCH_SCOPE'); }
+  const compare = inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-CATALOGS';
+  const restore = inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.RUNNER_OS !== 'Linux'
     || env.GITHUB_REPOSITORY !== HISTORICAL_CATALOG_REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
     || env.GITHUB_WORKFLOW_REF !== HISTORICAL_CATALOG_REPOSITORY + '/' + HISTORICAL_CATALOG_WORKFLOW + '@refs/heads/main'
     || env.GITHUB_JOB !== 'read-paired-catalogs' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
     || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
     || !inputs || Object.keys(inputs).sort().join(',') !== 'confirmation,expected_main_head'
-    || inputs.confirmation !== 'READ-EXACT-159-160-EPOCH-CATALOGS' || inputs.expected_main_head !== env.GITHUB_SHA
+    || (!compare && !restore) || inputs.expected_main_head !== env.GITHUB_SHA
     || !path.isAbsolute(env.RUNNER_TEMP ?? '') || await fs.realpath(env.RUNNER_TEMP) !== env.RUNNER_TEMP) {
     fail('HISTORICAL_EPOCH_SCOPE');
   }
   const markers = path.join(env.RUNNER_TEMP, 'ravradar-historical-paired-epoch-locators.json');
   if (mode === 'paired-epoch-catalogs-authorize') return authorizeHistoricalCatalogRead(env, markers);
-  if (env.GITHUB_TOKEN) fail('HISTORICAL_EPOCH_SCOPE');
+  if (env.GITHUB_TOKEN || mode !== (restore ? 'paired-epoch-catalogs-restore' : 'paired-epoch-catalogs')) {
+    fail('HISTORICAL_EPOCH_SCOPE');
+  }
   try {
     const stat = await fs.lstat(markers);
     if (stat.nlink !== 1 || (stat.mode & 0o077) !== 0) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
     const marker = await readJson(markers, 4096);
     if (marker?.head !== env.GITHUB_SHA || marker.runId !== env.GITHUB_RUN_ID) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
-    const deadline = AbortSignal.timeout(90_000);
+    const deadline = AbortSignal.timeout(restore ? 29 * 60 * 1000 : 90_000);
     const readOnly = (url, request) => {
-      if (request?.method !== 'GET' || request.body !== undefined) fail('HISTORICAL_EPOCH_READ_ONLY');
+      if (!['GET', 'HEAD'].includes(request?.method) || request.body !== undefined) fail('HISTORICAL_EPOCH_READ_ONLY');
       return fetch(url, { ...request, signal: deadline });
     };
-    const result = await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, fetchImpl: readOnly });
-    console.log(JSON.stringify(result));
+    if (compare) {
+      console.log(JSON.stringify(await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, fetchImpl: readOnly })));
+    } else {
+      const archives = await loadHistoricalPairedEpochCatalogs(marker.pins, readOnly, {});
+      for (const { pin } of archives) {
+        const observed = Date.parse(pin.observedAt);
+        const elapsed = observed - Date.parse(pin.target);
+        if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > 90 * 60 * 1000
+          || new Date(observed).toISOString() !== pin.observedAt) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+      }
+      const root = await fs.mkdtemp(path.join(env.RUNNER_TEMP, 'ravradar-paired-epoch-restore-'));
+      try {
+        const { verifyHistoricalPairedEpochRestores } = await import('./lib/historical-paired-weather-epoch-restore.mjs');
+        const result = await verifyHistoricalPairedEpochRestores({ archives, scratchRoot: root, fetchImpl: readOnly });
+        console.log(JSON.stringify(result));
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    }
   } finally {
     await fs.unlink(markers).catch(error => { if (error.code !== 'ENOENT') throw error; });
   }
@@ -3016,7 +3046,7 @@ async function runCompact429ArchiveAudit(mode, env) {
 }
 
 async function runSavedAuditCli(requestedMode, args) {
-    if (['paired-epoch-catalogs-authorize', 'paired-epoch-catalogs'].includes(requestedMode)) {
+    if (['paired-epoch-catalogs-authorize', 'paired-epoch-catalogs', 'paired-epoch-catalogs-restore'].includes(requestedMode)) {
       if (args.length) fail('MODE_INVALID');
       return runHistoricalCatalogAudit(requestedMode, process.env);
     }
