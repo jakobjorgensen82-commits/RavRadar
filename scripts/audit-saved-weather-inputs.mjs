@@ -18,6 +18,7 @@ import { buildSupabaseAdminHeaders } from './lib/supabase-admin-rest.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
+import { sharedWeatherEpochPartPath } from './weather-state-epoch.mjs';
 import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup, privateWeatherArchivePartSha,
   PRIVATE_WEATHER_PUBLICATION_POLICY } from './lib/operational-evidence-r2-slots.mjs';
 import { LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
@@ -2737,6 +2738,12 @@ function historicalEpochInventory(pin, compressed) {
   return { source, originalBObjects, roleFiles, parts, catalogKey, catalogBytes: compressed.length };
 }
 
+function matchingHistoricalEpochPartSizes(first, second) {
+  const matches = new Map(second.map(part => [part.sha256 + ':' + part.bytes, part.bytes]));
+  const distinct = new Set(first.map(part => part.sha256 + ':' + part.bytes));
+  return [...distinct].flatMap(identity => matches.has(identity) ? [matches.get(identity)] : []);
+}
+
 function summarizeHistoricalEpochParts(archives, objectSizes) {
   const sizeMatches = part => objectSizes.get(part.path) === part.bytes;
   const summarize = archive => ({ catalogSizeMatches: objectSizes.get(archive.catalogKey) === archive.catalogBytes,
@@ -2744,9 +2751,7 @@ function summarizeHistoricalEpochParts(archives, objectSizes) {
     missing: archive.parts.filter(part => !objectSizes.has(part.path)).length,
     sizeMismatches: archive.parts.filter(part => objectSizes.has(part.path) && !sizeMatches(part)).length });
   const totals = (first, second) => {
-    const matches = new Map(second.map(part => [part.sha256 + ':' + part.bytes, part.bytes]));
-    const distinct = new Set(first.map(part => part.sha256 + ':' + part.bytes));
-    const sizes = [...distinct].flatMap(identity => matches.has(identity) ? [matches.get(identity)] : []);
+    const sizes = matchingHistoricalEpochPartSizes(first, second);
     return { parts: sizes.length, bytes: sizes.reduce((sum, bytes) => sum + bytes, 0) };
   };
   const [first, second] = archives;
@@ -2789,10 +2794,71 @@ async function loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options) {
   return archives;
 }
 
-export async function auditHistoricalPairedEpochCatalogs({ pins, fetchImpl = globalThis.fetch, ...options } = {}) {
+export async function auditHistoricalPairedEpochCatalogs({ pins, checkKeeper = false,
+  fetchImpl = globalThis.fetch, ...options } = {}) {
   const archives = await loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options);
   const { objectSizes } = await readCompactArchiveBucketListing(fetchImpl, options);
-  return summarizeHistoricalEpochParts(archives, objectSizes);
+  const summary = summarizeHistoricalEpochParts(archives, objectSizes);
+  if (!checkKeeper) return summary;
+
+  const { selectHistoricalEpochKeeperPart } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const { key, primary } = selectHistoricalEpochKeeperPart(archives);
+  const bucketId = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId;
+  let expirationHeaderPresent;
+  const reader = createR2PrivateReadDenialStorage({ ...options, bucketId, maximumObjectBytes: primary.bytes,
+    bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes,
+    async fetchImpl(url, request) {
+      const target = new URL(url);
+      if (request?.method !== 'GET' || request.body !== undefined || target.search
+        || target.pathname !== '/' + bucketId + '/' + key || !new Headers(request.headers).has('authorization')) {
+        fail('HISTORICAL_EPOCH_READ_ONLY');
+      }
+      const response = await fetchImpl(url, request);
+      expirationHeaderPresent = response.headers.has('x-amz-expiration');
+      return response;
+    },
+  });
+  const body = await reader.download(key);
+  if (body.length !== primary.bytes || crypto.createHash('sha256').update(body).digest('hex') !== primary.sha256
+    || typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
+
+  const [first, second] = archives.map(archive => archive.parts.filter(part => objectSizes.get(part.path) === part.bytes));
+  return { ...summary, keeper: { bytes: primary.bytes, expirationHeaderPresent },
+    sharedListedPartSizesLargestFirst: matchingHistoricalEpochPartSizes(first, second).sort((a, b) => b - a) };
+}
+
+export async function auditHistoricalKeeperLifecycle({ accountId, token, expirationHeaderPresent,
+  fetchImpl = globalThis.fetch }) {
+  if (typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
+  if (!/^[a-f0-9]{32}$/.test(accountId ?? '') || typeof token !== 'string' || !token || /[\r\n]/.test(token)) {
+    fail('HISTORICAL_EPOCH_LIFECYCLE_ACCESS');
+  }
+  const bucket = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId;
+  const url = 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/r2/buckets/' + bucket + '/lifecycle';
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: 'Bearer ' + token, 'cf-r2-jurisdiction': 'eu' },
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      return { status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus: response.status };
+    }
+    const body = await historicalCatalogJson(response.body, 1024 * 1024);
+    const rules = body?.result?.rules;
+    if (body?.success !== true || !Array.isArray(body.errors) || body.errors.length || !Array.isArray(rules)
+      || !rules.every(rule => typeof rule?.enabled === 'boolean' && typeof rule.conditions?.prefix === 'string'
+        && (!Object.hasOwn(rule, 'deleteObjectsTransition') || typeof rule.deleteObjectsTransition?.condition === 'object'
+          && rule.deleteObjectsTransition.condition !== null))) fail('HISTORICAL_EPOCH_LIFECYCLE_RESPONSE');
+    const groupPrefix = sharedWeatherEpochPartPath('0'.repeat(64)).split('/part-')[0] + '/';
+    const couldExpireKeeper = rules.some(rule => rule.enabled && Object.hasOwn(rule, 'deleteObjectsTransition')
+      && (groupPrefix.startsWith(rule.conditions.prefix) || rule.conditions.prefix.startsWith(groupPrefix)));
+    const status = couldExpireKeeper || expirationHeaderPresent ? 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT'
+      : 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR';
+    return { status, couldExpireKeeper, expirationHeaderPresent, rules: rules.length };
+  } catch {
+    return { status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus: null };
+  }
 }
 
 const HISTORICAL_CATALOG_REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
@@ -2902,7 +2968,8 @@ async function authorizeHistoricalCatalogRead(env, markers, keeper = false) {
 async function runHistoricalCatalogAudit(mode, env) {
   let inputs;
   try { inputs = JSON.parse(env.EPOCH_CATALOG_INPUTS ?? ''); } catch { fail('HISTORICAL_EPOCH_SCOPE'); }
-  const compare = inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-CATALOGS';
+  const checkKeeper = inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-RETENTION';
+  const compare = checkKeeper || inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-CATALOGS';
   const physicalKeeper = inputs?.confirmation === 'VERIFY-EXACT-159-160-EPOCH-KEEPER';
   const restore = physicalKeeper || inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
   const keeper = mode === 'paired-epoch-keeper-authorize' || mode === 'paired-epoch-keeper';
@@ -2951,7 +3018,12 @@ async function runHistoricalCatalogAudit(mode, env) {
         fetchImpl: (url, request) => fetch(url, { ...request, signal: deadline }) });
       console.log(JSON.stringify(result));
     } else if (compare) {
-      console.log(JSON.stringify(await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, fetchImpl: readOnly })));
+      const result = await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, checkKeeper, fetchImpl: readOnly });
+      if (checkKeeper) {
+        if (!path.isAbsolute(env.GITHUB_OUTPUT ?? '')) fail('HISTORICAL_EPOCH_KEEPER_READBACK');
+        await fs.appendFile(env.GITHUB_OUTPUT, 'keeper_expiration=' + result.keeper.expirationHeaderPresent + '\n');
+      }
+      console.log(JSON.stringify(result));
     } else {
       const archives = await loadHistoricalPairedEpochCatalogs(marker.pins, readOnly, {});
       for (const { pin } of archives) {

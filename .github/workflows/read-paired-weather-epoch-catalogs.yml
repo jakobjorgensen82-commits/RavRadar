@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "READ-EXACT-159-160-EPOCH-CATALOGS or RESTORE-EXACT-159-160-EPOCH-ARCHIVES or VERIFY-EXACT-159-160-EPOCH-KEEPER"
+        description: "READ-EXACT-159-160-EPOCH-CATALOGS or RESTORE-EXACT-159-160-EPOCH-ARCHIVES or VERIFY-EXACT-159-160-EPOCH-KEEPER or READ-EXACT-159-160-EPOCH-RETENTION"
         required: true
         type: string
       expected_main_head:
@@ -30,7 +30,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' ||
        inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' ||
-       inputs.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER')
+       inputs.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER' ||
+       inputs.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION')
     name: Read or restore two pinned historical weather archives
     runs-on: ubuntu-24.04
     timeout-minutes: 36
@@ -95,7 +96,8 @@ jobs:
           }
           JS
       - name: Read exact R2 catalogs and report identity and storage overlap
-        if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS'
+        id: catalog-read
+        if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' || inputs.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION'
         timeout-minutes: 3
         run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs
         env:
@@ -111,6 +113,23 @@ jobs:
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+      - name: Read current expiration rules for the private weather archive
+        if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION'
+        timeout-minutes: 1
+        env:
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          KEEPER_EXPIRATION: ${{ steps.catalog-read.outputs.keeper_expiration }}
+        run: |
+          node --input-type=module <<'JS'
+          import { auditHistoricalKeeperLifecycle } from './scripts/audit-saved-weather-inputs.mjs';
+          const expiration = process.env.KEEPER_EXPIRATION;
+          if (expiration !== 'true' && expiration !== 'false') throw new Error('HISTORICAL_EPOCH_KEEPER_READBACK');
+          const result = await auditHistoricalKeeperLifecycle({ accountId: process.env.RAVRADAR_R2_ACCOUNT_ID,
+            token: process.env.CLOUDFLARE_API_TOKEN, expirationHeaderPresent: expiration === 'true' });
+          console.log(JSON.stringify(result));
+          if (result.status !== 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR') process.exitCode = 1;
+          JS
       - name: Remove the private locator handoff
         if: always()
         run: rm -f -- "${RUNNER_TEMP:?}/ravradar-historical-paired-epoch-locators.json"
