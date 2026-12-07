@@ -15,7 +15,7 @@ const reservations = new Set([
   root + '/operational-evidence/compact-progress-preservation/v1/catalog.json',
 ]);
 
-function pickOne(archives) {
+export function selectHistoricalEpochKeeperPart(archives) {
   const [first, second] = archives;
   const identity = part => part.sha256 + ':' + part.bytes;
   const match = new Map(second.parts.map(part => [identity(part), part]));
@@ -39,7 +39,7 @@ function pickOne(archives) {
 export async function storeOneHistoricalEpochKeeper({ archives, fetchImpl = globalThis.fetch,
   accountId = process.env.RAVRADAR_R2_ACCOUNT_ID, ...credentials }) {
   if (!/^[a-f0-9]{32}$/.test(accountId ?? '') || !Array.isArray(archives) || archives.length !== 2) refuse('SCOPE');
-  const { primary, alternate, key } = pickOne(archives);
+  const { primary, alternate, key } = selectHistoricalEpochKeeperPart(archives);
   const origin = 'https://' + accountId + '.eu.r2.cloudflarestorage.com';
   const object = root + '/' + key;
   const scopedObjects = new Set([object, root + '/' + primary.path, root + '/' + alternate.path]);
