@@ -29,7 +29,8 @@ import {ORIGIN, WORKFLOW, JOB, STEP, COMMANDS, ACCOUNT_STATISTICS_ASSISTANT_COMM
 
 import {ASSISTANT_PUBLIC591_SUCCESSOR_COMMANDS,ASSISTANT_PUBLIC591_SUCCESSOR_SCRIPT,
   ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND,verifyAssistantPublic591SuccessorPhaseReceipt,
-  BALTIC_TEMPERATURE_COMMANDS,BALTIC_TEMPERATURE_SCRIPT}
+  BALTIC_TEMPERATURE_COMMANDS,BALTIC_TEMPERATURE_SCRIPT,BALTIC_TEMPERATURE_EXECUTED_KIND,verifyBalticTemperatureExecutedReceipt,
+  BALTIC_CURRENT_EXECUTED_KIND,verifyBalticCurrentExecutedReceipt}
   from './native-postgres-evidence.mjs';
 
 // Keep every whole586 command assertion on its immutable predecessor view.
@@ -38,13 +39,18 @@ const NATIVE_SCRIPT='set -euo pipefail\n'+CURRENT_COMMANDS.join('\n')+'\n';
 const copy = value => structuredClone(value);
 import {ASSISTANT_AFTER597_BINDING as AFTER597_BINDING} from './lib/assistant-later-h0-successor-source.mjs';
 const AFTER597_ISSUED=AFTER597_BINDING!==null;
-import {ACTIVE_ASSISTANT_SUCCESSOR as CURRENT_ASSISTANT,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC}
+import {ACTIVE_ASSISTANT_SUCCESSOR as CURRENT_ASSISTANT,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC,
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR as BALTIC_CURRENT}
   from './lib/assistant-later-h0-successor-source.mjs';
-import {SOURCE603_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
+import {SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}
+  from './check-assistant-later-h0-predecessor-source.mjs';
 const AFTER598_ACTIVE=CURRENT_ASSISTANT.sourcePhase==='assistant-after598-successor';
 const AFTER599_ACTIVE=CURRENT_ASSISTANT.sourcePhase==='assistant-after599-successor';
 const AFTER601_ACTIVE=CURRENT_ASSISTANT.sourcePhase==='assistant-after601-successor';
-const BALTIC_ACTIVE=CURRENT_ASSISTANT===BALTIC;
+const BALTIC_CURRENT_ACTIVE=CURRENT_ASSISTANT===BALTIC_CURRENT;
+const BALTIC_ACTIVE=CURRENT_ASSISTANT===BALTIC||BALTIC_CURRENT_ACTIVE;
+const BALTIC_CURRENT_NATIVE_COMMAND='node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-current-successor';
+const BALTIC_CURRENT_NATIVE_SCRIPT='set -euo pipefail\n'+BALTIC_CURRENT_NATIVE_COMMAND+'\n';
 const AFTER601_OR_BALTIC=AFTER601_ACTIVE||BALTIC_ACTIVE;
 const HISTORICAL598_INPUT_REQUIRED=AFTER598_ACTIVE||AFTER599_ACTIVE||AFTER601_OR_BALTIC;
 const AFTER601_NATIVE_COMMAND='node scripts/test-protected-ravscore-continuation-checkpoint.mjs --assistant-after601-successor';
@@ -609,7 +615,10 @@ test('public587 successor native commands append588 without retagging whole587 i
   assert.deepEqual(ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS,[ASSISTANT_LATER_H0_COMMANDS[0],
     ASSISTANT_LATER_H0_COMMANDS[1]+' --assistant-public587-successor']);
   assert.equal(ASSISTANT_PUBLIC587_SUCCESSOR_SCRIPT,'set -euo pipefail\n'+ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS.join('\n')+'\n');
-  if(BALTIC_ACTIVE){
+  if(BALTIC_CURRENT_ACTIVE){
+    assert.deepEqual(ACTIVE_COMMANDS,[BALTIC_CURRENT_NATIVE_COMMAND]);
+    assert.equal(ACTIVE_NATIVE_SCRIPT,BALTIC_CURRENT_NATIVE_SCRIPT);
+  }else if(BALTIC_ACTIVE){
     assert.deepEqual(ACTIVE_COMMANDS,['node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-temperature-successor']);
     assert.equal(ACTIVE_NATIVE_SCRIPT,BALTIC_TEMPERATURE_SCRIPT);
   }else if(AFTER601_ACTIVE){
@@ -868,7 +877,8 @@ test('calendar588 normal native route uses genuine parent factory then current c
   const main=evidence.slice(evidence.indexOf('async function main() {'));
   assert(main.indexOf('requireAssistantPublic588SuccessorRelease()')<main.indexOf('spawnSync('));
   assert(!main.includes('await decideReuse('));assert(!main.includes('await decideCurrent586Reuse('));
-  if(BALTIC_ACTIVE)assert.equal(ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
+  if(BALTIC_CURRENT_ACTIVE)assert.deepEqual(ACTIVE_COMMANDS,[BALTIC_CURRENT_NATIVE_COMMAND]);
+  else if(BALTIC_ACTIVE)assert.equal(ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
   else if(AFTER601_ACTIVE)assert.deepEqual(ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
   else if(AFTER599_ACTIVE)assert.equal(ACTIVE_COMMANDS,ASSISTANT_AFTER599_COMMANDS);
   else if(ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase===ASSISTANT_AFTER598_PHASE)
@@ -2180,16 +2190,58 @@ test('after597 normal routing selects only the fixed source-owned active command
   assert.equal(native.ASSISTANT_AFTER597_SCRIPT,'set -euo pipefail\n'+native.ASSISTANT_AFTER597_COMMANDS[0]+'\n');
   const activeCommands=AFTER599_ACTIVE?native.ASSISTANT_AFTER599_COMMANDS:AFTER598_ACTIVE?native.ASSISTANT_AFTER598_COMMANDS:
     AFTER597_ISSUED?native.ASSISTANT_AFTER597_COMMANDS:native.SCALAR597_LATER_H0_COMMANDS;
-  if(BALTIC_ACTIVE)assert.equal(native.ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
+  if(BALTIC_CURRENT_ACTIVE)assert.deepEqual(native.ACTIVE_COMMANDS,[BALTIC_CURRENT_NATIVE_COMMAND]);
+  else if(BALTIC_ACTIVE)assert.equal(native.ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
   else if(AFTER601_ACTIVE)assert.deepEqual(native.ACTIVE_COMMANDS,[AFTER601_NATIVE_COMMAND]);
   else assert.equal(native.ACTIVE_COMMANDS,activeCommands);
-  assert.equal(native.ACTIVE_NATIVE_SCRIPT,BALTIC_ACTIVE?BALTIC_TEMPERATURE_SCRIPT:AFTER601_ACTIVE?AFTER601_NATIVE_SCRIPT:
+  assert.equal(native.ACTIVE_NATIVE_SCRIPT,BALTIC_CURRENT_ACTIVE?BALTIC_CURRENT_NATIVE_SCRIPT:
+    BALTIC_ACTIVE?BALTIC_TEMPERATURE_SCRIPT:AFTER601_ACTIVE?AFTER601_NATIVE_SCRIPT:
     AFTER599_ACTIVE?native.ASSISTANT_AFTER599_SCRIPT:AFTER598_ACTIVE?native.ASSISTANT_AFTER598_SCRIPT:
     AFTER597_ISSUED?native.ASSISTANT_AFTER597_SCRIPT:native.SCALAR597_LATER_H0_SCRIPT);
   const caller=await fs.readFile('scripts/test-protected-ravscore-continuation-checkpoint.mjs','utf8');
   const guard=caller.indexOf('if(assistantAfter597Native){'),first=caller.indexOf('requireAssistantAfter597Output();',guard);
   assert(guard>=0&&first>guard&&first<caller.indexOf('const PART_COUNT ='));
   assert(caller.includes('const report=await runAssistantAfter597NativeCheckpointSqlComparison({'));
+});
+
+test('Baltic native receipts bind each migration to its own executed phase and predecessor',async()=>{
+  const receiptFor=({profile,kind,phase,commands,predecessorHead,head})=>{
+    const binding=profile.requireBinding(),output=profile.requireOutput(),runtime=v2Runtime();
+    const {version,C,I,T}=profile.before;
+    const current={...v2Current(),head,branch:'synthetic-baltic-native'};
+    const report={kind:phase,postgresMajorVersion:16,nativeProgramIdentity:runtime.selectedPrograms,tcpEnabled:false,
+      sqlExecuted:true,migrationVersion:profile.migration().version,migrationSha256:output.migrationSha256,
+      parentModelBinding:{version,C,I,T},currentModelBinding:binding,partCount:673,priorRowPreserved:true,
+      strictlyLaterOnly:true,wrongVersionRejected:true,privacyGuardRetained:true,anonymousRejected:true,
+      expectedCheckpointContract:true,actualPersistedGeneration:true};
+    return {schemaVersion:2,kind,phase,sourcePhase:profile.sourcePhase,current,commands,status:'EXECUTED',
+      executedInThisRun:true,origin:null,eligibleForReuse:false,predecessorHead,binding,output,runtime,report};
+  };
+  // The actual 604 Git inputs remain usable after the next model is selected.
+  const temperature=receiptFor({profile:BALTIC,kind:BALTIC_TEMPERATURE_EXECUTED_KIND,
+    phase:'BALTIC_TEMPERATURE_SUCCESSOR_NATIVE',commands:BALTIC_TEMPERATURE_COMMANDS,
+    predecessorHead:SOURCE603_ORIGINAL_DATA_PROFILE.head,head:SOURCE604_ORIGINAL_DATA_PROFILE.head});
+  assert.equal(verifyBalticTemperatureExecutedReceipt(temperature,temperature.current),temperature);
+  if(!BALTIC_CURRENT.binding||!BALTIC_CURRENT.output){
+    const noGit=()=>{assert.fail('Unissued current receipts must fail before reading Git');};
+    assert.throws(()=>verifyBalticCurrentExecutedReceipt(temperature,temperature.current,noGit),
+      /BALTIC_CURRENT_(BINDING|SQL)_UNISSUED/);
+    return;
+  }
+  const {execFileSync}=await import('node:child_process');
+  const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  const current=receiptFor({profile:BALTIC_CURRENT,kind:BALTIC_CURRENT_EXECUTED_KIND,
+    phase:'BALTIC_CURRENT_SUCCESSOR_NATIVE',commands:[BALTIC_CURRENT_NATIVE_COMMAND],
+    predecessorHead:SOURCE604_ORIGINAL_DATA_PROFILE.head,head});
+  assert.equal(verifyBalticCurrentExecutedReceipt(current,current.current),current);
+  assert.throws(()=>verifyBalticTemperatureExecutedReceipt(current,current.current));
+  assert.throws(()=>verifyBalticCurrentExecutedReceipt(temperature,temperature.current));
+  for(const changed of [{commands:BALTIC_TEMPERATURE_COMMANDS},{predecessorHead:SOURCE603_ORIGINAL_DATA_PROFILE.head},
+    {status:'REUSED',executedInThisRun:false},{sourcePhase:BALTIC.sourcePhase},
+    {report:{...current.report,actualPersistedGeneration:false}}]){
+    assert.throws(()=>verifyBalticCurrentExecutedReceipt({...current,...changed},current.current));
+  }
+  assert.throws(()=>verifyBalticCurrentExecutedReceipt(current,{...current.current,attempt:2}));
 });
 
 test('after597 normal PG entry and report collector enforce real admission before IO',async t=>{
@@ -2233,7 +2285,8 @@ test('after597 actual normal CLI checks issued source or refuses unissued before
     (error,stdout,stderr)=>resolve({code:error?.code??0,stdout,stderr})));
   if(BALTIC_ACTIVE){
     assert.equal(result.code,0);assert.equal(result.stderr,'');
-    assert.match(result.stdout,/Præcis efterfølger til det gemte 603-vejr, migration og genlæsning består./);
+    const predecessor=BALTIC_CURRENT_ACTIVE?604:603;
+    assert.equal(result.stdout.trim(),'Præcis efterfølger til det gemte '+predecessor+'-vejr, migration og genlæsning består.');
   }else if(AFTER601_ACTIVE){
     assert.equal(result.code,0);assert.equal(result.stderr,'');
     assert.match(result.stdout,/Præcis originalbevarende 601-kilde, migration og invers genlæsning består./);
@@ -3370,6 +3423,7 @@ test('after601 receipt accepts the measured whole-history and quota results and 
   }
 
   const {execFileSync}=await import('node:child_process');
+  // Testing after601 V2 means using the original 603 input even under either Baltic phase.
   const realHead=BALTIC_ACTIVE?SOURCE603_ORIGINAL_DATA_PROFILE.head:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   const exactCurrent={...current,head:realHead};
   const input=BALTIC_ACTIVE?await native.captureHistoricalAfter601PgInput({ref:realHead}):
@@ -3736,7 +3790,8 @@ test('after601 receipt accepts the measured whole-history and quota results and 
       'ASSISTANT_AFTER599_REUSE_KIND','ASSISTANT_AFTER599_PHASE_KIND','ASSISTANT_AFTER598_PHASE_KIND','ASSISTANT_AFTER597_PHASE_KIND',
       'SCALAR597_LATER_H0_PHASE_KIND','INSTALLED593_ORIGINAL591_V2_KIND','INSTALLED593_ORIGINAL591_PHASE_KIND',
       'ASSISTANT_PUBLIC591_V2_KIND','ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND','verifyAssistantAfter601ReuseV2Receipt',
-      'BALTIC_TEMPERATURE_EXECUTED_KIND','verifyBalticTemperatureExecutedReceipt'];
+      'BALTIC_TEMPERATURE_EXECUTED_KIND','verifyBalticTemperatureExecutedReceipt',
+      'BALTIC_CURRENT_EXECUTED_KIND','verifyBalticCurrentExecutedReceipt'];
     const dependencies={assert,...Object.fromEntries(names.map(name=>[name,native[name]]))};
     const decode=Function(...Object.keys(dependencies),'return ('+fullSource.slice(start,end)+');')(...Object.values(dependencies));
     const proof={schemaVersion:2,kind:reused.kind,repository:native.ORIGIN.repository,headSha:realHead,
@@ -3745,7 +3800,7 @@ test('after601 receipt accepts the measured whole-history and quota results and 
     const execStart=nativeSource.indexOf('async function executeAssistantAfter601Native(){'),recordStart=nativeSource.indexOf('async function record(receipt) {',execStart),mainStart=nativeSource.indexOf('async function main() {',recordStart);
     assert(execStart>=0&&recordStart>execStart&&mainStart>recordStart);
     const writes=[];let decisions=0;
-    const normalDependencies={assert,ACTIVE:profile,BALTIC,process:{env:fixture.options.env},
+    const normalDependencies={assert,ACTIVE:profile,activeBaltic:null,process:{env:fixture.options.env},
       fs:{readFile:async()=>JSON.stringify({headSha:realHead,repository:native.ORIGIN.repository,contractId:'weather-source-gate-content-v2',privatePayloadIncluded:false,sourceTreeSha256:'sha256:'+'e'.repeat(64)}),
         writeFile:async(file,raw)=>writes.push({file,value:JSON.parse(raw)})},
       git:()=>realHead,ORIGIN:native.ORIGIN,CURRENT586_PHASE_FILE:native.CURRENT586_PHASE_FILE,

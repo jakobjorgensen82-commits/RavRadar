@@ -16,8 +16,9 @@ import {
   ASSISTANT_AFTER601_OUTPUT,
   assistantAfter601Migration,
   INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC,
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR as BALTIC_CURRENT,
 } from './lib/assistant-later-h0-successor-source.mjs';
-import {SOURCE603_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
+import {SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE} from './check-assistant-later-h0-predecessor-source.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 // Known issued model family, not an application-version range or gate authority.
@@ -30,6 +31,7 @@ const PROFILE599_ID='DERIVED_599_DOMAIN_INPUTS_C101_I100_T12';
 const PROFILE601_ID='DERIVED_601_DOMAIN_INPUTS_C101_I100_T12';
 const ASSISTANT_BROWSER_PROFILE_ID='DERIVED_ASSISTANT_BROWSER_SEPARATION_INPUTS';
 const BALTIC_PROFILE_ID='DERIVED_BALTIC_TEMPERATURE_INPUTS';
+const BALTIC_CURRENT_PROFILE_ID='DERIVED_BALTIC_CURRENT_INPUTS';
 const FACTORY599=Object.freeze({head:'9d67207fbbec0f6bcf7819048f72e57535e9615d',tree:'a1a76ef3b38885ba46f3422ee287fe1b1c581363'});
 // One semantic ancillary app schema after issued599, never a per-head profile.
 const ERASURE_SQL='supabase/migrations/20261116181500_account_erasure_outbox_off.sql';
@@ -319,15 +321,18 @@ export function analyzeSourceDomainInputs(input){
       &&modelData.get(ref).I.bundleSha256===binding.I;
     const family601=refs.map(ref=>matchesFamily(ref,FAMILY601));
     const detachedAssistant=refs.map(ref=>matchesFamily(ref,ASSISTANT_AFTER601_BINDING));
-    const balticFamily=refs.map(ref=>matchesFamily(ref,BALTIC.binding));
-    const usesBalticProfile=balticFamily.every(Boolean);
+    const baltic=[BALTIC,BALTIC_CURRENT].find(profile=>refs.every(ref=>matchesFamily(ref,profile.binding)));
+    const usesBalticProfile=baltic!==undefined,usesBalticCurrent=baltic===BALTIC_CURRENT;
+    const balticMigrationCount=usesBalticCurrent?2:Number(usesBalticProfile);
     const usesAssistantBrowserProfile=usesBalticProfile||detachedAssistant.every(Boolean);
-    if(balticFamily.some(Boolean))assert(usesBalticProfile,'DOMAIN_RELEASE_PROFILE_MISMATCH');
+    if(refs.some(ref=>[BALTIC,BALTIC_CURRENT].some(profile=>matchesFamily(ref,profile.binding))))
+      assert(usesBalticProfile,'DOMAIN_RELEASE_PROFILE_MISMATCH');
+    const balticPredecessor=usesBalticCurrent?SOURCE604_ORIGINAL_DATA_PROFILE:SOURCE603_ORIGINAL_DATA_PROFILE;
     if(family601.some(Boolean)||detachedAssistant.some(Boolean)||usesBalticProfile){
       assert(usesAssistantBrowserProfile||family601.every(Boolean),'DOMAIN_RELEASE_PROFILE_MISMATCH');
-      const binding=usesBalticProfile?BALTIC.requireBinding():usesAssistantBrowserProfile?ASSISTANT_AFTER601_BINDING:FAMILY601;
-      const {head,tree}=SOURCE603_ORIGINAL_DATA_PROFILE;
-      const origin603={head,tree};
+      const binding=usesBalticProfile?baltic.requireBinding():usesAssistantBrowserProfile?ASSISTANT_AFTER601_BINDING:FAMILY601;
+      const {head,tree}=balticPredecessor;
+      const balticAnchor={head,tree};
       const previousModels=p.models;p=profile601();assert.deepEqual(p.models,previousModels);
       if(usesAssistantBrowserProfile){
         p={...p,id:ASSISTANT_BROWSER_PROFILE_ID,derivedFrom:{...p.derivedFrom,family:binding}};
@@ -339,10 +344,10 @@ export function analyzeSourceDomainInputs(input){
         }
       }
       if(usesBalticProfile){
-        p={...p,id:BALTIC_PROFILE_ID,derivedFrom:{...p.derivedFrom,metadataTemplate:origin603},
-          frozenGitAnchors:[...p.frozenGitAnchors,origin603]};
+        p={...p,id:usesBalticCurrent?BALTIC_CURRENT_PROFILE_ID:BALTIC_PROFILE_ID,derivedFrom:{...p.derivedFrom,metadataTemplate:balticAnchor},
+          frozenGitAnchors:[...p.frozenGitAnchors,balticAnchor]};
       }
-      const origins=usesBalticProfile?[FACTORY599,origin603]:[FACTORY599];
+      const origins=usesBalticProfile?[FACTORY599,balticAnchor]:[FACTORY599];
       load(origins.flatMap(origin=>[origin.head,origin.tree]),'ANCHOR');
       for(const origin of origins){
         assert.equal(objects.get(origin.head).type,'commit');assert.equal(objects.get(origin.tree).type,'tree');
@@ -350,18 +355,18 @@ export function analyzeSourceDomainInputs(input){
       }
       const historicalTrees=new Map([[FACTORY599.head,parseTree(git(['ls-tree','-rz','--full-tree',FACTORY599.head,'--',
         'version.json','scripts/test-protected-ravscore-continuation-checkpoint.mjs','data/admin/ravscore-profile-selection.json']))]]);
-      if(usesBalticProfile)historicalTrees.set(origin603.head,
-        parseTree(git(['ls-tree','-z','--full-tree',origin603.head,'--','version.json'])));
+      if(usesBalticProfile)historicalTrees.set(balticAnchor.head,
+        parseTree(git(['ls-tree','-z','--full-tree',balticAnchor.head,'--','version.json'])));
       const historicalBlob=(origin,file)=>{const row=historicalTrees.get(origin.head).get(file);
         assert(row&&row.mode==='100644'&&row.type==='blob','DOMAIN_FROZEN_SELECTED_INPUT');return row.blob;};
-      const templateBlob=historicalBlob(usesBalticProfile?origin603:FACTORY599,'version.json');
+      const templateBlob=historicalBlob(usesBalticProfile?balticAnchor:FACTORY599,'version.json');
       const factoryBlob=historicalBlob(FACTORY599,'scripts/test-protected-ravscore-continuation-checkpoint.mjs');
       const factoryProfileBlob=historicalBlob(FACTORY599,'data/admin/ravscore-profile-selection.json');
       const metadataFiles=refs.flatMap(ref=>['package.json','version.json'].map(file=>{const row=trees.get(ref).get(file);
         assert(row&&row.mode==='100644'&&row.type==='blob','DOMAIN_AFTER599_RELEASE_METADATA');return row.blob;}));
       load([templateBlob,factoryBlob,factoryProfileBlob,...metadataFiles],'INPUT');
       const templateRaw=objects.get(templateBlob).raw;assert(templateRaw.length>0&&templateRaw.length<=65536,'DOMAIN_METADATA_BOUND');
-      const metadataVersion=usesBalticProfile?'4.0.603':'4.0.599';
+      const metadataVersion=usesBalticCurrent?'4.0.604':usesBalticProfile?'4.0.603':'4.0.599';
       const template=JSON.parse(templateRaw);assert.equal(template.version,metadataVersion,'DOMAIN_METADATA_TEMPLATE');
       assert.equal(template.releaseContract.releaseVersion,metadataVersion,'DOMAIN_METADATA_TEMPLATE');
       assert.equal(objects.get(factoryBlob).raw.length,73002,'DOMAIN_FACTORY_INPUT_BOUND');
@@ -388,10 +393,10 @@ export function analyzeSourceDomainInputs(input){
       scopePaths.add(directory+'/package.json');
     const sql=ref=>[...trees.get(ref).keys()].filter(file=>file.startsWith('supabase/migrations/')&&file.endsWith('.sql')).sort();
     if(usesBalticProfile){
-      const origin=SOURCE603_ORIGINAL_DATA_PROFILE.head;
+      const origin=balticPredecessor.head;
       const historicalRows=parseTree(git(['ls-tree','-rz','--full-tree',origin,'--','supabase/migrations']));
-      const migration='supabase/migrations/'+BALTIC.migration().filename;
-      const {migrationSha256}=BALTIC.requireOutput();
+      const migration='supabase/migrations/'+baltic.migration().filename;
+      const {migrationSha256}=baltic.requireOutput();
       load(refs.map(ref=>trees.get(ref).get(migration)?.blob),'INPUT');
       for(const ref of refs){
         git(['merge-base','--is-ancestor',origin,ref]);
@@ -523,7 +528,7 @@ export function analyzeSourceDomainInputs(input){
       if(present)assert(has601AppSchema&&offPresent(ref)&&noticePresent(ref)&&
         sql(ref).length===80+Number(usesAssistantBrowserProfile)+scalarWalk.get(ref)+Number(tripRecoveryPresent(ref))
           +automaticAccountOff.get(ref)+checkpointPrivacy.get(ref)+deliveryWebhook.get(ref)+expertAddress.get(ref)+backupAdminPrivacy.get(ref)
-           +accountSessionActivityGuard.get(ref)+statisticsPreferenceProfileShare.get(ref)+automaticAdmission.get(ref)+Number(usesBalticProfile),
+           +accountSessionActivityGuard.get(ref)+statisticsPreferenceProfileShare.get(ref)+automaticAdmission.get(ref)+balticMigrationCount,
         'DOMAIN_NATIVE_RECEIPT_REQUIRES_WHOLE80');
       return present;
     };
@@ -541,7 +546,7 @@ export function analyzeSourceDomainInputs(input){
         +scalarWalk.get(input.baselineCommit)+Number(tripRecoveryPresent(input.baselineCommit))
         +automaticAccountOff.get(input.baselineCommit)+checkpointPrivacy.get(input.baselineCommit)+deliveryWebhook.get(input.baselineCommit)
         +expertAddress.get(input.baselineCommit)+backupAdminPrivacy.get(input.baselineCommit)+accountSessionActivityGuard.get(input.baselineCommit)
-         +statisticsPreferenceProfileShare.get(input.baselineCommit)+automaticAdmission.get(input.baselineCommit)+Number(usesBalticProfile)
+         +statisticsPreferenceProfileShare.get(input.baselineCommit)+automaticAdmission.get(input.baselineCommit)+balticMigrationCount
       :is599?75+Number(offPresent(input.baselineCommit)):is598?74:is597?73:72,
       'DOMAIN_BASELINE_PROFILE_SQL_COUNT');
     if(is597||is598||is599||is601){assert.equal(modelData.get(input.baselineCommit).C.manifest.files.length,101,'DOMAIN_BASELINE_MODEL_MEMBERSHIP');
@@ -594,7 +599,7 @@ export function analyzeSourceDomainInputs(input){
     models.T={before:beforeT,after:afterT,unchanged:JSON.stringify(beforeT)===JSON.stringify(afterT)};
     if(is599)for(const value of [beforeT,afterT])assert.equal(value.implementationSha256,FAMILY599.T,'DOMAIN_AFTER598_FAMILY_T_MISMATCH');
     if(has601AppSchema){
-      const binding=usesBalticProfile?BALTIC.requireBinding():usesAssistantBrowserProfile?ASSISTANT_AFTER601_BINDING:FAMILY601;
+      const binding=usesBalticProfile?baltic.requireBinding():usesAssistantBrowserProfile?ASSISTANT_AFTER601_BINDING:FAMILY601;
       for(const value of [beforeT,afterT])
         assert.equal(value.implementationSha256,binding.T,'DOMAIN_AFTER599_FAMILY_T_MISMATCH');
     }
@@ -605,7 +610,8 @@ export function analyzeSourceDomainInputs(input){
     exactHead();assert.equal(text(['for-each-ref','refs/replace']),'');
     return freeze({schemaVersion:1,status:SOURCE_DOMAIN_ANALYSIS_STATUS,analysis:'COMPLETE',...authority,
       profile:{id:p.id,sha256:has601AppSchema||is599?sha(JSON.stringify(canonical(p))):is598?'6bb15e67912b919beecf26eea50c89c227425bf79bf0e4cbf7c65bd6904afed0':is597?'5e25fbfe6f8d08f65fcf5885f7a4be4b6387bd1e3affb012b5ad08e75ed4036f':PROFILE_SHA256,
-        scope:usesBalticProfile?'DERIVED_BALTIC_TEMPERATURE_INPUT_INVENTORY_ONLY':
+        scope:usesBalticCurrent?'DERIVED_BALTIC_CURRENT_INPUT_INVENTORY_ONLY':
+          usesBalticProfile?'DERIVED_BALTIC_TEMPERATURE_INPUT_INVENTORY_ONLY':
           usesAssistantBrowserProfile?'DERIVED_ASSISTANT_BROWSER_INPUT_INVENTORY_ONLY':
           is601?'DERIVED_601_INPUT_INVENTORY_ONLY':is599?'DERIVED_599_INPUT_INVENTORY_ONLY':is598?'REVIEWED_598_INPUT_INVENTORY_ONLY':is597?'REVIEWED_597_INPUT_INVENTORY_ONLY':'REVIEWED_594_INPUT_INVENTORY_ONLY'},
       identity:{...input,actualHead:input.expectedHead,ancestorVerified:true,

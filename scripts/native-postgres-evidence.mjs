@@ -29,9 +29,9 @@ import {requireAssistantLaterH0Release,requireAssistantPublic587SuccessorRelease
   readScalar597LaterH0CanonicalSource,readAssistantAfter597CanonicalSource,assistantLaterH0Definition,
   INACTIVE_ASSISTANT_AFTER598_SUCCESSOR,ASSISTANT_AFTER598_BEFORE,ASSISTANT_AFTER598_ALIASES,
   requireAssistantAfter598Output,requireAssistantAfter598Release,requireAssistantAfter598Binding,readAssistantAfter598CanonicalSource,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR,ASSISTANT_AFTER599_BEFORE,ASSISTANT_AFTER599_ALIASES,requireAssistantAfter599Output,requireAssistantAfter599Release,requireAssistantAfter599Binding,readAssistantAfter599CanonicalSource,
-  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR}
   from './lib/assistant-later-h0-successor-source.mjs';
-import {SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE}
+import {SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}
   from './check-assistant-later-h0-predecessor-source.mjs';
 
 import {assistantAfter597RequiredMigrations,assistantAfter598RequiredMigrations,assistantAfter599RequiredMigrations,
@@ -116,7 +116,19 @@ export const BALTIC_TEMPERATURE_COMMANDS=Object.freeze([
   'node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-temperature-successor',
 ]);
 export const BALTIC_TEMPERATURE_SCRIPT='set -euo pipefail\n'+BALTIC_TEMPERATURE_COMMANDS.join('\n')+'\n';
-export const ACTIVE_COMMANDS=ACTIVE===BALTIC?BALTIC_TEMPERATURE_COMMANDS:
+export const BALTIC_CURRENT_EXECUTED_KIND='RAVRADAR_BALTIC_CURRENT_POSTGRES_EXECUTED_V2';
+const BALTIC_CURRENT_COMMANDS=Object.freeze([
+  'node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-current-successor',
+]);
+const BALTIC_CURRENT_SCRIPT='set -euo pipefail\n'+BALTIC_CURRENT_COMMANDS.join('\n')+'\n';
+const BALTIC_TEMPERATURE_NATIVE=Object.freeze({profile:BALTIC,predecessor:SOURCE603_ORIGINAL_DATA_PROFILE,
+  receiptKind:BALTIC_TEMPERATURE_EXECUTED_KIND,resultKind:BALTIC_TEMPERATURE_RESULT,
+  commands:BALTIC_TEMPERATURE_COMMANDS,script:BALTIC_TEMPERATURE_SCRIPT});
+const BALTIC_CURRENT_NATIVE=Object.freeze({profile:INACTIVE_BALTIC_CURRENT_SUCCESSOR,predecessor:SOURCE604_ORIGINAL_DATA_PROFILE,
+  receiptKind:BALTIC_CURRENT_EXECUTED_KIND,resultKind:'BALTIC_CURRENT_SUCCESSOR_NATIVE',
+  commands:BALTIC_CURRENT_COMMANDS,script:BALTIC_CURRENT_SCRIPT});
+const activeBaltic=[BALTIC_TEMPERATURE_NATIVE,BALTIC_CURRENT_NATIVE].find(route=>route.profile===ACTIVE);
+export const ACTIVE_COMMANDS=activeBaltic?activeBaltic.commands:
   ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE?ASSISTANT_AFTER601_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE?ASSISTANT_AFTER599_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE?ASSISTANT_AFTER598_COMMANDS:ACTIVE.sourcePhase===ASSISTANT_AFTER597_PHASE?ASSISTANT_AFTER597_COMMANDS
   :ACTIVE.sourcePhase===SCALAR597_LATER_H0_PHASE
   ?SCALAR597_LATER_H0_COMMANDS:ACTIVE.sourcePhase==='assistant-installed593-origin591-successor'
@@ -124,7 +136,7 @@ export const ACTIVE_COMMANDS=ACTIVE===BALTIC?BALTIC_TEMPERATURE_COMMANDS:
   ?ASSISTANT_PUBLIC591_SUCCESSOR_COMMANDS:ACTIVE.sourcePhase==='assistant-public590-successor'
   ?ASSISTANT_PUBLIC590_SUCCESSOR_COMMANDS:ACTIVE.sourcePhase==='assistant-public588-successor'
   ?ASSISTANT_PUBLIC588_SUCCESSOR_COMMANDS:ASSISTANT_PUBLIC587_SUCCESSOR_COMMANDS;
-export const ACTIVE_NATIVE_SCRIPT=ACTIVE===BALTIC?BALTIC_TEMPERATURE_SCRIPT:
+export const ACTIVE_NATIVE_SCRIPT=activeBaltic?activeBaltic.script:
   ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE?ASSISTANT_AFTER601_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE?ASSISTANT_AFTER599_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE?ASSISTANT_AFTER598_SCRIPT:ACTIVE.sourcePhase===ASSISTANT_AFTER597_PHASE?ASSISTANT_AFTER597_SCRIPT
   :ACTIVE.sourcePhase===SCALAR597_LATER_H0_PHASE
   ?SCALAR597_LATER_H0_SCRIPT:ACTIVE.sourcePhase==='assistant-installed593-origin591-successor'
@@ -3322,13 +3334,13 @@ async function executeAssistantAfter601Native(){
   await record(after601ExecutedV2Receipt(current,runtime,nativeReport,nativeInput));
 }
 
-function verifyBalticMigrationInput(head,readGit){
+function verifyBalticMigrationInput(head,readGit,{profile,predecessor}){
   assert.match(head,/^[a-f0-9]{40}$/);
-  const {head:predecessorHead,tree:predecessorTree}=SOURCE603_ORIGINAL_DATA_PROFILE;
+  const {head:predecessorHead,tree:predecessorTree}=predecessor;
   assert.equal(String(readGit(['rev-parse',predecessorHead+'^{tree}'])).trim(),predecessorTree);
   readGit(['merge-base','--is-ancestor',predecessorHead,head]);
 
-  const {filename}=BALTIC.migration();
+  const {filename}=profile.migration();
   const migrationPath='supabase/migrations/'+filename;
   const readMigrations=ref=>String(readGit(['ls-tree','-r',ref,'--','supabase/migrations'])).trimEnd().split('\n');
   const entries=readMigrations(head);
@@ -3336,29 +3348,30 @@ function verifyBalticMigrationInput(head,readGit){
   assert.equal(newEntries.length,1);
   assert.match(newEntries[0],/^100644 blob [a-f0-9]{40}\t/);
   assert.deepEqual(entries.filter(entry=>entry!==newEntries[0]),readMigrations(predecessorHead),
-    'Baltic native execution covers the exact 603 migration tree and its one append');
+    'Baltic native execution covers the exact predecessor migration tree and its one append');
   const migration=readGit(['cat-file','blob',head+':'+migrationPath]);
   assert(Buffer.byteLength(migration)>0&&Buffer.byteLength(migration)<=1024*1024);
-  assert.equal(sha(migration),BALTIC.requireOutput().migrationSha256);
+  assert.equal(sha(migration),profile.requireOutput().migrationSha256);
 }
 
-function balticTemperatureExecutedReceipt(current,runtime,report){
+function balticExecutedReceipt(current,runtime,report,route){
+  const {profile,predecessor,receiptKind,resultKind,commands}=route;
   assert.match(current.head,/^[a-f0-9]{40}$/);
   for(const key of ['run','attempt','pullRequest'])assert(Number.isSafeInteger(current[key])&&current[key]>0);
   assert(typeof current.branch==='string'&&current.branch.length>0&&current.branch.length<=255);
   verifyAssistantPublic591Runtime(runtime);
 
-  const binding=BALTIC.requireBinding();
-  const {version,C,I,T}=BALTIC.before;
+  const binding=profile.requireBinding();
+  const {version,C,I,T}=profile.before;
   const parentModelBinding={version,C,I,T};
-  const output=BALTIC.requireOutput();
+  const output=profile.requireOutput();
   const expectedReport={
-    kind:BALTIC_TEMPERATURE_RESULT,
+    kind:resultKind,
     postgresMajorVersion:runtime.selectedPrograms.majorVersion,
     nativeProgramIdentity:runtime.selectedPrograms,
     tcpEnabled:false,
     sqlExecuted:true,
-    migrationVersion:BALTIC.migration().version,
+    migrationVersion:profile.migration().version,
     migrationSha256:output.migrationSha256,
     parentModelBinding,
     currentModelBinding:binding,
@@ -3373,24 +3386,31 @@ function balticTemperatureExecutedReceipt(current,runtime,report){
   };
   assert.deepEqual(report,expectedReport,'Baltic PostgreSQL execution facts differ from their exact source contract');
   return {
-    schemaVersion:2,kind:BALTIC_TEMPERATURE_EXECUTED_KIND,phase:BALTIC_TEMPERATURE_RESULT,
-    sourcePhase:BALTIC_TEMPERATURE_PHASE,current,commands:BALTIC_TEMPERATURE_COMMANDS,
+    schemaVersion:2,kind:receiptKind,phase:resultKind,
+    sourcePhase:profile.sourcePhase,current,commands,
     status:'EXECUTED',executedInThisRun:true,origin:null,eligibleForReuse:false,
-    predecessorHead:SOURCE603_ORIGINAL_DATA_PROFILE.head,
+    predecessorHead:predecessor.head,
     binding,output,runtime,report:expectedReport,
   };
 }
 
-export function verifyBalticTemperatureExecutedReceipt(native,current,readGit=git){
-  const expected=balticTemperatureExecutedReceipt(current,native?.runtime,native?.report);
+function verifyBalticExecutedReceipt(native,current,readGit,route){
+  const expected=balticExecutedReceipt(current,native?.runtime,native?.report,route);
   assert.deepEqual(native,expected);
-  verifyBalticMigrationInput(current.head,readGit);
+  verifyBalticMigrationInput(current.head,readGit,route);
   return native;
 }
+export function verifyBalticTemperatureExecutedReceipt(native,current,readGit=git){
+  return verifyBalticExecutedReceipt(native,current,readGit,BALTIC_TEMPERATURE_NATIVE);
+}
+export function verifyBalticCurrentExecutedReceipt(native,current,readGit=git){
+  return verifyBalticExecutedReceipt(native,current,readGit,BALTIC_CURRENT_NATIVE);
+}
 
-async function executeBalticTemperatureNative(){
-  assert.equal(ACTIVE,BALTIC);
-  BALTIC.requireOutput();
+async function executeBalticNative(){
+  const route=activeBaltic;
+  assert.equal(ACTIVE,route.profile);
+  route.profile.requireOutput();
   const env={...process.env};
   assert.equal(env.GITHUB_EVENT_NAME,'pull_request');
   assert.equal(env.GITHUB_REPOSITORY,ORIGIN.repository);
@@ -3410,14 +3430,14 @@ async function executeBalticTemperatureNative(){
     assert.equal(git(['rev-parse','--is-shallow-repository']).trim(),'false');
   };
   verifyCheckout();
-  verifyBalticMigrationInput(current.head,git);
+  verifyBalticMigrationInput(current.head,git,route);
   const runtime=await assistantPublic591Runtime();
   for(const key of ['GITHUB_TOKEN','SOURCE_GATE_HEAD_SHA','PULL_REQUEST_NUMBER'])delete env[key];
-  const report=await executeMarkedNative(env,BALTIC_TEMPERATURE_SCRIPT,nativeMarkerCollector(BALTIC_TEMPERATURE_RESULT,8192));
+  const report=await executeMarkedNative(env,route.script,nativeMarkerCollector(route.resultKind,8192));
   if(!report)return;
   verifyCheckout();
   verifyAssistantPublic591Runtime(runtime,await assistantPublic591Runtime());
-  await record(balticTemperatureExecutedReceipt(current,runtime,report));
+  await record(balticExecutedReceipt(current,runtime,report,route));
 }
 
 async function record(receipt) {
@@ -3426,7 +3446,7 @@ async function record(receipt) {
   assert.equal(proof.contractId,'weather-source-gate-content-v2'); assert.equal(proof.privatePayloadIncluded,false);
   const current={run:Number(process.env.GITHUB_RUN_ID),attempt:Number(process.env.GITHUB_RUN_ATTEMPT),
     head:proof.headSha,pullRequest:Number(process.env.PULL_REQUEST_NUMBER),branch:process.env.GITHUB_HEAD_REF};
-  if(ACTIVE===BALTIC)verifyBalticTemperatureExecutedReceipt(receipt,current);
+  if(activeBaltic)verifyBalticExecutedReceipt(receipt,current,git,activeBaltic);
   else if(ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE){
     if(receipt.kind===ASSISTANT_AFTER601_REUSE_V2_KIND)await verifyAssistantAfter601ReuseV2Receipt(receipt,current);
     else if(receipt.kind===ASSISTANT_AFTER601_EXECUTED_V2_KIND)await verifyAssistantAfter601ExecutedV2Receipt(receipt,current);
@@ -3471,7 +3491,7 @@ async function record(receipt) {
   await fs.writeFile(CURRENT586_PHASE_FILE,raw,{flag:'wx'});
 }
 async function main() {
-  if(ACTIVE===BALTIC)return executeBalticTemperatureNative();
+  if(activeBaltic)return executeBalticNative();
   if(ACTIVE.sourcePhase===ASSISTANT_AFTER601_PHASE)return executeAssistantAfter601Native();
   if(ACTIVE.sourcePhase===ASSISTANT_AFTER599_PHASE)return executeAssistantAfter599Native();
   if(ACTIVE.sourcePhase===ASSISTANT_AFTER598_PHASE)return executeAssistantAfter598Native();

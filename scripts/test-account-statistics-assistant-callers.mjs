@@ -13,14 +13,16 @@ import {readHistoricalSourceSetupWorkflow,verifyCurrentSourceWorkflow} from './l
 // Keep the existing active water-routing display contract in this normal adminUI caller.
 await import('./test-water-station-active-routing-display-4.0.102.mjs');
 import {ACTIVE_ASSISTANT_SUCCESSOR as activeModelSource,
-  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as balticTemperatureSource} from './lib/assistant-later-h0-successor-source.mjs';
+  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as balticTemperatureSource,
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR as balticCurrentSource} from './lib/assistant-later-h0-successor-source.mjs';
 import {ASSISTANT_AFTER601_SOURCE_COMMANDS} from './lib/release-gate-test-plan.mjs';
 import {expandSourceCommands} from './validate-source-once.mjs';
 import {withInstalled593CodePredecessorSource} from './check-installed593-code-predecessor-source.mjs';
-const balticTemperatureCurrent=activeModelSource===balticTemperatureSource;
+const usesBalticCurrent=activeModelSource===balticCurrentSource;
+const usesBalticSource=[balticTemperatureSource,balticCurrentSource].includes(activeModelSource);
 // The national reader owns historical evidence. Keep its positive assertions
 // on the authenticated source and package that actually issued that evidence.
-const frozenNational=balticTemperatureCurrent?await withInstalled593CodePredecessorSource(async root=>{
+const frozenNational=usesBalticSource?await withInstalled593CodePredecessorSource(async root=>{
   const load=relative=>import(pathToFileURL(path.join(root,relative)).href);
   const profile=(await load('scripts/lib/assistant-later-h0-successor-source.mjs')).ACTIVE_ASSISTANT_SUCCESSOR;
   const reader=await load('scripts/national584-source-evidence.mjs');
@@ -54,35 +56,41 @@ const syntheticNativeRuntime=()=>({
     bytes:100,sha256:'c'.repeat(64),version:name+' (PostgreSQL) 16.10'}))},
 });
 
-if(balticTemperatureCurrent)test('Baltic uses its own source command and typed native receipt',async()=>{
+if(usesBalticSource)test('Baltic uses its own source command and typed native receipt',async()=>{
   const {execFileSync}=await import('node:child_process');
   const {releaseGateTestArguments}=await import('./lib/release-gate-test-plan.mjs');
-  const {SOURCE603_ORIGINAL_DATA_PROFILE}=await import('./check-assistant-later-h0-predecessor-source.mjs');
+  const {SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}=await import('./check-assistant-later-h0-predecessor-source.mjs');
   const {ACTIVE_COMMANDS,ASSISTANT_AFTER601_COMMANDS,BALTIC_TEMPERATURE_COMMANDS,BALTIC_TEMPERATURE_EXECUTED_KIND,
-    verifyBalticTemperatureExecutedReceipt}=await import('./native-postgres-evidence.mjs');
+    verifyBalticTemperatureExecutedReceipt,BALTIC_CURRENT_EXECUTED_KIND,verifyBalticCurrentExecutedReceipt}
+    =await import('./native-postgres-evidence.mjs');
   const pkg=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'));
   const argv=releaseGateTestArguments('scripts/test-assistant-after597-fixed-generator.mjs');
   assert.deepEqual(expandSourceCommands(pkg.scripts,'test:assistant-later-h0-source'),[['node',...argv].join(' ')]);
-  assert.deepEqual(ACTIVE_COMMANDS,BALTIC_TEMPERATURE_COMMANDS);
+  assert.deepEqual(ACTIVE_COMMANDS,usesBalticCurrent
+    ?['node scripts/test-protected-ravscore-continuation-checkpoint.mjs --baltic-current-successor']
+    :BALTIC_TEMPERATURE_COMMANDS);
   const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   const current={run:123,attempt:1,head,pullRequest:123,branch:'synthetic-baltic-native-receipt'};
   const runtime=syntheticNativeRuntime(),binding=activeModelSource.requireBinding(),output=activeModelSource.requireOutput();
   const {version,C,I,T}=activeModelSource.before;
-  const phase='BALTIC_TEMPERATURE_SUCCESSOR_NATIVE';
+  const phase=usesBalticCurrent?'BALTIC_CURRENT_SUCCESSOR_NATIVE':'BALTIC_TEMPERATURE_SUCCESSOR_NATIVE';
+  const kind=usesBalticCurrent?BALTIC_CURRENT_EXECUTED_KIND:BALTIC_TEMPERATURE_EXECUTED_KIND;
+  const verifyReceipt=usesBalticCurrent?verifyBalticCurrentExecutedReceipt:verifyBalticTemperatureExecutedReceipt;
+  const predecessor=usesBalticCurrent?SOURCE604_ORIGINAL_DATA_PROFILE:SOURCE603_ORIGINAL_DATA_PROFILE;
   const report={kind:phase,postgresMajorVersion:16,nativeProgramIdentity:runtime.selectedPrograms,tcpEnabled:false,
     sqlExecuted:true,migrationVersion:activeModelSource.migration().version,migrationSha256:output.migrationSha256,
     parentModelBinding:{version,C,I,T},currentModelBinding:binding,partCount:673,priorRowPreserved:true,
     strictlyLaterOnly:true,wrongVersionRejected:true,privacyGuardRetained:true,anonymousRejected:true,
     expectedCheckpointContract:true,actualPersistedGeneration:true};
   // Synthetic receipt shape with the real immutable Git migration inputs.
-  const receipt={schemaVersion:2,kind:BALTIC_TEMPERATURE_EXECUTED_KIND,phase,sourcePhase:activeModelSource.sourcePhase,
+  const receipt={schemaVersion:2,kind,phase,sourcePhase:activeModelSource.sourcePhase,
     current,commands:ACTIVE_COMMANDS,status:'EXECUTED',executedInThisRun:true,origin:null,eligibleForReuse:false,
-    predecessorHead:SOURCE603_ORIGINAL_DATA_PROFILE.head,binding,output,runtime,report};
-  assert.equal(verifyBalticTemperatureExecutedReceipt(receipt,current),receipt);
+    predecessorHead:predecessor.head,binding,output,runtime,report};
+  assert.equal(verifyReceipt(receipt,current),receipt);
   for(const changed of [{commands:ASSISTANT_AFTER601_COMMANDS},{sourcePhase:'assistant-public591-successor'},
     {kind:'RAVRADAR_ASSISTANT_AFTER601_POSTGRES_REUSE_V2'},{status:'REUSED',executedInThisRun:false},
     {report:{...report,migrationSha256:'0'.repeat(64)}},{current:{...current,attempt:2}}])
-    assert.throws(()=>verifyBalticTemperatureExecutedReceipt({...receipt,...changed},current));
+    assert.throws(()=>verifyReceipt({...receipt,...changed},current));
 });
 
 test('593 V2 national reader derives every native prefix from the actual whole-phase execution or reuse',async()=>{
@@ -1801,9 +1809,9 @@ function reviewedPrivateStudyOperatorPublisher(source){
 test('DMI scalar source registration qualifies75 commands before unchanged72-command oracles',async()=>{
   const live=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'));
   const liveOriginal=structuredClone(live);
-  const beforeAfter597=balticTemperatureCurrent?await readAuthenticatedAfter598PackageForHistoricalOracles()
+  const beforeAfter597=usesBalticSource?await readAuthenticatedAfter598PackageForHistoricalOracles()
     :await historicalPackageBeforeAfter597(live);
-  const beforeScalar=after597Current||after598Current||after599Current||after601Current||balticTemperatureCurrent
+  const beforeScalar=after597Current||after598Current||after599Current||after601Current||usesBalticSource
     ? (await import('./national584-source-evidence.mjs')).inverseAssistantAfter597Package(beforeAfter597):beforeAfter597;
   const historical=beforeScalar.version==='4.0.597'
     ? (await import('./national584-source-evidence.mjs')).inverseScalar597LaterH0Package(beforeScalar)

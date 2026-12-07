@@ -9,10 +9,12 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-setup','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-setup',
+  '--baltic-temperature-current','--baltic-current-setup'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_SETUP_MODE=currentArguments[0]==='--after601-setup';
+const BALTIC_CURRENT_SETUP_MODE=currentArguments[0]==='--baltic-current-setup';
 const currentSource=await import('./lib/assistant-later-h0-successor-source.mjs');
 if(AFTER598_CURRENT_MODE){
   currentSource.requireAssistantAfter598Output();currentSource.requireAssistantAfter598Release();
@@ -117,15 +119,21 @@ async function verifySevenConsumerSync(migration,alias){
   }
 }
 
-if(currentArguments[0]==='--baltic-temperature-current'){
+if(currentArguments[0]==='--baltic-temperature-current'||BALTIC_CURRENT_SETUP_MODE){
   test('Baltic setup accepts the issued canonical SQL and rejects an altered original alias',async()=>{
     const {checkpointMetadataCasBlock}=await import('./sync-ravscore-model-binding.mjs');
     const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
+    assert.equal(profile,BALTIC_CURRENT_SETUP_MODE?currentSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR:
+      currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
     const {canonicalSource}=await profile.readCanonicalSource();
-    const alias=currentSource.BALTIC_TEMPERATURE_ALIASES[0];
+    const aliases=BALTIC_CURRENT_SETUP_MODE?[...currentSource.BALTIC_CURRENT_ALIASES,...currentSource.BALTIC_TEMPERATURE_ALIASES]:
+      [currentSource.BALTIC_TEMPERATURE_ALIASES[0]];
     const inspect=sql=>checkpointMetadataCasBlock(sql,ravScoreModelBinding(),candidateBinding(),profile.binding.T);
-    assert(inspect(canonicalSource).includes(alias.name));
-    assert.throws(()=>inspect(damageHistoricalAlias(canonicalSource,alias)),/entire issued canonical source/);
+    const block=inspect(canonicalSource);
+    for(const alias of aliases){
+      assert(block.includes(alias.name));
+      assert.throws(()=>inspect(damageHistoricalAlias(canonicalSource,alias)),/entire issued canonical source/);
+    }
   });
 }else if(AFTER601_SETUP_MODE){
   const sync=await import('./sync-ravscore-model-binding.mjs');

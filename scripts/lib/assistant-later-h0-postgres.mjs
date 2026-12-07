@@ -34,7 +34,7 @@ import {ASSISTANT_LATER_H0_BEFORE as OLD,ASSISTANT_LATER_H0_ALIASES as ALIASES,
   assistantAfter598Migration,readAssistantAfter598CanonicalSource,assertAssistantAfter598CheckpointInverse,ASSISTANT_AFTER599_BEFORE,ASSISTANT_AFTER599_ALIASES,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR,requireAssistantAfter599Binding,requireAssistantAfter599Output,requireAssistantAfter599Release,assistantAfter599Migration,readAssistantAfter599CanonicalSource,assertAssistantAfter599CheckpointInverse}
   from './assistant-later-h0-successor-source.mjs';
 import {ASSISTANT_AFTER599_DATABASE_LEDGER,ASSISTANT_AFTER601_ALIASES,INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,
-  BALTIC_TEMPERATURE_ALIASES,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}
+  BALTIC_TEMPERATURE_ALIASES,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,BALTIC_CURRENT_ALIASES}
   from './assistant-later-h0-successor-source.mjs';
 import {readAccountErasureSource,accountErasureCatalogQuery,verifyAccountErasureCatalogMetadata,
   readAccountInactivitySource,accountInactivityCatalogQuery,verifyAccountInactivityCatalogMetadata}
@@ -42,7 +42,8 @@ import {readAccountErasureSource,accountErasureCatalogQuery,verifyAccountErasure
 import {buildFixedNativeActivityReceiptQuery,readFixedNativeActivityReceiptSource}
   from './account-native-activity-receipt-source.mjs';
 import {SOURCE601_ORIGINAL_DATA_PROFILE,withSource601OriginalDataSource,
-  SOURCE603_ORIGINAL_DATA_PROFILE,withSource603OriginalDataSource}
+  SOURCE603_ORIGINAL_DATA_PROFILE,withSource603OriginalDataSource,
+  SOURCE604_ORIGINAL_DATA_PROFILE,withSource604OriginalDataSource}
   from '../check-assistant-later-h0-predecessor-source.mjs';
 import {currentMemoryWarmupPreservationInventorySql} from './current-memory-warmup-postgres.mjs';
 import {expectedCheckpointCasContract,expectedTripBindingPolicy,assistantLaterH0RequiredMigrations,
@@ -567,7 +568,8 @@ create table public.observations(id bigint primary key,user_id uuid references a
 }
 
 function readFrozenCheckpointTestSource(file,profile=SOURCE601_ORIGINAL_DATA_PROFILE){
-  assert(profile===SOURCE601_ORIGINAL_DATA_PROFILE||profile===SOURCE603_ORIGINAL_DATA_PROFILE);
+  assert(profile===SOURCE601_ORIGINAL_DATA_PROFILE||profile===SOURCE603_ORIGINAL_DATA_PROFILE
+    ||profile===SOURCE604_ORIGINAL_DATA_PROFILE);
   const {head,tree}=profile;
   const env=Object.fromEntries(['PATH','Path','SystemRoot','WINDIR','TEMP','TMP','LANG','LC_ALL']
     .filter(key=>typeof process.env[key]==='string').map(key=>[key,process.env[key]]));
@@ -733,9 +735,32 @@ export async function compareAssistantAfter601Successor(options){
     productionInstalledHistoryEvidence:false};
 }
 
-export async function exerciseBalticTemperatureSuccessor({psql,runSql,root,sourceDocumentAt,atHour,saveCheckpoint}){
+export async function exerciseBalticTemperatureSuccessor(options){
   assert.equal(arguments.length,1);
-  const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  return exerciseBalticSuccessor(options,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,{
+    aliases:BALTIC_TEMPERATURE_ALIASES,source:SOURCE603_ORIGINAL_DATA_PROFILE,withSource:withSource603OriginalDataSource,
+    previousReadback:'20260920220000',readPreviousContract:expectedCheckpointBoundedPrivacyContract,
+    kind:'BALTIC_TEMPERATURE_SUCCESSOR_NATIVE',datasetId:'rr-native-baltic-temperature',
+  });
+}
+
+export async function exerciseBalticCurrentSuccessor(options){
+  assert.equal(arguments.length,1);
+  const {INACTIVE_BALTIC_CURRENT_SUCCESSOR:profile}=await import('./assistant-later-h0-successor-source.mjs');
+  assert(profile,'BALTIC_CURRENT_NATIVE_SOURCE_UNAVAILABLE');
+  profile.requireOutput();
+  const temperature=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  assert.equal(profile.databaseBefore.version,temperature.migration().version);
+  return exerciseBalticSuccessor(options,profile,{
+    aliases:BALTIC_CURRENT_ALIASES,source:SOURCE604_ORIGINAL_DATA_PROFILE,withSource:withSource604OriginalDataSource,
+    previousReadback:profile.databaseBefore.version,
+    readPreviousContract:()=>expectedCheckpointCasContract({sourcePhase:temperature.sourcePhase}),
+    requiredPriorBinding:temperature,
+    kind:'BALTIC_CURRENT_SUCCESSOR_NATIVE',datasetId:'rr-native-baltic-current',
+  });
+}
+
+async function exerciseBalticSuccessor({psql,runSql,root,sourceDocumentAt,atHour,saveCheckpoint},profile,fixtureSource){
   const next=profile.requireBinding(),pins=profile.requireOutput(),migration=profile.migration();
   const {version,C,I,T}=profile.before;
   const parentModelBinding={version,C,I,T};
@@ -774,13 +799,17 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   await psql(before.canonicalSource);
   await psql(`create trigger native_checkpoint_version before update on public.admin_documents
   for each row execute function public.version_admin_document();`);
-  const predecessors=[version,CHECKPOINT_SCALAR_WALK_MIGRATION.version,CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version,
-    CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version,profile.databaseBefore.version];
-  await psql('insert into supabase_migrations.schema_migrations values '+predecessors.map(value=>'('+literal(value)+')').join(',')+';');
+  const priorBinding=fixtureSource.requiredPriorBinding;
+  const predecessors=[priorBinding?.before.version??version,CHECKPOINT_SCALAR_WALK_MIGRATION.version,
+    CHECKPOINT_DISTINCT_PRIVACY_MIGRATION.version,CHECKPOINT_BOUNDED_PRIVACY_MIGRATION.version,
+    priorBinding?.databaseBefore.version??profile.databaseBefore.version];
+  if(priorBinding)predecessors.push(profile.databaseBefore.version);
+  const ledgerValues=predecessors.map(value=>'('+literal(value)+')').join(',');
+  await psql('insert into supabase_migrations.schema_migrations values '+ledgerValues+';');
 
   const fixture=async(name,hour,make,save,repositoryRoot)=>{
     const sourcePath=path.join(root,name+'-source.json'),checkpointPath=path.join(root,name+'-checkpoint.json');
-    await fs.writeFile(sourcePath,JSON.stringify(make(hour,'rr-native-baltic-temperature')),{flag:'wx'});
+    await fs.writeFile(sourcePath,JSON.stringify(make(hour,fixtureSource.datasetId)),{flag:'wx'});
     await save({sourcePath,checkpointPath,repositoryRoot});
     const text=await fs.readFile(checkpointPath,'utf8');
     assert(!text.includes('$baltic_temperature_fixture$'));
@@ -788,8 +817,8 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
       +text+'$baltic_temperature_fixture$::jsonb);');
     return JSON.parse(text);
   };
-  const original=await withSource603OriginalDataSource(async repositoryRoot=>{
-    const old=await frozenCheckpointFactory(repositoryRoot,SOURCE603_ORIGINAL_DATA_PROFILE);
+  const original=await fixtureSource.withSource(async repositoryRoot=>{
+    const old=await frozenCheckpointFactory(repositoryRoot,fixtureSource.source);
     assert.equal(old.atHour(49),atHour(49));
     return fixture('baltic-original',49,old.sourceDocumentAt,old.saveRavScoreContinuationCheckpoint,repositoryRoot);
   });
@@ -803,12 +832,25 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
   assert.match(oldDigest,/^[0-9a-f]{64}$/);
   const role=(name)=>`set request.jwt.claim.role='${name}';set role ${name};`;
   const readContract=async()=>JSON.parse(await psql(role('service_role')+'select public.'+CP+'contract();'));
-  const oldContract=await expectedCheckpointBoundedPrivacyContract();
+  const oldContract=await fixtureSource.readPreviousContract();
   const previousReadback=await readContract();
-  assert.equal(previousReadback.appliedMigrationVersion,'20260920220000');
+  assert.equal(previousReadback.appliedMigrationVersion,fixtureSource.previousReadback);
   assert.deepEqual(previousReadback.checkpointContract,{id:oldContract.id,definition:oldContract.definition});
   assert(Object.values(previousReadback.checks).every(value=>value===true));
 
+  if(priorBinding){
+    const versionLiteral=literal(profile.databaseBefore.version);
+    await psql('delete from supabase_migrations.schema_migrations where version='+versionLiteral+';');
+    const refused=await runSql(sql);
+    assert.notEqual(refused.code,0);
+    assert.equal(refused.sqlState,'P0001');
+    for(const {name,signature} of fixtureSource.aliases){
+      assert.equal(await psql('select to_regprocedure('+literal('public.'+name+signature)+') is null;'),'t');
+    }
+    assert.equal(await psql(storedDigest),oldDigest);
+    await psql('insert into supabase_migrations.schema_migrations values('+versionLiteral+');');
+    assert.deepEqual(await readContract(),previousReadback);
+  }
   await psql(sql);
   await psql('insert into supabase_migrations.schema_migrations values('+literal(migration.version)+');');
   assert.equal(await psql(storedDigest),oldDigest);
@@ -818,7 +860,7 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
     checkpointContract:{id:expected.id,definition:expected.definition}});
   const bindingPolicy=await expectedTripBindingPolicy({sourcePhase:profile.sourcePhase});
   assert.equal(sha(await readNativeTripBindingPolicy(psql)),bindingPolicy.sha256);
-  const alias=BALTIC_TEMPERATURE_ALIASES[1].name;
+  const alias=fixtureSource.aliases[1].name;
   const originalPayload="(select payload from native_checkpoint_payloads where name='baltic-original')";
   assert.equal(await psql('select public.'+alias+'('+originalPayload+','+literal(atHour(49))+');'),'t');
   assert.equal(await psql(role('authenticated')+"select count(*) from admin_documents where document_key='"+KEY+"';"),'0');
@@ -845,7 +887,7 @@ grant select on public.native_checkpoint_payloads to service_role,anon,authentic
     +" from public.admin_documents d join public.native_checkpoint_payloads f on f.name='baltic-later'"
     +" where d.document_key="+literal(KEY)+";"),'t');
   assert.equal(await psql('select count(*) from admin_document_versions;'),'0');
-  return {kind:'BALTIC_TEMPERATURE_SUCCESSOR_NATIVE',sqlExecuted:true,migrationVersion:migration.version,
+  return {kind:fixtureSource.kind,sqlExecuted:true,migrationVersion:migration.version,
     migrationSha256:pins.migrationSha256,parentModelBinding,currentModelBinding:next,partCount:later.partCount,
     priorRowPreserved:true,strictlyLaterOnly:true,wrongVersionRejected:true,privacyGuardRetained:true,
     anonymousRejected:true,expectedCheckpointContract:true,actualPersistedGeneration:true};

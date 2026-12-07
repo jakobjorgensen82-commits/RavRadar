@@ -54,7 +54,7 @@ import {ASSISTANT_LATER_H0_BEFORE as OLD,ASSISTANT_LATER_H0_ALIASES as ALIASES,
   ASSISTANT_AFTER601_BINDING,ASSISTANT_AFTER601_OUTPUT,assistantAfter601Migration,readAssistantAfter601CanonicalSource,
   INACTIVE_ASSISTANT_AFTER601_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,BALTIC_TEMPERATURE_BEFORE,
   BALTIC_TEMPERATURE_ALIASES,balticTemperatureCheckpointContractFromBase,
-  BALTIC_CURRENT_ALIASES,balticCurrentCheckpointContractFromBase}
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR,BALTIC_CURRENT_BEFORE,BALTIC_CURRENT_ALIASES,balticCurrentCheckpointContractFromBase}
   from './lib/assistant-later-h0-successor-source.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),CP='ravradar_ravscore_checkpoint_';
 const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
@@ -160,8 +160,7 @@ const BALTIC_TEMPERATURE_SUCCESSOR=Object.freeze({
 
 const BALTIC_CURRENT_PREDECESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
 const BALTIC_CURRENT_SUCCESSOR=Object.freeze({
-  previous:Object.freeze({...BALTIC_CURRENT_PREDECESSOR.binding,
-    canonicalSha256:BALTIC_CURRENT_PREDECESSOR.output.canonicalSha256}),
+  previous:BALTIC_CURRENT_BEFORE,
   aliases:BALTIC_CURRENT_ALIASES,previousRelease:604,validatorCount:53,
   previousReadbackVersion:BALTIC_CURRENT_PREDECESSOR.binding.version,
   readPredecessor:BALTIC_CURRENT_PREDECESSOR.readCanonicalSource,
@@ -748,18 +747,21 @@ export async function buildBalticCurrentBindingSuccessor(options){
 
 async function main(){
   const args=process.argv.slice(2);
-  if(args[0]==='--baltic-temperature'||(args[0]==='--active'&&ACTIVE_ASSISTANT_SUCCESSOR===INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR)){
+  if(args[0]==='--baltic-temperature'||args[0]==='--baltic-current'||(args[0]==='--active'
+      &&[INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR].includes(ACTIVE_ASSISTANT_SUCCESSOR))){
     assert.equal(args.length,2);assert(['--check','--write'].includes(args[1]));
-    const profile=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+    const current=args[0]==='--baltic-current'||(args[0]==='--active'&&ACTIVE_ASSISTANT_SUCCESSOR===INACTIVE_BALTIC_CURRENT_SUCCESSOR);
+    const profile=current?INACTIVE_BALTIC_CURRENT_SUCCESSOR:INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+    const build=current?buildBalticCurrentBindingSuccessor:buildBalticTemperatureBindingSuccessor;
+    const result=await build({version:profile.requireBinding().version});
     const binding=profile.requireBinding();
-    const result=await buildBalticTemperatureBindingSuccessor({version:binding.version});
     assert.deepEqual(result.nextBinding,binding);
     assert.deepEqual(scalar597Output(result),profile.requireOutput());
     const file=path.join(ROOT,'supabase/migrations',profile.migration().filename);
     if(args[1]==='--write')await fs.writeFile(file,result.migration,{flag:'wx'});
     else assert.deepEqual(await fs.readFile(file),Buffer.from(result.migration));
     assert.equal((await profile.readCanonicalSource()).canonicalSource,result.canonicalSource);
-    console.log('Præcis efterfølger til det gemte 603-vejr, migration og genlæsning består.');
+    console.log('Præcis efterfølger til det gemte '+profile.originalStateFamily+'-vejr, migration og genlæsning består.');
     return;
   }
   if(args[0]==='--active'&&ACTIVE_ASSISTANT_SUCCESSOR.sourcePhase==='assistant-after601-successor')

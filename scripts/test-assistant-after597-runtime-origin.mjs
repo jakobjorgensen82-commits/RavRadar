@@ -9,10 +9,12 @@ import {test} from 'node:test';
 // Explicit normal current entry. No project constructor/runtime import
 // precedes the fixed after598 issuance guard. Old PRE bodies stay unchanged.
 const currentArguments=process.argv.slice(2);
-assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-origin','--baltic-temperature-current'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
+assert(currentArguments.length===0||(currentArguments.length===1&&['--after598-current','--after599-current','--after601-origin',
+  '--baltic-temperature-current','--baltic-current-origin'].includes(currentArguments[0])),'Unknown or mixed assistant test mode');
 const AFTER598_CURRENT_MODE=currentArguments[0]==='--after598-current';
 const AFTER599_CURRENT_MODE=currentArguments[0]==='--after599-current';
 const AFTER601_ORIGIN_MODE=currentArguments[0]==='--after601-origin';
+const BALTIC_CURRENT_ORIGIN_MODE=currentArguments[0]==='--baltic-current-origin';
 const currentSource=await import('./lib/assistant-later-h0-successor-source.mjs');
 if(AFTER598_CURRENT_MODE){
   currentSource.requireAssistantAfter598Output();currentSource.requireAssistantAfter598Release();
@@ -48,14 +50,17 @@ if(AFTER599_CURRENT_MODE){
   const {verifyAssistantAfter599SourceTarget}=await import('./national584-source-evidence.mjs');
   await verifyAssistantAfter599SourceTarget();
 }
-if(currentArguments[0]==='--baltic-temperature-current'){
-  test('Baltic reuses the authenticated 603 family only at a later full hour',()=>{
+if(currentArguments[0]==='--baltic-temperature-current'||BALTIC_CURRENT_ORIGIN_MODE){
+  test('Baltic reuses its exact predecessor family only at a later full hour',()=>{
     const profile=currentSource.ACTIVE_ASSISTANT_SUCCESSOR;
-    assert.equal(profile,currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
+    assert.equal(profile,BALTIC_CURRENT_ORIGIN_MODE?currentSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR:
+      currentSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR);
+    assert.equal(profile.originalStateFamily,BALTIC_CURRENT_ORIGIN_MODE?'604':'603');
+    const strictlyLater=BALTIC_CURRENT_ORIGIN_MODE?/BALTIC_CURRENT_STRICTLY_LATER/:/BALTIC_TEMPERATURE_STRICTLY_LATER/;
     const original={productionReferenceAt:H0,modelBinding:{modelBundleSha256:profile.before.I},
       contractHashes:{continuationStateContractSha256:profile.before.T}};
     assert.equal(profile.assertTarget(original,later),true);
-    assert.throws(()=>profile.assertTarget(original,H0),/BALTIC_TEMPERATURE_STRICTLY_LATER/);
+    assert.throws(()=>profile.assertTarget(original,H0),strictlyLater);
     assert.throws(()=>profile.assertTarget(original,'2026-11-04T08:30:00.000Z'));
     assert.throws(()=>profile.assertTarget({...original,modelBinding:{modelBundleSha256:profile.binding.I}},later));
   });

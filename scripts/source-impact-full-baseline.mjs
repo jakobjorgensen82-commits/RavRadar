@@ -15,7 +15,8 @@ import {verifyAssistantPublic591SuccessorPhaseReceipt,verifyAssistantPublic591V2
   ASSISTANT_AFTER601_PHASE_KIND,verifyAssistantAfter601PhaseReceipt,
   ASSISTANT_AFTER601_EXECUTED_V2_KIND,verifyAssistantAfter601ExecutedV2Receipt,
   ASSISTANT_AFTER601_REUSE_V2_KIND,verifyAssistantAfter601ReuseV2Receipt,
-  BALTIC_TEMPERATURE_EXECUTED_KIND,verifyBalticTemperatureExecutedReceipt} from './native-postgres-evidence.mjs';
+  BALTIC_TEMPERATURE_EXECUTED_KIND,verifyBalticTemperatureExecutedReceipt,
+  BALTIC_CURRENT_EXECUTED_KIND,verifyBalticCurrentExecutedReceipt} from './native-postgres-evidence.mjs';
 import {ORIGIN as NATIONAL_ORIGIN,COMMAND as NATIONAL_COMMAND,STEP as NATIONAL_STEP,
   ASSISTANT_PUBLIC591_SUCCESSOR_SOURCE_COMMAND,INSTALLED593_ORIGINAL591_SOURCE_COMMAND,installed593Original591NativeClaims,
   scalar597LaterH0NativeClaims,assistantAfter597NativeClaims,assistantAfter598NativeClaims,assistantAfter599NativeClaims}
@@ -135,6 +136,8 @@ function artifactMetadata(metadata,reference,kind,phase){
 
 async function nativeProof(proof,reference,current,releaseVersion,readGit){
   const baltic=proof.kind===BALTIC_TEMPERATURE_EXECUTED_KIND;
+  const balticCurrent=proof.kind===BALTIC_CURRENT_EXECUTED_KIND;
+  if(releaseVersion==='4.0.605')assert(balticCurrent);
   const after601=proof.kind===ASSISTANT_AFTER601_PHASE_KIND;
   const after601Reuse=proof.kind===ASSISTANT_AFTER601_REUSE_V2_KIND;
   const after601V2=after601Reuse||proof.kind===ASSISTANT_AFTER601_EXECUTED_V2_KIND;
@@ -152,13 +155,14 @@ async function nativeProof(proof,reference,current,releaseVersion,readGit){
   assert([1,2].includes(proof.schemaVersion));
   const v2Installed594=proof.kind===INSTALLED593_ORIGINAL591_V2_KIND;
   const installed594=proof.kind===INSTALLED593_ORIGINAL591_PHASE_KIND;
-  assert.equal(proof.kind,baltic?BALTIC_TEMPERATURE_EXECUTED_KIND:
+  assert.equal(proof.kind,balticCurrent?BALTIC_CURRENT_EXECUTED_KIND:baltic?BALTIC_TEMPERATURE_EXECUTED_KIND:
     after601Reuse?ASSISTANT_AFTER601_REUSE_V2_KIND:after601V2?ASSISTANT_AFTER601_EXECUTED_V2_KIND:after601?ASSISTANT_AFTER601_PHASE_KIND:after599Reuse?ASSISTANT_AFTER599_REUSE_KIND:after599?ASSISTANT_AFTER599_PHASE_KIND:after598?ASSISTANT_AFTER598_PHASE_KIND:after597?ASSISTANT_AFTER597_PHASE_KIND:scalar597?SCALAR597_LATER_H0_PHASE_KIND:v2Installed594?INSTALLED593_ORIGINAL591_V2_KIND:proof.schemaVersion===2?ASSISTANT_PUBLIC591_V2_KIND:
     installed594?INSTALLED593_ORIGINAL591_PHASE_KIND:ASSISTANT_PUBLIC591_SUCCESSOR_PHASE_KIND);
   assert.equal(proof.repository,reference.repository);assert.equal(proof.headSha,reference.producerHead);
   assert.equal(proof.sourceTreeSha256,reference.sourceTreeSha256);assert.equal(proof.privatePayloadIncluded,false);
   const native=proof.nativePostgres;
-  if(baltic){assert.equal(proof.schemaVersion,2);verifyBalticTemperatureExecutedReceipt(native,current,readGit);}
+  if(balticCurrent){assert.equal(proof.schemaVersion,2);verifyBalticCurrentExecutedReceipt(native,current,readGit);}
+  else if(baltic){assert.equal(proof.schemaVersion,2);verifyBalticTemperatureExecutedReceipt(native,current,readGit);}
   else if(after601V2){assert.equal(proof.schemaVersion,2);
     if(after601Reuse)await verifyAssistantAfter601ReuseV2Receipt(native,current,readGit);
     else await verifyAssistantAfter601ExecutedV2Receipt(native,current,readGit);
@@ -359,7 +363,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
     diagnosticStage='RELEASE_BINDING';
     if([ASSISTANT_AFTER598_PHASE_KIND,ASSISTANT_AFTER599_PHASE_KIND,ASSISTANT_AFTER599_REUSE_KIND,
       ASSISTANT_AFTER601_PHASE_KIND,ASSISTANT_AFTER601_EXECUTED_V2_KIND,ASSISTANT_AFTER601_REUSE_V2_KIND,
-      BALTIC_TEMPERATURE_EXECUTED_KIND].includes(phaseProof.kind)){
+      BALTIC_TEMPERATURE_EXECUTED_KIND,BALTIC_CURRENT_EXECUTED_KIND].includes(phaseProof.kind)){
       // Appversionen kommer fra producentens autentiske Git-træ; native beholder sin faste modelrelease.
       const raw=git(['cat-file','blob',reference.producerHead+':version.json']);
       assert(raw.length>0&&raw.length<=65536);
@@ -371,7 +375,7 @@ export async function qualifySourceImpactFullBaseline(input,dependencies){
       assert.equal(metadata.releaseContract.modelBindings.candidateGRollback.modelBundleSha256,native.binding.C);
     }
     if([ASSISTANT_AFTER601_PHASE_KIND,ASSISTANT_AFTER601_EXECUTED_V2_KIND,ASSISTANT_AFTER601_REUSE_V2_KIND,
-      BALTIC_TEMPERATURE_EXECUTED_KIND].includes(phaseProof.kind))
+      BALTIC_TEMPERATURE_EXECUTED_KIND,BALTIC_CURRENT_EXECUTED_KIND].includes(phaseProof.kind))
       assert(phase.historicalNationalOmitted);
     if(phase.historicalNationalOmitted)assert(!Object.hasOwn(full,'historical584National'));
     else await historicalNational(full,current,native,git);

@@ -15,10 +15,13 @@ import { activeAssistantRuntimePredecessor, assertAssistantOriginalRuntimeContra
 import {ACTIVE_ASSISTANT_SUCCESSOR as ACTIVE,INACTIVE_INSTALLED593_ORIGINAL591_SUCCESSOR as HISTORICAL,
   INACTIVE_SCALAR597_LATER_H0_SUCCESSOR as SCALAR,
   UNISSUED_ASSISTANT_AFTER597_SUCCESSOR as AFTER597,INACTIVE_ASSISTANT_AFTER598_SUCCESSOR as AFTER598,INACTIVE_ASSISTANT_AFTER599_SUCCESSOR as AFTER599,
-  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR as AFTER601,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC} from './lib/assistant-later-h0-successor-source.mjs';
+  INACTIVE_ASSISTANT_AFTER601_SUCCESSOR as AFTER601,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC,
+  INACTIVE_BALTIC_CURRENT_SUCCESSOR as BALTIC_CURRENT} from './lib/assistant-later-h0-successor-source.mjs';
 import {assertFrozen591CompactRuntimeContracts} from './lib/assistant-public591-runtime-contracts.mjs';
-import {FROZEN591_CODE_SOURCE_PROVENANCE as ORIGINAL591,SOURCE594_CODE_SOURCE_PROVENANCE as ORIGINAL594,withSource597CodeParent,withSource598CodeParent,withSource599CodeParent,withSource601OriginalDataSource,SOURCE603_ORIGINAL_DATA_PROFILE}
+import {FROZEN591_CODE_SOURCE_PROVENANCE as ORIGINAL591,SOURCE594_CODE_SOURCE_PROVENANCE as ORIGINAL594,withSource597CodeParent,withSource598CodeParent,withSource599CodeParent,withSource601OriginalDataSource,SOURCE603_ORIGINAL_DATA_PROFILE,
+  SOURCE604_ORIGINAL_DATA_PROFILE}
   from './check-assistant-later-h0-predecessor-source.mjs';
+import {source603OriginalPredecessor,source604OriginalPredecessor} from './lib/authenticated-frozen586-predecessor.mjs';
 import {
   PRIVATE_PUBLIC_HOUR_DELIVERY_PACK_FILE,
   PRIVATE_WEATHER_COMPONENT_PACK_FILE,
@@ -28,8 +31,16 @@ import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
 
 // Actual normal contract computation, not an independently copied guard. This
 // exact genuine591 -> issued593 pair failed before suppliers in production.
-assert([HISTORICAL,SCALAR,AFTER597,AFTER598,AFTER599,AFTER601,BALTIC].includes(ACTIVE));
+assert([HISTORICAL,SCALAR,AFTER597,AFTER598,AFTER599,AFTER601,BALTIC,BALTIC_CURRENT].includes(ACTIVE));
 assert.equal(HISTORICAL.requireRelease(),'4.0.594');
+assert.equal(BALTIC_CURRENT.originalStateFamily,'604');
+assert.deepEqual([BALTIC_CURRENT.before.I,BALTIC_CURRENT.before.C,BALTIC_CURRENT.before.T],
+  [SOURCE604_ORIGINAL_DATA_PROFILE.integrated,SOURCE604_ORIGINAL_DATA_PROFILE.candidate,
+    SOURCE604_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256]);
+if(BALTIC_CURRENT.binding===null){
+  assert.notEqual(ACTIVE,BALTIC_CURRENT);
+  assert.throws(()=>BALTIC_CURRENT.requireOutput());
+}
 const currentContracts=await privateRuntimeContractHashes();
 const originalContracts={
   continuationStateContractSha256:HISTORICAL.before.T,
@@ -43,13 +54,17 @@ const genuine594={
 };
 assert.notEqual(originalContracts.publicProjectionContractSha256,genuine594.publicProjectionContractSha256);
 assert.equal(assertFrozen591CompactRuntimeContracts(originalContracts,genuine594),true);
-if([AFTER599,AFTER601,BALTIC].includes(ACTIVE)){
-  const withOriginal=ACTIVE===BALTIC ? activeAssistantRuntimePredecessor().withSource
+const balticOriginal=ACTIVE===BALTIC_CURRENT ? SOURCE604_ORIGINAL_DATA_PROFILE :
+  ACTIVE===BALTIC ? SOURCE603_ORIGINAL_DATA_PROFILE : null;
+if(balticOriginal)assert.equal(activeAssistantRuntimePredecessor(),
+  ACTIVE===BALTIC_CURRENT ? source604OriginalPredecessor : source603OriginalPredecessor);
+if(balticOriginal||[AFTER599,AFTER601].includes(ACTIVE)){
+  const withOriginal=balticOriginal ? activeAssistantRuntimePredecessor().withSource
     : ACTIVE===AFTER601 ? withSource601OriginalDataSource : withSource599CodeParent;
   await withOriginal(async frozen=>{
     const original=await import(pathToFileURL(path.join(frozen,'scripts/private-production-runtime-workflow.mjs')).href);
     const genuineOriginal=await original.privateRuntimeContractHashes({repositoryRoot:frozen});
-    const expectedOriginal=ACTIVE===BALTIC ? SOURCE603_ORIGINAL_DATA_PROFILE.runtimeContracts : {
+    const expectedOriginal=balticOriginal ? balticOriginal.runtimeContracts : {
       ...genuine594,continuationStateContractSha256:(ACTIVE===AFTER601?AFTER599:AFTER598).requireBinding().T,
     };
     assert.deepEqual(genuineOriginal,expectedOriginal,'The genuine predecessor matches its issued runtime contracts');

@@ -40,12 +40,17 @@ import {
 } from './rollback-assets/ravscore-model-contract.js';
 
 // Each new native phase refuses before fixture construction or a PG host.
-const balticTemperatureNative=process.argv.includes('--baltic-temperature-successor');
-if(balticTemperatureNative){
-  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR}=await import('./lib/assistant-later-h0-successor-source.mjs');
-  assert.deepEqual(process.argv.slice(2),['--baltic-temperature-successor'],'The Baltic native phase cannot combine with another flag');
-  const binding=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireBinding();
-  INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR.requireOutput();
+const balticNativeFlag=['--baltic-temperature-successor','--baltic-current-successor']
+  .find(flag=>process.argv.includes(flag));
+const balticCurrentNative=balticNativeFlag==='--baltic-current-successor';
+if(balticNativeFlag){
+  assert.deepEqual(process.argv.slice(2),[balticNativeFlag],'The Baltic native phase cannot combine with another flag');
+  const {INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR}
+    =await import('./lib/assistant-later-h0-successor-source.mjs');
+  const profile=balticCurrentNative?INACTIVE_BALTIC_CURRENT_SUCCESSOR:INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
+  assert(profile,'BALTIC_CURRENT_NATIVE_SOURCE_UNAVAILABLE');
+  const binding=profile.requireBinding();
+  profile.requireOutput();
   assert.equal(ravScoreModelBinding().modelBundleSha256,binding.I);
   assert.equal(candidateGRollbackModelBinding().modelBundleSha256,binding.C);
   assert.equal(await ravScoreContinuationImplementationSha256(),binding.T);
@@ -593,9 +598,11 @@ if (process.argv.includes('--native-identity-source-only')) {
   process.exit(0);
 }
 
-if(balticTemperatureNative){
-  const {runBalticTemperatureNativeCheckpointSqlComparison}=await import('./lib/checkpoint-cas-native-postgres.mjs');
-  const report=await runBalticTemperatureNativeCheckpointSqlComparison({
+if(balticNativeFlag){
+  const {runBalticTemperatureNativeCheckpointSqlComparison,runBalticCurrentNativeCheckpointSqlComparison}
+    =await import('./lib/checkpoint-cas-native-postgres.mjs');
+  const runNative=balticCurrentNative?runBalticCurrentNativeCheckpointSqlComparison:runBalticTemperatureNativeCheckpointSqlComparison;
+  const report=await runNative({
     repositoryRoot:path.resolve('.'),sourceDocumentAt,atHour,saveCheckpoint:saveRavScoreContinuationCheckpoint,
   });
   console.log(JSON.stringify(report));process.exit(0);

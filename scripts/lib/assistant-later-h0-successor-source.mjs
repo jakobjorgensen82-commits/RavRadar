@@ -7,7 +7,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {FROZEN590_CODE_SOURCE_PROVENANCE,assertFrozen590CodeSourceSelected,
   FROZEN591_CODE_SOURCE_PROVENANCE,assertFrozen591CodeSourceSelected,assertSource597CodeSourceSelected,assertSource598CodeSourceSelected,assertSource599CodeSourceSelected,
-  SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE}
+  SOURCE601_ORIGINAL_DATA_PROFILE,SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}
   from '../check-assistant-later-h0-predecessor-source.mjs';
 import {NATIVE_ORIGINAL_CONTINUITY_BINDING,NATIVE_ORIGINAL_CONTINUITY_OUTPUT,
   readNativeOriginalContinuityCanonicalSource,nativeOriginalContinuityDefinition}
@@ -113,7 +113,7 @@ export async function readAssistantLaterH0CanonicalSource(options){
   return readFixedCanonicalSource(ISSUED587_SOURCE,options,pins,migration);
 }
 async function readFixedCanonicalSource(profile,options,pins,migration){
-  assert(profile===ISSUED587_SOURCE||profile===PUBLIC587_SUCCESSOR_SOURCE||profile===PUBLIC588_SUCCESSOR_SOURCE||profile===PUBLIC590_SUCCESSOR_SOURCE||profile===PUBLIC591_SUCCESSOR_SOURCE||profile===INSTALLED593_ORIGINAL591_SOURCE||profile===SCALAR597_LATER_H0_SOURCE||profile===ASSISTANT_AFTER597_SOURCE||profile===ASSISTANT_AFTER598_SOURCE||profile===ASSISTANT_AFTER599_SOURCE||profile===ASSISTANT_AFTER601_SOURCE||profile===BALTIC_TEMPERATURE_SOURCE,'ASSISTANT_SUCCESSOR_UNKNOWN_SOURCE_PROFILE');
+  assert(profile===ISSUED587_SOURCE||profile===PUBLIC587_SUCCESSOR_SOURCE||profile===PUBLIC588_SUCCESSOR_SOURCE||profile===PUBLIC590_SUCCESSOR_SOURCE||profile===PUBLIC591_SUCCESSOR_SOURCE||profile===INSTALLED593_ORIGINAL591_SOURCE||profile===SCALAR597_LATER_H0_SOURCE||profile===ASSISTANT_AFTER597_SOURCE||profile===ASSISTANT_AFTER598_SOURCE||profile===ASSISTANT_AFTER599_SOURCE||profile===ASSISTANT_AFTER601_SOURCE||profile===BALTIC_TEMPERATURE_SOURCE||profile===BALTIC_CURRENT_SOURCE,'ASSISTANT_SUCCESSOR_UNKNOWN_SOURCE_PROFILE');
   let migrationsDirectory=path.join(ROOT,'supabase/migrations');
   if(options!==undefined){assert(options&&Object.getPrototypeOf(options)===Object.prototype);
     assert.deepEqual(Object.keys(options),['migrationsDirectory']);assert(path.isAbsolute(options.migrationsDirectory));
@@ -1427,5 +1427,70 @@ export function balticCurrentCheckpointContractFromBase(source,base){
   const text=predecessor.definition+appended;
   return Object.freeze({id:predecessor.id,definition:text,sha256:sha(text)});
 }
+
+
+export const BALTIC_CURRENT_BEFORE=Object.freeze({...BALTIC_TEMPERATURE_BINDING,
+  canonicalSha256:BALTIC_TEMPERATURE_OUTPUT.canonicalSha256});
+const BALTIC_CURRENT_BINDING=null;
+const BALTIC_CURRENT_OUTPUT=null;
+
+function requireBalticCurrentBinding(){
+  assert.equal(arguments.length,0);
+  const binding=BALTIC_CURRENT_BINDING;
+  assert(binding&&Object.isFrozen(binding),'BALTIC_CURRENT_BINDING_UNISSUED');
+  assert.match(binding.version,/^[0-9]{14}$/);
+  assert(binding.version>BALTIC_CURRENT_BEFORE.version);
+  for(const key of ['C','I','T'])assert.match(binding[key],/^[a-f0-9]{64}$/);
+  assert.equal(new Set(['C','I','T'].flatMap(key=>[binding[key],BALTIC_CURRENT_BEFORE[key]])).size,6);
+  assert.equal(SOURCE604_ORIGINAL_DATA_PROFILE.candidate,BALTIC_CURRENT_BEFORE.C);
+  assert.equal(SOURCE604_ORIGINAL_DATA_PROFILE.integrated,BALTIC_CURRENT_BEFORE.I);
+  assert.equal(SOURCE604_ORIGINAL_DATA_PROFILE.runtimeContracts.continuationStateContractSha256,BALTIC_CURRENT_BEFORE.T);
+  return binding;
+}
+
+function requireBalticCurrentOutput(){
+  assert.equal(arguments.length,0);
+  requireBalticCurrentBinding();
+  const output=BALTIC_CURRENT_OUTPUT;
+  assert(output&&Object.isFrozen(output),'BALTIC_CURRENT_SQL_UNISSUED');
+  assert.deepEqual(Object.keys(output).sort(),['canonicalSha256','checkpointContractSha256','migrationSha256','tripBindingPolicySha256']);
+  for(const value of Object.values(output))assert.match(value,/^[a-f0-9]{64}$/);
+  return output;
+}
+
+function balticCurrentMigration(){
+  assert.equal(arguments.length,0);
+  const {version}=requireBalticCurrentBinding();
+  const id=version+'_baltic_current_bound_successor';
+  return Object.freeze({version,id,filename:id+'.sql'});
+}
+
+const BALTIC_CURRENT_SOURCE=Object.freeze({
+  readPredecessor:readBalticTemperatureCanonicalSource,aliases:BALTIC_CURRENT_ALIASES,previousRelease:604,
+});
+async function readBalticCurrentCanonicalSource(options){
+  assert(arguments.length<=1);
+  return readFixedCanonicalSource(BALTIC_CURRENT_SOURCE,options,requireBalticCurrentOutput(),balticCurrentMigration());
+}
+
+export const INACTIVE_BALTIC_CURRENT_SUCCESSOR=Object.freeze({
+  sourcePhase:'baltic-current-successor',before:BALTIC_CURRENT_BEFORE,
+  databaseBefore:BALTIC_CURRENT_BEFORE,originalStateFamily:'604',
+  binding:BALTIC_CURRENT_BINDING,output:BALTIC_CURRENT_OUTPUT,
+  requireBinding:requireBalticCurrentBinding,requireOutput:requireBalticCurrentOutput,
+  requireRelease(){assert.equal(arguments.length,0);requireBalticCurrentOutput();return '4.0.605';},
+  migration:balticCurrentMigration,readCanonicalSource:readBalticCurrentCanonicalSource,
+  readPredecessorCanonicalSource:readBalticTemperatureCanonicalSource,
+  assertTarget(descriptor,targetReferenceAt){
+    assert.equal(arguments.length,2);
+    return assertAssistantSuccessorTarget(descriptor,targetReferenceAt,BALTIC_CURRENT_BEFORE,'BALTIC_CURRENT');
+  },
+  assertCaller:assertAssistantPublic591SuccessorCaller,
+  assertCheckpointInverse(old,incoming,next){
+    assert.equal(arguments.length,3);requireBalticCurrentOutput();
+    assert.deepEqual(next,requireBalticCurrentBinding());
+    return assertAssistantCheckpointInverse(old,incoming,next,BALTIC_CURRENT_BEFORE,'604');
+  },
+});
 
 export const ACTIVE_ASSISTANT_SUCCESSOR=INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;

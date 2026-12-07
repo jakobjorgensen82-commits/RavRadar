@@ -1109,22 +1109,24 @@ const modelFiles=Object.values(profile.models).flatMap(def=>{
 const protectedFiles=new Set([...profile.postgresModules,...profile.postgresData,...profile.continuation.files,profile.continuation.file,...modelFiles]);
 const historicalControlSources=new Set(['scripts/native-postgres-evidence.mjs',
   'scripts/national584-source-evidence.mjs','scripts/source-impact-full-baseline.mjs']);
-const {assertSource598CodeSourceSelected,SOURCE603_ORIGINAL_DATA_PROFILE}=await import(
+const {assertSource598CodeSourceSelected,SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE}=await import(
   pathToFileURL(path.join(SOURCE,'scripts/check-assistant-later-h0-predecessor-source.mjs')).href);
 const fixedCode598=assertSource598CodeSourceSelected();
 assert.equal(text(SOURCE,['rev-parse',fixedCode598.head+'^{tree}']),fixedCode598.tree);
 // Current planner DATA is distinct from the unchanged protected historical PG module.
 const currentDomainSource=await import(pathToFileURL(path.join(SOURCE,'scripts/lib/assistant-later-h0-successor-source.mjs')).href);
 const domainBindingNames=['ASSISTANT_AFTER599_BINDING as FAMILY601','ASSISTANT_AFTER601_BINDING',
-  'ASSISTANT_AFTER601_OUTPUT','assistantAfter601Migration','INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC'];
+  'ASSISTANT_AFTER601_OUTPUT','assistantAfter601Migration','INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC',
+  'INACTIVE_BALTIC_CURRENT_SUCCESSOR as BALTIC_CURRENT'];
 const domainBindingData={
   FAMILY601:currentDomainSource.ASSISTANT_AFTER599_BINDING,
   ASSISTANT_AFTER601_BINDING:currentDomainSource.ASSISTANT_AFTER601_BINDING,
   ASSISTANT_AFTER601_OUTPUT:currentDomainSource.ASSISTANT_AFTER601_OUTPUT,
 };
 for(const item of Object.values(domainBindingData))assert(item&&Object.isFrozen(item));
-const currentBaltic=currentDomainSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR;
-const domainHistoricAnchorImport=/^import \{SOURCE603_ORIGINAL_DATA_PROFILE\} from ['"]\.\/check-assistant-later-h0-predecessor-source\.mjs['"];$/gm;
+const balticFixtureProfiles={BALTIC:currentDomainSource.INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,
+  BALTIC_CURRENT:currentDomainSource.INACTIVE_BALTIC_CURRENT_SUCCESSOR};
+const domainHistoricAnchorImport=/^import \{SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE\} from ['"]\.\/check-assistant-later-h0-predecessor-source\.mjs['"];$/gm;
 function currentDomainImports(body){
   return [...body.matchAll(/^import\s*\{([^}]+)\}\s*from\s*['"]\.\/lib\/assistant-later-h0-successor-source\.mjs['"];$/gm)];
 }
@@ -1133,19 +1135,25 @@ function currentDomainFixtureBytes(bytes){
   const imports=currentDomainImports(body);
   const anchorImports=[...body.matchAll(domainHistoricAnchorImport)];
   assert.equal(imports.length,1,'Only the actual current binding DATA import is materialized');
-  assert.equal(anchorImports.length,1,'Only the actual 603 source anchor DATA import is materialized');
+  assert.equal(anchorImports.length,1,'Only the actual Baltic source anchors are materialized as DATA');
   assert.deepEqual(imports[0][1].split(',').map(name=>name.trim()).filter(Boolean).sort(),[...domainBindingNames].sort());
   const data=Object.entries(domainBindingData).map(([name,value])=>'const '+name+'=Object.freeze('+JSON.stringify(value)+');');
   const migration=JSON.stringify(currentDomainSource.assistantAfter601Migration());
   data.push('function assistantAfter601Migration(){assert.equal(arguments.length,0);return Object.freeze('+migration+');}');
-  const balticBinding=JSON.stringify(currentBaltic.requireBinding());
-  const balticOutput=JSON.stringify(currentBaltic.requireOutput());
-  const balticMigration=JSON.stringify(currentBaltic.migration());
-  data.push('const BALTIC=Object.freeze({binding:Object.freeze('+balticBinding+'),'
-    +'requireBinding(){return this.binding;},requireOutput(){return Object.freeze('+balticOutput+');},'
-    +'migration(){return Object.freeze('+balticMigration+');}});');
-  const {head,tree}=SOURCE603_ORIGINAL_DATA_PROFILE;
-  const anchor='const SOURCE603_ORIGINAL_DATA_PROFILE=Object.freeze('+JSON.stringify({head,tree})+');';
+  for(const [name,profile] of Object.entries(balticFixtureProfiles)){
+    if(profile.binding===null){
+      data.push('const '+name+'=Object.freeze({binding:null});');
+      continue;
+    }
+    const binding=JSON.stringify(profile.requireBinding());
+    const output=JSON.stringify(profile.requireOutput());
+    const migration=JSON.stringify(profile.migration());
+    data.push('const '+name+'=Object.freeze({binding:Object.freeze('+binding+'),'
+      +'requireBinding(){return this.binding;},requireOutput(){return Object.freeze('+output+');},'
+      +'migration(){return Object.freeze('+migration+');}});');
+  }
+  const anchor=Object.entries({SOURCE603_ORIGINAL_DATA_PROFILE,SOURCE604_ORIGINAL_DATA_PROFILE})
+    .map(([name,{head,tree}])=>'const '+name+'=Object.freeze('+JSON.stringify({head,tree})+');').join('\n');
   return Buffer.from(body.replace(imports[0][0],data.join('\n')).replace(anchorImports[0][0],anchor));
 }
 const currentDomainBytes=fs.readFileSync(path.join(SOURCE,'scripts/source-impact-domain-inputs.mjs'));
