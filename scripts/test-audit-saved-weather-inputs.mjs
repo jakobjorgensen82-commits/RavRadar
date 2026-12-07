@@ -14,7 +14,7 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
   verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs,
-  auditHistoricalKeeperLifecycle } from './audit-saved-weather-inputs.mjs';
+  auditHistoricalKeeperLifecycle, readHistoricalCatalogLocatorReceipt } from './audit-saved-weather-inputs.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
@@ -189,6 +189,17 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
     unverified('INVALID_JSON', 200));
   assert.deepEqual(await inspectResponse(async () => Response.json({ success: false, errors: ['redacted response'] })),
     unverified('INVALID_ENVELOPE', 200));
+});
+
+test('AS-STORED requires the exact durable locator receipt and rejects missing or altered data', () => {
+  const unrelated = Buffer.from(JSON.stringify({
+    schema: 'ravradar-private-historical-epoch-locator-escrow-v1',
+    repository: 'jakobjorgensen82-commits/RavRadar', retainedArchives: [{ number: 159 }, { number: 160 }],
+  })).toString('base64');
+  for (const credential of [undefined, '', {}, unrelated, 'A'.repeat(5_468), unrelated + '\n']) {
+    assert.throws(() => readHistoricalCatalogLocatorReceipt(credential),
+      { message: 'HISTORICAL_EPOCH_LOCATORS_INVALID' });
+  }
 });
 
 test('historical paired epoch audit binds both complete catalogs and reports only physical size matches', async () => {

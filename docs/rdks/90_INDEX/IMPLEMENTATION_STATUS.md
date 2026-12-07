@@ -1,3 +1,7 @@
+## 7. december — bevar vejrarkivernes identitet efter udløb af GitHub-logs
+
+Den skrivefri prøve af begge lagrede arkiver bruger en privat kopi af de oprindelige katalogkvitteringer. Koden kontrollerer den samlede kvitterings SHA-256 og den forventede produktion for hvert arkiv. Den aflæser fortsat den aktuelle hovedgren og kontrollerer hvert katalog og hver fil under gendannelse. Historiske kørselslogs og jobopslag er ikke længere en forudsætning for denne ene gendannelsesvej. Kvitteringen skal monteres og prøves på GitHub før en faktisk driftsbekræftelse.
+
 ## 7. december — genlæs begge vejrarkiver, som de faktisk ligger i R2
 
 Den normale arkivlæser kan hente en verificeret fælleskopi ved et faktisk svar om, at den oprindelige del mangler. Den særskilte skrivefri gendannelsesprøve kan nu afprøve begge godkendte kataloger direkte mod lageret med samme læser og kontrol af de oprindelige filer. Kravene til adgang, størrelse, kontrolsum og isoleret gendannelse gælder. Den eksisterende prøve af udvalgte fællesdele med simuleret fravær er stadig tilgængelig. Ingen arkivdele er fjernet, og fysisk afprøvning af den nye arbejdsgang afventer.
