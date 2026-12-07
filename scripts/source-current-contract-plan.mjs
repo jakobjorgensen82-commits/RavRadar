@@ -483,6 +483,7 @@ const PATH_AREAS=freeze({
     'scripts/test-prove-restored-raw-successor.py',
     'scripts/test-terminal-dmi-cache.mjs',
     'scripts/test-weather-acquisition-workflows.mjs',
+    'scripts/test-weather-state-epoch-archive.mjs',
     'scripts/weather-state-epoch-budget.mjs',
     'scripts/weather-state-epoch.mjs',
   ],
