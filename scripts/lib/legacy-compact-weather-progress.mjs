@@ -55,6 +55,27 @@ export async function legacyCompactProgressNeedsCompletion(readCatalog) {
   return found !== null && !parseCatalog(found.bytes).sealed;
 }
 
+// Inspect the one previously sealed object set. The consumer writes only to
+// its private scratch, and must still authenticate the reconstructed snapshot.
+export async function readSealedLegacyCompactProgress({ readCatalog, readPart }, consumePart) {
+  const found = await readCatalog();
+  if (!found) refuse();
+  const record = parseCatalog(found.bytes);
+  if (!record.sealed || record.cipherBytes !== LEGACY_COMPACT_PROGRESS_CIPHER_BYTES
+    || record.members !== 7_111) refuse();
+  const fullDigest = createHash('sha256');
+  for (const [index, part] of record.parts.entries()) {
+    const remote = await readPart(index);
+    if (!remote || remote.bytes.length !== part.bytes || digest(remote.bytes) !== part.sha256) refuse();
+    fullDigest.update(remote.bytes);
+    await consumePart(remote.bytes);
+  }
+  const latest = await readCatalog();
+  if (!latest || latest.etag !== found.etag || !latest.bytes.equals(found.bytes)
+    || fullDigest.digest('hex') !== record.cipherSha256) refuse();
+  return record;
+}
+
 function describe(cipher, comparison) {
   if (!Buffer.isBuffer(cipher) || !positive(cipher.length, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES)
     || comparison?.snapshotKey !== LEGACY_COMPACT_PROGRESS_KEY || comparison.cipherBytes !== cipher.length

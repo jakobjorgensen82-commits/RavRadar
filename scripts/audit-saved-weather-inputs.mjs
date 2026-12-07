@@ -16,6 +16,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as protectedApi from './protected-private-production-runtime.mjs';
 import { buildSupabaseAdminHeaders } from './lib/supabase-admin-rest.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
+import { createLegacyCompactProgressR2 } from './lib/operational-evidence-r2-slots.mjs';
+import { LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
+import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
+import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
 import { PRIVATE_RUNTIME_BASE_FILES, PRIVATE_WEATHER_COMPONENT_FILES,
   PRIVATE_WEATHER_COMPONENT_PACK_FILE, PRIVATE_PUBLIC_HOUR_DELIVERY_PACK_FILE,
   privateWeatherComponentMarker } from './lib/private-weather-component-inventory.mjs';
@@ -37,7 +41,7 @@ import { dmiExpectedIdentityForPart, verifiedDmiNativeComponentSource,
 import { unpackPrivateWeatherComponentPack, privateWeatherPackJsonReadsClosed } from './lib/private-weather-component-pack.mjs';
 import { safeWeatherComponentSummary } from './lib/weather-component-safe-summary.mjs';
 import {VOERSAA_WATER_TRACE_TARGETS,matchesVoersaaWaterTarget} from './lib/voersaa-water-level-trace.mjs';
-import { weatherComponentProgressCache, withAuthenticatedWeatherProgress,
+import { compareAuthenticatedCompactProgress, weatherComponentProgressCache, withAuthenticatedWeatherProgress,
   WEATHER_PROGRESS_CIPHER_PATH, WEATHER_PROGRESS_MAX_CIPHER_BYTES } from './weather-component-progress-cache.mjs';
 import { buildCurrentGridSamplingOriginalRestoreExpectation } from './lib/bounded-conditions-predecessor-transition.mjs';
 import { migratePostCutoverPrivateRuntime } from './migrate-post-cutover-private-runtime.mjs';
@@ -2510,9 +2514,154 @@ export async function auditB272WaterLevelBasis(options={}){
 }
 
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export const COMPACT_429_ARCHIVE_428 = Object.freeze({
+  confirmation: 'READ-COMPACT-429-ARCHIVE-428-OVERLAP',
+  repository: 'jakobjorgensen82-commits/RavRadar',
+  runId: '46417758591', attempt: '1', producerHead: 'eba614135e694fdb741d3a12160247fafa9752d2',
+  producerJobId: 141845408110, cacheId: 11322561441, archiveBytes: 195_953_147,
+  createdAt: '2026-11-30T15:13:14.163376Z',
+  key: 'weather-private-progress-encrypted-v3-Linux-main-46417758591-1',
+});
+const COMPACT_OVERLAP_DISABLED_INPUTS = new Map([
+  ...['include_raw_manifest', 'include_raw_file_presence', 'include_selected_current_preflight',
+    'include_current_window_diagnostic', 'include_current586_endpoints', 'include_current586_cached_originals',
+    'wam_raw_manifest_245_only', 'component_summary_only', 'water_level_voersaa_trace_20261101',
+    'water_level_basis_272_only'].map(name => [name, false]),
+  ...['raw_manifest_cache_key', 'progress_baseline_target_hour', 'raw_manifest_source',
+    'component_summary_dataset_id', 'component_summary_reference_at'].map(name => [name, '']),
+]);
+
+export async function verifyCompact429ArchiveSource({ getJson }) {
+  const pin = COMPACT_429_ARCHIVE_428;
+  const root = '/repos/' + pin.repository;
+  const source = root + '/actions/runs/' + pin.runId + '/attempts/' + pin.attempt;
+  const stock = await getJson(root + '/actions/caches?ref=refs%2Fheads%2Fmain&per_page=100&key=' + pin.key);
+  const [cache] = stock?.actions_caches ?? [];
+  if (stock?.total_count !== 1 || stock.actions_caches?.length !== 1
+    || cache?.id !== pin.cacheId || cache.key !== pin.key || cache.ref !== 'refs/heads/main'
+    || cache.size_in_bytes !== pin.archiveBytes || cache.created_at !== pin.createdAt
+    || !/^[a-f0-9]{64}$/.test(cache.version ?? '')) {
+    fail('COMPACT_OVERLAP_CACHE_UNPROVED');
+  }
+  const identity = { key: cache.key, ref: cache.ref, archiveBytes: cache.size_in_bytes, createdAt: cache.created_at };
+  if (!await proveCompactProgressProducer(identity, async route => {
+    if (route === source) {
+      const run = await getJson(route);
+      if (run?.status !== 'completed' || run.conclusion !== 'success'
+        || run.path !== '.github/workflows/run-current-weather-once.yml' || run.head_sha !== pin.producerHead) {
+        fail('COMPACT_OVERLAP_PRODUCER_UNPROVED');
+      }
+      return run;
+    }
+    if (route !== source + '/jobs?per_page=100') fail('COMPACT_OVERLAP_PRODUCER_UNPROVED');
+    const page = await getJson(route);
+    if (!page?.jobs?.some(job => job?.id === pin.producerJobId && job.name === DMI_PRODUCER_JOB)) {
+      fail('COMPACT_OVERLAP_PRODUCER_UNPROVED');
+    }
+    return page;
+  })) fail('COMPACT_OVERLAP_PRODUCER_UNPROVED');
+}
+
+export function compactArchiveMemberCounts(members, archive) {
+  const counts = { total: members.length, identical: 0, different: 0, absent: 0 };
+  if (!counts.total) fail('COMPACT_OVERLAP_EMPTY_MEMBERS');
+  for (const member of members) {
+    const saved = archive.get(member.relativePath);
+    if (!saved) counts.absent += 1;
+    else if (saved.bytes === member.bytes && saved.sha256 === member.sha256) counts.identical += 1;
+    else counts.different += 1;
+  }
+  return counts;
+}
+
+async function runCompact429ArchiveAudit(mode, env) {
+  const pin = COMPACT_429_ARCHIVE_428;
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.RUNNER_OS !== 'Linux'
+    || env.GITHUB_REPOSITORY !== pin.repository || env.GITHUB_REF !== 'refs/heads/main'
+    || env.GITHUB_WORKFLOW_REF !== pin.repository + '/.github/workflows/audit-saved-weather-inputs.yml@refs/heads/main'
+    || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
+    || env.GITHUB_JOB !== 'compact-archive-overlap' || env.GITHUB_WORKSPACE !== REPOSITORY
+    || env.GITHUB_API_URL !== 'https://api.github.com' || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')) {
+    fail('COMPACT_OVERLAP_SCOPE_REFUSED');
+  }
+  const { confirmation, expected_main_head: expectedHead, progress_source_run_id: source,
+    progress_source_attempt: attempt, ...remaining } = JSON.parse(env.COMPACT_OVERLAP_INPUTS);
+  if (confirmation !== pin.confirmation || expectedHead !== env.GITHUB_SHA || source !== pin.runId
+    || attempt !== pin.attempt
+    || !Object.entries(remaining).every(([name, value]) => COMPACT_OVERLAP_DISABLED_INPUTS.get(name) === value)) {
+    fail('COMPACT_OVERLAP_SCOPE_REFUSED');
+  }
+
+  if (mode === 'compact-archive-overlap-authorize') {
+    if (!env.GITHUB_TOKEN) fail('COMPACT_OVERLAP_SCOPE_REFUSED');
+    const getJson = async route => {
+      const response = await fetch(env.GITHUB_API_URL + route, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8_000),
+        headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2026-03-10' },
+      });
+      if (!response.ok) fail('COMPACT_OVERLAP_GITHUB_READ_REFUSED');
+      return response.json();
+    };
+    const actualMain = await getJson('/repos/' + pin.repository + '/git/ref/heads/main');
+    if (actualMain?.object?.sha !== env.GITHUB_SHA) fail('COMPACT_OVERLAP_SCOPE_REFUSED');
+    await verifyCompact429ArchiveSource({ getJson });
+    console.log('::add-mask::' + pin.key);
+    console.log('COMPACT_OVERLAP_SOURCE_VERIFIED');
+    return;
+  }
+
+  if (env.COMPACT_CACHE_HIT !== 'true' || env.COMPACT_MATCHED_KEY !== pin.key || !env.WEATHER_PROGRESS_MASTER_SECRET
+    || !path.isAbsolute(env.RUNNER_TEMP ?? '') || await fs.realpath(env.RUNNER_TEMP) !== env.RUNNER_TEMP) {
+    fail('COMPACT_OVERLAP_SCOPE_REFUSED');
+  }
+  const scratch = await fs.mkdtemp(path.join(env.RUNNER_TEMP, 'ravradar-compact-overlap-'));
+  const cipherPath = path.join(scratch, WEATHER_PROGRESS_CIPHER_PATH);
+  const folder = path.dirname(cipherPath);
+  const masterSecret = env.WEATHER_PROGRESS_MASTER_SECRET;
+  const getOnly = (url, request) => {
+    if (request?.method !== 'GET' || request.body !== undefined) fail('COMPACT_OVERLAP_READ_ONLY');
+    return fetch(url, request);
+  };
+  let report;
   try {
-    const args = process.argv.slice(2), options = { mode: args.shift() };
+    await fs.mkdir(folder, { mode: 0o700 });
+    const cipher = await fs.open(cipherPath, 'wx', 0o600);
+    let catalogue;
+    try {
+      const { readCatalog, readPart } = createLegacyCompactProgressR2({ fetchImpl: getOnly });
+      catalogue = await readSealedLegacyCompactProgress({ readCatalog, readPart }, bytes => cipher.writeFile(bytes));
+    } finally { await cipher.close(); }
+    const archivedMembers = new Map();
+    const archive = await withoutSavedAuditSecrets(() => compareAuthenticatedCompactProgress({
+      archiveRoot: scratch, snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, repository: pin.repository, masterSecret,
+    }, members => {
+      for (const member of members) archivedMembers.set(member.relativePath, member);
+      return { total: members.length, identical: 0, different: 0, absent: members.length };
+    }));
+    if (archive.members !== catalogue.members || archive.members !== archivedMembers.size
+      || archive.cipherBytes !== catalogue.cipherBytes || archive.cipherSha256 !== catalogue.cipherSha256
+      || archive.originalBaselineBundle !== catalogue.originalBaselineBundle) fail('COMPACT_OVERLAP_ARCHIVE_UNPROVED');
+    const comparison = await withoutSavedAuditSecrets(() => compareAuthenticatedCompactProgress({
+      archiveRoot: REPOSITORY, snapshotKey: pin.key, repository: pin.repository, masterSecret,
+    }, members => compactArchiveMemberCounts(members, archivedMembers)));
+    const { members, identical, different, absent } = comparison;
+    report = { status: identical === members ? 'ALL_429_MEMBERS_MATCH' : 'PARTIAL_429_MATCH',
+      members, identical, different, absent };
+  } finally {
+    await fs.unlink(cipherPath).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await fs.rmdir(folder).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await fs.rmdir(scratch);
+  }
+  console.log(JSON.stringify(report));
+}
+
+async function runSavedAuditCli(requestedMode, args) {
+    if (['compact-archive-overlap-authorize', 'compact-archive-overlap'].includes(requestedMode)) {
+      if (args.length) fail('MODE_INVALID');
+      return runCompact429ArchiveAudit(requestedMode, process.env);
+    }
+    const options = { mode: requestedMode };
     const names = { '--private-root': 'privateRoot', '--descriptor': 'descriptorPath', '--predecessor-root': 'predecessorRoot',
       '--progress-file': 'progressFile', '--progress-source': 'progressSource', '--progress-cache-key': 'progressCacheKey',
       '--output': 'outputPath', '--python': 'pythonExecutable',
@@ -2570,5 +2719,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(JSON.stringify(fixedB272?{kind:report.kind,reportComplete:report.reportComplete,privatePayloadLogged:false}:fixedWamMetadata?{scope:report.scope,status:report.status,reasonCode:report.reasonCode,entries:report.entries.length,rawBytesVerified:false,decoderExecuted:false}:report));
     if(fixedB272&&report.reportComplete!==true)process.exitCode=1;
     if (report.status === 'AUDIT_FAILED_CLOSED'||report.status==='WAM_RAW_METADATA_REFUSED') process.exitCode = 1;
-  } catch { console.error('SAVED_WEATHER_INPUT_AUDIT_FAILED_CLOSED'); process.exitCode = 1; }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { await runSavedAuditCli(process.argv[2], process.argv.slice(3)); }
+  catch { console.error('SAVED_WEATHER_INPUT_AUDIT_FAILED_CLOSED'); process.exitCode = 1; }
 }
