@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
+import { createWeatherEpochR2ReadStorage, sharedWeatherEpochPartPath } from './weather-state-epoch.mjs';
 import { createWeatherStateEpochCaptureStorage, saveWeatherStateEpochArchive,
   rehydrateLocalWeatherStateEpochArchive, assertVerifiedWeatherStateEpochArchive,
   materializeWeatherStateEpochArchive, WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
@@ -111,6 +112,83 @@ test('actual captured bytes save/readback/anonaudit before opaque mint and local
       'New job materializes only permanent archive copies, never redownloads rolling B.');
     assert.deepEqual(await fs.readFile(path.join(remoteRoot, 'original-b-000.part')), f.raw);
   } finally { await fs.rm(f.root, { recursive: true, force: true }); }
+});
+
+test('paired catalogs restore their original bytes via a private shared copy only after typed absence', async () => {
+  const first = await fixture(), second = await fixture();
+  try {
+    const fixtures = [first, second];
+    const targets = [target, '2026-10-16T13:00:00.000Z'];
+    const archives = [];
+    for (const [index, f] of fixtures.entries()) {
+      await f.capture.storage.download(f.object.objectPath);
+      const handle = await saveWeatherStateEpochArchive({ capture: f.capture.capture, storage: f.storage,
+        targetReferenceAt: targets[index], verifyOriginalSnapshot: f.verifyOriginalSnapshot });
+      archives.push(assertVerifiedWeatherStateEpochArchive(handle));
+    }
+    assert.notEqual(archives[0].archiveId, archives[1].archiveId);
+    assert.notEqual(archives[0].archiveCatalogSha256, archives[1].archiveCatalogSha256);
+    const copiedPart = sharedWeatherEpochPartPath(first.object.objectSha256);
+    const combined = new Map([...first.stored, ...second.stored, [copiedPart, first.raw]]);
+    const absent = new Set(archives.map(archive => (
+      `bundles/sha256/${archive.archiveId}/part-000-${first.object.objectSha256}.json.gz.part`)));
+    const allReads = [];
+    let behavior = 'typed';
+    const client = archiveId => createWeatherEpochR2ReadStorage({ archiveId,
+      accountId: 'a'.repeat(32), accessKeyId: 'test-key', secretAccessKey: 'test-secret',
+      async fetchImpl(url, request) {
+        assert.equal(request.method, 'GET');
+        assert.equal(request.body, undefined);
+        const key = new URL(url).pathname.split('/').slice(2).join('/');
+        const signed = new Headers(request.headers).has('authorization');
+        allReads.push({ key, signed });
+        if (!signed) return new Response(null, { status: behavior === 'public' && key === copiedPart ? 206 : 403 });
+        if (behavior === 'gone-catalog' && key === `bundles/sha256/${archiveId}.json.gz`) {
+          return new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404,
+            headers: { 'content-type': 'application/xml' } });
+        }
+        if (absent.has(key) && behavior !== 'present') {
+          if (behavior === 'untyped') return new Response('Not found', { status: 404 });
+          if (behavior === 'denied') return new Response(null, { status: 403 });
+          return new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404,
+            headers: { 'content-type': 'application/xml' } });
+        }
+        if (behavior === 'corrupt' && key === copiedPart) return new Response(Buffer.alloc(first.raw.length));
+        return new Response(combined.get(key));
+      } });
+    for (const [index, value] of archives.entries()) {
+      const f = fixtures[index], archiveRoot = path.join(f.root, 'restored-shared-part');
+      const restored = await materializeWeatherStateEpochArchive({ storage: client(value.archiveId),
+        archiveRoot, archiveId: value.archiveId, archiveCatalogSha256: value.archiveCatalogSha256,
+        targetReferenceAt: value.targetReferenceAt, verifyOriginalSnapshot: f.verifyOriginalSnapshot });
+      const original = assertVerifiedWeatherStateEpochArchive(restored);
+      assert.equal(original.archiveId, value.archiveId);
+      assert.equal(original.archiveCatalogSha256, value.archiveCatalogSha256);
+      assert.equal(original.targetReferenceAt, value.targetReferenceAt);
+      assert.deepEqual(await fs.readFile(path.join(archiveRoot, 'original-b-000.part')), f.raw);
+    }
+    assert.equal(allReads.filter(read => read.key === copiedPart && read.signed).length, 2);
+    assert.equal(allReads.filter(read => read.key === copiedPart && !read.signed).length, 2);
+    const [value] = archives, storage = client(value.archiveId);
+    const missingPart = [...absent][0];
+    behavior = 'present';
+    const directReads = allReads.length;
+    assert.deepEqual(await storage.download(missingPart), first.raw);
+    assert.deepEqual(allReads.slice(directReads), [{ key: missingPart, signed: true }]);
+    for (behavior of ['untyped', 'denied', 'gone-catalog']) {
+      const count = allReads.length;
+      const key = behavior === 'gone-catalog' ? `bundles/sha256/${value.archiveId}.json.gz` : missingPart;
+      await assert.rejects(storage.download(key), /download failed closed/);
+      assert.equal(allReads.length, count + 1);
+    }
+    for (behavior of ['corrupt', 'public']) {
+      await assert.rejects(storage.download(missingPart), /ARCHIVE_REQUIRED/);
+    }
+    await assert.rejects(storage.download(second.object.objectPath), /ARCHIVE_REQUIRED/);
+    await assert.rejects(storage.uploadImmutable(missingPart, first.raw), /ARCHIVE_REQUIRED/);
+  } finally {
+    await Promise.all([first, second].map(f => fs.rm(f.root, { recursive: true, force: true })));
+  }
 });
 
 test('missing capture, changed B, changed S, public incomplete and changed pointer refuse mint', async () => {
