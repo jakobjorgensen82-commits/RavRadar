@@ -2756,3 +2756,60 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   assert.equal((await interrupted.store()).created, false);
   assert.ok(interrupted.calls.filter(([method]) => method === 'PUT').every(([, object]) => object === keeper));
 });
+
+test('physical epoch keeper is read from the same real key for both archives', async () => {
+  const { selectHistoricalEpochKeeperPart } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const body = Buffer.from('small exact bytes');
+  const otherBody = Buffer.from('the longer matched part remains at original locations');
+  const fixture = (archiveId, index, input) => {
+    const sha256 = crypto.createHash('sha256').update(input).digest('hex');
+    return { sha256, bytes: input.length, path: `bundles/sha256/${archiveId}/part-00${index}-${sha256}.json.gz.part` };
+  };
+  const archives = ['c'.repeat(64), 'd'.repeat(64)].map(archiveId => ({ pin: { archiveId },
+    parts: [fixture(archiveId, 0, otherBody), fixture(archiveId, 1, body)] }));
+  const { primary, alternate, key } = selectHistoricalEpochKeeperPart(archives);
+  assert.equal(primary.path, archives[0].parts[1].path);
+  assert.equal(alternate.path, archives[1].parts[1].path);
+  const bucket = '/' + policy.bucketId + '/';
+  function exercise(index, { present = true, anonymousStatus = 403 } = {}) {
+    const archive = archives[index], other = archives[1 - index];
+    const calls = [];
+    const testStorage = createHistoricalEpochVerificationStorage({
+      archiveId: archive.pin.archiveId, alternateArchiveId: other.pin.archiveId,
+      physicalKeeper: true, partPairs: [{ primary: archive.parts[1], alternate: other.parts[1] }],
+      accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret', delayImpl: async () => {},
+      async fetchImpl(url, request) {
+        const target = new URL(url);
+        assert.equal(request.method, 'GET');
+        assert.equal(request.body, undefined);
+        assert.equal(request.redirect, 'manual');
+        const headers = new Headers(request.headers), signed = headers.has('authorization');
+        const object = target.pathname.slice(bucket.length);
+        calls.push([object, signed]);
+        if (object === key) {
+          if (signed) return present ? new Response(body) : new Response(null, { status: 404 });
+          assert.equal(headers.get('range'), 'bytes=0-0');
+          return new Response(null, { status: anonymousStatus });
+        }
+        assert.equal(object, archive.parts[0].path, 'Unselected parts use their unchanged original path');
+        assert.ok(signed);
+        return new Response(otherBody);
+      },
+    });
+    return { ...testStorage, calls };
+  }
+  for (const [index, archive] of archives.entries()) {
+    const result = exercise(index);
+    assert.deepEqual(await result.storage.download(archive.parts[0].path), otherBody);
+    assert.throws(result.assertAlternateUsed, /ALTERNATE_NOT_PROVED/);
+    assert.deepEqual(await result.storage.download(archive.parts[1].path), body);
+    assert.deepEqual(result.calls, [[archive.parts[0].path, true], [key, true], [key, false]]);
+    result.assertAlternateUsed();
+  }
+  const absent = exercise(0, { present: false });
+  await assert.rejects(absent.storage.download(primary.path), /R2 private runtime download failed closed/);
+  assert.deepEqual(absent.calls, [[key, true]], 'A missing physical keeper cannot use the other original');
+  assert.throws(absent.assertAlternateUsed, /ALTERNATE_NOT_PROVED/);
+  const publicKeeper = exercise(1, { anonymousStatus: 206 });
+  await assert.rejects(publicKeeper.storage.download(alternate.path), /WEATHER_STATE_EPOCH_ARCHIVE_REQUIRED/);
+});

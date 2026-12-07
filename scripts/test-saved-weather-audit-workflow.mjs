@@ -1531,7 +1531,7 @@ test('paired October catalog read uses exact receipts with split credentials and
     .replace(/\r\n/g, '\n');
   const job = auditWorkflowJob(workflow, 'read-paired-catalogs');
   assert.match(workflow, /group: ravradar-paired-epoch-catalog-read-v1\n  queue: max\n  cancel-in-progress: false/);
-  assert.match(job, /github\.ref == 'refs\/heads\/main' &&\n\s+\(inputs\.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' \|\|\n\s+inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES'\)/);
+  assert.match(job, /github\.ref == 'refs\/heads\/main' &&\n\s+\(inputs\.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' \|\|\n\s+inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' \|\|\n\s+inputs\.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER'\)/);
   const proof = job.indexOf('id: source-proof');
   const authorizer = job.indexOf('name: Verify the two pinned historical GitHub receipts');
   const read = job.indexOf('name: Read exact R2 catalogs');
@@ -1544,7 +1544,7 @@ test('paired October catalog read uses exact receipts with split credentials and
   assert.match(job.slice(authorizer, read), /timeout: 20_000, maxBuffer: 8 \* 1024 \* 1024/);
   assert.doesNotMatch(job.slice(0, read), /secrets\./);
   assert.match(job.slice(read), /audit-saved-weather-inputs\.mjs paired-epoch-catalogs\n/);
-  assert.match(job.slice(read), /if: inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES'\n\s+timeout-minutes: 32\n\s+run: node scripts\/audit-saved-weather-inputs\.mjs paired-epoch-catalogs-restore\n/);
+  assert.match(job.slice(read), /if: inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' \|\| inputs\.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER'\n\s+timeout-minutes: 32\n\s+run: node scripts\/audit-saved-weather-inputs\.mjs paired-epoch-catalogs-restore\n/);
   assert.match(job, /fetch-depth: 0\n          persist-credentials: false/);
   assert.doesNotMatch(job, /filter: blob:none|sparse-checkout:/);
   assert.doesNotMatch(job.slice(read), /GITHUB_TOKEN|SUPABASE_/);

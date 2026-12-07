@@ -2903,7 +2903,8 @@ async function runHistoricalCatalogAudit(mode, env) {
   let inputs;
   try { inputs = JSON.parse(env.EPOCH_CATALOG_INPUTS ?? ''); } catch { fail('HISTORICAL_EPOCH_SCOPE'); }
   const compare = inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-CATALOGS';
-  const restore = inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
+  const physicalKeeper = inputs?.confirmation === 'VERIFY-EXACT-159-160-EPOCH-KEEPER';
+  const restore = physicalKeeper || inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
   const keeper = mode === 'paired-epoch-keeper-authorize' || mode === 'paired-epoch-keeper';
   const keeperConfirmed = inputs?.confirmation === 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER';
   const authorizedWorkflow = keeper ? HISTORICAL_KEEPER_WORKFLOW : HISTORICAL_CATALOG_WORKFLOW;
@@ -2962,7 +2963,7 @@ async function runHistoricalCatalogAudit(mode, env) {
       const root = await fs.mkdtemp(path.join(env.RUNNER_TEMP, 'ravradar-paired-epoch-restore-'));
       try {
         const { verifyHistoricalPairedEpochRestores } = await import('./lib/historical-paired-weather-epoch-restore.mjs');
-        const result = await verifyHistoricalPairedEpochRestores({ archives, scratchRoot: root, fetchImpl: readOnly });
+        const result = await verifyHistoricalPairedEpochRestores({ archives, scratchRoot: root, fetchImpl: readOnly, physicalKeeper });
         console.log(JSON.stringify(result));
       } finally {
         await fs.rm(root, { recursive: true, force: true });

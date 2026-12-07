@@ -4,6 +4,7 @@ import path from 'node:path';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
 import { createWeatherEpochR2ReadStorage, sharedWeatherEpochPartPath } from '../weather-state-epoch.mjs';
 import { createR2PrivateReadDenialStorage } from './r2-private-read-denial-storage.mjs';
+import { selectHistoricalEpochKeeperPart } from './historical-paired-weather-epoch-keeper.mjs';
 import { PRIVATE_WEATHER_PUBLICATION_POLICY } from './operational-evidence-r2-slots.mjs';
 import { assertVerifiedWeatherStateEpochArchive, materializeWeatherStateEpochArchive } from './weather-state-epoch-archive.mjs';
 
@@ -20,14 +21,15 @@ function archivePart(pathname, archiveId, sha256) {
   return match && match[1] === archiveId && (sha256 === undefined || match[2] === sha256);
 }
 
-// Each selected fallback reads the alternate physical part with a fresh signed
-// request. Its anonymous check also targets that real key.
+// The rehearsal either signs a fresh request to the other original path
+// or forwards the normal signed and anonymous reads to the physical keeper.
 export function createHistoricalEpochVerificationStorage({
-  archiveId, alternateArchiveId, partPairs, fetchImpl = globalThis.fetch,
+  archiveId, alternateArchiveId, partPairs, physicalKeeper = false, fetchImpl = globalThis.fetch,
   accountId = process.env.RAVRADAR_R2_ACCOUNT_ID, ...credentials
 }) {
   if (!accountPattern.test(accountId ?? '') || !SHA256.test(archiveId ?? '') || !SHA256.test(alternateArchiveId ?? '')
-    || archiveId === alternateArchiveId || !Array.isArray(partPairs) || partPairs.length === 0) refuse('PART_SCOPE');
+    || archiveId === alternateArchiveId || !Array.isArray(partPairs) || partPairs.length === 0
+    || (physicalKeeper && partPairs.length !== 1)) refuse('PART_SCOPE');
 
   const origin = 'https://' + accountId + '.eu.r2.cloudflarestorage.com';
   const archiveRoot = 'bundles/sha256/' + archiveId;
@@ -92,6 +94,13 @@ export function createHistoricalEpochVerificationStorage({
         if (!shared.simulatedAbsence) refuse('UNREQUESTED_ALTERNATE');
         if (signed) {
           if (shared.alternateVerified) refuse('REPEATED_ALTERNATE');
+          if (physicalKeeper) {
+            // The ordinary reader checks SHA and privacy, then its unchanged
+            // materializer enforces the original catalog's exact part length.
+            const response = await fetchImpl(url, request);
+            shared.alternateVerified = response.ok;
+            return response;
+          }
           const bytes = await readAlternate(shared);
           if (bytes.length !== shared.primary.bytes || digest(bytes) !== shared.primary.sha256) refuse('ALTERNATE_DIGEST');
           shared.alternateVerified = true;
@@ -100,7 +109,7 @@ export function createHistoricalEpochVerificationStorage({
         if (!shared.alternateVerified || shared.anonymousProbeForwarded || headers.get('range') !== 'bytes=0-0') {
           refuse('ANONYMOUS_SCOPE');
         }
-        const response = await fetchImpl(shared.alternateUrl, request);
+        const response = await fetchImpl(physicalKeeper ? url : shared.alternateUrl, request);
         shared.anonymousProbeForwarded = true;
         return response;
       }
@@ -115,18 +124,20 @@ export function createHistoricalEpochVerificationStorage({
   } };
 }
 
-export async function verifyHistoricalPairedEpochRestores({ archives, scratchRoot, fetchImpl }) {
+export async function verifyHistoricalPairedEpochRestores({ archives, scratchRoot, fetchImpl, physicalKeeper = false }) {
   if (!path.isAbsolute(scratchRoot) || await fs.realpath(scratchRoot) !== scratchRoot
     || (await fs.readdir(scratchRoot)).length !== 0) refuse('SCRATCH_INVALID');
   // Both part inventories come from independently SHA-pinned catalogs.
   const [first, second] = archives;
-  const identity = part => part.sha256 + ':' + part.bytes;
-  const firstParts = new Map(first.parts.map(part => [identity(part), part]));
-  const secondParts = new Map(second.parts.map(part => [identity(part), part]));
-  const forward = [];
-  for (const [key, primary] of firstParts) {
-    const alternate = secondParts.get(key);
-    if (alternate) forward.push({ primary, alternate });
+  const forward = physicalKeeper ? [selectHistoricalEpochKeeperPart(archives)] : [];
+  if (!physicalKeeper) {
+    const identity = part => part.sha256 + ':' + part.bytes;
+    const firstParts = new Map(first.parts.map(part => [identity(part), part]));
+    const secondParts = new Map(second.parts.map(part => [identity(part), part]));
+    for (const [key, primary] of firstParts) {
+      const alternate = secondParts.get(key);
+      if (alternate) forward.push({ primary, alternate });
+    }
   }
   if (forward.length === 0) refuse('NO_SHARED_PART');
   const reverse = forward.map(({ primary, alternate }) => ({ primary: alternate, alternate: primary }));
@@ -135,7 +146,7 @@ export async function verifyHistoricalPairedEpochRestores({ archives, scratchRoo
     [first, second, forward], [second, first, reverse],
   ].entries()) {
     const alternateRead = createHistoricalEpochVerificationStorage({
-      archiveId: archive.pin.archiveId, alternateArchiveId: other.pin.archiveId, partPairs, fetchImpl,
+      archiveId: archive.pin.archiveId, alternateArchiveId: other.pin.archiveId, partPairs, fetchImpl, physicalKeeper,
     });
     const archiveRoot = path.join(scratchRoot, 'archive-' + (index + 1));
     const verifyRoot = path.join(scratchRoot, 'verify-' + (index + 1));
@@ -167,7 +178,8 @@ export async function verifyHistoricalPairedEpochRestores({ archives, scratchRoo
       await fs.rm(verifyRoot, { recursive: true, force: true });
     }
   }
-  return { status: 'HISTORICAL_PAIRED_EPOCH_SCRATCH_RESTORES_VERIFIED', restoredArchives: archives.length,
+  return { status: physicalKeeper ? 'HISTORICAL_PAIRED_EPOCH_PHYSICAL_KEEPER_RESTORES_VERIFIED'
+    : 'HISTORICAL_PAIRED_EPOCH_SCRATCH_RESTORES_VERIFIED', restoredArchives: archives.length,
     sharedParts: forward.length, sharedPartBytes: forward.reduce((sum, { primary }) => sum + primary.bytes, 0),
-    simulatedPrimaryAbsences: forward.length + reverse.length, newSharedObjectVerified: false };
+    simulatedPrimaryAbsences: forward.length + reverse.length, newSharedObjectVerified: physicalKeeper };
 }
