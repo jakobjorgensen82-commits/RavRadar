@@ -13,7 +13,9 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
-  verifyCompact429ArchiveSource, inspectCompactArchiveBucket } from './audit-saved-weather-inputs.mjs';
+  verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs } from './audit-saved-weather-inputs.mjs';
+import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
+import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
@@ -128,6 +130,136 @@ test('compact archive bucket audit confirms shared bytes only after both groups 
     pairs: 1, verifiedBytes: same.length, unverifiedPairs: 0 });
   assert.deepEqual(await audit(second), { listedPartIdentities: 1, additionalListedCopyBytes: 2 * same.length,
     pairs: 1, verifiedBytes: 0, unverifiedPairs: 1 });
+});
+
+test('historical paired epoch audit binds both complete catalogs and reports only physical size matches', async () => {
+  const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+  const orderedJson = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+  function fixture(number, run, job, target, checkpoint = 'fixed checkpoint') {
+    const originalBObjects = [{ index: 0, objectPath: 'fixture-original-pointer', objectBytes: 73, objectSha256: sha('original B') }];
+    const originalFiles = ['original-S.json', ...WEATHER_STATE_EPOCH_PUBLIC_FILES].sort().map(relativePath => ({
+      role: relativePath === 'original-S.json' ? 'checkpoint' : 'public-snapshot', relativePath, bytes: 11,
+      sha256: sha(relativePath === 'original-S.json' ? checkpoint : relativePath),
+    }));
+    const source = { originalPointerRow: { version: 5 }, originalFileDigests: [], checkpointVersion: 7,
+      checkpointDocumentKey: 'fixture-only', publicPackReference: { sha256: sha('fixture public pack') } };
+    const identity = { schemaVersion: 1, kind: 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE', admission: 'NO_ADMISSION',
+      targetReferenceAt: target.replace('Z', '.000Z'), source, originalBObjects, originalFiles };
+    const archiveId = sha(orderedJson(identity));
+    const root = 'bundles/sha256/' + archiveId;
+    const partPath = (index, digest) => root + '/part-' + String(index).padStart(3, '0') + '-' + digest + '.json.gz.part';
+    const bObjects = [{ ...originalBObjects[0], localFile: 'original-b-000.part',
+      archivedObjectPath: partPath(0, originalBObjects[0].objectSha256) }];
+    const files = originalFiles.map((original, index) => {
+      const digest = sha('wire:' + original.sha256);
+      return { ...original, localFile: 'original-file-' + String(index).padStart(3, '0') + '.bin',
+        encoding: 'GZIP_CHUNKS_OF_EXACT_ORIGINAL_BYTES', chunks: [{ objectPath: partPath(index + 1, digest),
+          bytes: 17, sha256: digest, rawBytes: original.bytes, rawSha256: original.sha256 }] };
+    });
+    const compressed = gzipSync(orderedJson({ ...identity, archiveId, bObjects, files }));
+    return { pin: { kind: 'AUTHENTICATED_GH_HISTORICAL_WEATHER_EPOCH_LOCATOR_V1', number, run, job, attempt: 1,
+      target, archiveId, catalogSha256: sha(compressed) }, compressed, catalogKey: root + '.json.gz',
+      parts: [[bObjects[0].archivedObjectPath, originalBObjects[0].objectBytes],
+        ...files.map(file => [file.chunks[0].objectPath, file.chunks[0].bytes])] };
+  }
+  const first = fixture(159, 38877518847, 116899764278, '2026-10-16T09:00:00Z');
+  const second = fixture(160, 38885455059, 116925602179, '2026-10-16T10:00:00Z');
+  const credentialFixture = { accountId: 'a'.repeat(32), accessKeyId: 'test-key', secretAccessKey: 'test-secret' };
+  const calls = [];
+  const invoke = async (second, pins = [first.pin, second.pin]) => {
+    const sizes = new Map([[first.catalogKey, first.compressed.length], [second.catalogKey, second.compressed.length],
+      ...first.parts, ...second.parts.slice(1)]);
+    sizes.set(second.parts[1][0], 18);
+    return auditHistoricalPairedEpochCatalogs({ ...credentialFixture, pins, async fetchImpl(url, request) {
+      assert.equal(request.method, 'GET');
+      assert.equal(request.redirect, 'manual');
+      assert.equal(request.body, undefined);
+      const target = new URL(url);
+      const signed = new Headers(request.headers).has('authorization');
+      if (target.searchParams.get('list-type') === '2') {
+        calls.push('listing');
+        assert.ok(signed);
+        return new Response('<ListBucketResult><IsTruncated>false</IsTruncated>' + [...sizes].map(([key, bytes]) => '<Contents><Key>' + key + '</Key><Size>' + bytes + '</Size></Contents>').join('') + '</ListBucketResult>');
+      }
+      const key = target.pathname.split('/').slice(2).join('/');
+      const item = [first, second].find(archive => archive.catalogKey === key);
+      assert.ok(item, 'Part payloads are outside the read-only catalog qualification');
+      calls.push(signed ? 'catalog' : 'denial');
+      return signed ? new Response(item.compressed) : new Response(null, { status: 403 });
+    } });
+  };
+  const output = await invoke(second);
+  assert.deepEqual(calls, ['catalog', 'denial', 'catalog', 'denial', 'listing']);
+  assert.deepEqual(output.originals, { sourceMatches: true, bundleMatches: true, checkpointMatches: true,
+    publicSnapshotMatches: true });
+  assert.deepEqual(output.archive159, { catalogSizeMatches: true, parts: 8, sizeMatches: 8, missing: 0, sizeMismatches: 0 });
+  assert.deepEqual(output.archive160, { catalogSizeMatches: true, parts: 8, sizeMatches: 6, missing: 1, sizeMismatches: 1 });
+  assert.deepEqual(output.sharedCatalogParts, { parts: 8, bytes: 192 });
+  assert.deepEqual(output.sharedListedParts, { parts: 6, bytes: 102 });
+  const displayed = JSON.stringify(output);
+  for (const secret of [first.pin.archiveId, second.pin.catalogSha256, 'fixture-original-pointer', 'original-S.json'])
+    assert.ok(!displayed.includes(secret));
+  const changed = await invoke(fixture(160, 38885455059, 116925602179, '2026-10-16T10:00:00Z', 'different checkpoint'));
+  assert.equal(changed.originals.checkpointMatches, false);
+  assert.equal(changed.originals.publicSnapshotMatches, true);
+  await assert.rejects(invoke(second, [first.pin, { ...second.pin, catalogSha256: '0'.repeat(64) }]), /HISTORICAL_EPOCH_CATALOG_DIGEST/);
+  const before = calls.length;
+  await assert.rejects(invoke(second, [first.pin, { ...second.pin, attempt: 2 }]), /HISTORICAL_EPOCH_SCOPE/);
+  assert.equal(calls.length, before);
+});
+
+
+test('historical epoch scratch fallback signs the actual alternate key and preserves its anonymous refusal', async () => {
+  const part = Buffer.from('archive bytes');
+  const digest = crypto.createHash('sha256').update(part).digest('hex');
+  const primaryId = 'c'.repeat(64), alternateId = 'd'.repeat(64);
+  const primary = { path: 'bundles/sha256/' + primaryId + '/part-001-' + digest + '.json.gz.part',
+    sha256: digest, bytes: part.length };
+  const alternate = { ...primary, path: primary.path.replace(primaryId, alternateId) };
+  const nextPart = Buffer.from('second distinct part');
+  const nextSha = crypto.createHash('sha256').update(nextPart).digest('hex');
+  const nextPrimary = { path: primary.path.replace('part-001-' + digest, 'part-002-' + nextSha),
+    sha256: nextSha, bytes: nextPart.length };
+  const nextAlternate = { ...nextPrimary, path: nextPrimary.path.replace(primaryId, alternateId) };
+  const pairs = [{ primary, alternate }, { primary: nextPrimary, alternate: nextAlternate }];
+  function exercise({ payload = part, anonymousStatus = 403, partPairs = pairs } = {}) {
+    const calls = [];
+    const storage = createHistoricalEpochVerificationStorage({
+      archiveId: primaryId, alternateArchiveId: alternateId, partPairs,
+      accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret', delayImpl: async () => {},
+      async fetchImpl(url, request) {
+        const target = new URL(url), signed = new Headers(request.headers).has('authorization');
+        const wanted = [alternate, nextAlternate].find(item => target.pathname === '/' + policy.bucketId + '/' + item.path);
+        assert.ok(wanted);
+        assert.equal(request.method, 'GET');
+        assert.equal(request.body, undefined);
+        assert.equal(request.redirect, 'manual');
+        calls.push([wanted.path, signed ? 'real-signed-alternate-get' : 'real-anonymous-alternate-get']);
+        return signed ? new Response(wanted === alternate ? payload : nextPart) : new Response(null, { status: anonymousStatus });
+      },
+    });
+    return { ...storage, calls };
+  }
+
+  const valid = exercise();
+  assert.throws(valid.assertAlternateUsed, /ALTERNATE_NOT_PROVED/);
+  assert.deepEqual(await valid.storage.download(primary.path), part);
+  assert.throws(valid.assertAlternateUsed, /ALTERNATE_NOT_PROVED/, 'One restored part cannot verify both');
+  assert.deepEqual(await valid.storage.download(nextPrimary.path), nextPart);
+  valid.assertAlternateUsed();
+  assert.deepEqual(valid.calls, [alternate.path, nextAlternate.path].flatMap(key => [
+    [key, 'real-signed-alternate-get'], [key, 'real-anonymous-alternate-get'],
+  ]));
+  assert.throws(() => exercise({ partPairs: [pairs[0], pairs[0]] }), /PART_SCOPE/);
+  await assert.rejects(valid.storage.download(primary.path), error => error.cause?.message === 'HISTORICAL_EPOCH_RESTORE_REPEATED_ABSENCE');
+
+  const corrupt = exercise({ payload: Buffer.alloc(part.length, 23) });
+  await assert.rejects(corrupt.storage.download(primary.path), error => error.cause?.message === 'HISTORICAL_EPOCH_RESTORE_ALTERNATE_DIGEST');
+  assert.ok(corrupt.calls.length > 0);
+  assert.ok(corrupt.calls.every(([key, kind]) => key === alternate.path && kind === 'real-signed-alternate-get'));
+  const publicCopy = exercise({ anonymousStatus: 206 });
+  await assert.rejects(publicCopy.storage.download(primary.path), /WEATHER_STATE_EPOCH_ARCHIVE_REQUIRED/);
 });
 
 test('compact #429 lookup binds the exact completed producer job and cache before access', async () => {

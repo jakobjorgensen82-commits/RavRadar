@@ -6,16 +6,18 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createGunzip, createGzip } from 'node:zlib';
+import { createGunzip, createGzip, gunzipSync } from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as protectedApi from './protected-private-production-runtime.mjs';
 import { buildSupabaseAdminHeaders } from './lib/supabase-admin-rest.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
+import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
+import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup, privateWeatherArchivePartSha,
   PRIVATE_WEATHER_PUBLICATION_POLICY } from './lib/operational-evidence-r2-slots.mjs';
 import { LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
@@ -2564,7 +2566,7 @@ async function verifySharedWeatherParts(candidates, fetchImpl, options) {
   return { pairs, verifiedBytes, unverifiedPairs };
 }
 
-export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch, ...options } = {}) {
+async function readCompactArchiveBucketListing(fetchImpl, options) {
   const maximumListingBytes = 2_000_000;
   const pages = [];
   let listingBytes = 0;
@@ -2589,12 +2591,7 @@ export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch
   } });
   const { usedBytes, objectCount } = await storage.bucketUsage();
 
-  const keys = new Set();
-  const groups = new Map();
-  const partCopies = new Map();
-  const maximumPartBytes = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes;
-  const categories = Object.fromEntries(['weatherArchives', 'compactArchive', 'operationalEvidence', 'other']
-    .map(name => [name, { objects: 0, bytes: 0 }]));
+  const objectSizes = new Map();
   let listedBytes = 0;
   const decoder = new TextDecoder('utf-8', { fatal: true });
   for (const page of pages) {
@@ -2605,35 +2602,47 @@ export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch
       const sizeFields = [...block.matchAll(/<Size>(0|[1-9][0-9]*)<\/Size>/g)];
       const key = keyFields[0]?.[1];
       const bytes = Number(sizeFields[0]?.[1]);
-      if (keyFields.length !== 1 || sizeFields.length !== 1 || !key || keys.has(key)
+      if (keyFields.length !== 1 || sizeFields.length !== 1 || !key || objectSizes.has(key)
         || !Number.isSafeInteger(bytes)) fail('COMPACT_BUCKET_LISTING_INVALID');
-      keys.add(key);
-      const group = privateWeatherArchivePartGroup(key);
-      let category = categories.other;
-      if (group) {
-        groups.set(group, (groups.get(group) ?? 0) + bytes);
-        category = categories.weatherArchives;
-        // A catalog can use a group hash as its name. Only a part's final
-        // digest describes its stored bytes. Repeated parts in one group do
-        // not show that the bytes exist in a separate archive.
-        if (key.endsWith('.json.gz.part') && bytes > 0 && bytes <= maximumPartBytes) {
-          const sha256 = privateWeatherArchivePartSha(key);
-          const identity = `${sha256}:${bytes}`;
-          const entry = partCopies.get(identity) ?? { bytes, sha256, copies: new Map() };
-          entry.copies.set(group, key);
-          partCopies.set(identity, entry);
-        }
-      } else if (key.startsWith('operational-evidence/compact-progress-preservation/v1/')) {
-        category = categories.compactArchive;
-      } else if (key.startsWith('operational-evidence/')) {
-        category = categories.operationalEvidence;
-      }
-      category.objects += 1;
-      category.bytes += bytes;
+      objectSizes.set(key, bytes);
       listedBytes += bytes;
     }
   }
-  if (usedBytes !== listedBytes || objectCount !== keys.size) fail('COMPACT_BUCKET_LISTING_INVALID');
+  if (usedBytes !== listedBytes || objectCount !== objectSizes.size) fail('COMPACT_BUCKET_LISTING_INVALID');
+  return { usedBytes, objectCount, objectSizes };
+}
+
+export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch, ...options } = {}) {
+  const { usedBytes, objectCount, objectSizes } = await readCompactArchiveBucketListing(fetchImpl, options);
+  const groups = new Map();
+  const partCopies = new Map();
+  const maximumPartBytes = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes;
+  const categories = Object.fromEntries(['weatherArchives', 'compactArchive', 'operationalEvidence', 'other']
+    .map(name => [name, { objects: 0, bytes: 0 }]));
+  for (const [key, bytes] of objectSizes) {
+    const group = privateWeatherArchivePartGroup(key);
+    let category = categories.other;
+    if (group) {
+      groups.set(group, (groups.get(group) ?? 0) + bytes);
+      category = categories.weatherArchives;
+      // A catalog can use a group hash as its name. Only a part's final
+      // digest describes its stored bytes. Repeated parts in one group do
+      // not show that the bytes exist in a separate archive.
+      if (key.endsWith('.json.gz.part') && bytes > 0 && bytes <= maximumPartBytes) {
+        const sha256 = privateWeatherArchivePartSha(key);
+        const identity = `${sha256}:${bytes}`;
+        const entry = partCopies.get(identity) ?? { bytes, sha256, copies: new Map() };
+        entry.copies.set(group, key);
+        partCopies.set(identity, entry);
+      }
+    } else if (key.startsWith('operational-evidence/compact-progress-preservation/v1/')) {
+      category = categories.compactArchive;
+    } else if (key.startsWith('operational-evidence/')) {
+      category = categories.operationalEvidence;
+    }
+    category.objects += 1;
+    category.bytes += bytes;
+  }
   const sharedParts = [...partCopies.values()].filter(entry => entry.copies.size > 1);
   const additionalListedCopyBytes = sharedParts.reduce((total, entry) => total + (entry.copies.size - 1) * entry.bytes, 0);
   const sample = sharedParts.map(({ bytes, sha256, copies }) => ({ bytes, sha256, paths: [...copies.values()].slice(0, 2) }))
@@ -2642,6 +2651,266 @@ export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch
   return { usedBytes, objectCount, categories, weatherArchiveGroups: groups.size,
     largestWeatherArchiveGroupBytes: Math.max(0, ...groups.values()),
     sharedParts: { listedPartIdentities: sharedParts.length, additionalListedCopyBytes, ...verifiedParts } };
+}
+
+const HISTORICAL_PAIRED_EPOCHS = [
+  { number: 159, run: 38877518847, job: 116899764278, target: '2026-10-16T09:00:00.000Z' },
+  { number: 160, run: 38885455059, job: 116925602179, target: '2026-10-16T10:00:00.000Z' },
+];
+const EPOCH_CATALOG_BYTES = 1024 * 1024;
+const epochCatalogSha = value => crypto.createHash('sha256').update(value).digest('hex');
+const epochCatalogCanonical = value => Array.isArray(value) ? '[' + value.map(epochCatalogCanonical).join(',') + ']'
+  : value !== null && typeof value === 'object' ? '{' + Object.keys(value).sort()
+    .map(key => JSON.stringify(key) + ':' + epochCatalogCanonical(value[key])).join(',') + '}' : JSON.stringify(value);
+
+function historicalEpochCatalogPins(pins) {
+  if (!Array.isArray(pins) || pins.length !== HISTORICAL_PAIRED_EPOCHS.length) fail('HISTORICAL_EPOCH_SCOPE');
+  return HISTORICAL_PAIRED_EPOCHS.map(({ target, ...expected }) => {
+    const pin = pins.find(item => item?.number === expected.number);
+    if (pin?.kind !== 'AUTHENTICATED_GH_HISTORICAL_WEATHER_EPOCH_LOCATOR_V1' || pin.attempt !== 1
+      || Object.entries(expected).some(([key, value]) => pin[key] !== value)
+      || ![target, target.replace('.000Z', 'Z')].includes(pin.target)
+      || !/^[a-f0-9]{64}$/.test(pin.archiveId ?? '') || !/^[a-f0-9]{64}$/.test(pin.catalogSha256 ?? '')) {
+      fail('HISTORICAL_EPOCH_SCOPE');
+    }
+    return { archiveId: pin.archiveId, catalogSha256: pin.catalogSha256, target, observedAt: pin.observedAt };
+  });
+}
+
+function historicalEpochInventory(pin, compressed) {
+  if (!Buffer.isBuffer(compressed) || compressed.length > EPOCH_CATALOG_BYTES
+    || epochCatalogSha(compressed) !== pin.catalogSha256) fail('HISTORICAL_EPOCH_CATALOG_DIGEST');
+  let catalog;
+  try { catalog = JSON.parse(gunzipSync(compressed, { maxOutputLength: EPOCH_CATALOG_BYTES }).toString('utf8')); }
+  catch { fail('HISTORICAL_EPOCH_CATALOG_INVALID'); }
+  if (catalog?.schemaVersion !== 1 || catalog.kind !== 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE'
+    || catalog.admission !== 'NO_ADMISSION' || catalog.archiveId !== pin.archiveId
+    || catalog.targetReferenceAt !== pin.target || !catalog.source?.originalPointerRow
+    || !Array.isArray(catalog.source.originalFileDigests) || !Array.isArray(catalog.originalBObjects)
+    || !Array.isArray(catalog.bObjects) || catalog.bObjects.length !== catalog.originalBObjects.length
+    || catalog.bObjects.length < 1 || catalog.bObjects.length > 8 || !Array.isArray(catalog.originalFiles)
+    || !Array.isArray(catalog.files) || catalog.files.length !== WEATHER_STATE_EPOCH_PUBLIC_FILES.length + 1
+    || catalog.originalFiles.length !== catalog.files.length) {
+    fail('HISTORICAL_EPOCH_CATALOG_INVALID');
+  }
+  const { schemaVersion, kind, admission, targetReferenceAt, source, originalBObjects, originalFiles } = catalog;
+  if (epochCatalogSha(epochCatalogCanonical({ schemaVersion, kind, admission, targetReferenceAt,
+    source, originalBObjects, originalFiles })) !== pin.archiveId) fail('HISTORICAL_EPOCH_CATALOG_IDENTITY');
+
+  const catalogKey = 'bundles/sha256/' + pin.archiveId + '.json.gz';
+  const parts = [];
+  const selectPart = (path, sha256, bytes) => {
+    const index = String(parts.length).padStart(3, '0');
+    if (!/^[a-f0-9]{64}$/.test(sha256 ?? '') || !Number.isSafeInteger(bytes) || bytes < 1
+      || bytes > protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes
+      || path !== 'bundles/sha256/' + pin.archiveId + '/part-' + index + '-' + sha256 + '.json.gz.part') {
+      fail('HISTORICAL_EPOCH_PART_INVALID');
+    }
+    parts.push({ path, sha256, bytes });
+  };
+  for (const [index, row] of catalog.bObjects.entries()) {
+    const { archivedObjectPath, localFile, ...original } = row ?? {};
+    if (!isDeepStrictEqual(original, originalBObjects[index]) || original.index !== index
+      || localFile !== 'original-b-' + String(index).padStart(3, '0') + '.part') fail('HISTORICAL_EPOCH_PART_INVALID');
+    selectPart(archivedObjectPath, original.objectSha256, original.objectBytes);
+  }
+  const roleFiles = { checkpoint: [], publicSnapshot: [] };
+  for (const [index, file] of catalog.files.entries()) {
+    const { localFile, encoding, chunks, ...original } = file ?? {};
+    const role = original.role === 'checkpoint' ? 'checkpoint' : 'publicSnapshot';
+    if (!isDeepStrictEqual(original, originalFiles[index]) || !['checkpoint', 'public-snapshot'].includes(original.role)
+      || localFile !== 'original-file-' + String(index).padStart(3, '0') + '.bin'
+      || encoding !== 'GZIP_CHUNKS_OF_EXACT_ORIGINAL_BYTES' || !Array.isArray(chunks)
+      || chunks.length < 1 || chunks.length > 24) fail('HISTORICAL_EPOCH_PART_INVALID');
+    roleFiles[role].push(original);
+    let bytes = 0;
+    for (const chunk of chunks) {
+      if (!Number.isSafeInteger(chunk?.rawBytes) || chunk.rawBytes < 1 || chunk.rawBytes > 24 * 1024 * 1024
+        || !/^[a-f0-9]{64}$/.test(chunk.rawSha256 ?? '')) fail('HISTORICAL_EPOCH_PART_INVALID');
+      bytes += chunk.rawBytes;
+      selectPart(chunk.objectPath, chunk.sha256, chunk.bytes);
+    }
+    if (original.bytes !== bytes || !/^[a-f0-9]{64}$/.test(original.sha256 ?? '')) fail('HISTORICAL_EPOCH_PART_INVALID');
+  }
+  if (roleFiles.checkpoint.length !== 1 || roleFiles.checkpoint[0].relativePath !== 'original-S.json'
+    || !isDeepStrictEqual(roleFiles.publicSnapshot.map(row => row.relativePath).sort(), [...WEATHER_STATE_EPOCH_PUBLIC_FILES].sort())) fail('HISTORICAL_EPOCH_PART_INVALID');
+  return { source, originalBObjects, roleFiles, parts, catalogKey, catalogBytes: compressed.length };
+}
+
+function summarizeHistoricalEpochParts(archives, objectSizes) {
+  const sizeMatches = part => objectSizes.get(part.path) === part.bytes;
+  const summarize = archive => ({ catalogSizeMatches: objectSizes.get(archive.catalogKey) === archive.catalogBytes,
+    parts: archive.parts.length, sizeMatches: archive.parts.filter(sizeMatches).length,
+    missing: archive.parts.filter(part => !objectSizes.has(part.path)).length,
+    sizeMismatches: archive.parts.filter(part => objectSizes.has(part.path) && !sizeMatches(part)).length });
+  const totals = (first, second) => {
+    const matches = new Map(second.map(part => [part.sha256 + ':' + part.bytes, part.bytes]));
+    const distinct = new Set(first.map(part => part.sha256 + ':' + part.bytes));
+    const sizes = [...distinct].flatMap(identity => matches.has(identity) ? [matches.get(identity)] : []);
+    return { parts: sizes.length, bytes: sizes.reduce((sum, bytes) => sum + bytes, 0) };
+  };
+  const [first, second] = archives;
+  const firstSource = first.source, secondSource = second.source;
+  return { status: 'HISTORICAL_PAIRED_EPOCH_CATALOGS_CHECKED',
+    originals: { sourceMatches: isDeepStrictEqual(firstSource, secondSource),
+      bundleMatches: isDeepStrictEqual(first.originalBObjects, second.originalBObjects)
+        && isDeepStrictEqual(firstSource.originalFileDigests, secondSource.originalFileDigests),
+      checkpointMatches: firstSource.checkpointVersion === secondSource.checkpointVersion
+        && firstSource.checkpointDocumentKey === secondSource.checkpointDocumentKey
+        && isDeepStrictEqual(first.roleFiles.checkpoint, second.roleFiles.checkpoint),
+      publicSnapshotMatches: isDeepStrictEqual(first.roleFiles.publicSnapshot, second.roleFiles.publicSnapshot)
+        && isDeepStrictEqual(firstSource.publicPackReference, secondSource.publicPackReference) },
+    archive159: summarize(first), archive160: summarize(second),
+    sharedCatalogParts: totals(first.parts, second.parts),
+    sharedListedParts: totals(first.parts.filter(sizeMatches), second.parts.filter(sizeMatches)) };
+}
+
+async function loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options) {
+  const exact = historicalEpochCatalogPins(pins);
+  if (exact[0].archiveId === exact[1].archiveId) fail('HISTORICAL_EPOCH_SCOPE');
+  const bucketId = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId;
+  const keys = new Map(exact.map(pin => ['bundles/sha256/' + pin.archiveId + '.json.gz', pin]));
+  const reader = createR2PrivateReadDenialStorage({ ...options, bucketId, maximumObjectBytes: EPOCH_CATALOG_BYTES,
+    bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes,
+    fetchImpl(url, request) {
+      const target = new URL(url);
+      const objectKey = target.pathname.slice(bucketId.length + 2);
+      if (request?.method !== 'GET' || request.body !== undefined || target.search
+        || !target.pathname.startsWith('/' + bucketId + '/') || !keys.has(objectKey)) fail('HISTORICAL_EPOCH_READ_ONLY');
+      return fetchImpl(url, request);
+    },
+  });
+  const archives = [];
+  for (const [key, pin] of keys) {
+    const archive = historicalEpochInventory(pin, await reader.download(key));
+    if (!(await reader.anonymousReadDenial(key)).denied) fail('HISTORICAL_EPOCH_CATALOG_PRIVACY');
+    archives.push({ ...archive, pin });
+  }
+  return archives;
+}
+
+export async function auditHistoricalPairedEpochCatalogs({ pins, fetchImpl = globalThis.fetch, ...options } = {}) {
+  const archives = await loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options);
+  const { objectSizes } = await readCompactArchiveBucketListing(fetchImpl, options);
+  return summarizeHistoricalEpochParts(archives, objectSizes);
+}
+
+const HISTORICAL_CATALOG_REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
+const HISTORICAL_CATALOG_WORKFLOW = '.github/workflows/read-paired-weather-epoch-catalogs.yml';
+const HISTORICAL_PRODUCER_HEADS = ['75a94010112e4a40996ba6d426c6e38e936d93ec', 'dd4efe3346d3569323b8b19902b5f6d86452eec6'];
+
+async function historicalCatalogJson(stream, maximum) {
+  const chunks = [];
+  let bytes = 0;
+  if (!stream) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+  for await (const chunk of stream) {
+    bytes += chunk.length;
+    if (bytes > maximum) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { fail('HISTORICAL_EPOCH_RECEIPT_INVALID'); }
+}
+
+async function authorizeHistoricalCatalogRead(env, markers) {
+  if (!env.GITHUB_TOKEN || ['RAVRADAR_R2_ACCOUNT_ID', 'RAVRADAR_R2_ACCESS_KEY_ID', 'RAVRADAR_R2_SECRET_ACCESS_KEY']
+    .some(name => env[name])) fail('HISTORICAL_EPOCH_SCOPE');
+  const extracted = await historicalCatalogJson(process.stdin, 4096);
+  if (!Array.isArray(extracted) || extracted.length !== HISTORICAL_PAIRED_EPOCHS.length) fail('HISTORICAL_EPOCH_SCOPE');
+  const pins = HISTORICAL_PAIRED_EPOCHS.map(({ number, run, job, target }, index) => {
+    const row = extracted[index];
+    if (!row || Object.keys(row).sort().join(',') !== 'archiveCatalogSha256,archiveId,jobId,runId,targetReferenceAt'
+      || row.runId !== String(run) || row.jobId !== job || row.targetReferenceAt !== target) fail('HISTORICAL_EPOCH_SCOPE');
+    return { kind: 'AUTHENTICATED_GH_HISTORICAL_WEATHER_EPOCH_LOCATOR_V1', number, run, job, target, attempt: 1,
+      archiveId: row.archiveId, catalogSha256: row.archiveCatalogSha256 };
+  });
+  const exact = historicalEpochCatalogPins(pins);
+  if (exact[0].archiveId === exact[1].archiveId) fail('HISTORICAL_EPOCH_SCOPE');
+  const get = async suffix => {
+    const response = await fetch('https://api.github.com/repos/' + HISTORICAL_CATALOG_REPOSITORY + suffix, {
+      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + env.GITHUB_TOKEN, 'Cache-Control': 'no-cache' },
+      redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) fail('HISTORICAL_EPOCH_PRODUCER_UNVERIFIED');
+    return historicalCatalogJson(response.body, 256 * 1024);
+  };
+  const main = await get('/git/ref/heads/main');
+  if (main?.ref !== env.GITHUB_REF || main.object?.sha !== env.GITHUB_SHA) fail('HISTORICAL_EPOCH_SCOPE');
+  for (const [index, pin] of pins.entries()) {
+    const [run, job] = await Promise.all([get('/actions/runs/' + pin.run + '/attempts/1'), get('/actions/jobs/' + pin.job)]);
+    const head = HISTORICAL_PRODUCER_HEADS[index];
+    const step = job?.steps?.find(item => item.number === 26);
+    const completion = Date.parse(step?.completed_at);
+    const elapsed = completion - Date.parse(pin.target);
+    if (run?.id !== pin.run || run.run_number !== pin.number || run.run_attempt !== 1 || run.head_sha !== head
+      || run.repository?.full_name !== HISTORICAL_CATALOG_REPOSITORY || run.head_branch !== 'main' || run.event !== 'workflow_dispatch'
+      || run.path !== '.github/workflows/run-current-weather-once.yml' || run.status !== 'completed' || run.conclusion !== 'failure'
+      || job?.id !== pin.job || job.run_id !== pin.run || job.run_attempt !== 1 || job.head_sha !== head
+      || job.name !== 'Build and prepare weather production through reusable workflow / build-and-prepare'
+      || job.status !== 'completed' || step?.conclusion !== 'success'
+      || step.name !== 'Authenticate the epoch archive and install only its verified NEW working baseline'
+      || !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 90 * 60 * 1000) {
+      fail('HISTORICAL_EPOCH_PRODUCER_UNVERIFIED');
+    }
+    pin.observedAt = new Date(completion).toISOString();
+  }
+  await fs.writeFile(markers, JSON.stringify({ head: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, pins }),
+    { flag: 'wx', mode: 0o600 });
+  console.log('HISTORICAL_PAIRED_EPOCH_CATALOGS_AUTHORIZED');
+}
+
+async function runHistoricalCatalogAudit(mode, env) {
+  let inputs;
+  try { inputs = JSON.parse(env.EPOCH_CATALOG_INPUTS ?? ''); } catch { fail('HISTORICAL_EPOCH_SCOPE'); }
+  const compare = inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-CATALOGS';
+  const restore = inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.RUNNER_OS !== 'Linux'
+    || env.GITHUB_REPOSITORY !== HISTORICAL_CATALOG_REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
+    || env.GITHUB_WORKFLOW_REF !== HISTORICAL_CATALOG_REPOSITORY + '/' + HISTORICAL_CATALOG_WORKFLOW + '@refs/heads/main'
+    || env.GITHUB_JOB !== 'read-paired-catalogs' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
+    || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
+    || !inputs || Object.keys(inputs).sort().join(',') !== 'confirmation,expected_main_head'
+    || (!compare && !restore) || inputs.expected_main_head !== env.GITHUB_SHA
+    || !path.isAbsolute(env.RUNNER_TEMP ?? '') || await fs.realpath(env.RUNNER_TEMP) !== env.RUNNER_TEMP) {
+    fail('HISTORICAL_EPOCH_SCOPE');
+  }
+  const markers = path.join(env.RUNNER_TEMP, 'ravradar-historical-paired-epoch-locators.json');
+  if (mode === 'paired-epoch-catalogs-authorize') return authorizeHistoricalCatalogRead(env, markers);
+  if (env.GITHUB_TOKEN || mode !== (restore ? 'paired-epoch-catalogs-restore' : 'paired-epoch-catalogs')) {
+    fail('HISTORICAL_EPOCH_SCOPE');
+  }
+  try {
+    const stat = await fs.lstat(markers);
+    if (stat.nlink !== 1 || (stat.mode & 0o077) !== 0) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+    const marker = await readJson(markers, 4096);
+    if (marker?.head !== env.GITHUB_SHA || marker.runId !== env.GITHUB_RUN_ID) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+    const deadline = AbortSignal.timeout(restore ? 29 * 60 * 1000 : 90_000);
+    const readOnly = (url, request) => {
+      if (!['GET', 'HEAD'].includes(request?.method) || request.body !== undefined) fail('HISTORICAL_EPOCH_READ_ONLY');
+      return fetch(url, { ...request, signal: deadline });
+    };
+    if (compare) {
+      console.log(JSON.stringify(await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, fetchImpl: readOnly })));
+    } else {
+      const archives = await loadHistoricalPairedEpochCatalogs(marker.pins, readOnly, {});
+      for (const { pin } of archives) {
+        const observed = Date.parse(pin.observedAt);
+        const elapsed = observed - Date.parse(pin.target);
+        if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > 90 * 60 * 1000
+          || new Date(observed).toISOString() !== pin.observedAt) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+      }
+      const root = await fs.mkdtemp(path.join(env.RUNNER_TEMP, 'ravradar-paired-epoch-restore-'));
+      try {
+        const { verifyHistoricalPairedEpochRestores } = await import('./lib/historical-paired-weather-epoch-restore.mjs');
+        const result = await verifyHistoricalPairedEpochRestores({ archives, scratchRoot: root, fetchImpl: readOnly });
+        console.log(JSON.stringify(result));
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await fs.unlink(markers).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
 }
 
 export async function verifyCompact429ArchiveSource({ getJson }) {
@@ -2777,6 +3046,10 @@ async function runCompact429ArchiveAudit(mode, env) {
 }
 
 async function runSavedAuditCli(requestedMode, args) {
+    if (['paired-epoch-catalogs-authorize', 'paired-epoch-catalogs', 'paired-epoch-catalogs-restore'].includes(requestedMode)) {
+      if (args.length) fail('MODE_INVALID');
+      return runHistoricalCatalogAudit(requestedMode, process.env);
+    }
     if (['compact-archive-overlap-authorize', 'compact-archive-overlap'].includes(requestedMode)) {
       if (args.length) fail('MODE_INVALID');
       return runCompact429ArchiveAudit(requestedMode, process.env);
