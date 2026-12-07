@@ -1540,7 +1540,7 @@ test('paired October catalog read uses exact receipts with split credentials and
   assert.match(job.slice(authorizer, read), /test "\$SOURCE_REQUIRED" = false/);
   assert.match(job.slice(authorizer, read), /node scripts\/audit-saved-weather-inputs\.mjs paired-epoch-catalogs-authorize/);
   assert.match(job.slice(authorizer, read),
-    /inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-AS-STORED' && secrets\.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
+    /\(inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-AS-STORED' \|\| inputs\.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER'\) && secrets\.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
   assert.deepEqual([...job.slice(0, read).matchAll(/secrets\.([A-Z_]+)/g)].map(match => match[1]),
     ['RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS']);
   assert.doesNotMatch(job.slice(read), /RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
@@ -1569,19 +1569,61 @@ test('one historical keeper is a separately authorized production writer', async
   const read = await pull('read-paired-weather-epoch-catalogs.yml');
   const job = auditWorkflowJob(write, 'store-paired-keeper');
   assert.match(write, /group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
-  assert.match(job, /github\.ref == 'refs\/heads\/main' && inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER'/);
+  assert.match(job, /github\.ref == 'refs\/heads\/main' &&\n\s+\(inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER' \|\|\n\s+inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'\)/);
+  assert.match(write, /keeper_restore_run_id:\n[^\n]+\n\s+type: string\n\s+required: false\n\s+default: ''/);
   assert.match(job, /fetch-depth: 0\n          persist-credentials: false/);
   assert.match(job, /test "\$EXPECTED_MAIN_HEAD" = "\$GITHUB_SHA"/);
   assert.match(job, /test "\$SOURCE_REQUIRED" = false\n\s+node scripts\/audit-saved-weather-inputs\.mjs paired-epoch-keeper-authorize/);
   const mutation = job.indexOf('name: Store and verify one immutable shared part');
   assert.ok(mutation > 0);
-  assert.doesNotMatch(job.slice(0, mutation), /secrets\./);
-  assert.match(job.slice(mutation), /audit-saved-weather-inputs\.mjs paired-epoch-keeper\n/);
+  assert.deepEqual([...job.slice(0, mutation).matchAll(/secrets\.([A-Z_]+)/g)].map(match => match[1]),
+    ['RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS']);
+  assert.match(job.slice(0, mutation),
+    /inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && secrets\.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
+  const lifecycle = job.indexOf('name: Check that the retained copy cannot expire');
+  const currentMain = job.indexOf('name: Verify that the exact main is still current before retirement');
+  const retire = job.indexOf('name: Retire only the two verified originals');
+  assert.ok(mutation < lifecycle && lifecycle < currentMain && currentMain < retire);
+  assert.match(job.slice(mutation, lifecycle), /if: inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER'[\s\S]+audit-saved-weather-inputs\.mjs paired-epoch-keeper\n/);
+  assert.match(job.slice(lifecycle, retire), /auditHistoricalKeeperLifecycle/);
+  assert.match(job.slice(lifecycle, retire), /HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR/);
+  assert.doesNotMatch(job.slice(lifecycle, retire), /RAVRADAR_R2_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY)/);
+  assert.match(job.slice(retire), /if: inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'[\s\S]+audit-saved-weather-inputs\.mjs paired-epoch-keeper-retire\n/);
+  assert.match(job.slice(retire), /HISTORICAL_KEEPER_EXPIRATION_CLEAR: \$\{\{ steps\.keeper-retention\.outputs\.clear \}\}/);
+  assert.match(job.slice(retire), /HISTORICAL_KEEPER_CURRENT_MAIN: \$\{\{ steps\.retirement-main\.outputs\.current \}\}/);
+  assert.doesNotMatch(job.slice(retire), /CLOUDFLARE_API_TOKEN|GH_TOKEN|RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
   assert.match(job.slice(mutation), /if: always\(\)\n\s+run: rm -f -- "\$\{RUNNER_TEMP:\?\}\/ravradar-historical-paired-epoch-keeper-locators\.json"/);
   assert.doesNotMatch(job.slice(mutation), /GITHUB_TOKEN|SUPABASE_/);
   assert.doesNotMatch(write, /actions\/(?:cache|upload-artifact)|supabase db|wrangler deploy|(?:contents|actions|pages|id-token): write/);
-  assert.doesNotMatch(read, /\bpaired-epoch-keeper(?:-authorize)?\b|STORE-ONE-VERIFIED-|group: ravradar-weather-production-v2/);
+  assert.doesNotMatch(read, /\bpaired-epoch-keeper(?:-authorize|-retire)?\b|STORE-ONE-VERIFIED-|RETIRE-ONE-PROVED-|group: ravradar-weather-production-v2/);
   for (const workflow of [write, read.replace(/\r\n/g, '\n')]) {
     assert.match(workflow, /keeper_slot:\n(?:[^\n]*\n){4}\s*- smallest\n\s*- largest-1\n\s*- largest-2\n\s*- largest-3\n/);
+  }
+});
+
+test('historical archive retirement requires the exact two-archive physical keeper result', async () => {
+  const { historicalPhysicalKeeperRestoreSelection } = await import('./audit-saved-weather-inputs.mjs');
+  const selectionSha256 = 'a'.repeat(64);
+  const proof = {
+    status: 'HISTORICAL_PAIRED_EPOCH_PHYSICAL_KEEPER_RESTORES_VERIFIED',
+    keeperSlot: 'largest-2',
+    restoredArchives: 2,
+    sharedParts: 2,
+    simulatedPrimaryAbsences: 4,
+    newSharedObjectVerified: true,
+    selectionSha256,
+  };
+  const durable = 'job\tarchive auth\t2026-12-07T21:38:00Z HISTORICAL_PAIRED_EPOCH_DURABLE_LOCATORS_AUTHORIZED\n';
+  const restoreLine = body => 'job\tarchive check\t2026-12-07T21:40:00Z ' + JSON.stringify(body) + '\n';
+  const log = body => durable + restoreLine(body);
+  assert.equal(historicalPhysicalKeeperRestoreSelection(log(proof), 'largest-2'), selectionSha256);
+  for (const invalid of ['', restoreLine(proof), log(proof) + log(proof), log(proof) + restoreLine(proof),
+    log({ ...proof, restoredArchives: 1 }),
+    log({ ...proof, status: 'HISTORICAL_PAIRED_EPOCH_AS_STORED_RESTORES_VERIFIED' }),
+    log({ ...proof, keeperSlot: 'smallest' }), log({ ...proof, sharedParts: 1 }),
+    log({ ...proof, simulatedPrimaryAbsences: 2 }), log({ ...proof, newSharedObjectVerified: false }),
+    log({ ...proof, selectionSha256: 'foreign digest' })]) {
+    assert.throws(() => historicalPhysicalKeeperRestoreSelection(invalid, 'largest-2'),
+      { message: 'HISTORICAL_EPOCH_RETIREMENT_PROOF_INVALID' });
   }
 });

@@ -2870,6 +2870,128 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   assert.ok(interrupted.calls.filter(([method]) => method === 'PUT').every(([, object]) => object === interrupted.keeper));
 });
 
+test('historical epoch keeper retirement only removes the two verified originals for one large slot', async () => {
+  const { historicalEpochKeeperSelectionSha256, retireOneHistoricalEpochKeeper, selectHistoricalEpochKeeperParts }
+    = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const keeperSlot = 'largest-2';
+  const bodies = ['fixture-largest', 'fixture-second', 'fixture-third', 'tiny'].map(value => Buffer.from(value));
+  const archives = ['a'.repeat(64), 'b'.repeat(64)].map(archiveId => ({ pin: { archiveId }, parts: bodies.map((body, index) => {
+    const sha256 = crypto.createHash('sha256').update(body).digest('hex');
+    return { path: `bundles/sha256/${archiveId}/part-00${index}-${sha256}.json.gz.part`, sha256, bytes: body.length };
+  }) }));
+  const selected = selectHistoricalEpochKeeperParts(archives, keeperSlot);
+  const selectionSha256 = historicalEpochKeeperSelectionSha256(selected);
+  const { primary, alternate, key: keeper } = selected.at(-1);
+  assert.equal(primary.path, archives[0].parts[1].path);
+  const root = '/' + policy.bucketId;
+  const accountId = 'c'.repeat(32);
+  const responseMissing = () => new Response('<Error><Code>NoSuchKey</Code></Error>',
+    { status: 404, headers: { 'content-type': 'application/xml' } });
+
+  function session({ expiry = false, publicKeeper = false, untypedMissing = false, firstDelete } = {}) {
+    const objects = new Map(archives.flatMap(archive => archive.parts.map((part, index) => [part.path, bodies[index]])));
+    for (const [index, part] of selected.entries()) objects.set(part.key, bodies[index]);
+    const calls = [];
+    const deletes = [];
+    const run = (overrides = {}) => retireOneHistoricalEpochKeeper({ archives, keeperSlot, selectionSha256, accountId,
+      accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret', delayImpl: async () => {},
+      async fetchImpl(url, request) {
+        const target = new URL(url);
+        const object = target.pathname.slice(root.length + 1);
+        const headers = new Headers(request.headers);
+        const signed = headers.has('authorization');
+        assert.equal(target.origin, `https://${accountId}.eu.r2.cloudflarestorage.com`);
+        assert.equal(target.search, '');
+        assert.equal(request.body, undefined);
+        assert.equal(request.redirect, 'manual');
+        calls.push([request.method, object, signed, objects.has(object)]);
+        if (request.method === 'HEAD') {
+          assert.equal(target.pathname, root);
+          assert.ok(signed);
+          return new Response(null, { status: 200 });
+        }
+        assert.ok([primary.path, alternate.path, keeper].includes(object));
+        if (request.method === 'DELETE') {
+          assert.ok(signed && [primary.path, alternate.path].includes(object));
+          deletes.push(object);
+          if (firstDelete && deletes.length === 1) return firstDelete(objects, object);
+          objects.delete(object);
+          return new Response(null, { status: 204 });
+        }
+        assert.equal(request.method, 'GET');
+        if (!signed) {
+          assert.equal(object, keeper);
+          assert.equal(headers.get('range'), 'bytes=0-0');
+          return new Response(null, { status: publicKeeper ? 206 : 403 });
+        }
+        if (!objects.has(object)) return untypedMissing ? new Response(null, { status: 404 }) : responseMissing();
+        return new Response(objects.get(object), { headers: object === keeper && expiry
+          ? { 'x-amz-expiration': 'fixture expiry' } : {} });
+      }, ...overrides,
+    });
+    return { run, calls, deletes, objects };
+  }
+
+  const receipt = { status: 'HISTORICAL_EPOCH_KEEPER_ORIGINALS_ABSENT', keeperSlot, selectionSha256,
+    bytes: primary.bytes, originalsAbsent: 2, deleted: 2 };
+  const healthy = session();
+  assert.deepEqual(await healthy.run(), receipt);
+  assert.deepEqual(healthy.deletes, [primary.path, alternate.path]);
+  assert.equal(healthy.objects.size, 8);
+  const firstWrite = healthy.calls.findIndex(([method]) => method === 'DELETE');
+  const secondWrite = healthy.calls.findLastIndex(([method]) => method === 'DELETE');
+  for (const key of [primary.path, alternate.path, keeper]) {
+    assert.ok(healthy.calls.slice(0, firstWrite).some(([m, object, signed, present]) => m === 'GET'
+      && object === key && signed && present));
+  }
+  assert.deepEqual(healthy.calls.slice(firstWrite + 1, secondWrite), [
+    ['GET', primary.path, true, false], ['GET', keeper, true, true], ['GET', keeper, false, true],
+  ]);
+  assert.deepEqual(await healthy.run(), { ...receipt, deleted: 0 });
+  assert.equal(healthy.deletes.length, 2);
+
+  const wrongSelection = session();
+  await assert.rejects(wrongSelection.run({ selectionSha256: '0'.repeat(64) }), /RETIRE_SELECTION/);
+  await assert.rejects(wrongSelection.run({ keeperSlot: 'smallest' }), /RETIRE_SCOPE/);
+  assert.deepEqual(wrongSelection.calls, []);
+  const invalidOriginal = session();
+  invalidOriginal.objects.set(alternate.path, Buffer.alloc(primary.bytes));
+  await assert.rejects(invalidOriginal.run(), /DIGEST/);
+  assert.deepEqual(invalidOriginal.deletes, []);
+  const untyped = session({ untypedMissing: true });
+  untyped.objects.delete(alternate.path);
+  await assert.rejects(untyped.run(), /download failed closed/);
+  assert.deepEqual(untyped.deletes, []);
+  for (const [options, error] of [[{ expiry: true }, /EXPIRATION/], [{ publicKeeper: true }, /PRIVACY/]]) {
+    const unsafe = session(options);
+    await assert.rejects(unsafe.run(), error);
+    assert.deepEqual(unsafe.deletes, []);
+  }
+
+  for (const loseResponse of [true, false]) {
+    const uncertain = session({ firstDelete(objects, key) {
+      objects.delete(key);
+      if (loseResponse) throw new Error('test lost response from first DELETE');
+      return new Response(null, { status: 503 });
+    } });
+    await assert.rejects(uncertain.run(), /RETIRE_WRITE_UNKNOWN/);
+    assert.deepEqual(uncertain.deletes, [primary.path]);
+    assert.equal(uncertain.calls.at(-1)[0], 'DELETE');
+    assert.deepEqual(await uncertain.run(), { ...receipt, deleted: 1 });
+    assert.deepEqual(uncertain.deletes, [primary.path, alternate.path]);
+  }
+  const unsuccessful = session({ firstDelete: () => new Response(null, { status: 204 }) });
+  await assert.rejects(unsuccessful.run(), /RETIRE_NOT_ABSENT/);
+  assert.deepEqual(unsuccessful.deletes, [primary.path]);
+  const vanishedKeeper = session({ firstDelete(objects, key) {
+    objects.delete(key);
+    objects.delete(keeper);
+    return new Response(null, { status: 204 });
+  } });
+  await assert.rejects(vanishedKeeper.run(), /download failed closed/);
+  assert.deepEqual(vanishedKeeper.deletes, [primary.path]);
+});
+
 test('physical epoch keeper is read from the same real key for both archives', async () => {
   const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
   const { historicalEpochKeeperSelectionSha256, selectHistoricalEpochKeeperParts } =

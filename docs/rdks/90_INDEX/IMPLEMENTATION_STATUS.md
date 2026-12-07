@@ -1,3 +1,7 @@
+## 7. december — afgrænset udfasning af dubletter i to vejrarkiver
+
+Den lokale kandidat udfaser kun de to oprindelige kopier af én navngiven stor arkivdel gennem den eksisterende lås for vejrskrivere. Kravene omfatter en afsluttet gendannelsesprøve med den varige private kvittering for samme udvalgte fællesdele og samme kode, de aktuelle udløbsregler og en ny signeret kontrol af fælleskopi og originaldele. Den aktuelle hovedgren bekræftes igen før sletning. Hver sletning kræver en efterfølgende signeret bekræftelse af fravær, før næste sletning kan begynde. Ved uklart svar kan en ny kørsel kun fortsætte fra en frisk aflæsning. Katalogerne og fælleskopien er uden for slettevejen. Den faktiske udfasning forudsætter godkendelse, og begge arkiver skal genlæses bagefter.
+
 ## 7. december — bevar vejrarkivernes identitet efter udløb af GitHub-logs
 
 Den skrivefri prøve af begge lagrede arkiver bruger en privat kopi af de oprindelige katalogkvitteringer. Koden kontrollerer den samlede kvitterings SHA-256 og den forventede produktion for hvert arkiv. Den aflæser fortsat den aktuelle hovedgren og kontrollerer hvert katalog og hver fil under gendannelse. Historiske kørselslogs og jobopslag er ikke længere en forudsætning for denne ene gendannelsesvej. Kvitteringen skal monteres og prøves på GitHub før en faktisk driftsbekræftelse.

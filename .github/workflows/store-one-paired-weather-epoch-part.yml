@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER"
+        description: "STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER or RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER"
         required: true
         type: string
       expected_main_head:
@@ -20,6 +20,11 @@ on:
           - largest-1
           - largest-2
           - largest-3
+      keeper_restore_run_id:
+        description: "Den afsluttede gendannelsesprøve for samme fællesdele. Bruges kun ved udfasning."
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -34,9 +39,12 @@ concurrency:
 
 jobs:
   store-paired-keeper:
-    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER' ||
+       inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER')
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: ${{ inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && 10 || 7 }}
     env:
       EPOCH_CATALOG_INPUTS: ${{ toJSON(inputs) }}
     steps:
@@ -62,17 +70,60 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_REQUIRED: ${{ steps.source-proof.outputs.required }}
+          RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS: ${{ inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && secrets.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS || '' }}
         run: |
           set -euo pipefail
           test "$SOURCE_REQUIRED" = false
           node scripts/audit-saved-weather-inputs.mjs paired-epoch-keeper-authorize
       - name: Store and verify one immutable shared part
+        if: inputs.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER'
         timeout-minutes: 3
         run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-keeper
         env:
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+      - name: Check that the retained copy cannot expire under the current R2 rules
+        id: keeper-retention
+        if: inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'
+        timeout-minutes: 1
+        env:
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs/promises';
+          import { auditHistoricalKeeperLifecycle } from './scripts/audit-saved-weather-inputs.mjs';
+          const result = await auditHistoricalKeeperLifecycle({
+            accountId: process.env.RAVRADAR_R2_ACCOUNT_ID,
+            token: process.env.CLOUDFLARE_API_TOKEN,
+            expirationHeaderPresent: false,
+          });
+          if (result.status !== 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR') {
+            throw new Error('HISTORICAL_EPOCH_RETIREMENT_LIFECYCLE_UNVERIFIED');
+          }
+          await fs.appendFile(process.env.GITHUB_OUTPUT, 'clear=true\n');
+          JS
+      - name: Verify that the exact main is still current before retirement
+        id: retirement-main
+        if: inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          echo "current=true" >> "$GITHUB_OUTPUT"
+      - name: Retire only the two verified originals of this exact part
+        if: inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'
+        timeout-minutes: 4
+        run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-keeper-retire
+        env:
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+          HISTORICAL_KEEPER_EXPIRATION_CLEAR: ${{ steps.keeper-retention.outputs.clear }}
+          HISTORICAL_KEEPER_CURRENT_MAIN: ${{ steps.retirement-main.outputs.current }}
       - name: Remove the private locator handoff
         if: always()
         run: rm -f -- "${RUNNER_TEMP:?}/ravradar-historical-paired-epoch-keeper-locators.json"
