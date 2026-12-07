@@ -3008,7 +3008,8 @@ async function runHistoricalCatalogAudit(mode, env) {
   const checkKeeper = inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-RETENTION';
   const compare = checkKeeper || inputs?.confirmation === 'READ-EXACT-159-160-EPOCH-CATALOGS';
   const physicalKeeper = inputs?.confirmation === 'VERIFY-EXACT-159-160-EPOCH-KEEPER';
-  const restore = physicalKeeper || inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
+  const asStored = inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-AS-STORED';
+  const restore = asStored || physicalKeeper || inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
   const keeper = mode === 'paired-epoch-keeper-authorize' || mode === 'paired-epoch-keeper';
   const keeperConfirmed = inputs?.confirmation === 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER';
   const inputKeys = Object.keys(inputs ?? {}).sort().join(',');
@@ -3080,7 +3081,7 @@ async function runHistoricalCatalogAudit(mode, env) {
       try {
         const { verifyHistoricalPairedEpochRestores } = await import('./lib/historical-paired-weather-epoch-restore.mjs');
         const result = await verifyHistoricalPairedEpochRestores({
-          archives, scratchRoot: root, fetchImpl: readOnly, physicalKeeper, keeperSlot,
+          archives, scratchRoot: root, fetchImpl: readOnly, asStored, physicalKeeper, keeperSlot,
         });
         console.log(JSON.stringify(result));
       } finally {

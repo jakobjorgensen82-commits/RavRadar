@@ -1,3 +1,7 @@
+## 7. december — genlæs begge vejrarkiver, som de faktisk ligger i R2
+
+Den normale arkivlæser kan hente en verificeret fælleskopi ved et faktisk svar om, at den oprindelige del mangler. Den særskilte skrivefri gendannelsesprøve kan nu afprøve begge godkendte kataloger direkte mod lageret med samme læser og kontrol af de oprindelige filer. Kravene til adgang, størrelse, kontrolsum og isoleret gendannelse gælder. Den eksisterende prøve af udvalgte fællesdele med simuleret fravær er stadig tilgængelig. Ingen arkivdele er fjernet, og fysisk afprøvning af den nye arbejdsgang afventer.
+
 ## 7. december — gem og gendan større fælles vejrarkivdele
 
 De tre største fælles dele har en fast rækkefølge i de to verificerede arkivkataloger. Hver skriverkørsel gemmer højst én del og måler plads og reservationer på ny. Genoptagelse genlæser den samme fælles del. Ved næste gendannelsesprøve skal begge uændrede arkivkataloger kunne gendannes med alle fælles dele frem til det valgte trin. En kontrolsum knytter skrivning, udløbskontrol og gendannelse til samme udvalg. Ændringen giver ingen adgang til at fjerne arkivdele.

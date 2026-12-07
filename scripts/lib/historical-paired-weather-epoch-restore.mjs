@@ -126,14 +126,15 @@ export function createHistoricalEpochVerificationStorage({
 }
 
 export async function verifyHistoricalPairedEpochRestores({
-  archives, scratchRoot, fetchImpl, physicalKeeper = false, keeperSlot = 'smallest',
+  archives, scratchRoot, fetchImpl, asStored = false, physicalKeeper = false, keeperSlot = 'smallest',
 }) {
   if (!path.isAbsolute(scratchRoot) || await fs.realpath(scratchRoot) !== scratchRoot
     || (await fs.readdir(scratchRoot)).length !== 0) refuse('SCRATCH_INVALID');
+  if (asStored && (physicalKeeper || keeperSlot !== 'smallest')) refuse('MODE');
   // Both part inventories come from independently SHA-pinned catalogs.
   const [first, second] = archives;
   const forward = physicalKeeper ? selectHistoricalEpochKeeperParts(archives, keeperSlot) : [];
-  if (!physicalKeeper) {
+  if (!asStored && !physicalKeeper) {
     const identity = part => part.sha256 + ':' + part.bytes;
     const firstParts = new Map(first.parts.map(part => [identity(part), part]));
     const secondParts = new Map(second.parts.map(part => [identity(part), part]));
@@ -142,15 +143,17 @@ export async function verifyHistoricalPairedEpochRestores({
       if (alternate) forward.push({ primary, alternate });
     }
   }
-  if (forward.length === 0) refuse('NO_SHARED_PART');
+  if (!asStored && forward.length === 0) refuse('NO_SHARED_PART');
   const reverse = forward.map(({ primary, alternate }) => ({ primary: alternate, alternate: primary }));
   const { withHistoricalPairedEpochSnapshotVerifier } = await import('./historical-paired-weather-epoch-snapshot.mjs');
   for (const [index, [archive, other, partPairs]] of [
     [first, second, forward], [second, first, reverse],
   ].entries()) {
-    const alternateRead = createHistoricalEpochVerificationStorage({
+    // Use the ordinary signed reader directly to verify genuine storage state after rotation.
+    const alternateRead = asStored ? null : createHistoricalEpochVerificationStorage({
       archiveId: archive.pin.archiveId, alternateArchiveId: other.pin.archiveId, partPairs, fetchImpl, physicalKeeper,
     });
+    const storage = alternateRead?.storage ?? createWeatherEpochR2ReadStorage({ archiveId: archive.pin.archiveId, fetchImpl });
     const archiveRoot = path.join(scratchRoot, 'archive-' + (index + 1));
     const verifyRoot = path.join(scratchRoot, 'verify-' + (index + 1));
     await fs.mkdir(verifyRoot, { mode: 0o700 });
@@ -160,7 +163,7 @@ export async function verifyHistoricalPairedEpochRestores({
         async verifyOriginalSnapshot => {
           phase = 'ARCHIVE_MATERIALIZATION';
           const handle = await materializeWeatherStateEpochArchive({
-            storage: alternateRead.storage, archiveRoot, archiveId: archive.pin.archiveId,
+            storage, archiveRoot, archiveId: archive.pin.archiveId,
             archiveCatalogSha256: archive.pin.catalogSha256, targetReferenceAt: archive.pin.target,
             verifyOriginalSnapshot: async function verifyArchivedOriginals(snapshot) {
               phase = 'ORIGINAL_VERIFICATION';
@@ -171,7 +174,7 @@ export async function verifyHistoricalPairedEpochRestores({
           });
           assertVerifiedWeatherStateEpochArchive(handle);
           phase = 'ALTERNATE_READBACK';
-          alternateRead.assertAlternateUsed();
+          alternateRead?.assertAlternateUsed();
         });
     } catch (error) {
       console.error(JSON.stringify({ status: 'HISTORICAL_PAIRED_EPOCH_SCRATCH_RESTORE_REFUSED', archive: 159 + index, phase }));
@@ -181,6 +184,8 @@ export async function verifyHistoricalPairedEpochRestores({
       await fs.rm(verifyRoot, { recursive: true, force: true });
     }
   }
+  if (asStored) return { status: 'HISTORICAL_PAIRED_EPOCH_AS_STORED_RESTORES_VERIFIED',
+    restoredArchives: archives.length, simulatedPrimaryAbsences: 0 };
   return { status: physicalKeeper ? 'HISTORICAL_PAIRED_EPOCH_PHYSICAL_KEEPER_RESTORES_VERIFIED'
     : 'HISTORICAL_PAIRED_EPOCH_SCRATCH_RESTORES_VERIFIED', restoredArchives: archives.length,
     sharedParts: forward.length, sharedPartBytes: forward.reduce((sum, { primary }) => sum + primary.bytes, 0),
