@@ -83,13 +83,17 @@ function projectSignupBootstrap(rows) {
 }
 
 export function isFixedActivityHookReadOwner(env) {
-  return env.GITHUB_ACTIONS === 'true'
+  return isFixedHostedWorkflowOwner(env, 'deploy-trip-storage.yml');
+}
+
+function isFixedHostedWorkflowOwner(env, workflow) {
+  return env?.GITHUB_ACTIONS === 'true'
     && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === REPOSITORY
     && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && env.GITHUB_REF === 'refs/heads/main'
     && env.GITHUB_RUN_ATTEMPT === '1'
-    && env.GITHUB_WORKFLOW_REF === REPOSITORY + '/.github/workflows/deploy-trip-storage.yml@refs/heads/main';
+    && env.GITHUB_WORKFLOW_REF === REPOSITORY + '/.github/workflows/' + workflow + '@refs/heads/main';
 }
 
 async function readBoundedJson(response, maximumBytes = MAX_RESPONSE_BYTES) {
@@ -1185,7 +1189,9 @@ const ERASURE_ACTIVATION_CONFIRMATION = /^ENABLE-VERIFIED-ACCOUNT-ERASURE@([1-9]
 export async function runFixedGuardedErasureActivation({ env, accessToken, fetchImpl = globalThis.fetch }) {
   const match = ERASURE_ACTIVATION_CONFIRMATION.exec(env?.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION ?? '');
   const currentRun = Number(env?.GITHUB_RUN_ID);
-  if (!isFixedActivityHookConfigurationOwner(env) || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'erasure-activation'
+  if (!isFixedHostedWorkflowOwner(env, 'apply-weather-model-binding-only.yml')
+    || env.GITHUB_JOB !== 'maintain-trip-log-and-erasure-policy' || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
+    || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'erasure-activation'
     || env.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED !== 'true'
     || env.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED !== 'false'
     || !match || !Number.isSafeInteger(currentRun) || currentRun < 1

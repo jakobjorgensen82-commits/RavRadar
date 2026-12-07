@@ -611,8 +611,6 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(header.includes('          - fixed-account-guarded-coverage-start\n'));
   assert.equal(group('fixed-account-guarded-coverage-start'), 'ravradar-weather-production-v2');
   assert.equal(group('fixed-account-notice-activation'), 'ravradar-weather-production-v2');
-  assert.ok(header.includes('          - fixed-account-erasure-activation\n'));
-  assert.equal(group('fixed-account-erasure-activation'), 'ravradar-weather-production-v2');
   for (const suffix of ['hook-read', 'hook-catalog-read']) {
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-trip-storage-production');
   }
@@ -627,7 +625,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const admit = Function('inputs', 'return ' + admittedOperations);
   for (const operation of ['fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable',
     'fixed-account-activity-receipt-arm', 'fixed-account-activity-coverage-start', 'fixed-account-session-guard-login-readback',
-    'fixed-account-guarded-coverage-start', 'fixed-account-notice-activation', 'fixed-account-erasure-activation']) assert.equal(admit({ operation }), true);
+    'fixed-account-guarded-coverage-start', 'fixed-account-notice-activation']) assert.equal(admit({ operation }), true);
   assert.equal(admit({ operation: 'full-install' }), false);
   assert.match(job, /concurrency:\n      group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
   const positions = [
@@ -656,11 +654,6 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const [writer, prepare, calls, ...guardedSteps] = fixedSteps.split(/(?=      - name: )/).filter(Boolean);
   assert.match(writer,/outputs\.operation != 'session-guard-login-readback'/);
   assert.match(writer,/outputs\.operation != 'guarded-coverage-start'/);
-  assert.match(writer,/outputs\.operation != 'erasure-activation'/);
-  assert.match(guardedSteps[5],/outputs\.operation == 'erasure-activation'/);
-  assert.match(guardedSteps[5],/--activate-verified-erasures/);
-  assert.match(guardedSteps[5],/RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED:[^\n]+/);
-  assert.match(guardedSteps[5],/RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED:[^\n]+/);
   assert.match(prepare,/Capture the fixed owner login baseline[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
   assert.match(prepare,/--prepare-session-guard-login-readback/);
   assert.match(calls,/Owner login window is open[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
@@ -668,7 +661,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.match(calls,/timeout-minutes: 4/);
   assert.match(calls,/unset SUPABASE_ACCESS_TOKEN\n\s+git fetch --no-tags/);
   assert.ok(calls.includes('test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"'));
-  assert.equal(guardedSteps.length, 6);
+  assert.equal(guardedSteps.length, 5);
   for (const [index, command] of ['prepare-guarded-coverage-start', 'arm-guarded-coverage-start', 'guarded-coverage-start'].entries()) {
     assert.ok(guardedSteps[index].includes("outputs.operation == 'guarded-coverage-start'"));
     assert.ok(guardedSteps[index].includes('run: node scripts/read-fixed-account-activity-hook.mjs --' + command + '\n'));
@@ -691,7 +684,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-guarded-coverage-start'"));
   assert.match(job,/\[\[ "\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE &&\s+"\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY \]\]/);
   assert.ok(job.includes('[[ "$HOOK_CONFIRMATION" =~ ^RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@'));
-  assert.deepEqual(job.match(/secrets\.[A-Z_]+/g), ['secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN']);
+  assert.deepEqual(job.match(/secrets\.[A-Z_]+/g), ['secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN']);
   assert.equal(/db push|functions deploy|wrangler|curl|notices_enabled|coverage_status\s*=|auth\.users/.test(job), false);
 });
 
@@ -1866,9 +1859,48 @@ test('proposed native receipt fixture refuses any non-owned server before creati
   assert.equal(sqlCalls,0);
 });
 
+test('backend maintenance routes the two exact purposes to disjoint operations under both locks', async () => {
+  const workflow = (await fs.readFile(new URL('../.github/workflows/apply-weather-model-binding-only.yml', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const [header, jobDefinitions] = workflow.split('\njobs:\n');
+  const jobs = new Map([...jobDefinitions.matchAll(/^  ([a-z0-9-]+):\n([\s\S]*?)(?=^  [a-z0-9-]+:\n|(?![\s\S]))/gm)].map(([, name, body]) => [name, body]));
+  const admit = (expression, confirmation) => Function('startsWith', 'inputs', 'return (' + expression + ')')(
+    (value, prefix) => value.toLowerCase().startsWith(prefix.toLowerCase()), { confirmation });
+  const maintenance = 'maintain-trip-log-and-erasure-policy';
+  const edge = 'DEPLOY-TRIP-LOG-EDGE-ONLY';
+  const erasure = 'ENABLE-VERIFIED-ACCOUNT-ERASURE@146@147';
+  for (const confirmation of [edge, erasure]) {
+    const selected = [...jobs].filter(([, job]) => admit(/^    if: (.+)$/m.exec(job)?.[1], confirmation));
+    assert.deepEqual(selected.map(([job]) => job), [maintenance]);
+  }
+  const job = jobs.get(maintenance);
+  assert.match(header, /concurrency:\n  group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(job, /concurrency:\n      group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
+  const steps = job.split(/^      - /m).slice(1);
+  const enabled = (name, confirmation) => {
+    const step = steps.find(step => step.includes(name));
+    assert.ok(step, name);
+    return admit(/^        if: (.+)$/m.exec(step)?.[1] ?? /^if: (.+)$/m.exec(step)?.[1], confirmation);
+  };
+  for (const name of ['supabase/setup-cli@', 'Deploy trip-log and verify both Edge readbacks']) {
+    assert.equal(enabled(name, edge), true);
+    assert.equal(enabled(name, erasure), false);
+  }
+  for (const name of ['check-fixed-supabase-account-read-idle.mjs', '--activate-verified-erasures']) {
+    assert.equal(enabled(name, edge), false);
+    assert.equal(enabled(name, erasure), true);
+  }
+  const order = ['node scripts/weather-source-gate.mjs check', 'steps.account-source-proof.outputs.required',
+    'node scripts/check-fixed-supabase-account-read-idle.mjs', 'SUPABASE_ACCESS_TOKEN:', '--activate-verified-erasures'];
+  const positions = order.map(text => job.indexOf(text));
+  assert.ok(positions.every(position => position >= 0));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+});
+
 test('erasure activation cannot reach write access from an outside job or an unverified notice', async () => {
   const env = {
     ...hostedHookOwner('enable'), GITHUB_RUN_ID: '47733908399', GITHUB_TOKEN: 'synthetic-only',
+    GITHUB_JOB: 'maintain-trip-log-and-erasure-policy',
+    GITHUB_WORKFLOW_REF: 'jakobjorgensen82-commits/RavRadar/.github/workflows/apply-weather-model-binding-only.yml@refs/heads/main',
     RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: 'erasure-activation',
     RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'ENABLE-VERIFIED-ACCOUNT-ERASURE@146@147',
     RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED: 'true', RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED: 'false',
@@ -1879,6 +1911,7 @@ test('erasure activation cannot reach write access from an outside job or an unv
   });
   const deniedFetch = async () => { writes.push('network'); throw new Error('test must remain offline'); };
   for (const override of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_JOB: 'read-fixed-supabase-metadata' },
+    { GITHUB_WORKFLOW_REF: hostedHookOwner('enable').GITHUB_WORKFLOW_REF },
     { RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED: 'false' }, { RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED: 'true' }]) {
     assert.deepEqual(await run(override, deniedFetch), { status: 'OWNER_REQUIRED' });
   }

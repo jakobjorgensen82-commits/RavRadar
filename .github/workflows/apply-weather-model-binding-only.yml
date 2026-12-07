@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Bekræft den ønskede binding, kontoændring, APPLY-TRIP-RECOVERY-SCHEMA, APPLY-AUTOMATIC-ACCOUNT-OFF, APPLY-ACCOUNT-NOTICE-DELIVERY, APPLY-ACCOUNT-EXPERT-ADDRESS, APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD, APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE, APPLY-BACKUP-ADMIN-PRIVACY eller APPLY-CHECKPOINT-PRIVACY. DEPLOY-TRIP-LOG-EDGE-ONLY udgiver kun trip-log."
+        description: "Bekræft den ønskede binding, kontoændring, APPLY-TRIP-RECOVERY-SCHEMA, APPLY-AUTOMATIC-ACCOUNT-OFF, APPLY-ACCOUNT-NOTICE-DELIVERY, APPLY-ACCOUNT-EXPERT-ADDRESS, APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD, APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE, APPLY-BACKUP-ADMIN-PRIVACY eller APPLY-CHECKPOINT-PRIVACY. DEPLOY-TRIP-LOG-EDGE-ONLY udgiver kun trip-log. ENABLE-VERIFIED-ACCOUNT-ERASURE@<login>@<varsel> aktiverer kun den godkendte slettepolitik."
         required: true
         type: string
       install_account_erasure:
@@ -69,7 +69,7 @@ concurrency:
 
 jobs:
   apply-binding:
-    if: inputs.confirmation != 'APPLY-TRIP-RECOVERY-SCHEMA' && inputs.confirmation != 'APPLY-AUTOMATIC-ACCOUNT-OFF' && inputs.confirmation != 'APPLY-ACCOUNT-NOTICE-DELIVERY' && inputs.confirmation != 'APPLY-ACCOUNT-EXPERT-ADDRESS' && inputs.confirmation != 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD' && inputs.confirmation != 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE' && inputs.confirmation != 'APPLY-ACCOUNT-AUTOMATIC-ADMISSION' && inputs.confirmation != 'APPLY-BACKUP-ADMIN-PRIVACY' && inputs.confirmation != 'DEPLOY-TRIP-LOG-EDGE-ONLY'
+    if: inputs.confirmation != 'APPLY-TRIP-RECOVERY-SCHEMA' && inputs.confirmation != 'APPLY-AUTOMATIC-ACCOUNT-OFF' && inputs.confirmation != 'APPLY-ACCOUNT-NOTICE-DELIVERY' && inputs.confirmation != 'APPLY-ACCOUNT-EXPERT-ADDRESS' && inputs.confirmation != 'APPLY-ACCOUNT-SESSION-ACTIVITY-GUARD' && inputs.confirmation != 'APPLY-STATISTICS-PREFERENCE-PROFILE-SHARE' && inputs.confirmation != 'APPLY-ACCOUNT-AUTOMATIC-ADMISSION' && inputs.confirmation != 'APPLY-BACKUP-ADMIN-PRIVACY' && inputs.confirmation != 'DEPLOY-TRIP-LOG-EDGE-ONLY' && !startsWith(inputs.confirmation, 'ENABLE-VERIFIED-ACCOUNT-ERASURE@')
     name: Apply exact database and assistant bindings without touching saved weather
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -723,13 +723,14 @@ jobs:
           console.log('Trip-log callback rejected an unsigned request without admitting delivery.');
           NODE
 
-  deploy-trip-log-edge-only:
-    if: inputs.confirmation == 'DEPLOY-TRIP-LOG-EDGE-ONLY'
-    name: Publish only the current trip-log Edge function
+  maintain-trip-log-and-erasure-policy:
+    if: inputs.confirmation == 'DEPLOY-TRIP-LOG-EDGE-ONLY' || startsWith(inputs.confirmation, 'ENABLE-VERIFIED-ACCOUNT-ERASURE@')
+    name: Publish trip-log or enable its verified erasure policy
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
       group: ravradar-trip-storage-production
+      queue: max
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -742,14 +743,18 @@ jobs:
           node-version: 22
 
       - name: Require only this purpose, exact main and successful source validation
-        id: edge-source-proof
+        id: account-source-proof
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
           MIXED_MODE: ${{ inputs.install_account_erasure || inputs.install_account_native_receipt || inputs.upgrade_current_grid_original || inputs.diagnose_current_grid_original || inputs.upgrade_assistant_later_h0_original || inputs.account_erasure_source_reference != '' || inputs.trip_erasure_recovery_source_reference != '' || inputs.backup_admin_privacy_source_reference != '' || inputs.automatic_account_off_source_reference != '' }}
         run: |
           set -euo pipefail
           test "$MIXED_MODE" = false
+          if [[ "$CONFIRMATION" != DEPLOY-TRIP-LOG-EDGE-ONLY ]]; then
+            [[ "$CONFIRMATION" =~ ^ENABLE-VERIFIED-ACCOUNT-ERASURE@[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$ ]]
+          fi
           test "$GITHUB_REPOSITORY" = jakobjorgensen82-commits/RavRadar
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REF" = refs/heads/main
@@ -760,14 +765,41 @@ jobs:
           node scripts/weather-source-gate.mjs check
 
       - name: Require the successful source proof before private access
-        run: test "${{ steps.edge-source-proof.outputs.required }}" = false
+        run: test "${{ steps.account-source-proof.outputs.required }}" = false
 
-      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+      - if: inputs.confirmation == 'DEPLOY-TRIP-LOG-EDGE-ONLY'
+        uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
         with:
           version: 2.117.0
 
       - name: Deploy trip-log and verify both Edge readbacks
+        if: inputs.confirmation == 'DEPLOY-TRIP-LOG-EDGE-ONLY'
         timeout-minutes: 6
         shell: bash
         env: *trip_log_edge_env
         run: *trip_log_edge_deploy
+
+      - name: Require fresh idle main inside both writer locks
+        if: startsWith(inputs.confirmation, 'ENABLE-VERIFIED-ACCOUNT-ERASURE@')
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/check-fixed-supabase-account-read-idle.mjs
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse HEAD^{commit})" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"
+
+      - name: Enable the verified account erasure policy
+        if: startsWith(inputs.confirmation, 'ENABLE-VERIFIED-ACCOUNT-ERASURE@')
+        timeout-minutes: 3
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: erasure-activation
+          RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: ${{ inputs.confirmation }}
+          RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled' }}
+          RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' }}
+        run: node scripts/read-fixed-account-activity-hook.mjs --activate-verified-erasures
