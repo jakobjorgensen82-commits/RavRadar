@@ -1,0 +1,106 @@
+import { createHash } from 'node:crypto';
+import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
+import { sharedWeatherEpochPartPath } from '../weather-state-epoch.mjs';
+import { createOperationalEvidenceR2Slots, hasR2MissingObjectCode,
+  PRIVATE_WEATHER_PUBLICATION_POLICY, PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES } from './operational-evidence-r2-slots.mjs';
+import { createR2PrivateReadDenialStorage } from './r2-private-read-denial-storage.mjs';
+import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs';
+
+const policy = PROTECTED_PRIVATE_RUNTIME_POLICY;
+const root = '/' + policy.bucketId;
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const refuse = code => { throw new Error('HISTORICAL_EPOCH_KEEPER_' + code); };
+const reservations = new Set([
+  root + '/operational-evidence/weather-archive-upload/v1.json',
+  root + '/operational-evidence/compact-progress-preservation/v1/catalog.json',
+]);
+
+function pickOne(archives) {
+  const [first, second] = archives;
+  const identity = part => part.sha256 + ':' + part.bytes;
+  const match = new Map(second.parts.map(part => [identity(part), part]));
+  const primary = [...first.parts].sort((a, b) => a.bytes - b.bytes || a.path.localeCompare(b.path))
+    .find(part => match.has(identity(part)));
+  if (!primary || !Number.isSafeInteger(primary.bytes) || primary.bytes < 1
+    || primary.bytes > policy.maximumArchivePartBytes) refuse('PART');
+  const alternate = match.get(identity(primary));
+  const key = sharedWeatherEpochPartPath(primary.sha256);
+  const partIn = (part, archive) => /^[a-f0-9]{64}$/.test(archive.pin.archiveId)
+    && new RegExp('^bundles/sha256/' + archive.pin.archiveId + '/part-[0-9]{3}-'
+      + primary.sha256 + '\\.json\\.gz\\.part$').test(part.path);
+  if (!partIn(primary, first) || !partIn(alternate, second) || primary.path === alternate.path
+    || [primary.path, alternate.path].includes(key)) refuse('PART_SCOPE');
+  return { primary, alternate, key };
+}
+
+// Only used after the owner workflow authenticates both historical pins and
+// verifies their complete rehearsal. Starting with the smallest match minimizes
+// space required and deterministically binds retries to one key.
+export async function storeOneHistoricalEpochKeeper({ archives, fetchImpl = globalThis.fetch,
+  accountId = process.env.RAVRADAR_R2_ACCOUNT_ID, ...credentials }) {
+  if (!/^[a-f0-9]{32}$/.test(accountId ?? '') || !Array.isArray(archives) || archives.length !== 2) refuse('SCOPE');
+  const { primary, alternate, key } = pickOne(archives);
+  const origin = 'https://' + accountId + '.eu.r2.cloudflarestorage.com';
+  const object = root + '/' + key;
+  const scopedObjects = new Set([object, root + '/' + primary.path, root + '/' + alternate.path]);
+  let authorizedBytes = null;
+  let keeperMissing = false;
+  const scope = async (url, request) => {
+    const target = new URL(url);
+    const headers = new Headers(request.headers);
+    const signed = headers.has('authorization');
+    if (target.origin !== origin || target.username || target.password || target.hash || request.redirect !== 'manual') refuse('SCOPE');
+    if (request.method === 'PUT') {
+      if (!signed || target.pathname !== object || target.search || !authorizedBytes
+        || request.body !== authorizedBytes || headers.get('if-none-match') !== '*') refuse('WRITE_SCOPE');
+    } else {
+      if (request.body !== undefined) refuse('SCOPE');
+      if (request.method === 'HEAD') {
+        if (!signed || target.search || target.pathname !== root && target.pathname !== object) refuse('SCOPE');
+      } else if (request.method === 'GET') {
+        if (target.pathname === root) {
+          const fields = [...target.searchParams.keys()].sort().join(',');
+          if (!signed || target.searchParams.get('list-type') !== '2' || target.searchParams.get('max-keys') !== '1000'
+            || !['list-type,max-keys', 'continuation-token,list-type,max-keys'].includes(fields)) refuse('SCOPE');
+        } else if (target.search || (!scopedObjects.has(target.pathname) && !(signed && reservations.has(target.pathname)))
+          || (!signed && headers.get('range') !== 'bytes=0-0')) refuse('SCOPE');
+      } else refuse('SCOPE');
+    }
+    const response = await fetchImpl(url, { ...request, cache: 'no-store' });
+    if (signed && request.method === 'GET' && target.pathname === object) {
+      keeperMissing = response.status === 404 && await hasR2MissingObjectCode(response);
+    }
+    return response;
+  };
+  const options = { ...credentials, accountId, bucketId: policy.bucketId, maximumObjectBytes: primary.bytes, fetchImpl: scope };
+  const reader = createR2PrivateReadDenialStorage({ ...options,
+    bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes });
+  async function verify(part, allowAbsent = false) {
+    let body;
+    try { body = await reader.download(part); }
+    catch (error) { if (allowAbsent && keeperMissing) return null; throw error; }
+    if (body.length !== primary.bytes || sha(body) !== primary.sha256) refuse('DIGEST');
+    if (!(await reader.anonymousReadDenial(part)).denied) refuse('PRIVACY');
+    return body;
+  }
+  await reader.ensurePrivateBucket();
+  if (await verify(key, true)) {
+    return { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: primary.bytes, created: false };
+  }
+  const body = await verify(primary.path);
+  await verify(alternate.path);
+  // Reuse live journal and compact reservations. Retain the normal next
+  // archive and the same part/catalog margin as compact preservation.
+  const budget = createOperationalEvidenceR2Slots(options);
+  const outstanding = await budget.archiveUploadReservationBytes();
+  const ceiling = budget.maximumBucketBytes - policy.maximumArchivePartBytes
+    - PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES - outstanding;
+  if (!Number.isSafeInteger(ceiling) || ceiling < primary.bytes) refuse('CAPACITY');
+  const writer = createR2PrivateRuntimeStorage({ ...options, bucketCeilingBytes: ceiling });
+  authorizedBytes = body;
+  let saved;
+  try { saved = await writer.uploadImmutable(key, body); }
+  finally { authorizedBytes = null; }
+  await verify(key);
+  return { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: primary.bytes, created: saved.created };
+}
