@@ -155,18 +155,40 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
     },
   });
   const stable = await inspect([expire('unrelated/'), { ...expire(''), enabled: false },
-    { enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: {} }]);
+    { enabled: true, conditions: {}, abortMultipartUploadsTransition: {
+      condition: { type: 'Age', maxAge: 604800 },
+    } }]);
   assert.deepEqual(stable, { status: 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR', couldExpireKeeper: false,
     expirationHeaderPresent: false, rules: 3 });
   for (const prefix of ['', 'bundles/', key]) {
     assert.equal((await inspect([expire(prefix)])).status, 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT');
   }
+  assert.equal((await inspect([{ ...expire(''), conditions: {} }])).status,
+    'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT');
   assert.deepEqual(await inspect([], 200, true), { status: 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT',
     couldExpireKeeper: false, expirationHeaderPresent: true, rules: 0 });
   await assert.rejects(auditHistoricalKeeperLifecycle({ accountId, token }), /HISTORICAL_EPOCH_KEEPER_READBACK/);
-  assert.equal((await inspect([expire('')], 403)).httpStatus, 403);
-  assert.equal((await inspect(null)).status, 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
-  assert.equal((await inspect([{ ...expire(''), conditions: null }])).status, 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
+
+  const unverified = (reason, httpStatus) =>
+    ({ status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus, reason });
+  const inspectResponse = fetchImpl =>
+    auditHistoricalKeeperLifecycle({ accountId, token, expirationHeaderPresent: false, fetchImpl });
+  assert.deepEqual(await inspect([expire('')], 403), unverified('HTTP_STATUS', 403));
+  assert.deepEqual(await inspect(null), unverified('RULES_UNAVAILABLE', 200));
+  assert.deepEqual(await inspectResponse(async () => Response.json({ success: true, errors: [], result: {} })),
+    unverified('RULES_UNAVAILABLE', 200));
+  for (const conditions of [null, undefined, [], { prefix: null }, { prefix: '', otherFilter: true }]) {
+    assert.deepEqual(await inspect([{ ...expire(''), conditions }]), unverified('INVALID_RULE', 200));
+  }
+  assert.deepEqual(await inspectResponse(async () => { throw new Error('redacted request error'); }),
+    unverified('REQUEST_FAILED', null));
+  assert.deepEqual(await inspectResponse(async () => new Response(null)), unverified('BODY_UNREADABLE', 200));
+  assert.deepEqual(await inspectResponse(async () => new Response('x'.repeat(1024 * 1024 + 1))),
+    unverified('BODY_UNREADABLE', 200));
+  assert.deepEqual(await inspectResponse(async () => new Response('redacted response')),
+    unverified('INVALID_JSON', 200));
+  assert.deepEqual(await inspectResponse(async () => Response.json({ success: false, errors: ['redacted response'] })),
+    unverified('INVALID_ENVELOPE', 200));
 });
 
 test('historical paired epoch audit binds both complete catalogs and reports only physical size matches', async () => {
