@@ -2896,7 +2896,11 @@ jobs:
 
       - name: Measure room for the next DMI RAW cache
         id: dmi-raw-upload-admission
-        if: ${{ !cancelled() && inputs.enforce_raw_cache_rotation == true && steps.dmi-progress-write-authority.outcome == 'success' && steps.preflight.outputs.should_run == 'true' && steps.dmi-bulk.outcome != 'cancelled' && steps.dmi-bulk.outcome != 'skipped' && steps.dmi-cache-api-prepare.outcome == 'success' && steps.dmi-cache-api-prepare.outputs.distribution_ready == 'true' }}
+        if: >-
+          !cancelled() && inputs.completed_private_runtime != true &&
+          steps.dmi-progress-write-authority.outcome == 'success' && steps.preflight.outputs.should_run == 'true' &&
+          steps.dmi-bulk.outcome != 'cancelled' && steps.dmi-bulk.outcome != 'skipped' &&
+          steps.dmi-cache-api-prepare.outcome == 'success' && steps.dmi-cache-api-prepare.outputs.distribution_ready == 'true'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -2906,11 +2910,8 @@ jobs:
       - name: Save progressed DMI GRIB download cache
         id: dmi-raw-save
         if: >-
-          !cancelled() && inputs.completed_private_runtime != true &&
-          steps.dmi-progress-write-authority.outcome == 'success' && steps.preflight.outputs.should_run == 'true' &&
-          steps.dmi-bulk.outcome != 'cancelled' && steps.dmi-bulk.outcome != 'skipped' &&
-          steps.dmi-cache-api-prepare.outcome == 'success' && steps.dmi-cache-api-prepare.outputs.distribution_ready == 'true' &&
-          (inputs.enforce_raw_cache_rotation != true || (steps.dmi-raw-upload-admission.outcome == 'success' && steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes != ''))
+          !cancelled() && steps.dmi-raw-upload-admission.outcome == 'success' &&
+          steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes != ''
         uses: ./.github/actions/save-owned-dmi-grib
         env:
           RAVRADAR_MEASURE_RAW_SAVE_INVENTORY: ${{ vars.RAVRADAR_RAW_BOOTSTRAP_PROOF == 'observe' && 'true' || 'false' }}
@@ -2920,7 +2921,12 @@ jobs:
           key: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Require finalized RAW storage before using newly acquired DMI data
-        if: ${{ (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-bulk.outcome == '' || steps.dmi-bulk.outcome == 'skipped' || steps.dmi-producer-closure.outcome == 'success') && !cancelled() && inputs.enforce_raw_cache_rotation == true && steps.preflight.outputs.should_run == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') && steps.dmi-raw-save.outputs.saved != 'true' }}
+        if: >-
+          !cancelled() && steps.preflight.outputs.should_run == 'true' &&
+          (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-producer-closure.outcome == 'success') &&
+          (inputs.enforce_raw_cache_rotation == true || steps.dmi-raw-upload-admission.outcome == 'success' ||
+           steps.dmi-raw-upload-admission.outcome == 'failure') &&
+          (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') && steps.dmi-raw-save.outputs.saved != 'true'
         shell: bash
         run: |
           echo '::error::New DMI inputs cannot become a protected baseline without a finalized RAW cache.'
