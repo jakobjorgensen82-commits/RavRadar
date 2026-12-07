@@ -6,6 +6,8 @@ Den samme skrivefri gennemgang aflæser størrelsen af vejrspanden gennem den ek
 
 To dokumenterede arkiver fra 16. oktober blev gemt med forskellige prognosetidspunkter som mål. Den eksisterende arkiveringskode gemmer delene under hver gruppes egen identitet, selv når originalerne har samme indhold. Lageraflæsningen tæller derfor mulige identiske dele på tværs af grupper. Den genlæser højst seks par med en samlet listet størrelse på højst 150 MB på hver side. Rapporten oplyser mulige og bytekontrollerede størrelser særskilt. Gendannelse og sletteret kræver fortsat individuel bevaring af hvert arkivs identitet og en faktisk afprøvet læsevej.
 
+En særskilt skrivefri kontrol henter de to eksakte kvitteringer fra GitHub og sammenholder katalogerne og de listede arkivdele i det private lager. Katalogernes oprindelige mål, identitet og SHA-256 skal stemme. Den læser de fastlagte historiske arkiver uafhængigt af den almindelige vejrskriver. Den private midlertidige kvittering fjernes efter brug, og kun antal, bytes og sammenligningsresultat rapporteres. Faktisk genlæsning af alle arkivdele og efterfølgende gendannelse kræver deres egne beviser.
+
 ## 7. december — afgrænset strømhistorik ved Bornholm
 
 Den kontrollerede udgivelse #471 viste 36 af 48 strømhistoriktimer i Bornholm sydøst og Dueodde ved prognosens start. Senere i samme prognose havde Dueodde Strand fuld historik, mens Balka Strand stadig kunne være zonens bedste kystdel og begrænsede den viste historik. Den observation afgrænser, hvilken kystdel der skal undersøges.
