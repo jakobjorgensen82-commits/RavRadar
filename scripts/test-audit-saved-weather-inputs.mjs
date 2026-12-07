@@ -13,7 +13,7 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
-  verifyCompact429ArchiveSource } from './audit-saved-weather-inputs.mjs';
+  verifyCompact429ArchiveSource, inspectCompactArchiveBucket } from './audit-saved-weather-inputs.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
@@ -64,6 +64,35 @@ test('compact archive comparison requires the exact original path, length and di
   assert.deepEqual(compactArchiveMemberCounts(members, inventory([...members, member('extra', 1, 'e')])),
     { total: 4, identical: 4, different: 0, absent: 0, unprovedPaths: [] });
   assert.throws(() => compactArchiveMemberCounts([], archive), /COMPACT_OVERLAP_EMPTY_MEMBERS/);
+});
+
+test('compact archive bucket audit uses signed listing pages and reports only category totals', async () => {
+  const credentials = { accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret' };
+  const bundle = 'a'.repeat(64), part = 'b'.repeat(64);
+  const entries = [[`bundles/sha256/${bundle}/part-000-${part}.json.gz.part`, 11],
+    [`bundles/sha256/${bundle}/part-001-${part}.json.gz.part`, 13],
+    ['operational-evidence/compact-progress-preservation/v1/part-0.bin', 17],
+    ['operational-evidence/weather-archive-upload/v1.json', 3], ['another-private-key', 19]];
+  const page = (rows, token) => new Response(`<ListBucketResult><KeyCount>${rows.length}</KeyCount>`
+    + `<IsTruncated>${Boolean(token)}</IsTruncated>${token ? `<NextContinuationToken>${token}</NextContinuationToken>` : ''}`
+    + rows.map(([key, bytes]) => `<Contents><Key>${key}</Key><Size>${bytes}</Size></Contents>`).join('')
+    + '</ListBucketResult>');
+  const tokens = [];
+  const output = await inspectCompactArchiveBucket({ ...credentials, fetchImpl: async (url, request) => {
+    assert.equal(request.method, 'GET');
+    assert.equal(request.body, undefined);
+    assert.match(new Headers(request.headers).get('authorization'), /^AWS4-HMAC-SHA256 /);
+    const token = new URL(url).searchParams.get('continuation-token');
+    tokens.push(token);
+    return token ? page(entries.slice(2)) : page(entries.slice(0, 2), 'next');
+  }});
+  assert.deepEqual(tokens, [null, 'next']);
+  assert.deepEqual(output, { usedBytes: 63, objectCount: 5, weatherArchiveGroups: 1,
+    largestWeatherArchiveGroupBytes: 24, categories: { weatherArchives: { objects: 2, bytes: 24 },
+      compactArchive: { objects: 1, bytes: 17 }, operationalEvidence: { objects: 1, bytes: 3 },
+      other: { objects: 1, bytes: 19 } } });
+  await assert.rejects(inspectCompactArchiveBucket({ ...credentials, fetchImpl: async () => page([entries[0], entries[0]]) }),
+    /COMPACT_BUCKET_LISTING_INVALID/);
 });
 
 test('compact #429 lookup binds the exact completed producer job and cache before access', async () => {

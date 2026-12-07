@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as protectedApi from './protected-private-production-runtime.mjs';
 import { buildSupabaseAdminHeaders } from './lib/supabase-admin-rest.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
-import { createLegacyCompactProgressR2 } from './lib/operational-evidence-r2-slots.mjs';
+import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup } from './lib/operational-evidence-r2-slots.mjs';
 import { LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
@@ -2531,6 +2531,68 @@ const COMPACT_OVERLAP_DISABLED_INPUTS = new Map([
     'component_summary_dataset_id', 'component_summary_reference_at'].map(name => [name, '']),
 ]);
 
+export async function inspectCompactArchiveBucket({ fetchImpl = globalThis.fetch, ...options } = {}) {
+  const maximumListingBytes = 2_000_000;
+  const pages = [];
+  let listingBytes = 0;
+  const storage = createLegacyCompactProgressR2({ ...options, async fetchImpl(url, request) {
+    const target = new URL(url);
+    if (request?.method !== 'GET' || request.body !== undefined
+      || target.pathname !== `/${protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId}`
+      || target.searchParams.get('list-type') !== '2') fail('COMPACT_OVERLAP_READ_ONLY');
+    const response = await fetchImpl(url, request);
+    if (!response.ok) return response;
+    const chunks = [];
+    let pageBytes = 0;
+    for await (const chunk of response.body) {
+      pageBytes += chunk.byteLength;
+      if (listingBytes + pageBytes > maximumListingBytes) fail('COMPACT_BUCKET_LISTING_BOUND');
+      chunks.push(chunk);
+    }
+    const body = Buffer.concat(chunks, pageBytes);
+    listingBytes += pageBytes;
+    pages.push(body);
+    return new Response(body, { status: response.status, headers: response.headers });
+  } });
+  const { usedBytes, objectCount } = await storage.bucketUsage();
+
+  const keys = new Set();
+  const groups = new Map();
+  const categories = Object.fromEntries(['weatherArchives', 'compactArchive', 'operationalEvidence', 'other']
+    .map(name => [name, { objects: 0, bytes: 0 }]));
+  let listedBytes = 0;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  for (const page of pages) {
+    const xml = decoder.decode(page);
+    if (/<!DOCTYPE|<!ENTITY/i.test(xml)) fail('COMPACT_BUCKET_LISTING_INVALID');
+    for (const [, block] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      const keyFields = [...block.matchAll(/<Key>([\s\S]*?)<\/Key>/g)];
+      const sizeFields = [...block.matchAll(/<Size>(0|[1-9][0-9]*)<\/Size>/g)];
+      const key = keyFields[0]?.[1];
+      const bytes = Number(sizeFields[0]?.[1]);
+      if (keyFields.length !== 1 || sizeFields.length !== 1 || !key || keys.has(key)
+        || !Number.isSafeInteger(bytes)) fail('COMPACT_BUCKET_LISTING_INVALID');
+      keys.add(key);
+      const group = privateWeatherArchivePartGroup(key);
+      let category = categories.other;
+      if (group) {
+        groups.set(group, (groups.get(group) ?? 0) + bytes);
+        category = categories.weatherArchives;
+      } else if (key.startsWith('operational-evidence/compact-progress-preservation/v1/')) {
+        category = categories.compactArchive;
+      } else if (key.startsWith('operational-evidence/')) {
+        category = categories.operationalEvidence;
+      }
+      category.objects += 1;
+      category.bytes += bytes;
+      listedBytes += bytes;
+    }
+  }
+  if (usedBytes !== listedBytes || objectCount !== keys.size) fail('COMPACT_BUCKET_LISTING_INVALID');
+  return { usedBytes, objectCount, categories, weatherArchiveGroups: groups.size,
+    largestWeatherArchiveGroupBytes: Math.max(0, ...groups.values()) };
+}
+
 export async function verifyCompact429ArchiveSource({ getJson }) {
   const pin = COMPACT_429_ARCHIVE_428;
   const root = '/repos/' + pin.repository;
@@ -2653,7 +2715,8 @@ async function runCompact429ArchiveAudit(mode, env) {
     report = { status: identical === members ? 'ALL_429_MEMBERS_MATCH' : 'PARTIAL_429_MATCH',
       members, identical, different, absent,
       unpreservedBytes: remainder?.originalBytes ?? 0,
-      unpreservedGzipBytes: remainder?.gzipBytes ?? 0 };
+      unpreservedGzipBytes: remainder?.gzipBytes ?? 0,
+      currentBucket: await inspectCompactArchiveBucket({ fetchImpl: getOnly }) };
   } finally {
     await fs.unlink(cipherPath).catch(error => { if (error.code !== 'ENOENT') throw error; });
     await fs.rmdir(folder).catch(error => { if (error.code !== 'ENOENT') throw error; });
