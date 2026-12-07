@@ -13,8 +13,11 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {Readable,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {accountErasureCatalogQuery,accountErasureCheckReference,readAccountErasureSource} from './verify-account-erasure-schema.mjs';
+import {ACCOUNT_ERASURE_APP_MIGRATION,accountErasureCatalogQuery,accountErasureCheckReference,readAccountErasureSource} from './verify-account-erasure-schema.mjs';
 import {accountErasureNativeFixtureSql} from './lib/account-erasure-outbox-native-fixture.mjs';
+import {ACCOUNT_AUTOMATIC_OFF_MIGRATIONS,readAccountAutomaticOffSql} from './lib/account-automatic-off-source.mjs';
+import {ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION,readAccountErasureExpertAddressSql} from './lib/account-erasure-expert-address-source.mjs';
+import {TRIP_ERASURE_RECOVERY_MIGRATION} from './lib/trip-erasure-recovery-native-fixture.mjs';
 import {restoredAccountErasureComparisonSql,restoredAccountErasureJournalStageSql,
   restoredAccountErasureJournalTable,restoredAccountErasureComparisonScope} from './lib/pg-restore-account-erasure-comparison.mjs';
 import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
@@ -2289,8 +2292,11 @@ function ownedDumpArguments(c,p,info){
   need(arguments.length===3,'OWNED_DUMP_ARGUMENTS');
   need(c?.archive===false&&/^[1-9][0-9]{0,18}-1$/.test(c?.owner??''),'SYNTHETIC_DUMP_ONLY');
   const run=c.owner.slice(0,-2);
-  need(p?.side==='A'&&p.id==='rr_restore_'+run+'_1_a'
-    &&p.network==='rr-restore-'+c.owner+'-a','OWNED_DUMP_PROJECT');
+  const side=p?.side==='A'?'a':p?.side==='B'&&c.syntheticErasureSource===p
+    &&p.nativeStorageBootstrap===true&&typeof c.root==='string'&&path.isAbsolute(c.root)
+    &&p.dir===path.join(c.root,'B')?'b':null;
+  need(side!==null&&p.id==='rr_restore_'+run+'_1_'+side
+    &&p.network==='rr-restore-'+c.owner+'-'+side,'OWNED_DUMP_PROJECT');
   need(/^[a-f0-9]{64}$/.test(p.db??'')&&/^[a-f0-9]{64}$/.test(p.networkId??''),'OWNED_DUMP_IDENTITY');
   const local=localUrl(p.dbUrl?.href,'db');
   need(ownedContainer(info,p,'db')===p.db,'OWNED_DUMP_DB_ID');
@@ -2302,20 +2308,33 @@ function ownedDumpArguments(c,p,info){
   return Object.freeze(['--network-id',p.network,'db','dump','--db-url',target.href]);
 }
 
-async function dumpFiles(c,p){
+async function dumpFiles(c,p,phase=null){
+  need(phase===null||p===c.syntheticErasureSource&&['restored','journal'].includes(phase),'OWNED_DUMP_PHASE');
+  need((phase===null&&p.side==='A')||(phase!==null&&p.side==='B'),'OWNED_DUMP_PHASE');
   const info=(await jsonCommand(c,'DUMP_SOURCE_DB',['inspect',p.db]))[0];
   const dumpArguments=ownedDumpArguments(c,p,info);
-  const dir=path.join(c.root,'dumps');await fs.mkdir(dir,{mode:0o700});
-  const audit=async()=>{let n=0;for(const name of FILES){const s=await fs.lstat(path.join(dir,name)).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
+  const names=phase===null?FILES:ARCHIVE_FILES;
+  const dir=path.join(c.root,phase===null?'dumps':'dumps-'+phase);await fs.mkdir(dir,{mode:0o700});
+  const audit=async()=>{let n=0;for(const name of names){const s=await fs.lstat(path.join(dir,name)).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
     if(s){need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=P.fileBytes,'DUMP_FILE_BOUND');n+=s.size;}}need(n<=P.totalBytes,'DUMP_TOTAL_BOUND');};
   const flags=[['--role-only'],[],['--data-only','--use-copy'],['--schema','supabase_migrations'],['--schema','supabase_migrations','--data-only','--use-copy']];
-  for(let i=0;i<FILES.length;i++)await command(c,'DUMP_'+i,'supabase',[...dumpArguments,...flags[i],'--file',path.join(dir,FILES[i])],{cwd:p.dir,audit});
-  await audit();const bytes=[];for(const name of FILES){const file=path.join(dir,name),before=await fs.lstat(file,{bigint:true});
+  const startedAt=new Date().toISOString();
+  for(let i=0;i<names.length;i++)await command(c,'DUMP_'+i,'supabase',[...dumpArguments,...flags[i],'--file',path.join(dir,names[i])],{cwd:p.dir,audit});
+  const completedAt=new Date().toISOString();
+  await audit();const bytes=[],files=[];for(const name of names){const file=path.join(dir,name),before=await fs.lstat(file,{bigint:true});
     need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n,'DUMP_FILE');
     const value=await fs.readFile(file),after=await fs.lstat(file,{bigint:true});
     for(const key of ['dev','ino','size','mtimeNs','ctimeNs'])need(before[key]===after[key],'DUMP_CHANGED');
-    need(BigInt(value.length)===before.size,'DUMP_LENGTH');bytes.push(value);c.dumps.push({name,bytes:value.length,sha256:sha(value)});}
-  return bytes;
+    need(BigInt(value.length)===before.size,'DUMP_LENGTH');
+    const descriptor={bytes:value.length,sha256:sha(value)};
+    bytes.push(value);files.push({file:name,...descriptor});
+    if(phase===null)c.dumps.push({name,...descriptor});
+  }
+  if(phase===null)return bytes;
+  const captureWindow={startedAt,completedAt};
+  const manifestSha256=sha(Buffer.from(JSON.stringify(files)));
+  const indexCommitmentSha256=sha(Buffer.from(JSON.stringify(['OWNED_SYNTHETIC_DUMP',phase,manifestSha256,captureWindow])));
+  return {directory:dir,files,bytes,captureWindow,manifestSha256,indexCommitmentSha256,comparisonSide:phase};
 }
 
 const COPY_IDENTIFIER='"(?:[^"\\r\\n]|"")+"';
@@ -3280,6 +3299,190 @@ async function replayOneArchivedErasure(c,b,{restored,journal,commitment,verifie
     authAbsenceVerified:true,exactHistoricalFence:true,controlPreserved:true,d1AcknowledgementCopied:false}};
 }
 
+// All three disposable projects use the existing B identity, one at a time.
+// The outer fixture also tracks each start for its existing guarded cleanup.
+async function useSyntheticErasureProject(c,projects,phase,exercise){
+  need(c.archive===false&&projects.every(project=>project.closed===true)
+    &&['source','after','before'].includes(phase),'SYNTHETIC_ERASURE_PROJECT_PHASE');
+  const root=path.join(c.root,'erasure-'+phase);
+  await fs.mkdir(root,{mode:0o700});
+  const owner=c.owner;
+  const project={side:'B',id:'rr_restore_'+owner.replace('-','_')+'_b',dir:path.join(root,'B'),network:'rr-restore-'+owner+'-b'};
+  const scoped={...c,root,syntheticErasureSource:phase==='source'?project:null};
+  projects.push(project);
+  try{
+    await startProject(scoped,project,{nativeActivity:true});
+    const result=await exercise(scoped,project);
+    await stopProject(scoped,project);
+    return result;
+  }finally{c.stage=scoped.stage;}
+}
+
+async function stopSyntheticErasureAuth(c,p){
+  need(c.archive===false&&p.side==='B'&&p.nativeStorageBootstrap===true,'SYNTHETIC_ERASURE_AUTH_SCOPE');
+  await command(c,'SYNTHETIC_ERASURE_AUTH_STOP','docker',['stop','--time','10',p.auth],{maxMs:30_000});
+  const [info]=await jsonCommand(c,'SYNTHETIC_ERASURE_AUTH_STOPPED',['inspect',p.auth]);
+  // Use the same exact network-id and stopped-process checks as archive restore.
+  need(ownedContainer(info,p,'auth',true,{stopped:true})===p.auth&&info.Image===c.images.auth.id,'SYNTHETIC_ERASURE_AUTH_IDENTITY');
+}
+
+async function startSyntheticErasureAuth(c,p,stage){
+  need(c.archive===false&&p.side==='B'&&p.nativeStorageBootstrap===true,'SYNTHETIC_ERASURE_AUTH_SCOPE');
+  await command(c,stage,'docker',['start',p.auth],{maxMs:30_000});
+  const end=Math.min(c.deadline,Date.now()+60_000);
+  while(Date.now()<end){
+    const [info]=await jsonCommand(c,'SYNTHETIC_ERASURE_AUTH_HEALTH',['inspect',p.auth]);
+    if(info.State?.Health?.Status==='healthy'){
+      need(ownedContainer(info,p,'auth',true)===p.auth&&info.Image===c.images.auth.id,'SYNTHETIC_ERASURE_AUTH_IDENTITY');
+      return;
+    }
+    await sleep(500);
+  }
+  need(false,'RESTORED_AUTH_NOT_HEALTHY');
+}
+
+async function captureSyntheticErasurePair(c,p){
+  need(c.syntheticErasureSource===p,'SYNTHETIC_ERASURE_CAPTURE_SCOPE');
+  const source=await syntheticNativeActivitySource();
+  const migrations=path.join(p.dir,'supabase/migrations');
+  await fs.mkdir(migrations,{recursive:true,mode:0o700});
+  await psql(c,p,'SYNTHETIC_ERASURE_APP_FIXTURE',Buffer.from(accountErasureNativeFixtureSql(source.root,{nativeAuth:true})));
+  // The actual CLI records the statements needed to reattach the managed Auth
+  // trigger after the dump. No handwritten journal or migration ledger.
+  const automatic=ACCOUNT_AUTOMATIC_OFF_MIGRATIONS[0];
+  const sqlFiles=[
+    [ACCOUNT_ERASURE_APP_MIGRATION.filename,readAccountErasureSource().sql],
+    [path.basename(NOTICE_SQL),source.notice],
+    [TRIP_ERASURE_RECOVERY_MIGRATION,await fs.readFile(path.join(source.root,'supabase/migrations',TRIP_ERASURE_RECOVERY_MIGRATION))],
+    [automatic.filename,await readAccountAutomaticOffSql(automatic)],
+    [ACCOUNT_ERASURE_EXPERT_ADDRESS_MIGRATION.filename,await readAccountErasureExpertAddressSql()],
+  ];
+  for(const [file,sql] of sqlFiles)await fs.writeFile(path.join(migrations,file),sql,{flag:'wx',mode:0o600});
+  await command(c,'SYNTHETIC_ERASURE_MIGRATIONS','supabase',['--network-id',p.network,'migration','up','--local'],{cwd:p.dir});
+  const read=(stage,sql)=>query(c,p,stage,sql);
+  const createUser=async()=>{
+    const email='owned-erasure-'+crypto.randomUUID()+'@example.invalid';
+    const password=crypto.randomBytes(32).toString('base64url');
+    const user=await auth(c,p,'/admin/users',{token:p.service,body:{email,password,email_confirm:true}});
+    need(uuid(user.id)&&archiveReplayGeneration(user.created_at)!==null,'SYNTHETIC_ERASURE_AUTH_GENERATION');
+    return {id:user.id,email,createdAt:user.created_at};
+  };
+  const owner=await createUser(),target=await createUser(),control=await createUser();
+  need(new Set([owner.id,target.id,control.id]).size===3,'SYNTHETIC_ERASURE_DISTINCT_USERS');
+  await psql(c,p,'SYNTHETIC_ERASURE_OWNED_ROWS',Buffer.from(`
+    insert into public.profiles(id,email,role) values
+      ('${owner.id}',${sqlString(owner.email)},'owner'),('${target.id}',${sqlString(target.email)},'user'),
+      ('${control.id}',${sqlString(control.email)},'user');
+    insert into public.observations(id,user_id) values(1,'${target.id}'),(2,'${control.id}');
+  `));
+  const off='select to_jsonb(not enabled and not recovery_qualified) from public.account_automatic_erasure_policy where singleton;';
+  assert.equal(await read('SYNTHETIC_ERASURE_POLICY_OFF',off),true);
+  await stopSyntheticErasureAuth(c,p);
+  const restored=await dumpFiles(c,p,'restored');
+  await startSyntheticErasureAuth(c,p,'SYNTHETIC_ERASURE_SOURCE_AUTH_RESTART');
+  const operationId=crypto.randomUUID(),attemptId=crypto.randomUUID();
+  const rpc=async(role,statement)=>{
+    const result=await psql(c,p,'SYNTHETIC_ERASURE_RPC',Buffer.from(`
+      select set_config('request.jwt.claim.sub','${owner.id}',true),set_config('request.jwt.claim.role','${role}',true);
+      set local role ${role}; select ${statement};
+    `));
+    return JSON.parse(result.toString('utf8').trim().split('\n').at(-1));
+  };
+  assert.equal((await rpc('authenticated',`public.prepare_account_erasure('${operationId}','${target.id}')`)).state,'PREPARED');
+  const stage=await rpc('authenticated',`public.stage_account_erasure_pg('${operationId}','STAGE-MANUAL-ACCOUNT-PG-ERASURE')`);
+  assert.equal(stage.mode,'MANUAL_OWNER');
+  assert.equal(stage.state,'PG_STAGED_AUTH_PENDING');
+  assert.equal(stage.pgRowsRemoved,1);
+  const salt=crypto.randomBytes(32).toString('base64url');
+  const {subject}=await externalOwnerSubject({userId:target.id,secret:salt});
+  const {subject:controlSubject}=await externalOwnerSubject({userId:control.id,secret:salt});
+  const claim=await rpc('service_role',`public.claim_account_erasure_auth('${operationId}','${owner.id}',null,
+    '${attemptId}',${sqlString(target.createdAt)},'${subject}')`);
+  assert.equal(claim.shouldIssueDelete,true);
+  const route='/admin/users/'+target.id;
+  try{await auth(c,p,route,{token:p.service,method:'DELETE',body:{should_soft_delete:false}});}
+  catch{/* Only an independent exact GoTrue readback can resolve the outcome. */}
+  assert.deepEqual(await auth(c,p,route,{token:p.service,status:[200,404]}),{status:404,user:null});
+  const ack=await rpc('service_role',`public.acknowledge_account_erasure_auth_absent('${operationId}','${owner.id}',
+    '${attemptId}','${attemptId}','${subject}')`);
+  assert.equal(ack.state,'AUTH_ABSENT_D1_PENDING');
+  const storage=await exerciseIsolatedTripErasureSqlite(subject,controlSubject);
+  const completed=await rpc('service_role',`public.acknowledge_account_erasure_d1('${operationId}','${owner.id}',
+    '${attemptId}','${subject}',${storage.deletedCount})`);
+  assert.equal(completed.state,'COMPLETE');
+  assert.equal(await read('SYNTHETIC_ERASURE_POLICY_STILL_OFF',off),true);
+  await stopSyntheticErasureAuth(c,p);
+  const journal=await dumpFiles(c,p,'journal');
+  return {restored,journal,operationId,actorId:owner.id,targetId:target.id,controlId:control.id,
+    generation:archiveReplayGeneration(target.createdAt),tripRowsDeleted:storage.deletedCount};
+}
+
+async function restoreSyntheticErasureDump(c,p,dump,evidenceRoot){
+  await stopSyntheticErasureAuth(c,p);
+  assert.equal(await query(c,p,'SYNTHETIC_ERASURE_FRESH_TARGET',`select to_jsonb(
+    (select count(*)=0 from auth.users) and to_regclass('public.account_erasure_operations') is null
+      and to_regclass('supabase_migrations.schema_migrations') is null);`),true);
+  await psql(c,p,'SYNTHETIC_ERASURE_RESTORE',restoreBytes(dump.bytes.slice(0,3)));
+  await psql(c,p,'SYNTHETIC_ERASURE_RESTORE_HISTORY',restoreBytes(dump.bytes.slice(3),true));
+  const parityContext={...c,root:evidenceRoot};
+  c.stage='SYNTHETIC_ARCHIVE_DATA_PARITY';
+  const parity=await verifyArchiveDataParity(parityContext,p,dump);
+  const {archiveManagedAuthTriggerSql,readArchiveManagedAuthTriggerReport}=await import('./lib/pg-restore-managed-auth-triggers.mjs');
+  const report=readArchiveManagedAuthTriggerReport(await psql(c,p,'SYNTHETIC_ERASURE_RESTORE_AUTH_TRIGGER',
+    await archiveManagedAuthTriggerSql({compareJournal:true})));
+  assert(['ORIGINAL','REATTACHED'].includes(report.erasureUuid));
+  return parity;
+}
+
+async function verifySyntheticErasureDumps(c,projects){
+  const proof=await useSyntheticErasureProject(c,projects,'source',captureSyntheticErasurePair);
+  const {restored,journal,operationId,actorId,targetId,controlId,generation,tripRowsDeleted}=proof;
+  await useSyntheticErasureProject(c,projects,'after',async(scoped,p)=>{
+    await restoreSyntheticErasureDump(scoped,p,journal,c.root);
+    const stored=await query(scoped,p,'SYNTHETIC_ERASURE_POST_DUMP_READBACK',`select to_jsonb(
+      (select count(*)=1 from public.account_erasure_operations
+       where operation_id='${operationId}' and target_user_id='${targetId}' and requested_by='${actorId}'
+         and auth_user_created_at::timestamptz=${sqlString(generation)}::timestamptz
+         and mode='MANUAL_OWNER' and state='COMPLETE' and d1_ack_at is not null and d1_deleted_count=${tripRowsDeleted})
+      and not exists(select 1 from public.profiles where id='${targetId}')
+      and not exists(select 1 from public.observations where user_id='${targetId}')
+      and exists(select 1 from public.observations where user_id='${controlId}'));`);
+    assert.equal(stored,true);
+    await startSyntheticErasureAuth(scoped,p,'SYNTHETIC_ERASURE_AFTER_AUTH_START');
+    assert.deepEqual(await auth(scoped,p,'/admin/users/'+targetId,{token:p.service,status:[200,404]}),{status:404,user:null});
+    const control=await auth(scoped,p,'/admin/users/'+controlId,{token:p.service});
+    assert.equal(control.id,controlId);
+  });
+  return useSyntheticErasureProject(c,projects,'before',async(scoped,p)=>{
+    const parity=await restoreSyntheticErasureDump(scoped,p,restored,c.root);
+    // Both dump paths stay below the same owned root; archive transport, bounds
+    // and capture order are checked by the production parser without credentials.
+    const verifiedCopy=await archiveErasureJournalCopy(c,restored,journal,parity);
+    const older=restored.captureWindow.completedAt,later=journal.captureWindow.completedAt;
+    const {
+      readArchivedAccountErasureReplayTargetSql,stageArchivedAccountErasureReplaySql,fenceArchivedAccountErasureReplaySql,
+    }=await import('./lib/pg-restore-account-erasure-comparison.mjs');
+    const invoke=(stage,sql)=>psql(scoped,p,stage,Buffer.concat([verifiedCopy,Buffer.from(sql+'\n')]));
+    const commitment=sha(Buffer.from(JSON.stringify(['RavRadar/SupabaseArchiveErasureReplay/v1',
+      restored.indexCommitmentSha256,journal.indexCommitmentSha256,operationId,targetId,generation])));
+    const binding=readArchiveReplayTarget(await invoke('SYNTHETIC_ERASURE_REPLAY_READ',
+      await readArchivedAccountErasureReplayTargetSql(older,later)),restored,journal,commitment);
+    assert.equal(binding.actorId,actorId);
+    assert.equal(binding.controlUserId,controlId);
+    const stage=JSON.parse((await invoke('SYNTHETIC_ERASURE_REPLAY_STAGE',
+      await stageArchivedAccountErasureReplaySql(older,later,binding))).toString());
+    assert.deepEqual(stage,{status:'ISOLATED_ERASURE_PG_EFFECT_OBSERVED',stagedProfiles:1,removedObservations:1,
+      authDeleteAttempted:false,d1AcknowledgementCopied:false,replayAuthority:false,reopenAuthority:false});
+    await deleteOneArchivedAuthUser(scoped,p,binding,{start:startSyntheticErasureAuth,stop:stopSyntheticErasureAuth});
+    const fence=JSON.parse((await invoke('SYNTHETIC_ERASURE_REPLAY_FENCE',
+      await fenceArchivedAccountErasureReplaySql(older,later,binding))).toString());
+    assert.deepEqual(fence,{status:'ZERO_SURVIVORS_FOR_ARCHIVED_JOURNAL',insertedFences:1,exactHistoricalFence:true,
+      controlPreserved:true,d1AcknowledgementCopied:false,reopenAuthority:false});
+    return {...fence,olderFiveFileRestore:true,laterFiveFileRestore:true,actualLaterJournal:true,
+      localGoTrueAbsenceVerified:true,tripRowsDeleted,productionBackupVerified:false};
+  });
+}
+
 async function verifyRestoredPublicationFiles(c, b, companion) {
   const {PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY: policy, verifyArchivedOperationalEvidenceFromR2} =
     await import('./protected-operational-reentry-evidence.mjs');
@@ -3551,8 +3754,10 @@ async function fixture({archive=false,inventoryOnly=false}={}){
     await auth(c,b,'/token?grant_type=password',{body:{email,password:password+'wrong'},status:400});
     const syntheticAuthLifecycle=await verifySyntheticBAuthLifecycle(c,b,restored.user.id);
     const syntheticNativeActivity=await verifySyntheticBNativeActivityCapture(c,b,restored.user.id);
+    await stopProject(c,b);
+    const syntheticErasureDumps=await verifySyntheticErasureDumps(c,projects);
     result={status:'PASS',scope:'synthetic-standard-cli-local-restore',sourceHead:process.env.EXPECTED_HEAD_SHA,cliVersion:P.cli,
-      syntheticAuthLifecycle,syntheticNativeActivity,
+      syntheticAuthLifecycle,syntheticNativeActivity,syntheticErasureDumps,
       standardFiveFileRoundtrip:true,utf8DecimalMetadata:true,rolesAndMigrationHistory:true,newAuthPasswordLogin:true,
       syntheticRelationPreflight:relationPreflight,syntheticNotValidChecks:notValidChecks,
       productionBackupVerified:false,cryptoR2Verified:false,productionAuthRestoreVerified:false};
@@ -4514,6 +4719,25 @@ ${syntheticNativeActivityInstrumentationSql()}`);
       v=>{v.info.NetworkSettings.Ports['5432/tcp'][0].HostIp='0.0.0.0';},v=>{v.info.State.Health.Status='starting';}]){
       const v=dumpFixture();edit(v);assert.throws(()=>ownedDumpArguments(v.c,v.p,v.info));
     }
+  });
+  test('only the registered synthetic erasure source B can emit the two owned CLI dumps',async()=>{
+    const {c,p,info}=dumpFixture();
+    c.root=path.resolve('owned-erasure-source');
+    Object.assign(p,{side:'B',id:'rr_restore_123_1_b',dir:path.join(c.root,'B'),network:'rr-restore-123-1-b',
+      nativeStorageBootstrap:true});
+    info.Name='/supabase_db_'+p.id;
+    info.Config.Labels['com.supabase.cli.project']=p.id;
+    info.NetworkSettings.Networks={[p.network]:{NetworkID:p.networkId}};
+    assert.throws(()=>ownedDumpArguments(c,p,info),{code:'OWNED_DUMP_PROJECT'});
+    c.syntheticErasureSource=p;
+    assert.equal(new URL(ownedDumpArguments(c,p,info).at(-1)).hostname,'supabase_db_'+p.id);
+    assert.throws(()=>ownedDumpArguments(c,{...p},info),{code:'OWNED_DUMP_PROJECT'});
+    assert.throws(()=>ownedDumpArguments({...c,archive:true},p,info),{code:'SYNTHETIC_DUMP_ONLY'});
+    await assert.rejects(()=>dumpFiles(c,p),{code:'OWNED_DUMP_PHASE'});
+    await assert.rejects(()=>dumpFiles(c,{...p},'journal'),{code:'OWNED_DUMP_PHASE'});
+    await assert.rejects(()=>dumpFiles(c,p,'external'),{code:'OWNED_DUMP_PHASE'});
+    p.dir=path.join(c.root,'different-project');
+    assert.throws(()=>ownedDumpArguments(c,p,info),{code:'OWNED_DUMP_PROJECT'});
   });
   test('restore stream preserves UTF8 and decimal bytes without number conversion',()=>{
     const x=Buffer.from(TEXT+'\n'+DECIMAL),values=[Buffer.from('roles\n'),Buffer.from('schema\n'),x];
