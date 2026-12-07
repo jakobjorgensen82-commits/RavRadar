@@ -1556,13 +1556,11 @@ test('private-study monthly schedule uses the actual fixed publisher without act
   }
 });
 
-test('private-study monthly workflow only selects ordinary export and preserves the normal locks', () => {
+test('private-study monthly workflow uses the external cadence and preserves the normal locks', () => {
   const source = fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8');
-  assert(source.includes("  schedule:\n    - cron: '47 6 1-2 * *'\n"));
+  assert.doesNotMatch(source, /^  schedule:/m);
   assert(source.includes("github.event_name != 'workflow_dispatch' && 'export' || inputs.operation"));
   assert(source.includes("github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode"));
-  assert(source.includes("PRIVATE_STUDY_EVENT_SCHEDULE: " + '$' + '{{ github.event.schedule || ' + "'' }}"));
-  assert(source.includes("test \"$PRIVATE_STUDY_EVENT_SCHEDULE\" = '47 6 1-2 * *'"));
   assert.match(source,/&& 'ravradar-weather-production-v2'[^\n]*\n  queue: max\n  cancel-in-progress: false/);
   assert.match(source,/workflow_run:\n    workflows: \[[^\n]+\]\n    types: \[completed\]\n    branches: \[main\]/);
   assert.match(source,/workflow_run\.head_sha == github\.sha/);
