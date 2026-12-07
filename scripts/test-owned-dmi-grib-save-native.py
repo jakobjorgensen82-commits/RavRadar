@@ -2030,17 +2030,17 @@ if __name__ == '__main__':
         raise SystemExit('ACTUAL_NODE24_REQUIRED; PATH Node22 is not evidence')
     directory = args.export_cross_runner_fixture or args.read_cross_runner_fixture
     if directory is not None:
-        identity = cross_runner_context(directory)
+        fixture_context = cross_runner_context(directory)
         if args.export_cross_runner_fixture is not None:
             if os.path.lexists(directory):
                 raise SystemExit('CROSS_RUNNER_EXPORT_DIRECTORY_ALREADY_PRESENT')
             case = OwnedRawSaveOfficialSdkNative('test_official_sdk_staged_cipher_restores_in_normal_workspace')
             cipher = case.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True,
                                          snapshot_version=3, export_cipher=True)
-            export_cross_runner_fixture(directory, cipher, identity)
+            export_cross_runner_fixture(directory, cipher, fixture_context)
             print('SYNTHETIC_TERMINAL_V3_FINALIZED_AND_EXPORTED')
         else:
-            verify_cross_runner_restore(directory, identity)
+            verify_cross_runner_restore(directory, fixture_context)
             print('SYNTHETIC_TERMINAL_V3_DIFFERENT_BOOT_RESTORED_AND_WRONG_BASE_REFUSED')
         raise SystemExit(0)
     selected = ['OwnedRawDistributionNative'] if args.distribution_only else (
