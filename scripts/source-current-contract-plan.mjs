@@ -64,7 +64,6 @@ const LOCAL_RESTORE_INVENTORY_DISPATCH=[
 
 // Rækkefølgen er også den normale kommandorækkefølge. Ingen imports-/ressourcelexer.
 const RAW_CACHE_ROTATION_SOURCE_COMMAND = 'node --test scripts/test-terminal-dmi-cache.mjs scripts/test-find-raw-rotation-artifact.mjs scripts/test-github-actions-cache-stock.mjs scripts/test-weather-acquisition-workflows.mjs scripts/test-committed-raw-current-capture-union.mjs';
-const WEATHER_EPOCH_ARCHIVE_RESTORE_SOURCE_COMMAND = 'node --test scripts/test-weather-state-epoch-archive.mjs';
 const WEATHER_CADENCE_SOURCE_COMMAND = 'node scripts/test-weather-cadence-watchdog.mjs';
 const RAVSCORE_CONTINUITY_SOURCE_COMMAND='node --test scripts/test-ravscore-integrated-generator.mjs scripts/test-ravscore-recovery-replay.mjs scripts/test-score-prognosis-plain-copy.mjs scripts/test-ravscore-initial-current-window-audit.mjs scripts/test-saved-current-window-scratch.mjs scripts/test-saved-current-forward-original-plan.mjs';
 const DMI_ORIGINAL_DEPENDENCIES_TEST='scripts/test-post-h0-dmi-original-dependencies.mjs';
@@ -168,6 +167,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   ],
   ownedCacheNative:[OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND],
   rawCacheRotation:[RAW_CACHE_ROTATION_SOURCE_COMMAND],
+  weatherEpochArchiveRestore:['node --test scripts/test-weather-state-epoch-archive.mjs'],
   sourceControls:[
     'node --test scripts/test-source-current-contracts.mjs',
     'node scripts/test-source-impact-workflow.mjs',
@@ -483,10 +483,10 @@ const PATH_AREAS=freeze({
     'scripts/test-prove-restored-raw-successor.py',
     'scripts/test-terminal-dmi-cache.mjs',
     'scripts/test-weather-acquisition-workflows.mjs',
-    'scripts/test-weather-state-epoch-archive.mjs',
     'scripts/weather-state-epoch-budget.mjs',
     'scripts/weather-state-epoch.mjs',
   ],
+  weatherEpochArchiveRestore:['scripts/weather-state-epoch.mjs','scripts/test-weather-state-epoch-archive.mjs'],
   ownedCacheNative:[
     '.github/actions/save-owned-dmi-grib/action.yml',
     '.github/actions/save-owned-dmi-grib/index.cjs',
@@ -829,8 +829,6 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   '.github/actions/save-owned-dmi-grib/package-lock.json':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
   'scripts/test-owned-dmi-cache-dependency.mjs':[RAW_CACHE_ROTATION_SOURCE_COMMAND],
   'scripts/check-weather-cadence-watchdog.mjs':['node --test scripts/test-weather-cadence-watchdog.mjs'],
-  'scripts/weather-state-epoch.mjs':[RAW_CACHE_ROTATION_SOURCE_COMMAND,WEATHER_EPOCH_ARCHIVE_RESTORE_SOURCE_COMMAND],
-  'scripts/test-weather-state-epoch-archive.mjs':[WEATHER_EPOCH_ARCHIVE_RESTORE_SOURCE_COMMAND],
   'scripts/read-weather-cadence-github.mjs':['node --test scripts/test-weather-cadence-watchdog.mjs'],
   '.github/workflows/update-and-deploy.yml':[
     'node scripts/test-pages-generation-and-reentry.mjs',
