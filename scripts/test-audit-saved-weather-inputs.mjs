@@ -14,7 +14,7 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
   verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs,
-  auditHistoricalKeeperLifecycle } from './audit-saved-weather-inputs.mjs';
+  auditHistoricalKeeperLifecycle, readHistoricalCatalogLocatorReceipt } from './audit-saved-weather-inputs.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
@@ -191,13 +191,25 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
     unverified('INVALID_ENVELOPE', 200));
 });
 
+test('AS-STORED requires the exact durable locator receipt and rejects missing or altered data', () => {
+  const unrelated = Buffer.from(JSON.stringify({
+    schema: 'ravradar-private-historical-epoch-locator-escrow-v1',
+    repository: 'jakobjorgensen82-commits/RavRadar', retainedArchives: [{ number: 159 }, { number: 160 }],
+  })).toString('base64');
+  for (const credential of [undefined, '', {}, unrelated, 'A'.repeat(5_468), unrelated + '\n']) {
+    assert.throws(() => readHistoricalCatalogLocatorReceipt(credential),
+      { message: 'HISTORICAL_EPOCH_LOCATORS_INVALID' });
+  }
+});
+
 test('historical paired epoch audit binds both complete catalogs and reports only physical size matches', async () => {
   const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+  const bBody = Buffer.alloc(73, 5);
   const wirePart = value => Buffer.from(value.slice(0, 17));
   const orderedJson = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   function fixture(number, run, job, target, checkpoint = 'fixed checkpoint') {
-    const originalBObjects = [{ index: 0, objectPath: 'fixture-original-pointer', objectBytes: 73, objectSha256: sha('original B') }];
+    const originalBObjects = [{ index: 0, objectPath: 'fixture-original-pointer', objectBytes: bBody.length, objectSha256: sha(bBody) }];
     const originalFiles = ['original-S.json', ...WEATHER_STATE_EPOCH_PUBLIC_FILES].sort().map(relativePath => ({
       role: relativePath === 'original-S.json' ? 'checkpoint' : 'public-snapshot', relativePath, bytes: 11,
       sha256: sha(relativePath === 'original-S.json' ? checkpoint : relativePath),
@@ -220,7 +232,9 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
     const compressed = gzipSync(orderedJson({ ...identity, archiveId, bObjects, files }));
     return { pin: { kind: 'AUTHENTICATED_GH_HISTORICAL_WEATHER_EPOCH_LOCATOR_V1', number, run, job, attempt: 1,
       target, archiveId, catalogSha256: sha(compressed) }, compressed, catalogKey: root + '.json.gz',
-      keeperSha: files[0].chunks[0].sha256, keeperBody: wirePart(originalFiles[0].sha256), parts: [[bObjects[0].archivedObjectPath, originalBObjects[0].objectBytes],
+      keeperSha: files[0].chunks[0].sha256,
+      keeperBodies: new Map([[sha(bBody), bBody], ...files.map(file => [file.chunks[0].sha256, wirePart(file.sha256)])]),
+      parts: [[bObjects[0].archivedObjectPath, originalBObjects[0].objectBytes],
         ...files.map(file => [file.chunks[0].objectPath, file.chunks[0].bytes])] };
   }
   const first = fixture(159, 38877518847, 116899764278, '2026-10-16T09:00:00Z');
@@ -228,11 +242,12 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
   const credentialFixture = { accountId: 'a'.repeat(32), accessKeyId: 'test-key', secretAccessKey: 'test-secret' };
   const calls = [];
   const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
-  const invoke = async (second, pins = [first.pin, second.pin], checkKeeper = false) => {
+  const keeperBodies = new Map([...first.keeperBodies].map(([digest, bytes]) => [sharedWeatherEpochPartPath(digest), bytes]));
+  const invoke = async (second, pins = [first.pin, second.pin], checkKeeper = false, keeperSlot = 'smallest') => {
     const sizes = new Map([[first.catalogKey, first.compressed.length], [second.catalogKey, second.compressed.length],
       ...first.parts, ...second.parts.slice(1)]);
     sizes.set(second.parts[1][0], 18);
-    return auditHistoricalPairedEpochCatalogs({ ...credentialFixture, pins, checkKeeper, async fetchImpl(url, request) {
+    return auditHistoricalPairedEpochCatalogs({ ...credentialFixture, pins, checkKeeper, keeperSlot, async fetchImpl(url, request) {
       assert.equal(request.method, 'GET');
       assert.equal(request.redirect, 'manual');
       assert.equal(request.body, undefined);
@@ -244,10 +259,11 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
         return new Response('<ListBucketResult><IsTruncated>false</IsTruncated>' + [...sizes].map(([key, bytes]) => '<Contents><Key>' + key + '</Key><Size>' + bytes + '</Size></Contents>').join('') + '</ListBucketResult>');
       }
       const key = target.pathname.split('/').slice(2).join('/');
-      if (checkKeeper && key === sharedWeatherEpochPartPath(first.keeperSha)) {
+      if (checkKeeper && keeperBodies.has(key)) {
         assert.ok(signed);
         calls.push('keeper');
-        return new Response(first.keeperBody, {headers: {'x-amz-expiration': 'fixed-test-expiration'}});
+        const headers = key === sharedWeatherEpochPartPath(first.keeperSha) ? { 'x-amz-expiration': 'fixed-test-expiration' } : {};
+        return new Response(keeperBodies.get(key), { headers });
       }
       const item = [first, second].find(archive => archive.catalogKey === key);
       assert.ok(item, 'Part payloads are outside the read-only catalog qualification');
@@ -264,10 +280,17 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
   assert.deepEqual(output.sharedCatalogParts, { parts: 8, bytes: 192 });
   assert.deepEqual(output.sharedListedParts, { parts: 6, bytes: 102 });
   const retention = await invoke(second, undefined, true);
-  assert.deepEqual(retention.keeper, { bytes: 17, expirationHeaderPresent: true });
+  assert.match(retention.keeper.selectionSha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual({ ...retention.keeper, selectionSha256: undefined },
+    { bytes: 17, parts: 1, keeperSlot: 'smallest', expirationHeaderPresent: true, selectionSha256: undefined });
   assert.deepEqual(retention.sharedListedPartSizesLargestFirst, Array(6).fill(17));
   assert.equal(calls.at(-1), 'keeper');
   assert.ok(!JSON.stringify(retention).includes(first.keeperSha));
+  const cumulative = await invoke(second, undefined, true, 'largest-2');
+  assert.deepEqual({ ...cumulative.keeper, selectionSha256: undefined },
+    { bytes: 90, parts: 2, keeperSlot: 'largest-2', expirationHeaderPresent: true, selectionSha256: undefined });
+  assert.deepEqual(calls.slice(-2), ['keeper', 'keeper']);
+  assert.notEqual(cumulative.keeper.selectionSha256, retention.keeper.selectionSha256);
   const displayed = JSON.stringify(output);
   for (const secret of [first.pin.archiveId, second.pin.catalogSha256, 'fixture-original-pointer', 'original-S.json'])
     assert.ok(!displayed.includes(secret));
@@ -2728,12 +2751,14 @@ test('WAM245 metadata: normal CLI rejects mixed scopes before credentials or loc
 });
 
 test('one historical epoch keeper checks fresh reservations and resumes only its fixed key', async () => {
-  const { storeOneHistoricalEpochKeeper } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const { historicalEpochKeeperSelectionSha256, selectHistoricalEpochKeeperParts,
+    storeOneHistoricalEpochKeeper } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
   const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
   const part = Buffer.from('real keeper fixture payload');
   const digest = crypto.createHash('sha256').update(part).digest('hex');
-  const largerDigest = crypto.createHash('sha256').update('large fixture descriptor').digest('hex');
-  const largerBytes = 24 * 1024 * 1024;
+  const largerPart = Buffer.alloc(policy.maximumArchivePartBytes, 37);
+  const largerDigest = crypto.createHash('sha256').update(largerPart).digest('hex');
+  const largerBytes = largerPart.length;
   const stockWithLimitedRoom = 1_979_389_847;
   const headroom = 1_999_950_848 - stockWithLimitedRoom;
   assert.ok(part.length <= headroom && largerBytes > headroom);
@@ -2741,16 +2766,18 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
     { path: `bundles/sha256/${archiveId}/part-000-${largerDigest}.json.gz.part`, sha256: largerDigest, bytes: largerBytes },
     { path: `bundles/sha256/${archiveId}/part-001-${digest}.json.gz.part`, sha256: digest, bytes: part.length },
   ] }));
-  const originals = archives.map(row => row.parts[1].path);
-  const keeper = sharedWeatherEpochPartPath(digest);
   const root = '/' + policy.bucketId;
   const missing = () => new Response('<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>',
     { status: 404, headers: { 'content-type': 'application/xml' } });
   function session({ initial = null, stock = 1_929_389_847, badSource = false, publicKeeper = false,
-    losePutResponse = false, journal = null } = {}) {
+    losePutResponse = false, journal = null, keeperSlot = 'smallest' } = {}) {
+    const index = keeperSlot === 'smallest' ? 1 : 0;
+    const expectedPart = index === 1 ? part : largerPart;
+    const originals = archives.map(row => row.parts[index].path);
+    const keeper = sharedWeatherEpochPartPath(archives[0].parts[index].sha256);
     let current = initial;
     const calls = [];
-    const store = () => storeOneHistoricalEpochKeeper({ archives, accountId: 'a'.repeat(32),
+    const store = () => storeOneHistoricalEpochKeeper({ archives, keeperSlot, accountId: 'a'.repeat(32),
       accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret', delayImpl: async () => {},
       async fetchImpl(url, request) {
         const target = new URL(url), headers = new Headers(request.headers), signed = headers.has('authorization');
@@ -2767,7 +2794,7 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
           assert.equal(object, keeper);
           assert.ok(signed);
           assert.equal(headers.get('if-none-match'), '*');
-          assert.deepEqual(request.body, part);
+          assert.deepEqual(request.body, expectedPart);
           if (current) return new Response(null, { status: 412 });
           current = Buffer.from(request.body);
           if (losePutResponse) throw new Error('test interrupted after accepted PUT');
@@ -2786,26 +2813,41 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
           return journal && object.includes('weather-archive-upload')
             ? new Response(JSON.stringify(journal), { headers: { etag: '"fixture"' } }) : missing();
         }
-        assert.ok(object === keeper || originals.includes(object), 'The larger match must never be read or written by this first proof');
+        assert.ok(object === keeper || originals.includes(object), 'Only the chosen keeper and its originals may be accessed');
         if (signed) {
           if (object === keeper) return current ? new Response(current) : missing();
-          return new Response(badSource && object === originals[1] ? Buffer.alloc(part.length, 42) : part);
+          return new Response(badSource && object === originals[1] ? Buffer.alloc(expectedPart.length, 42) : expectedPart);
         }
         assert.equal(headers.get('range'), 'bytes=0-0');
         return new Response(null, { status: object === keeper && publicKeeper ? 206 : 403 });
       },
     });
-    return { store, calls };
+    return { store, calls, originals, keeper };
   }
   const healthy = session({ stock: stockWithLimitedRoom });
-  assert.deepEqual(await healthy.store(), { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: part.length, created: true });
+  const smallReceipt = { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: part.length, keeperSlot: 'smallest',
+    selectionSha256: historicalEpochKeeperSelectionSha256(selectHistoricalEpochKeeperParts(archives)) };
+  assert.deepEqual(await healthy.store(), { ...smallReceipt, created: true });
   const put = healthy.calls.findIndex(([method]) => method === 'PUT');
-  for (const original of originals) assert.ok(healthy.calls.slice(0, put).some(([m, key, signed]) => m === 'GET' && key === original && signed));
+  for (const original of healthy.originals) assert.ok(healthy.calls.slice(0, put).some(([m, key, signed]) => m === 'GET' && key === original && signed));
   assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('weather-archive-upload')));
   assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('compact-progress-preservation')));
   assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key === ''));
-  assert.deepEqual(await healthy.store(), { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: part.length, created: false });
+  assert.deepEqual(await healthy.store(), { ...smallReceipt, created: false });
   assert.equal(healthy.calls.filter(([method]) => method === 'PUT').length, 1);
+  const large = session({ keeperSlot: 'largest-1', losePutResponse: true });
+  const largeReceipt = await large.store();
+  assert.deepEqual(largeReceipt, {
+    status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: largerBytes, keeperSlot: 'largest-1',
+    selectionSha256: historicalEpochKeeperSelectionSha256(selectHistoricalEpochKeeperParts(archives, 'largest-1')),
+    created: false,
+  });
+  assert.deepEqual(await large.store(), largeReceipt);
+  assert.ok(large.calls.some(([method, key]) => method === 'PUT' && key === sharedWeatherEpochPartPath(largerDigest)));
+  assert.ok(large.calls.filter(([method]) => method === 'PUT').every(([, key]) => key === large.keeper));
+  const noLargeRoom = session({ keeperSlot: 'largest-1', stock: stockWithLimitedRoom });
+  await assert.rejects(noLargeRoom.store(), /safety ceiling/);
+  assert.ok(!noLargeRoom.calls.some(([method]) => method === 'PUT'));
 
   const full = session({ stock: 1_999_950_848 });
   await assert.rejects(full.store(), /safety ceiling/);
@@ -2825,29 +2867,164 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   assert.ok(!publiclyReadable.calls.some(([method]) => method === 'PUT'));
   const interrupted = session({ losePutResponse: true });
   assert.equal((await interrupted.store()).created, false);
-  assert.ok(interrupted.calls.filter(([method]) => method === 'PUT').every(([, object]) => object === keeper));
+  assert.ok(interrupted.calls.filter(([method]) => method === 'PUT').every(([, object]) => object === interrupted.keeper));
+});
+
+test('historical epoch keeper retirement only removes the two verified originals for one large slot', async () => {
+  const { historicalEpochKeeperSelectionSha256, retireOneHistoricalEpochKeeper, selectHistoricalEpochKeeperParts }
+    = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const keeperSlot = 'largest-2';
+  const bodies = ['fixture-largest', 'fixture-second', 'fixture-third', 'tiny'].map(value => Buffer.from(value));
+  const archives = ['a'.repeat(64), 'b'.repeat(64)].map(archiveId => ({ pin: { archiveId }, parts: bodies.map((body, index) => {
+    const sha256 = crypto.createHash('sha256').update(body).digest('hex');
+    return { path: `bundles/sha256/${archiveId}/part-00${index}-${sha256}.json.gz.part`, sha256, bytes: body.length };
+  }) }));
+  const selected = selectHistoricalEpochKeeperParts(archives, keeperSlot);
+  const selectionSha256 = historicalEpochKeeperSelectionSha256(selected);
+  const { primary, alternate, key: keeper } = selected.at(-1);
+  assert.equal(primary.path, archives[0].parts[1].path);
+  const root = '/' + policy.bucketId;
+  const accountId = 'c'.repeat(32);
+  const responseMissing = () => new Response('<Error><Code>NoSuchKey</Code></Error>',
+    { status: 404, headers: { 'content-type': 'application/xml' } });
+
+  function session({ expiry = false, publicKeeper = false, untypedMissing = false, firstDelete } = {}) {
+    const objects = new Map(archives.flatMap(archive => archive.parts.map((part, index) => [part.path, bodies[index]])));
+    for (const [index, part] of selected.entries()) objects.set(part.key, bodies[index]);
+    const calls = [];
+    const deletes = [];
+    const run = (overrides = {}) => retireOneHistoricalEpochKeeper({ archives, keeperSlot, selectionSha256, accountId,
+      accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret', delayImpl: async () => {},
+      async fetchImpl(url, request) {
+        const target = new URL(url);
+        const object = target.pathname.slice(root.length + 1);
+        const headers = new Headers(request.headers);
+        const signed = headers.has('authorization');
+        assert.equal(target.origin, `https://${accountId}.eu.r2.cloudflarestorage.com`);
+        assert.equal(target.search, '');
+        assert.equal(request.body, undefined);
+        assert.equal(request.redirect, 'manual');
+        calls.push([request.method, object, signed, objects.has(object)]);
+        if (request.method === 'HEAD') {
+          assert.equal(target.pathname, root);
+          assert.ok(signed);
+          return new Response(null, { status: 200 });
+        }
+        assert.ok([primary.path, alternate.path, keeper].includes(object));
+        if (request.method === 'DELETE') {
+          assert.ok(signed && [primary.path, alternate.path].includes(object));
+          deletes.push(object);
+          if (firstDelete && deletes.length === 1) return firstDelete(objects, object);
+          objects.delete(object);
+          return new Response(null, { status: 204 });
+        }
+        assert.equal(request.method, 'GET');
+        if (!signed) {
+          assert.equal(object, keeper);
+          assert.equal(headers.get('range'), 'bytes=0-0');
+          return new Response(null, { status: publicKeeper ? 206 : 403 });
+        }
+        if (!objects.has(object)) return untypedMissing ? new Response(null, { status: 404 }) : responseMissing();
+        return new Response(objects.get(object), { headers: object === keeper && expiry
+          ? { 'x-amz-expiration': 'fixture expiry' } : {} });
+      }, ...overrides,
+    });
+    return { run, calls, deletes, objects };
+  }
+
+  const receipt = { status: 'HISTORICAL_EPOCH_KEEPER_ORIGINALS_ABSENT', keeperSlot, selectionSha256,
+    bytes: primary.bytes, originalsAbsent: 2, deleted: 2 };
+  const healthy = session();
+  assert.deepEqual(await healthy.run(), receipt);
+  assert.deepEqual(healthy.deletes, [primary.path, alternate.path]);
+  assert.equal(healthy.objects.size, 8);
+  const firstWrite = healthy.calls.findIndex(([method]) => method === 'DELETE');
+  const secondWrite = healthy.calls.findLastIndex(([method]) => method === 'DELETE');
+  for (const key of [primary.path, alternate.path, keeper]) {
+    assert.ok(healthy.calls.slice(0, firstWrite).some(([m, object, signed, present]) => m === 'GET'
+      && object === key && signed && present));
+  }
+  assert.deepEqual(healthy.calls.slice(firstWrite + 1, secondWrite), [
+    ['GET', primary.path, true, false], ['GET', keeper, true, true], ['GET', keeper, false, true],
+  ]);
+  assert.deepEqual(await healthy.run(), { ...receipt, deleted: 0 });
+  assert.equal(healthy.deletes.length, 2);
+
+  const wrongSelection = session();
+  await assert.rejects(wrongSelection.run({ selectionSha256: '0'.repeat(64) }), /RETIRE_SELECTION/);
+  await assert.rejects(wrongSelection.run({ keeperSlot: 'smallest' }), /RETIRE_SCOPE/);
+  assert.deepEqual(wrongSelection.calls, []);
+  const invalidOriginal = session();
+  invalidOriginal.objects.set(alternate.path, Buffer.alloc(primary.bytes));
+  await assert.rejects(invalidOriginal.run(), /DIGEST/);
+  assert.deepEqual(invalidOriginal.deletes, []);
+  const untyped = session({ untypedMissing: true });
+  untyped.objects.delete(alternate.path);
+  await assert.rejects(untyped.run(), /download failed closed/);
+  assert.deepEqual(untyped.deletes, []);
+  for (const [options, error] of [[{ expiry: true }, /EXPIRATION/], [{ publicKeeper: true }, /PRIVACY/]]) {
+    const unsafe = session(options);
+    await assert.rejects(unsafe.run(), error);
+    assert.deepEqual(unsafe.deletes, []);
+  }
+
+  for (const loseResponse of [true, false]) {
+    const uncertain = session({ firstDelete(objects, key) {
+      objects.delete(key);
+      if (loseResponse) throw new Error('test lost response from first DELETE');
+      return new Response(null, { status: 503 });
+    } });
+    await assert.rejects(uncertain.run(), /RETIRE_WRITE_UNKNOWN/);
+    assert.deepEqual(uncertain.deletes, [primary.path]);
+    assert.equal(uncertain.calls.at(-1)[0], 'DELETE');
+    assert.deepEqual(await uncertain.run(), { ...receipt, deleted: 1 });
+    assert.deepEqual(uncertain.deletes, [primary.path, alternate.path]);
+  }
+  const unsuccessful = session({ firstDelete: () => new Response(null, { status: 204 }) });
+  await assert.rejects(unsuccessful.run(), /RETIRE_NOT_ABSENT/);
+  assert.deepEqual(unsuccessful.deletes, [primary.path]);
+  const vanishedKeeper = session({ firstDelete(objects, key) {
+    objects.delete(key);
+    objects.delete(keeper);
+    return new Response(null, { status: 204 });
+  } });
+  await assert.rejects(vanishedKeeper.run(), /download failed closed/);
+  assert.deepEqual(vanishedKeeper.deletes, [primary.path]);
 });
 
 test('physical epoch keeper is read from the same real key for both archives', async () => {
-  const { selectHistoricalEpochKeeperPart } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
+  const { historicalEpochKeeperSelectionSha256, selectHistoricalEpochKeeperParts } =
+    await import('./lib/historical-paired-weather-epoch-keeper.mjs');
   const body = Buffer.from('small exact bytes');
   const otherBody = Buffer.from('the longer matched part remains at original locations');
+  const newestBody = Buffer.alloc(otherBody.length, 13);
   const fixture = (archiveId, index, input) => {
     const sha256 = crypto.createHash('sha256').update(input).digest('hex');
     return { sha256, bytes: input.length, path: `bundles/sha256/${archiveId}/part-00${index}-${sha256}.json.gz.part` };
   };
   const archives = ['c'.repeat(64), 'd'.repeat(64)].map(archiveId => ({ pin: { archiveId },
-    parts: [fixture(archiveId, 0, otherBody), fixture(archiveId, 1, body)] }));
-  const { primary, alternate, key } = selectHistoricalEpochKeeperPart(archives);
+    parts: [fixture(archiveId, 0, otherBody), fixture(archiveId, 1, body), fixture(archiveId, 2, newestBody)] }));
+  const [{ primary, alternate, key }] = selectHistoricalEpochKeeperParts(archives);
   assert.equal(primary.path, archives[0].parts[1].path);
   assert.equal(alternate.path, archives[1].parts[1].path);
   const bucket = '/' + policy.bucketId + '/';
-  function exercise(index, { present = true, anonymousStatus = 403 } = {}) {
+  const ranked = selectHistoricalEpochKeeperParts(archives, 'largest-2');
+  assert.deepEqual(ranked.map(entry => entry.primary.path), [archives[0].parts[0].path, archives[0].parts[2].path]);
+  assert.deepEqual(selectHistoricalEpochKeeperParts(archives, 'largest-3').slice(0, 2), ranked);
+  assert.notEqual(historicalEpochKeeperSelectionSha256(ranked),
+    historicalEpochKeeperSelectionSha256(selectHistoricalEpochKeeperParts(archives, 'largest-3')));
+  assert.throws(() => selectHistoricalEpochKeeperParts(archives, 'largest-4'), /KEEPER_SELECTION/);
+  const bodies = [otherBody, body, newestBody];
+  function exercise(index, { present = true, anonymousStatus = 403, indices = [1] } = {}) {
     const archive = archives[index], other = archives[1 - index];
     const calls = [];
+    const selected = new Map(indices.map(part => [
+      sharedWeatherEpochPartPath(archive.parts[part].sha256), bodies[part],
+    ]));
     const testStorage = createHistoricalEpochVerificationStorage({
       archiveId: archive.pin.archiveId, alternateArchiveId: other.pin.archiveId,
-      physicalKeeper: true, partPairs: [{ primary: archive.parts[1], alternate: other.parts[1] }],
+      physicalKeeper: true, partPairs: indices.map(part => ({ primary: archive.parts[part], alternate: other.parts[part] })),
       accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret', delayImpl: async () => {},
       async fetchImpl(url, request) {
         const target = new URL(url);
@@ -2857,14 +3034,15 @@ test('physical epoch keeper is read from the same real key for both archives', a
         const headers = new Headers(request.headers), signed = headers.has('authorization');
         const object = target.pathname.slice(bucket.length);
         calls.push([object, signed]);
-        if (object === key) {
-          if (signed) return present ? new Response(body) : new Response(null, { status: 404 });
+        if (selected.has(object)) {
+          if (signed) return present ? new Response(selected.get(object)) : new Response(null, { status: 404 });
           assert.equal(headers.get('range'), 'bytes=0-0');
           return new Response(null, { status: anonymousStatus });
         }
-        assert.equal(object, archive.parts[0].path, 'Unselected parts use their unchanged original path');
+        const part = archive.parts.findIndex(entry => entry.path === object);
+        assert.ok(part >= 0 && !indices.includes(part), 'Unselected parts use their unchanged original paths');
         assert.ok(signed);
-        return new Response(otherBody);
+        return new Response(bodies[part]);
       },
     });
     return { ...testStorage, calls };
@@ -2876,6 +3054,14 @@ test('physical epoch keeper is read from the same real key for both archives', a
     assert.deepEqual(await result.storage.download(archive.parts[1].path), body);
     assert.deepEqual(result.calls, [[archive.parts[0].path, true], [key, true], [key, false]]);
     result.assertAlternateUsed();
+    const cumulative = exercise(index, { indices: [0, 2] });
+    assert.deepEqual(await cumulative.storage.download(archive.parts[0].path), otherBody);
+    assert.throws(cumulative.assertAlternateUsed, /ALTERNATE_NOT_PROVED/);
+    assert.deepEqual(await cumulative.storage.download(archive.parts[1].path), body);
+    assert.deepEqual(await cumulative.storage.download(archive.parts[2].path), newestBody);
+    cumulative.assertAlternateUsed();
+    assert.deepEqual(cumulative.calls, [[ranked[0].key, true], [ranked[0].key, false], [archive.parts[1].path, true],
+      [ranked[1].key, true], [ranked[1].key, false]]);
   }
   const absent = exercise(0, { present: false });
   await assert.rejects(absent.storage.download(primary.path), /R2 private runtime download failed closed/);
