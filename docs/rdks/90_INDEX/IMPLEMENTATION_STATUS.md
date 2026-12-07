@@ -1,3 +1,7 @@
+## 7. december — opgørelse af valgte baltiske strømserier
+
+Den almindelige strømrapport tæller, hvor mange kystdelstimer der faktisk fik direkte verificeret strøm fra hver baltisk modeludgave i beregningen. Rapporten opgør også genafspillede timer i den godkendte historik ved prognosens start, når kilden er entydig. Timer med blandede kilder eller allerede komprimeret historik uden originalidentitet får ingen serieangivelse. Tallene er knyttet til den almindelige prognoses datasæt og reference. Faktisk observation i en udgivelse afventer.
+
 ## 7. december — kontrollér udløb for vejrarkivets fælles dele
 
 De to historiske vejrarkiver er gendannet i et isoleret GitHub-job med den samme fysiske fælleskopi. Den skrivefri arkivlæser kan særskilt kontrollere de aktuelle udløbsregler og læse fælleskopiens egne udløbsoplysninger fra det private lager. Samme kontrol opgør størrelsen af de identiske katalogdele uden at hente dem. Udløbsopslaget bruger den eksisterende Cloudflare-adgang i sit eget trin. Prøven består kun, hvis både udløbsreglerne og den genlæste arkivdel viser, at delen ikke har automatisk udløb. Prøven ændrer ingen lagerindstillinger eller arkivdele. Den faktiske aflæsning af udløbsreglerne afventer.

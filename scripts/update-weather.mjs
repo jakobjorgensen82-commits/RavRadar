@@ -112,7 +112,8 @@ import { OPEN_METEO_PART_COMPONENTS, OPEN_METEO_NATIVE_NEAREST_POLICIES, openMet
 import { preferQualifiedDmiComponentSource } from './lib/weather-component-selection.mjs';
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
 import {
-  observeLf7ReplayCurrentCollections, safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
+  createBalticCurrentSeriesObservation, observeBalticCurrentSeries, observeLf7ReplayCurrentCollections,
+  safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
   safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, shouldCompareCurrentHistoryPart, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
@@ -2173,6 +2174,7 @@ function scoreCoastalPartsRuntime(
   const sourceAgeRows = [];
   const currentInputTraceRows = [];
   const currentHistoryComparison = [];
+  const balticCurrentSeries = createBalticCurrentSeriesObservation();
   const waterTemperatureEligibility = [];
   const lf7HistoryZones = RAVSCORE_CURRENT_TRACE_PATH
     ? Object.entries(contract?.zones ?? {}).filter(([zoneId]) => lf7WaterOnlyZone(zoneId))
@@ -2867,6 +2869,8 @@ function scoreCoastalPartsRuntime(
         ? scores.find(score => score?.time === partForecastStartAt) ?? null
         : null;
       if (RAVSCORE_CURRENT_TRACE_PATH) {
+        observeBalticCurrentSeries(balticCurrentSeries, { referenceAt: partForecastStartAt,
+          hourly: recovery.hourly, scores, stateRows: ravScoreState.rows, recoverySources });
         const publicContext = scoreTraceHour?.ravScoreModel?.publicContext ?? null;
         const waders = scoreTraceHour?.ravScoreModel?.modes?.waders ?? null;
         const beach = scoreTraceHour?.ravScoreModel?.modes?.beach ?? null;
@@ -3222,6 +3226,7 @@ function scoreCoastalPartsRuntime(
       componentStageSummary,
       rows: currentInputTraceRows,
       currentHistoryComparison,
+      balticCurrentSeries,
       waterTemperatureEligibility,
       sourceAgeComparison: safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRows: sourceAgeRows }),
       lf7CurrentHistory: summarizeLf7CurrentHistory(lf7ExpectedHistoryParts, lf7ObservedHistoryParts),
@@ -4889,7 +4894,7 @@ if (RAVSCORE_CURRENT_TRACE_PATH) {
   }
   await fs.writeFile(
     RAVSCORE_CURRENT_TRACE_PATH,
-    `${JSON.stringify(coastalPartScoreBuild.currentInputTrace, null, 2)}\n`,
+    `${JSON.stringify({ ...coastalPartScoreBuild.currentInputTrace, datasetId: output.datasetId }, null, 2)}\n`,
   );
 }
 output.coastalParts = coastalPartScoreBuild?.integratedRuntime
