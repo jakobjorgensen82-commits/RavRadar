@@ -254,33 +254,49 @@ function sameQueuedSourceValidation(queued, active) {
     && queued.path === PR_SOURCE_VALIDATION && isDeepStrictEqual(identity(queued), identity(active));
 }
 
-async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, getJson}) {
+async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, getJson, reportCensus}) {
   const hold = reason => ({status: 'HOLD', reason});
+  const incomplete = category => {
+    reportCensus(category);
+    return hold('incomplete-reader-inventory');
+  };
   const actions = '/repos/' + repository + '/actions';
   const requests = await Promise.all(ACTIVE_ACTIONS_STATES.map(async status => ({
     status, data: await getJson(actions + '/runs?status=' + status + '&per_page=100'),
   })));
   const runs = new Map();
+  const completedTransitions = new Set();
   let censusChanged = false;
   let ownerPageIncomplete = false;
   for (const {status, data} of requests) {
     if (!Array.isArray(data?.workflow_runs) || !Number.isSafeInteger(data.total_count)
         || data.total_count < 0 || data.total_count > 100 || data.workflow_runs.length > 100) {
-      return hold('incomplete-reader-inventory');
+      return incomplete('status-page-shape');
     }
     if (data.total_count !== data.workflow_runs.length) censusChanged = true;
     if (status === 'in_progress') ownerPageIncomplete = data.total_count > data.workflow_runs.length;
     for (const run of data.workflow_runs) {
-      if (!Number.isSafeInteger(run?.id) || run.id < 1 || run.status !== status
-          || run.conclusion !== null || run.repository?.full_name !== repository
+      if (!Number.isSafeInteger(run?.id) || run.id < 1 || run.repository?.full_name !== repository
           || typeof run.path !== 'string' || !/^\.github\/workflows\/[a-zA-Z0-9_.-]+\.ya?ml$/.test(run.path)
           || typeof run.head_branch !== 'string' || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')
           || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) {
-        return hold('incomplete-reader-inventory');
+        return incomplete('status-row-identity');
       }
+      if (completedTransitions.has(run.id)) return incomplete('duplicate-status-row');
+      if (run.status !== status) {
+        if (runs.has(run.id)) return incomplete('duplicate-status-row');
+        if (run.id === ownerRunId || run.status !== 'completed'
+          || typeof run.conclusion !== 'string' || run.conclusion === '') return incomplete('status-row-state');
+        // Only a completed non-owner row may be left out of the first census.
+        // A positively active reader or a duplicate can never take this exit.
+        completedTransitions.add(run.id);
+        censusChanged = true;
+        continue;
+      }
+      if (run.conclusion !== null) return incomplete('status-row-state');
       const existing = runs.get(run.id);
       if (existing) {
-        if (!sameQueuedSourceValidation(existing, run)) return hold('incomplete-reader-inventory');
+        if (!sameQueuedSourceValidation(existing, run)) return incomplete('duplicate-status-row');
         censusChanged = true;
       }
       runs.set(run.id, run);
@@ -319,26 +335,28 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
 
 // Under the production lock, only a fully clear new census can resolve a
 // transient count or status-page inconsistency with no known reader conflict.
-export async function readRawCacheReaderActivity({repository, sourceHead, ownerRunId, getJson}) {
+export async function readRawCacheReaderActivity({repository, sourceHead, ownerRunId, getJson, reportCensus = () => {}}) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? '')
       || !/^[a-f0-9]{40}$/.test(sourceHead ?? '')
       || !Number.isSafeInteger(ownerRunId) || ownerRunId < 1 || typeof getJson !== 'function') {
     throw new Error('RAW_CACHE_READER_ACTIVITY_INVALID');
   }
-  const scope = {repository, sourceHead, ownerRunId, getJson};
+  const scope = {repository, sourceHead, ownerRunId, getJson, reportCensus};
   const first = await readRawCacheReaderCensus(scope);
   if (first.status !== 'CENSUS_CHANGED') return first;
+  reportCensus('status-pages-changed');
+  await new Promise(resolve => setTimeout(resolve, 750));
   const updated = await readRawCacheReaderCensus(scope);
-  return updated.status === 'CENSUS_CHANGED'
-    ? {status: 'HOLD', reason: 'incomplete-reader-inventory'}
-    : updated;
+  if (updated.status !== 'CENSUS_CHANGED') return updated;
+  reportCensus('status-pages-still-inconsistent');
+  return {status: 'HOLD', reason: 'incomplete-reader-inventory'};
 }
 
 // The caller supplies the locked, authenticated protected B/S and the full
 // stock on exact main. The shared production lock is required for admission;
 // this metadata census does not reserve cache entries or give write authority.
 export async function readRawCacheProtection({inventory, boundary, repository, sourceHead, ownerRunId, getJson,
-  restoredSuccessor}) {
+  restoredSuccessor, reportCensus}) {
   const hold = reason => ({complete: false, reason, caches: []});
   const rows = completeCacheInventory(inventory);
   const boundHandoff = isAuthenticatedRawRotationHandoff(restoredSuccessor)
@@ -348,7 +366,7 @@ export async function readRawCacheProtection({inventory, boundary, repository, s
   if (boundary.datasetId === WEATHER_STATE_EPOCH_ORIGINAL_DATASET) {
     return hold('legacy-exact-raw-request-admissible');
   }
-  const activity = await readRawCacheReaderActivity({repository, sourceHead, ownerRunId, getJson});
+  const activity = await readRawCacheReaderActivity({repository, sourceHead, ownerRunId, getJson, reportCensus});
   if (activity.status !== 'CLEAR') return hold(activity.reason);
 
   // The fixed exact keys are already declared in these checked-out workflows.
@@ -541,7 +559,8 @@ export async function closeRawCacheOverlapFromHandoff({bytes, scope, githubToken
     }
     const {inventory} = snapshot;
     return {inventory, protection: await readRawCacheProtection({inventory, boundary, repository,
-      sourceHead, ownerRunId, getJson, restoredSuccessor})};
+      sourceHead, ownerRunId, getJson, restoredSuccessor,
+      reportCensus: category => console.error('RAW_CACHE_READER_CENSUS ' + category)})};
   };
   const options = {repository, githubToken, readSnapshot, verifyOwner, current, restoredSuccessor, retained, request};
   const {retired, lastDecision} = savedCoverage

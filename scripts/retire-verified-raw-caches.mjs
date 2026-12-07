@@ -261,9 +261,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     requireScope(process.argv.length === 3);
     await main(process.argv[2], process.env);
   } catch (error) {
-    console.error('RAW_CACHE_ROTATION_SAME_RUN_REFUSED');
-    if (REPORTABLE_EVIDENCE_ERRORS.has(error?.message)) {
-      console.error('RAW_CACHE_ROTATION_EVIDENCE_REFUSED ' + error.message);
+    if (error?.message === 'RAW_ROTATION_DECISION_HELD') {
+      console.error('RAW_CACHE_ROTATION_HELD_VERIFIED_SAME_RUN');
+    } else {
+      console.error('RAW_CACHE_ROTATION_SAME_RUN_REFUSED');
+      if (REPORTABLE_EVIDENCE_ERRORS.has(error?.message)) {
+        console.error('RAW_CACHE_ROTATION_EVIDENCE_REFUSED ' + error.message);
+      }
     }
     process.exitCode = 2;
   }

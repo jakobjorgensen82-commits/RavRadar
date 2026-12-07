@@ -158,6 +158,7 @@ export function requireRawRotationDecision(bytes, scope, privateProofSha256) {
   requireEvidence(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 1024);
   const decision = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
   const expected = projectRawRotationDecision(scope, privateProofSha256, decision);
-  requireEvidence(isDeepStrictEqual(expected, decision) && decision.status === 'READY');
+  requireEvidence(isDeepStrictEqual(expected, decision));
+  if (decision.status === 'HOLD') throw new Error('RAW_ROTATION_DECISION_HELD');
   return decision;
 }
