@@ -1,3 +1,7 @@
+## 7. december — én verificeret fælleskopi af en vejrarkivdel
+
+En lokal kandidat klargør en særskilt, manuelt startet arbejdsgang til at gemme én fælleskopi fra de to historiske vejrarkiver. Katalogerne, den gennemførte gendannelsesprøve, de eksisterende lagerreserver, delens længde og SHA-256 skal stemme. Prøven vælger den mindste fælles del, og et nyt forsøg kontrollerer samme faste nøgle. Den nye del oprettes kun, hvis pladsen er målt og nøglen er tom. Signeret genlæsning og afvist anonym adgang kræves før en kvittering. Begge oprindelige kataloger og alle arkivdele bevares. Læsning alene bruger fortsat sin eksisterende arbejdsgang.
+
 ## 7. december — mål bytes til den manglende arkivrest
 
 Den skrivefri sammenligning af #429 med det forseglede #428-arkiv måler også den samlede rå størrelse og den faktiske gzip-størrelse for de originale #429-medlemmer, der afviger eller mangler. Gzip-målet omfatter medlemslisten i det eksisterende pakkeformat. En eventuel kryptering kommer oveni. Sammenligningen afgiver kun status og samlede tal. Rotation kræver stadig bevis for, at alle #429-medlemmer er bevaret.

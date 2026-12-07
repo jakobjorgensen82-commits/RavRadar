@@ -1551,3 +1551,23 @@ test('paired October catalog read uses exact receipts with split credentials and
   assert.match(job.slice(read), /if: always\(\)\n\s+run: rm -f -- "\$\{RUNNER_TEMP:\?\}\/ravradar-historical-paired-epoch-locators\.json"/);
   assert.doesNotMatch(workflow, /actions\/(?:cache|upload-artifact)|supabase db|wrangler deploy|(?:contents|actions|pages|id-token): write/);
 });
+
+test('one historical keeper is a separately authorized production writer', async () => {
+  const pull = file => fs.promises.readFile(new URL('../.github/workflows/' + file, import.meta.url), 'utf8');
+  const write = (await pull('store-one-paired-weather-epoch-part.yml')).replace(/\r\n/g, '\n');
+  const read = await pull('read-paired-weather-epoch-catalogs.yml');
+  const job = auditWorkflowJob(write, 'store-paired-keeper');
+  assert.match(write, /group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(job, /github\.ref == 'refs\/heads\/main' && inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER'/);
+  assert.match(job, /fetch-depth: 0\n          persist-credentials: false/);
+  assert.match(job, /test "\$EXPECTED_MAIN_HEAD" = "\$GITHUB_SHA"/);
+  assert.match(job, /test "\$SOURCE_REQUIRED" = false\n\s+node scripts\/audit-saved-weather-inputs\.mjs paired-epoch-keeper-authorize/);
+  const mutation = job.indexOf('name: Store and verify one immutable shared part');
+  assert.ok(mutation > 0);
+  assert.doesNotMatch(job.slice(0, mutation), /secrets\./);
+  assert.match(job.slice(mutation), /audit-saved-weather-inputs\.mjs paired-epoch-keeper\n/);
+  assert.match(job.slice(mutation), /if: always\(\)\n\s+run: rm -f -- "\$\{RUNNER_TEMP:\?\}\/ravradar-historical-paired-epoch-keeper-locators\.json"/);
+  assert.doesNotMatch(job.slice(mutation), /GITHUB_TOKEN|SUPABASE_/);
+  assert.doesNotMatch(write, /actions\/(?:cache|upload-artifact)|supabase db|wrangler deploy|(?:contents|actions|pages|id-token): write/);
+  assert.doesNotMatch(read, /keeper|STORE-ONE|ravradar-weather-production-v2\n  queue/);
+});

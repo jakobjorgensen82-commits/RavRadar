@@ -2655,3 +2655,104 @@ test('WAM245 metadata: normal CLI rejects mixed scopes before credentials or loc
     assert.equal(child.stderr.trim(),'SAVED_WEATHER_INPUT_AUDIT_FAILED_CLOSED');
   }
 });
+
+test('one historical epoch keeper checks fresh reservations and resumes only its fixed key', async () => {
+  const { storeOneHistoricalEpochKeeper } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const { sharedWeatherEpochPartPath } = await import('./weather-state-epoch.mjs');
+  const part = Buffer.from('real keeper fixture payload');
+  const digest = crypto.createHash('sha256').update(part).digest('hex');
+  const largerDigest = crypto.createHash('sha256').update('large fixture descriptor').digest('hex');
+  const largerBytes = 24 * 1024 * 1024;
+  const stockWithLimitedRoom = 1_979_389_847;
+  const headroom = 1_999_950_848 - stockWithLimitedRoom;
+  assert.ok(part.length <= headroom && largerBytes > headroom);
+  const archives = ['c'.repeat(64), 'd'.repeat(64)].map(archiveId => ({ pin: { archiveId }, parts: [
+    { path: `bundles/sha256/${archiveId}/part-000-${largerDigest}.json.gz.part`, sha256: largerDigest, bytes: largerBytes },
+    { path: `bundles/sha256/${archiveId}/part-001-${digest}.json.gz.part`, sha256: digest, bytes: part.length },
+  ] }));
+  const originals = archives.map(row => row.parts[1].path);
+  const keeper = sharedWeatherEpochPartPath(digest);
+  const root = '/' + policy.bucketId;
+  const missing = () => new Response('<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>',
+    { status: 404, headers: { 'content-type': 'application/xml' } });
+  function session({ initial = null, stock = 1_929_389_847, badSource = false, publicKeeper = false,
+    losePutResponse = false, journal = null } = {}) {
+    let current = initial;
+    const calls = [];
+    const store = () => storeOneHistoricalEpochKeeper({ archives, accountId: 'a'.repeat(32),
+      accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret', delayImpl: async () => {},
+      async fetchImpl(url, request) {
+        const target = new URL(url), headers = new Headers(request.headers), signed = headers.has('authorization');
+        const object = target.pathname.slice(root.length + 1);
+        assert.equal(target.hostname, 'a'.repeat(32) + '.eu.r2.cloudflarestorage.com');
+        assert.equal(request.redirect, 'manual');
+        calls.push([request.method, object, signed]);
+        if (request.method === 'HEAD') {
+          assert.ok(!object || object === keeper);
+          assert.ok(signed);
+          return new Response(null, { status: object === keeper && !current ? 404 : 200 });
+        }
+        if (request.method === 'PUT') {
+          assert.equal(object, keeper);
+          assert.ok(signed);
+          assert.equal(headers.get('if-none-match'), '*');
+          assert.deepEqual(request.body, part);
+          if (current) return new Response(null, { status: 412 });
+          current = Buffer.from(request.body);
+          if (losePutResponse) throw new Error('test interrupted after accepted PUT');
+          return new Response(null, { status: 201 });
+        }
+        assert.equal(request.method, 'GET');
+        assert.equal(request.body, undefined);
+        if (!object) {
+          assert.ok(signed);
+          assert.equal(target.searchParams.get('list-type'), '2');
+          return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>existing-stock</Key><Size>${stock}</Size></Contents></ListBucketResult>`);
+        }
+        if (object === 'operational-evidence/weather-archive-upload/v1.json'
+          || object === 'operational-evidence/compact-progress-preservation/v1/catalog.json') {
+          assert.ok(signed);
+          return journal && object.includes('weather-archive-upload')
+            ? new Response(JSON.stringify(journal), { headers: { etag: '"fixture"' } }) : missing();
+        }
+        assert.ok(object === keeper || originals.includes(object), 'The larger match must never be read or written by this first proof');
+        if (signed) {
+          if (object === keeper) return current ? new Response(current) : missing();
+          return new Response(badSource && object === originals[1] ? Buffer.alloc(part.length, 42) : part);
+        }
+        assert.equal(headers.get('range'), 'bytes=0-0');
+        return new Response(null, { status: object === keeper && publicKeeper ? 206 : 403 });
+      },
+    });
+    return { store, calls };
+  }
+  const healthy = session({ stock: stockWithLimitedRoom });
+  assert.deepEqual(await healthy.store(), { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: part.length, created: true });
+  const put = healthy.calls.findIndex(([method]) => method === 'PUT');
+  for (const original of originals) assert.ok(healthy.calls.slice(0, put).some(([m, key, signed]) => m === 'GET' && key === original && signed));
+  assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('weather-archive-upload')));
+  assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('compact-progress-preservation')));
+  assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key === ''));
+  assert.deepEqual(await healthy.store(), { status: 'HISTORICAL_EPOCH_KEEPER_VERIFIED', bytes: part.length, created: false });
+  assert.equal(healthy.calls.filter(([method]) => method === 'PUT').length, 1);
+
+  const full = session({ stock: 1_999_950_848 });
+  await assert.rejects(full.store(), /safety ceiling/);
+  assert.ok(!full.calls.some(([method]) => method === 'PUT'));
+  const reserved = session({ journal: { kind: 'RAVRADAR_PRIVATE_WEATHER_ARCHIVE_UPLOAD_V1',
+    revision: 'a'.repeat(36), pending: [
+      { path: 'bundles/sha256/' + 'e'.repeat(64) + '.json.gz', bytes: 40_000_000 },
+      { path: 'bundles/sha256/' + 'f'.repeat(64) + '.json.gz', bytes: 35_000_000 },
+    ] } });
+  await assert.rejects(reserved.store(), /safety ceiling/);
+  assert.ok(!reserved.calls.some(([method]) => method === 'PUT'));
+  const unknown = session({ badSource: true });
+  await assert.rejects(unknown.store(), /HISTORICAL_EPOCH_KEEPER_DIGEST/);
+  assert.ok(!unknown.calls.some(([method]) => method === 'PUT'));
+  const publiclyReadable = session({ initial: part, publicKeeper: true });
+  await assert.rejects(publiclyReadable.store(), /HISTORICAL_EPOCH_KEEPER_PRIVACY/);
+  assert.ok(!publiclyReadable.calls.some(([method]) => method === 'PUT'));
+  const interrupted = session({ losePutResponse: true });
+  assert.equal((await interrupted.store()).created, false);
+  assert.ok(interrupted.calls.filter(([method]) => method === 'PUT').every(([, object]) => object === keeper));
+});
