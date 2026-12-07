@@ -276,6 +276,9 @@ const CURRENT_HISTORY_COMPARISON_PARTS = new Set([
   'dk-b03-04-national-part-03',
   'dk-b03-04-national-part-04',
   'dk-b03-07-national-part-02',
+  'dk-b10-21-national-part-01',
+  'dk-b10-21-national-part-02',
+  'dk-b10-21-national-part-03',
 ]);
 const RAVSCORE_CURRENT_TRACE_PART_IDS = new Set(
   (process.env.RAVSCORE_CURRENT_TRACE_PART_IDS ?? '')

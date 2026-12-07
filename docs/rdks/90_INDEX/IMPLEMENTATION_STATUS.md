@@ -1,3 +1,9 @@
+## 7. december — afgrænset strømhistorik ved Bornholm
+
+Den kontrollerede udgivelse #471 viste 36 af 48 strømhistoriktimer i Bornholm sydøst og Dueodde ved prognosens start. Senere i samme prognose havde Dueodde Strand fuld historik, mens Balka Strand stadig kunne være zonens bedste kystdel og begrænsede den viste historik. Den observation afgrænser, hvilken kystdel der skal undersøges.
+
+Den almindelige vejrberegning genbruger sin eksisterende private observation for Balka Strand, Dueodde Strand og Aarsdale Strand. Den gemmer tidspunkt, status og godkendt kildekategori, så samme prognosetime kan sammenholdes mellem to kørsler. Det giver et grundlag for at kontrollere, hvilken prøve der mangler, før kildekæden ændres.
+
 ## 7. december — vandstandsprioritering ved en normal modelovergang
 
 Vejrkørsel #471 blev offentliggjort med ny strøm fra Østersøen. Før de fire yderste timer manglede vandstand i 1.404 af 23.940 zonetimer for hver jagtform. Den eksisterende plan for sene DMI-vandstandsfiler blev slået fra, fordi kørslen byggede videre på en anden, verificeret modelversion. DMI havde et komplet katalog. RavRadar nåede ikke de relevante filer inden for tidsbudgettet.
