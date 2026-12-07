@@ -13,6 +13,10 @@ import * as directWaterAdapter from './lib/ravscore-production-adapters.mjs';
 import { B358_ARTIFACT, createB358ArtifactFetch, projectSourcePairs, qualifyLf7Reconstruction,
   projectSibirienDirectWater, b412CopernicusTemperature, b412OpenMeteoTemperature, readB412TemperatureBankMetadata } from './audit-b358-water-level-trend.mjs';
 
+const currentSavedWeatherAuditSource = () => fs.readFileSync(
+  new URL('../.github/workflows/audit-saved-weather-inputs.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const auditWorkflowJob = (workflow, id) => workflow.split('\n  ' + id + ':\n')[1]?.split(/\n  [\w-]+:\n/)[0];
+
 const b272WorkflowReview = Object.freeze({"after":{"bytes":50595,"sha256":"27199a1f676e48c458ba3540d84172b0d381aa7045b9973a73e7bcf4f3786e8b"},"before":{"bytes":45655,"sha256":"96c5f679fad34027b162d7abae8b05ed37cccf71db328447dba34a1fef5bf7f8"},"input":"      water_level_basis_272_only:\n        description: \"Fixed B272 WL provenance metadata only; one archived artifact, no providers or production\"\n        required: false\n        default: false\n        type: boolean\n\n","job":{"bytes":4582,"sha256":"924dc719b9cbfefc9916e532c3ec58a4ec9eb74906d1c9a29bac450ef773197c"},"ifPairs":[["    if: inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true)","    if: inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true))"],["    if: inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true","    if: inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true)"],["    if: inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true","    if: inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true)"]]});
 function beforeB272WaterLevelWorkflow(value){
   const sha=value=>crypto.createHash('sha256').update(value).digest('hex'),r=b272WorkflowReview;
@@ -570,8 +574,8 @@ test('fixed B272 artifact pins and read-only callback reject changes before down
 });
 
 test('B272 workflow accepts the hosted omission of empty inputs and rejects any other active request',()=>{
-  const y=fs.readFileSync(new URL('../.github/workflows/audit-saved-weather-inputs.yml',import.meta.url),'utf8');
-  const block=y.slice(y.indexOf('  water-level-basis-272:'));
+  const y=currentSavedWeatherAuditSource();
+  const block=auditWorkflowJob(y,'water-level-basis-272');
   const match=block.match(/node --input-type=module <<'NODE'\n([\s\S]*?)\n          NODE\n/);
   assert(match,'B272 hosted input control');
   const script=match[1];
@@ -608,8 +612,8 @@ test('B272 workflow keeps its archived52d reader, original audit jobs and only t
     assert.throws(()=>beforeVoersaaWaterTrace(changed),/VOERSAA_WHOLE_WORKFLOW_INPUT_CHANGED/);
   }
   // Current metadata admission, main/source gates, credentials and no-write scope stay raw.
-  const y=await fs.promises.readFile(new URL('../.github/workflows/audit-saved-weather-inputs.yml',import.meta.url),'utf8');
-  const block=y.slice(y.indexOf('  water-level-basis-272:'));
+  const y=currentSavedWeatherAuditSource();
+  const block=auditWorkflowJob(y,'water-level-basis-272');
   assert.match(y,/permissions:\n  contents: read\n  actions: read\n  pull-requests: read/);
   assert.doesNotMatch(y,/(?:contents|actions|pull-requests|pages|id-token): write/);
   for(const exact of ['test "$GITHUB_EVENT_NAME" = workflow_dispatch','test "$GITHUB_REF" = refs/heads/main',
@@ -1217,8 +1221,8 @@ test('B411 Dokkedal checks paired public water and reports only the qualified al
   publicHours.set(h3, { waterLevelCm: -300, waterLevelTrendCm3h: null });
   assert.throws(() => auditB411WaterSourceSupport(input), /SEALED_B374_ROUTE_MISMATCH/);
 
-  const workflow = await fs.promises.readFile(new URL('../.github/workflows/audit-saved-weather-inputs.yml', import.meta.url), 'utf8');
-  const block = workflow.split('\n  water-source-support-374:')[1];
+  const workflow = currentSavedWeatherAuditSource();
+  const block = auditWorkflowJob(workflow, 'water-source-support-374');
   const confirmation = 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT';
   const runnerCommand = 'node scripts/audit-b358-water-level-trend.mjs --b411-dokkedal';
   assert.ok(block?.includes(`inputs.confirmation == '${confirmation}'`));
@@ -1389,8 +1393,8 @@ test('B374 local CLI returns one fixed failure and before acquiring any contents
 }
 
 test('B374 admits only its fixed read-only workflow job and preserves previous audit selectors', async () => {
-  const workflow = await fs.promises.readFile(new URL('../.github/workflows/audit-saved-weather-inputs.yml', import.meta.url), 'utf8');
-  const block = workflow.split('\n  water-source-support-374:')[1];
+  const workflow = currentSavedWeatherAuditSource();
+  const block = auditWorkflowJob(workflow, 'water-source-support-374');
   assert.match(block, /inputs\.confirmation == 'READ-B374-ROMO-WATER-SOURCE-SUPPORT'/);
   assert.match(block, /node scripts\/audit-b358-water-level-trend\.mjs --b374/);
   assert.doesNotMatch(block, /actions\/cache|secrets: inherit|gh workflow run|--publish|\/logs|(?:contents|actions|pages|id-token): write/);
@@ -1474,12 +1478,12 @@ test('B412 verifies selected bank bytes and only the existing read-only archive 
     await fs.promises.writeFile(file, bytes);
     await assert.rejects(readB412TemperatureBankMetadata(file, marker, names), /B412_PACK_CHECKSUM/);
   } finally { await fs.promises.unlink(file); await fs.promises.rmdir(folder); }
-  const workflow = await fs.promises.readFile(new URL('../.github/workflows/audit-saved-weather-inputs.yml', import.meta.url), 'utf8');
+  const workflow = currentSavedWeatherAuditSource();
   const confirmation = 'READ-B412-SST-SOURCE-CATEGORIES';
   for (const job of ['audit', 'component-summary', 'voersaa-water-trace', 'water-level-basis-272']) {
     assert.ok(workflow.split('\n  ' + job + ':\n')[1]?.split('\n')[0].includes(`inputs.confirmation != '${confirmation}'`));
   }
-  const block = workflow.split('\n  water-source-support-374:')[1];
+  const block = auditWorkflowJob(workflow, 'water-source-support-374');
   const call = block.indexOf('node scripts/audit-b358-water-level-trend.mjs --b412-sst');
   const proof = block.indexOf('test "$SOURCE_REQUIRED" = false');
   assert.ok(proof >= 0 && proof < call && call < block.indexOf('WEATHER_PROGRESS_MASTER_SECRET:'));
@@ -1495,4 +1499,29 @@ test('accepted DMI original audit only publishes after its final live main check
   const upload = job.indexOf('uses: actions/upload-artifact@v7');
   assert.ok(check > 0 && upload > check);
   assert.match(job.slice(check, upload), /if: always\(\) && steps\.main-current\.outcome == 'success'/);
+});
+
+test('compact overlap is a manual exclusive exact restore with credentials limited to one read step', async () => {
+  const workflow = currentSavedWeatherAuditSource();
+  const confirmation = 'READ-COMPACT-429-ARCHIVE-428-OVERLAP';
+  const block = id => auditWorkflowJob(workflow, id);
+  for (const id of ['audit', 'component-summary', 'voersaa-water-trace', 'water-level-basis-272']) {
+    assert.ok(block(id)?.split('\n')[0].includes(`inputs.confirmation != '${confirmation}'`));
+  }
+  const job = block('compact-archive-overlap');
+  assert.ok(job?.startsWith(`    if: inputs.confirmation == '${confirmation}'`));
+  assert.match(workflow, /group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(job, /timeout-minutes: 7/);
+  assert.match(job, /uses: actions\/checkout@v7\n        with:\n          fetch-depth: 0\n          persist-credentials: false/);
+  assert.match(job, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
+  assert.match(job, /uses: actions\/cache\/restore@v6/);
+  assert.match(job, /fail-on-cache-miss: true/);
+  assert.doesNotMatch(job, /restore-keys|cache\/save|actions\/upload-artifact|(?:contents|actions|pages|id-token): write/);
+  const authority = job.indexOf('compact-archive-overlap-authorize');
+  const proof = job.indexOf('test "$COMPACT_SOURCE_REQUIRED" = false');
+  const exactHit = job.indexOf('test "$COMPACT_CACHE_HIT" = true');
+  const privateRead = job.indexOf('    timeout-minutes: 4');
+  assert.ok(authority > 0 && authority < proof && proof < exactHit && exactHit < privateRead);
+  assert.doesNotMatch(job.slice(0, privateRead), /secrets\./);
+  assert.match(job.slice(privateRead), /audit-saved-weather-inputs\.mjs compact-archive-overlap\n/);
 });

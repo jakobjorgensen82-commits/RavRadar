@@ -12,7 +12,11 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   measureSavedCurrentContexts, measureSavedNativeProofAvailability, withoutSavedAuditSecrets,
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
-  CURRENT586_CACHED_ORIGINAL_AUDIT } from './audit-saved-weather-inputs.mjs';
+  CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
+  verifyCompact429ArchiveSource } from './audit-saved-weather-inputs.mjs';
+import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
+import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+  readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { cachedCoherentOriginalFailureCode } from './lib/prove-cached-coherent-current-originals.mjs';
 import {VOERSAA_WATER_TRACE_TARGETS,VOERSAA_WATER_TRACE_CONTRACTS,VOERSAA_WATER_TRACE_TIMES,openVoersaaWaterTrace,sealVoersaaWaterTrace,validateVoersaaWaterTraceReport,sealVoersaaWaterTraceForRecipient,openVoersaaWaterTraceForRecipient,VOERSAA_WATER_TRACE_RECIPIENT_SPKI_SHA256} from './lib/voersaa-water-level-trace.mjs';
 import {buildWaterSourceForecastIndex,applyWaterSourceRouting,packWaterSourceForecastContinuity} from './lib/water-source-forecast-routing.mjs';
@@ -49,6 +53,86 @@ const encryptionKey = Buffer.alloc(32, 52).toString('base64');
 const repository = 'owner/synthetic';
 const progressSource = '123456-1';
 const progressCacheKey = `weather-private-progress-encrypted-v2-Linux-main-${progressSource}`;
+
+test('compact archive comparison requires the exact original path, length and digest', () => {
+  const member = (relativePath, bytes, sha256) => ({ relativePath, bytes, sha256 });
+  const members = [member('same', 2, 'a'), member('length', 4, 'b'), member('content', 5, 'c'), member('absent', 2, 'd')];
+  const inventory = files => new Map(files.map(file => [file.relativePath, file]));
+  const archive = inventory([members[0], member('length', 5, 'b'), member('content', 5, 'd'), member('renamed', 2, 'd')]);
+  assert.deepEqual(compactArchiveMemberCounts(members, archive), { total: 4, identical: 1, different: 2, absent: 1 });
+  assert.deepEqual(compactArchiveMemberCounts(members, inventory([...members, member('extra', 1, 'e')])),
+    { total: 4, identical: 4, different: 0, absent: 0 });
+  assert.throws(() => compactArchiveMemberCounts([], archive), /COMPACT_OVERLAP_EMPTY_MEMBERS/);
+});
+
+test('compact #429 lookup binds the exact completed producer job and cache before access', async () => {
+  const pin = COMPACT_429_ARCHIVE_428, source = '/actions/runs/' + pin.runId + '/attempts/1';
+  const repository = { full_name: pin.repository };
+  const stock = { total_count: 1, actions_caches: [{ id: pin.cacheId, key: pin.key, ref: 'refs/heads/main',
+    version: 'a'.repeat(64), size_in_bytes: pin.archiveBytes, created_at: pin.createdAt }] };
+  const run = { id: Number(pin.runId), run_attempt: 1, path: '.github/workflows/run-current-weather-once.yml',
+    head_branch: 'main', head_sha: pin.producerHead, repository, head_repository: repository,
+    status: 'completed', conclusion: 'success', event: 'workflow_dispatch' };
+  const uploader = { name: 'Save only the authenticated encrypted private weather snapshot', number: 163,
+    started_at: '2026-11-30T15:12:52Z', completed_at: '2026-11-30T15:13:15Z',
+    status: 'completed', conclusion: 'success' };
+  const job = { id: pin.producerJobId, name: DMI_PRODUCER_JOB, run_id: Number(pin.runId), run_attempt: 1,
+    head_sha: pin.producerHead, head_branch: 'main', steps: [uploader] };
+  const transport = ({ cacheId = pin.cacheId, head = pin.producerHead, upload = true } = {}) => async route => {
+    const base = '/repos/' + pin.repository;
+    if (route === base + '/actions/caches?ref=refs%2Fheads%2Fmain&per_page=100&key=' + pin.key)
+      return { ...stock, actions_caches: [{ ...stock.actions_caches[0], id: cacheId }] };
+    if (route === base + source) return { ...run, head_sha: head };
+    assert.equal(route, base + source + '/jobs?per_page=100');
+    return { total_count: 1, jobs: [{ ...job, steps: upload ? [uploader] : [] }] };
+  };
+  await verifyCompact429ArchiveSource({ getJson: transport() });
+  await assert.rejects(verifyCompact429ArchiveSource({ getJson: transport({ cacheId: 11308938094 }) }), /CACHE_UNPROVED/);
+  await assert.rejects(verifyCompact429ArchiveSource({ getJson: transport({ head: 'b'.repeat(40) }) }), /PRODUCER_UNPROVED/);
+  await assert.rejects(verifyCompact429ArchiveSource({ getJson: transport({ upload: false }) }), /PRODUCER_UNPROVED/);
+});
+
+test('sealed #428 read rejects incomplete or damaged archives before consuming private bytes', async () => {
+  const digest = '0'.repeat(64);
+  const catalogue = { kind: 'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS', schemaVersion: 1,
+    snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, originalBaselineBundle: digest, cipherSha256: digest,
+    cipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, members: 7111,
+    parts: [50_000_000, 50_000_000, 50_000_000, 46_327_382].map(bytes => ({ bytes, sha256: digest })),
+    confirmedParts: 3, sealed: false };
+  let partReads = 0;
+  const refuse = record => readSealedLegacyCompactProgress({
+    readCatalog: async () => ({ bytes: Buffer.from(JSON.stringify(record)), etag: '"archive-etag"' }),
+    readPart: async () => { partReads += 1; return { bytes: Buffer.from('not an archive part') }; },
+  }, () => assert.fail('an unauthenticated part was consumed'));
+  await assert.rejects(refuse(catalogue), /LEGACY_COMPACT_PROGRESS_PRESERVATION_REFUSED/);
+  assert.equal(partReads, 0);
+  await assert.rejects(refuse({ ...catalogue, sealed: true, confirmedParts: 4 }), /LEGACY_COMPACT_PROGRESS_PRESERVATION_REFUSED/);
+  assert.equal(partReads, 1);
+});
+
+test('sealed #428 read checks complete original order and rejects a catalogue that moved', async () => {
+  const slab = Buffer.alloc(policy.maximumArchivePartBytes, 13);
+  const parts = [slab, slab, slab, slab.subarray(0, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES - 3 * slab.length)];
+  const whole = crypto.createHash('sha256');
+  const catalogue = { kind: 'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS', schemaVersion: 1,
+    snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, originalBaselineBundle: '0'.repeat(64),
+    cipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, members: 7111, confirmedParts: parts.length, sealed: true,
+    parts: parts.map(bytes => ({ bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') })) };
+  for (const part of parts) whole.update(part);
+  catalogue.cipherSha256 = whole.digest('hex');
+  for (const moved of [false, true]) {
+    let catalogueReads = 0;
+    const seen = [];
+    const result = readSealedLegacyCompactProgress({
+      readCatalog: async () => ({ bytes: Buffer.from(JSON.stringify(catalogue)),
+        etag: moved && ++catalogueReads === 2 ? '"second"' : '"first"' }),
+      readPart: async index => ({ bytes: parts[index] }),
+    }, bytes => { seen.push(bytes.length); });
+    if (moved) await assert.rejects(result, /LEGACY_COMPACT_PROGRESS_PRESERVATION_REFUSED/);
+    else assert.equal((await result).cipherSha256, catalogue.cipherSha256);
+    assert.deepEqual(seen, parts.map(part => part.length));
+  }
+});
 test('progress diagnostics expose only exact enumerated crypto and normal unpacker codes', () => {
   assert.equal(savedAuditProgressAuthenticationCode({ progressCode: 'BASELINE_MISMATCH', message: 'secret-error-canary' }), 'BASELINE_MISMATCH');
   for (const code of ['WEATHER_PACK_CP_INVENTORY_UNAVAILABLE', 'WEATHER_PACK_OM_BANK_HASH_INVALID',

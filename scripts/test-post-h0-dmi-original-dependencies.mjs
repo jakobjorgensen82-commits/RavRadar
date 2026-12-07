@@ -805,6 +805,12 @@ const POST_H0_FIXED_CLI_SOURCES=[
   'scripts/lib/native-original-continuity-successor-source.mjs',
   'scripts/lib/account-statistics-assistant-successor-source.mjs',
   'scripts/current-family-cold-start.mjs',
+  // The cold-start entry loads the compact archive budget even in ordinary
+  // fixture runs that never perform an R2 read.
+  'scripts/lib/operational-evidence-r2-slots.mjs',
+  'scripts/lib/legacy-compact-weather-progress.mjs',
+  'scripts/lib/private-weather-runtime-retirement.mjs',
+  'scripts/lib/r2-private-read-denial-storage.mjs',
   'scripts/lib/post-h0-dmi-original-dependencies.mjs',
   'scripts/check-native-identity-frozen-i71-source.mjs',
   'scripts/verify-native-sampling-identity-successor-plan.mjs',
