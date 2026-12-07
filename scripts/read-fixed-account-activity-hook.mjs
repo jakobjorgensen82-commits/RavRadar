@@ -1159,6 +1159,15 @@ export async function runFixedGuardedNoticeActivation({ env, accessToken, fetchI
     || typeof accessToken !== 'string' || !accessToken.trim())
     return { status: 'OWNER_REQUIRED' };
 
+  const deliveryRun = env.RAVRADAR_NOTICE_DELIVERY_RUN_ID;
+  const deliveryRunId = typeof deliveryRun === 'string' && /^[1-9][0-9]{0,15}$/.test(deliveryRun)
+    ? Number(deliveryRun) : NaN;
+  const deliveryRequired = 'ACCOUNT_NOTICE_ACTIVATION_DELIVERY_PROOF_REQUIRED';
+  if (!Number.isSafeInteger(deliveryRunId) || deliveryRunId >= currentRunId
+    || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
+    || typeof env.GITHUB_TOKEN !== 'string' || !env.GITHUB_TOKEN.trim())
+    return { status: deliveryRequired };
+
   try {
     const runId = sameRun ? currentRunId : Number(prior[1]);
     let proof;
@@ -1170,6 +1179,13 @@ export async function runFixedGuardedNoticeActivation({ env, accessToken, fetchI
       const readPrior = readProof ?? (await import('./lib/account-guarded-coverage-proof.mjs')).readVerifiedGuardedCoverageProof;
       proof = await readPrior({ runId, githubToken: env.GITHUB_TOKEN, fetchImpl });
       if (!validGuardedCoverageProof(proof, runId)) return { status: 'ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED' };
+    }
+    try {
+      const { readVerifiedInactivityTestDelivery } = await import('./lib/account-guarded-coverage-proof.mjs');
+      await readVerifiedInactivityTestDelivery({ runId: deliveryRunId, sourceHead: env.GITHUB_SHA,
+        githubToken: env.GITHUB_TOKEN, supabaseToken: accessToken, fetchImpl });
+    } catch {
+      return { status: deliveryRequired };
     }
     const hook = await readFixedAccountActivityHookProjection({ accessToken, fetchImpl });
     if (hook.status !== 'HOOK_ENABLED_EXPECTED') return { status: 'ACCOUNT_NOTICE_ACTIVATION_HOOK_UNVERIFIED' };

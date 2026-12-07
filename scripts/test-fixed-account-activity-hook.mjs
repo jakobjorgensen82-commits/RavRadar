@@ -678,7 +678,8 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.doesNotMatch(saveProof, /secrets\.|SUPABASE_ACCESS_TOKEN/);
   assert.match(enableNotices, /'notice-activation'[\s\S]+save_guarded_coverage.outcome == 'success'/);
   assert.match(enableNotices, /--activate-verified-notices/);
-  assert.ok(timeoutSeconds(enableNotices) > 9 * 5 + 6 * 12,
+  assert.ok(enableNotices.includes('RAVRADAR_NOTICE_DELIVERY_RUN_ID: ${{ inputs.notice_delivery_run_id }}'));
+  assert.ok(timeoutSeconds(enableNotices) > 9 * 5 + 6 * 12 + 3 * 10,
     'Enabling notices has a separate time budget for its verification');
   assert.ok(guardedSteps[1].includes("!startsWith(inputs.activity_hook_confirmation, 'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@')"));
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-guarded-coverage-start'"));
@@ -1224,6 +1225,7 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
     for (const scenario of ['positive', 'wrong-hook', 'ambiguous', 'queued-weather', 'changed-main', 'lost-ack',
       'changed-receipt', 'missing-fence', 'hidden-auth-transactions', 'resumed', 'resume-stale', 'resume-changed-at-write',
       'notices-verified', 'notices-readback-changed', 'notices-lost-ack', 'notices-main-changed',
+      'notices-missing-delivery', 'notices-delivery-other-head', 'notices-resume-unmatched-delivery',
       'notices-resume-already-enabled', 'notices-resume-partial', 'notices-resume-stale', 'notices-resume-off']) {
       const resume = scenario.startsWith('resume');
       const notices = scenario.startsWith('notices-');
@@ -1231,15 +1233,38 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
       const provisional = time('03');
       const recoveringNotices = scenario.startsWith('notices-resume');
       const state = { enabled: resume, writes: [], command: 'prepare', hookReads: 0, resumedAt: null };
+      const deliveryRun = 145;
+      const repository = { id: 1306858343, full_name: env.GITHUB_REPOSITORY };
+      const deliveryRunUrl = 'https://api.github.com/repos/' + repository.full_name + '/actions/runs/' + deliveryRun;
+      const activationRequests = [];
       let savedProof;
       const runEnv = { ...env, RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: resume ?
         'RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@' + (scenario === 'resume-stale' ? time('00') : provisional)
         : notices ? 'START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY'
           : env.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION };
       const fetchImpl = async (url, request) => {
+        if (state.command === 'activate') activationRequests.push(url);
         if (url.startsWith('https://api.github.com/')) {
           assert.equal(request.method, 'GET');
           assert.equal(request.headers.authorization, 'Bearer SYNTHETIC_GITHUB');
+          if (url === deliveryRunUrl) {
+            return Response.json({
+              id: deliveryRun, run_attempt: 1, event: 'workflow_dispatch', workflow_id: 416498759,
+              path: '.github/workflows/test-owner-notice-mail.yml', head_branch: 'main',
+              head_sha: scenario === 'notices-delivery-other-head' ? 'f'.repeat(40) : env.GITHUB_SHA,
+              repository, head_repository: repository, status: 'completed', conclusion: 'success',
+            });
+          }
+          if (url === deliveryRunUrl + '/attempts/1/jobs?per_page=100') {
+            return Response.json({ total_count: 1, jobs: [{
+              name: 'owner-probe', run_id: deliveryRun, run_attempt: 1, head_sha: env.GITHUB_SHA,
+              status: 'completed', conclusion: 'success', started_at: '2020-01-01T04:00:00Z',
+              completed_at: '2020-01-01T04:10:00Z', steps: [{
+                name: 'Open one fixed temporary owner window and remove only that probe',
+                number: 8, status: 'completed', conclusion: 'success',
+              }],
+            }] });
+          }
           if (url.endsWith('/git/ref/heads/main')) {
             const changed = scenario === 'changed-main' || (scenario === 'notices-main-changed' && state.command === 'activate');
             return Response.json({ ref: 'refs/heads/main', object: { type: 'commit', sha: changed ? 'f'.repeat(40) : env.GITHUB_SHA } });
@@ -1250,6 +1275,15 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
           if (url.endsWith('status=queued') && scenario === 'queued-weather')
             return Response.json({ total_count: 1, workflow_runs: [{ id: 148 }] });
           return Response.json({ total_count: 0, workflow_runs: [] });
+        }
+        if (url.includes('/analytics/endpoints/logs?')) {
+          assert.equal(request.method, 'GET');
+          assert.equal(request.headers.authorization, 'Bearer SYNTHETIC');
+          const providerSha256 = 'c'.repeat(64);
+          const sent = { kind: 'ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED', providerSha256, outcome: '' };
+          return Response.json({ result: scenario === 'notices-resume-unmatched-delivery' ? [sent] : [sent, {
+            kind: 'ACCOUNT_INACTIVITY_TEST_DELIVERY_SIGNATURE_VERIFIED', providerSha256, outcome: 'RETRY',
+          }] });
         }
         if (request.method === 'GET') {
           state.hookReads += 1;
@@ -1278,6 +1312,7 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
           assert.equal(notices, true);
           assert.equal(state.command, 'activate');
           assert.deepEqual(state.writes, ['arm', 'start']);
+          assert.ok(activationRequests.some(url => url.includes('/analytics/endpoints/logs?')));
           assert.match(query, /hold_id is null for share nowait/);
           assert.match(query, /account_automatic_erasure_policy where singleton and not enabled and not recovery_qualified/);
           assert.match(query, /set notices_enabled = true, delivery_qualified = true/);
@@ -1405,6 +1440,8 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
             RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: 'notice-activation',
             RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'ENABLE-VERIFIED-ACCOUNT-NOTICES@146',
           } : { ...runEnv, RAVRADAR_GUARDED_COVERAGE_PROOF: JSON.stringify(savedProof) };
+          if (scenario !== 'notices-missing-delivery')
+            activationEnv.RAVRADAR_NOTICE_DELIVERY_RUN_ID = String(deliveryRun);
           const activation = await runFixedGuardedNoticeActivation({
             env: activationEnv, accessToken: 'SYNTHETIC', fetchImpl,
             readProof: async args => {
@@ -1418,11 +1455,20 @@ test('guarded coverage starts at a fresh guarded login after two isolated proofs
             'notices-main-changed': 'FIXED_READ_MAIN_CHANGED',
             'notices-resume-partial': 'ACCOUNT_NOTICE_ACTIVATION_PRECONDITION_REFUSED',
             'notices-resume-stale': 'ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED',
+            'notices-missing-delivery': 'ACCOUNT_NOTICE_ACTIVATION_DELIVERY_PROOF_REQUIRED',
+            'notices-delivery-other-head': 'ACCOUNT_NOTICE_ACTIVATION_DELIVERY_PROOF_REQUIRED',
+            'notices-resume-unmatched-delivery': 'ACCOUNT_NOTICE_ACTIVATION_DELIVERY_PROOF_REQUIRED',
           }[scenario] ?? 'ACCOUNT_NOTICE_ACTIVATION_UNCONFIRMED');
           assert.deepEqual(activation, verified ? { status: expectedStatus, noticesEnabled: true, automaticDeletionEnabled: false }
             : { status: expectedStatus }, scenario);
           const wrote = ['notices-verified', 'notices-resume-off', 'notices-readback-changed', 'notices-lost-ack'].includes(scenario);
           assert.deepEqual(state.writes, wrote ? ['arm', 'start', 'notice'] : ['arm', 'start'], scenario);
+          if (expectedStatus === 'ACCOUNT_NOTICE_ACTIVATION_DELIVERY_PROOF_REQUIRED') {
+            const allowedReads = {
+              'notices-missing-delivery': 0, 'notices-delivery-other-head': 1, 'notices-resume-unmatched-delivery': 3,
+            };
+            assert.equal(activationRequests.length, allowedReads[scenario], scenario);
+          }
         }
       }
       await assert.rejects(fs.access(anchorFile), { code: 'ENOENT' });
