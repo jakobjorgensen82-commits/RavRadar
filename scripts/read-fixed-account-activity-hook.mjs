@@ -962,18 +962,22 @@ async function writeFirstGuardedCoverage({ accessToken, fetchImpl, observerEnabl
   return { status: 'GUARDED_COVERAGE_WRITE_VERIFIED', coverageStartedAt: after.coverageStartedAt };
 }
 
-export function verifiedNoticeActivationQueries(coverageStartedAt, proof) {
-  if (!coverageTime(coverageStartedAt) || !/^[a-f0-9]{64}$/.test(proof.epochSha256)
-    || !/^[a-f0-9]{64}$/.test(proof.armEpochSha256) || !coverageTime(proof.nativeCapturedAt))
-    throw new Error('ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED');
-
-  const coverage = `p.singleton and p.session_guard_enabled and p.coverage_status = 'CAPTURING'
+function guardedCoveragePredicate(coverageStartedAt, proof) {
+  return `p.singleton and p.session_guard_enabled and p.coverage_status = 'CAPTURING'
     and p.coverage_started_at = '${coverageStartedAt}'::timestamptz
     and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.coverage_epoch::text, 'UTF8')), 'hex') = '${proof.epochSha256}'
     and exists (select 1 from public.account_native_activity_receipt r
       where r.singleton and r.coverage_epoch = p.coverage_epoch
         and r.native_captured_at = '${proof.nativeCapturedAt}'::timestamptz
         and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.arm_epoch::text, 'UTF8')), 'hex') = '${proof.armEpochSha256}')`;
+}
+
+export function verifiedNoticeActivationQueries(coverageStartedAt, proof) {
+  if (!coverageTime(coverageStartedAt) || !/^[a-f0-9]{64}$/.test(proof.epochSha256)
+    || !/^[a-f0-9]{64}$/.test(proof.armEpochSha256) || !coverageTime(proof.nativeCapturedAt))
+    throw new Error('ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED');
+
+  const coverage = guardedCoveragePredicate(coverageStartedAt, proof);
   const write = `begin isolation level read committed;
 set local lock_timeout = '250ms';
 set local statement_timeout = '5s';
@@ -1025,6 +1029,63 @@ function validGuardedCoverageProof(proof, runId, sourceHead = proof?.sourceHead)
     && coverageTime(proof.coverageStartedAt) && coverageTime(proof.nativeCapturedAt)
     && proof.nativeCapturedAt <= proof.coverageStartedAt
     && [proof.epochSha256, proof.armEpochSha256].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
+}
+
+// Query plan only. The caller must independently verify provider delivery
+// and hosted recovery before it may use the write query.
+export function verifiedErasureActivationQueries(proof) {
+  if (arguments.length !== 1 || !validGuardedCoverageProof(proof, proof?.runId))
+    throw new Error('ACCOUNT_ERASURE_ACTIVATION_PROOF_REQUIRED');
+
+  const qualifiedCoverage = `${guardedCoveragePredicate(proof.coverageStartedAt, proof)}
+    and p.coverage_started_at <= pg_catalog.statement_timestamp()
+    and p.notices_enabled and p.delivery_qualified`;
+  const read = `select
+  exists(select 1 from public.account_inactivity_policy p where ${qualifiedCoverage}) as coverage_verified,
+  (select count(*)=1 and bool_and(singleton and enabled) from public.account_automatic_notice_policy) as notices_enabled,
+  (select count(*)=1 and bool_and(singleton and hold_id is null) from public.trip_erasure_recovery_gate) as recovery_clear,
+  (select count(*)=1 and bool_and(singleton and not enabled and not recovery_qualified)
+    from public.account_automatic_erasure_policy) as erasure_off,
+  (select count(*)=1 and bool_and(singleton and enabled and recovery_qualified)
+    from public.account_automatic_erasure_policy) as erasure_enabled;`;
+  const write = `begin isolation level read committed;
+set local lock_timeout = '250ms';
+set local statement_timeout = '5s';
+do $enable_verified_erasure$
+begin
+  perform 1 from public.trip_erasure_recovery_gate where singleton and hold_id is null for share nowait;
+  if not found then raise exception 'ACCOUNT_ERASURE_ACTIVATION_RECOVERY_HELD'; end if;
+  perform 1 from public.account_automatic_notice_policy where singleton and enabled for share nowait;
+  if not found then raise exception 'ACCOUNT_ERASURE_ACTIVATION_NOTICES_DISABLED'; end if;
+  perform 1 from public.account_automatic_erasure_policy
+    where singleton and not enabled and not recovery_qualified for update nowait;
+  if not found then raise exception 'ACCOUNT_ERASURE_ACTIVATION_NOT_OFF'; end if;
+  perform 1 from public.account_inactivity_policy where singleton for share nowait;
+  if not found then raise exception 'ACCOUNT_ERASURE_ACTIVATION_COVERAGE_CHANGED'; end if;
+  perform 1 from public.account_native_activity_receipt where singleton for share nowait;
+  if not found then raise exception 'ACCOUNT_ERASURE_ACTIVATION_RECEIPT_MISSING'; end if;
+
+  update public.account_automatic_erasure_policy
+  set enabled = true, recovery_qualified = true
+  where singleton and not enabled and not recovery_qualified
+    and exists(select 1 from public.account_inactivity_policy p where ${qualifiedCoverage});
+  if not found then raise exception 'ACCOUNT_ERASURE_ACTIVATION_COVERAGE_CHANGED'; end if;
+end;
+$enable_verified_erasure$;
+commit;`;
+  return { read, write };
+}
+
+export function classifyVerifiedErasureActivationReadback(rows) {
+  const refused = 'ACCOUNT_ERASURE_ACTIVATION_PRECONDITION_REFUSED';
+  const required = ['coverage_verified', 'notices_enabled', 'recovery_clear'];
+  if (!Array.isArray(rows) || rows.length !== 1
+    || !onlyKeys(rows[0], [...required, 'erasure_off', 'erasure_enabled'])
+    || !required.every(key => rows[0][key] === true)) return refused;
+  const { erasure_off: off, erasure_enabled: enabled } = rows[0];
+  if (off === true && enabled === false) return 'ACCOUNT_ERASURE_ACTIVATION_READY';
+  if (off === false && enabled === true) return 'ACCOUNT_ERASURE_ACTIVATION_VERIFIED';
+  return refused;
 }
 
 function sameRunGuardedCoverageProof(env) {
@@ -1115,6 +1176,81 @@ export async function runFixedGuardedNoticeActivation({ env, accessToken, fetchI
   } catch (error) {
     const status = ['FIXED_READ_MAIN_NOT_IDLE', 'FIXED_READ_MAIN_CHANGED', 'ACCOUNT_NOTICE_ACTIVATION_PROOF_REQUIRED']
       .includes(error?.message) ? error.message : 'ACCOUNT_NOTICE_ACTIVATION_PRECONDITION_REFUSED';
+    return { status };
+  }
+}
+
+const ERASURE_ACTIVATION_CONFIRMATION = /^ENABLE-VERIFIED-ACCOUNT-ERASURE@([1-9][0-9]{0,15})@([1-9][0-9]{0,15})$/;
+
+export async function runFixedGuardedErasureActivation({ env, accessToken, fetchImpl = globalThis.fetch }) {
+  const match = ERASURE_ACTIVATION_CONFIRMATION.exec(env?.RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION ?? '');
+  const currentRun = Number(env?.GITHUB_RUN_ID);
+  if (!isFixedActivityHookConfigurationOwner(env) || env.RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION !== 'erasure-activation'
+    || env.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED !== 'true'
+    || env.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED !== 'false'
+    || !match || !Number.isSafeInteger(currentRun) || currentRun < 1
+    || typeof accessToken !== 'string' || !accessToken.trim()
+    || typeof env.GITHUB_TOKEN !== 'string' || !env.GITHUB_TOKEN.trim())
+    return { status: 'OWNER_REQUIRED' };
+
+  const [coverageRunId, deliveryRunId] = match.slice(1).map(Number);
+  const proofRequired = 'ACCOUNT_ERASURE_ACTIVATION_PROOF_REQUIRED';
+  if ([coverageRunId, deliveryRunId].some(id => !Number.isSafeInteger(id) || id >= currentRun))
+    return { status: proofRequired };
+
+  try {
+    const { readVerifiedGuardedCoverageProof, readVerifiedInactivityTestDelivery,
+      readVerifiedIsolatedErasureRestoreProof } = await import('./lib/account-guarded-coverage-proof.mjs');
+    const githubToken = env.GITHUB_TOKEN;
+    const [coverage] = await Promise.all([
+      readVerifiedGuardedCoverageProof({ runId: coverageRunId, githubToken, fetchImpl }),
+      readVerifiedInactivityTestDelivery({ runId: deliveryRunId, sourceHead: env.GITHUB_SHA,
+        githubToken, supabaseToken: accessToken, fetchImpl }),
+      readVerifiedIsolatedErasureRestoreProof({ githubToken, fetchImpl }),
+    ]);
+    if (!validGuardedCoverageProof(coverage, coverageRunId)) return { status: proofRequired };
+    const hook = await readFixedAccountActivityHookProjection({ accessToken, fetchImpl });
+    if (hook.status !== 'HOOK_ENABLED_EXPECTED') return { status: 'ACCOUNT_ERASURE_ACTIVATION_HOOK_UNVERIFIED' };
+
+    const { read, write } = verifiedErasureActivationQueries(coverage);
+    const request = (query, readOnly) => fetchImpl(DATABASE_QUERY_URL, {
+      method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, read_only: readOnly }),
+    });
+    async function readBack() {
+      const response = await request(read, true);
+      if (response.status !== 201 || response.redirected) return 'ACCOUNT_ERASURE_ACTIVATION_PRECONDITION_REFUSED';
+      const value = await readBoundedJson(response);
+      const rows = Array.isArray(value) ? value : onlyKeys(value, ['result']) ? value.result : onlyKeys(value, ['data']) ? value.data : null;
+      return classifyVerifiedErasureActivationReadback(rows);
+    }
+    const before = await readBack();
+    if (before !== 'ACCOUNT_ERASURE_ACTIVATION_READY') return { status: before };
+
+    const { verifyAutomaticAdmissionSchema } = await import('./verify-account-automatic-off-schema.mjs');
+    await verifyAutomaticAdmissionSchema({ phase: 'installed', accessToken, fetchImpl, requireSessionFence: true,
+      expectedObserverEnabled: true, expectedNoticesEnabled: true });
+    const { checkFixedSupabaseAccountReadIdle } = await import('./check-fixed-supabase-account-read-idle.mjs');
+    await checkFixedSupabaseAccountReadIdle({ repository: env.GITHUB_REPOSITORY, runId: currentRun,
+      githubToken, expectedMain: env.GITHUB_SHA, fetchImpl });
+
+    try {
+      const response = await request(write, false);
+      if (response.body) await response.body.cancel().catch(() => {});
+    } catch {
+      // The write may have committed. Read back once and never repeat it.
+    }
+    try {
+      if (await readBack() === 'ACCOUNT_ERASURE_ACTIVATION_VERIFIED')
+        return { status: 'ACCOUNT_ERASURE_ACTIVATION_VERIFIED' };
+    } catch {
+      // Nothing authorizes a second write after an unconfirmed outcome.
+    }
+    return { status: 'ACCOUNT_ERASURE_ACTIVATION_UNCONFIRMED' };
+  } catch (error) {
+    const status = ['FIXED_READ_MAIN_NOT_IDLE', 'FIXED_READ_MAIN_CHANGED'].includes(error?.message)
+      ? error.message : 'ACCOUNT_ERASURE_ACTIVATION_PRECONDITION_REFUSED';
     return { status };
   }
 }
@@ -1413,6 +1549,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const result = await runFixedGuardedNoticeActivation({ env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
     console.log(JSON.stringify(result));
     if (result.status !== 'ACCOUNT_NOTICE_ACTIVATION_VERIFIED') process.exitCode = 1;
+  } else if (process.argv.length === 3 && process.argv[2] === '--activate-verified-erasures') {
+    const result = await runFixedGuardedErasureActivation({ env: process.env, accessToken: process.env.SUPABASE_ACCESS_TOKEN });
+    console.log(JSON.stringify(result));
+    if (result.status !== 'ACCOUNT_ERASURE_ACTIVATION_VERIFIED') process.exitCode = 1;
   } else if (process.argv.length === 3 && ['--prepare-guarded-coverage-start', '--arm-guarded-coverage-start', '--guarded-coverage-start'].includes(process.argv[2])) {
     const stage = process.argv[2] === '--prepare-guarded-coverage-start' ? 'prepare'
       : process.argv[2] === '--arm-guarded-coverage-start' ? 'arm' : 'start';

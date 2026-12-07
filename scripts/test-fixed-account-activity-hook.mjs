@@ -30,12 +30,66 @@ import {
   runFixedSessionGuardLoginReadback,
   runFixedGuardedCoverageStart,
   runFixedGuardedNoticeActivation,
+  runFixedGuardedErasureActivation,
+  verifiedErasureActivationQueries,
+  classifyVerifiedErasureActivationReadback,
   verifyFixedRuntimeAccountSessionActivityGuard,
 } from './read-fixed-account-activity-hook.mjs';
 import './test-account-guarded-coverage-proof.mjs';
 
 const expectedUri = 'pg-functions://postgres/public/account_native_activity_token_hook';
 const syntheticSecret = 'SYNTHETIC_PRIVATE_CONFIG_VALUE';
+
+test('one-time erasure activation holds live coverage and recovery locks through the sole OFF-to-ON write', () => {
+  const proof = {
+    kind: 'RAVRADAR_GUARDED_COVERAGE_PROOF', runId: 147, attempt: 1, sourceHead: 'b'.repeat(40),
+    coverageStartedAt: '2026-12-01T10:01:03.975001Z', epochSha256: 'c'.repeat(64),
+    armEpochSha256: 'd'.repeat(64), nativeCapturedAt: '2026-12-01T10:01:02.591002Z',
+  };
+  const { read, write } = verifiedErasureActivationQueries(proof);
+  const policy = /where singleton and not enabled and not recovery_qualified/;
+  assert.match(read, /^select\s/);
+  assert.doesNotMatch(read, /\b(update|insert|delete|lock|grant)\b/i);
+  const tableLocks = [...write.matchAll(/perform 1 from public\.(\w+)[\s\S]*?for (share|update) nowait;/g)]
+    .map(match => match.slice(1));
+  assert.deepEqual(tableLocks, [
+    ['trip_erasure_recovery_gate', 'share'], ['account_automatic_notice_policy', 'share'],
+    ['account_automatic_erasure_policy', 'update'], ['account_inactivity_policy', 'share'],
+    ['account_native_activity_receipt', 'share'],
+  ]);
+  assert.match(write, /trip_erasure_recovery_gate where singleton and hold_id is null for share nowait/);
+  assert.match(write, /account_automatic_notice_policy where singleton and enabled for share nowait/);
+  assert.match(write, policy);
+  assert.deepEqual([...write.matchAll(/^  (update|insert into|delete from) public\.(\w+)/gm)].map(match => match.slice(1)),
+    [['update', 'account_automatic_erasure_policy']]);
+  assert.match(write, /set enabled = true, recovery_qualified = true\s+where singleton and not enabled and not recovery_qualified/);
+  assert.match(write, /^begin isolation level read committed;[\s\S]+\ncommit;$/);
+  for (const query of [read, write]) {
+    assert.match(query, /p\.session_guard_enabled and p\.coverage_status = 'CAPTURING'/);
+    assert.match(query, /p\.notices_enabled and p\.delivery_qualified/);
+    assert.match(query, /r\.coverage_epoch = p\.coverage_epoch/);
+    for (const field of ['coverageStartedAt', 'nativeCapturedAt', 'epochSha256', 'armEpochSha256'])
+      assert(query.includes("'" + proof[field] + "'"), field);
+  }
+  for (const wrong of [null, { ...proof, attempt: 2 }, { ...proof, nativeCapturedAt: '2026-12-02T10:01:02.591002Z' },
+    { ...proof, coverageStartedAt: proof.coverageStartedAt + "'" }, { ...proof, armEpochSha256: 'bad' },
+    { ...proof, sourceHead: null }, { ...proof, uncheckedDelivery: true }]) {
+    assert.throws(() => verifiedErasureActivationQueries(wrong), /ACCOUNT_ERASURE_ACTIVATION_PROOF_REQUIRED/);
+  }
+});
+
+test('one-time erasure activation accepts only exact qualified OFF or verified ON readback', () => {
+  const off = { coverage_verified: true, notices_enabled: true, recovery_clear: true, erasure_off: true, erasure_enabled: false };
+  const on = { ...off, erasure_off: false, erasure_enabled: true };
+  assert.equal(classifyVerifiedErasureActivationReadback([off]), 'ACCOUNT_ERASURE_ACTIVATION_READY');
+  assert.equal(classifyVerifiedErasureActivationReadback([on]), 'ACCOUNT_ERASURE_ACTIVATION_VERIFIED');
+  for (const rows of [null, [], [off, on], [{ ...off, coverage_verified: false }],
+    [{ ...off, notices_enabled: false }], [{ ...off, recovery_clear: false }],
+    [{ ...off, erasure_off: false }], [{ ...on, erasure_off: true }],
+    [{ ...off, erasure_enabled: null }], [{ ...off, erased_user: 'synthetic' }]]) {
+    assert.equal(classifyVerifiedErasureActivationReadback(rows), 'ACCOUNT_ERASURE_ACTIVATION_PRECONDITION_REFUSED');
+  }
+});
 
 test('projects only the exact expected Auth target and sends only the fixed GET', async () => {
   let calls = 0;
@@ -557,6 +611,8 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(header.includes('          - fixed-account-guarded-coverage-start\n'));
   assert.equal(group('fixed-account-guarded-coverage-start'), 'ravradar-weather-production-v2');
   assert.equal(group('fixed-account-notice-activation'), 'ravradar-weather-production-v2');
+  assert.ok(header.includes('          - fixed-account-erasure-activation\n'));
+  assert.equal(group('fixed-account-erasure-activation'), 'ravradar-weather-production-v2');
   for (const suffix of ['hook-read', 'hook-catalog-read']) {
     assert.equal(group('fixed-account-activity-'+suffix), 'ravradar-trip-storage-production');
   }
@@ -571,7 +627,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const admit = Function('inputs', 'return ' + admittedOperations);
   for (const operation of ['fixed-account-activity-hook-enable', 'fixed-account-activity-hook-disable',
     'fixed-account-activity-receipt-arm', 'fixed-account-activity-coverage-start', 'fixed-account-session-guard-login-readback',
-    'fixed-account-guarded-coverage-start', 'fixed-account-notice-activation']) assert.equal(admit({ operation }), true);
+    'fixed-account-guarded-coverage-start', 'fixed-account-notice-activation', 'fixed-account-erasure-activation']) assert.equal(admit({ operation }), true);
   assert.equal(admit({ operation: 'full-install' }), false);
   assert.match(job, /concurrency:\n      group: ravradar-trip-storage-production\n      queue: max\n      cancel-in-progress: false/);
   const positions = [
@@ -600,6 +656,11 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   const [writer, prepare, calls, ...guardedSteps] = fixedSteps.split(/(?=      - name: )/).filter(Boolean);
   assert.match(writer,/outputs\.operation != 'session-guard-login-readback'/);
   assert.match(writer,/outputs\.operation != 'guarded-coverage-start'/);
+  assert.match(writer,/outputs\.operation != 'erasure-activation'/);
+  assert.match(guardedSteps[5],/outputs\.operation == 'erasure-activation'/);
+  assert.match(guardedSteps[5],/--activate-verified-erasures/);
+  assert.match(guardedSteps[5],/RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED:[^\n]+/);
+  assert.match(guardedSteps[5],/RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED:[^\n]+/);
   assert.match(prepare,/Capture the fixed owner login baseline[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
   assert.match(prepare,/--prepare-session-guard-login-readback/);
   assert.match(calls,/Owner login window is open[\s\S]+outputs\.operation == 'session-guard-login-readback'/);
@@ -607,7 +668,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.match(calls,/timeout-minutes: 4/);
   assert.match(calls,/unset SUPABASE_ACCESS_TOKEN\n\s+git fetch --no-tags/);
   assert.ok(calls.includes('test "$(git rev-parse origin/main^{commit})" = "$GITHUB_SHA"'));
-  assert.equal(guardedSteps.length, 5);
+  assert.equal(guardedSteps.length, 6);
   for (const [index, command] of ['prepare-guarded-coverage-start', 'arm-guarded-coverage-start', 'guarded-coverage-start'].entries()) {
     assert.ok(guardedSteps[index].includes("outputs.operation == 'guarded-coverage-start'"));
     assert.ok(guardedSteps[index].includes('run: node scripts/read-fixed-account-activity-hook.mjs --' + command + '\n'));
@@ -630,7 +691,7 @@ test('actual workflow preserves old operations and gates the fixed job with weat
   assert.ok(workflow.includes("inputs.operation != 'fixed-account-guarded-coverage-start'"));
   assert.match(job,/\[\[ "\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE &&\s+"\$HOOK_CONFIRMATION" != START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY \]\]/);
   assert.ok(job.includes('[[ "$HOOK_CONFIRMATION" =~ ^RESUME-FIRST-GUARDED-ACCOUNT-COVERAGE@'));
-  assert.deepEqual(job.match(/secrets\.[A-Z_]+/g), ['secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN']);
+  assert.deepEqual(job.match(/secrets\.[A-Z_]+/g), ['secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN', 'secrets.SUPABASE_ACCESS_TOKEN']);
   assert.equal(/db push|functions deploy|wrangler|curl|notices_enabled|coverage_status\s*=|auth\.users/.test(job), false);
 });
 
@@ -1803,4 +1864,34 @@ test('proposed native receipt fixture refuses any non-owned server before creati
   await assert.rejects(exerciseAccountNativeReceipt({repositoryRoot:new URL('..',import.meta.url),
     psql:async()=>'*',runSql:async()=>{sqlCalls++;}}),/Existing owned native host only/);
   assert.equal(sqlCalls,0);
+});
+
+test('erasure activation cannot reach write access from an outside job or an unverified notice', async () => {
+  const env = {
+    ...hostedHookOwner('enable'), GITHUB_RUN_ID: '47733908399', GITHUB_TOKEN: 'synthetic-only',
+    RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: 'erasure-activation',
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'ENABLE-VERIFIED-ACCOUNT-ERASURE@146@147',
+    RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED: 'true', RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED: 'false',
+  };
+  const writes = [];
+  const run = (override, fetchImpl) => runFixedGuardedErasureActivation({
+    env: { ...env, ...override }, accessToken: 'synthetic-access-token', fetchImpl,
+  });
+  const deniedFetch = async () => { writes.push('network'); throw new Error('test must remain offline'); };
+  for (const override of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_JOB: 'read-fixed-supabase-metadata' },
+    { RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES_ENABLED: 'false' }, { RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE_ENABLED: 'true' }]) {
+    assert.deepEqual(await run(override, deniedFetch), { status: 'OWNER_REQUIRED' });
+  }
+  assert.deepEqual(await run({
+    RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: 'ENABLE-VERIFIED-ACCOUNT-ERASURE@146@47733908399',
+  }, deniedFetch), { status: 'ACCOUNT_ERASURE_ACTIVATION_PROOF_REQUIRED' });
+  assert.deepEqual(writes, []);
+  const acceptedReads = [];
+  assert.deepEqual(await run({}, async (url, options) => {
+    acceptedReads.push(url);
+    assert.equal(options.method, 'GET');
+    assert.match(url, /^https:\/\/api\.github\.com\/repos\/jakobjorgensen82-commits\/RavRadar\/actions\/runs\//);
+    return Response.json({}, { status: 404 });
+  }), { status: 'ACCOUNT_ERASURE_ACTIVATION_PRECONDITION_REFUSED' });
+  assert.equal(acceptedReads.length, 3);
 });

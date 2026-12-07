@@ -260,10 +260,13 @@ export async function verifyInstalledAutomaticAccountOffSchema({
 
 export async function verifyAutomaticAdmissionSchema({
   phase, accessToken, fetchImpl = globalThis.fetch, requireSessionFence = false, expectedObserverEnabled = false,
+  expectedNoticesEnabled = false,
 }) {
   assert(phase === 'before' || phase === 'installed');
   assert(!requireSessionFence || phase === 'installed');
   assert(typeof expectedObserverEnabled === 'boolean' && (!expectedObserverEnabled || requireSessionFence));
+  assert(typeof expectedNoticesEnabled === 'boolean' && (!expectedNoticesEnabled || expectedObserverEnabled));
+  const noticePolicy = expectedNoticesEnabled ? 'notices_enabled and delivery_qualified' : 'not notices_enabled';
   let functions = await automaticOffDefinitions();
   if (phase === 'installed') {
     const changed = functionDefinitions(await readAccountAutomaticAdmissionSql());
@@ -276,7 +279,7 @@ export async function verifyAutomaticAdmissionSchema({
   const name = filename.slice(version.length + 1, -4);
   const query = `with account_setup as (${subquery(catalogQuery(functions))})
       select trip_ok,functions_ok,tables_ok,triggers_ok,erasure_off,notices_off,
-        (select count(*)=1 and bool_and(singleton and not notices_enabled and ${expectedObserverEnabled ? '' : 'not '}session_guard_enabled)
+        (select count(*)=1 and bool_and(singleton and ${noticePolicy} and ${expectedObserverEnabled ? '' : 'not '}session_guard_enabled)
           from public.account_inactivity_policy) as lifecycle_off,
         (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)}) as migration_rows,
         (select count(*)::integer from supabase_migrations.schema_migrations where version=${sqlText(version)} and name=${sqlText(name)}) as named_rows
@@ -284,7 +287,7 @@ export async function verifyAutomaticAdmissionSchema({
   const count = phase === 'installed' ? 1 : 0;
   const rows = await readCatalog(query, accessToken, fetchImpl);
   assert.deepEqual(rows, [{trip_ok:true,functions_ok:true,tables_ok:true,triggers_ok:true,erasure_off:true,
-    notices_off:true,lifecycle_off:true,migration_rows:count,named_rows:count}],
+    notices_off:!expectedNoticesEnabled,lifecycle_off:true,migration_rows:count,named_rows:count}],
   'ACCOUNT_AUTOMATIC_ADMISSION_CATALOG_MISMATCH');
   if (requireSessionFence) {
     // Qualify the same Management API role used by the guarded transaction.

@@ -5,14 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import childProcess from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {qualifyOwnerProbeCli,ownerProbeInventory,readUniqueConfirmedOwner,runOwnerProbeWindow,
   materializeOwnerProbe} from './owner-notice-probe-ci.mjs';
 import {currentWorkflowTargets} from './source-current-contract-plan.mjs';
 import {planCurrentWorkflowInventory,qualifyCurrentWorkflowInventory} from './lib/pages-closure-historical-test-input.mjs';
+import {inactivityNoticeBody} from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const slug='inactivity-notice-owner-probe',project='https://afqhhdrkjfjtpadntdzo.supabase.co';
+const testMailbox='ravradar@outlook.dk';
 const ownerId='10000000-0000-4000-8000-000000000001',noticeId='20000000-0000-4000-8000-000000000002';
 const permanent=['ravradar-assistant','submit-observation','trip-log'].map((slug,i)=>({
   slug,id:'30000000-0000-4000-8000-00000000000'+i,version:1,status:'ACTIVE',verify_jwt:false}));
@@ -160,9 +163,31 @@ test('fixed normal CLI window: one named deploy, exact readback, expiry and one 
     assert.deepEqual(await runOwnerProbeWindow(f.options),{temporaryProbeRemoved:true,permanentFunctionsUnchanged:true,mailDeliveryProved:false});
     const writes=f.calls.filter(c=>c.command==='supabase'&&['deploy','delete'].includes(c.args[1]));
     assert.deepEqual(writes.map(c=>c.args[1]),['deploy','delete']);
+    const reservationText=fs.readFileSync(path.join(writes[0].options.cwd,'supabase/functions/'+slug+'/reservation.mjs'),'utf8');
+    assert.deepEqual(JSON.parse(reservationText.slice('export default '.length,-2)),{ownerId,recipient:user.email,noticeId,
+      reservedAt:writes[0].at,expiresAt:writes[0].at+600_000});
     assert(f.announcements[0].startsWith('OWNER_NOTICE_PROBE_READY_UNTIL '));
     assert(!JSON.stringify(f.announcements).includes(user.email));
     assert.equal(f.calls.filter(c=>c.url?.includes('resend.com')).length,0);
+  }finally{f.cleanup();}
+});
+test('explicit inactivity copy uses the same owner, one fixed mailbox, one window and the same cleanup',async()=>{
+  const f=fixture({env:{OWNER_NOTICE_CONFIRMATION:'TEST-INACTIVITY-NOTICE-COPY-ONCE',OWNER_NOTICE_RECIPIENT:user.email}});
+  try{
+    await runOwnerProbeWindow(f.options);
+    const writes=f.calls.filter(c=>c.command==='supabase'&&['deploy','delete'].includes(c.args[1]));
+    assert.deepEqual(writes.map(c=>c.args[1]),['deploy','delete']);
+    const reservationText=fs.readFileSync(path.join(writes[0].options.cwd,'supabase/functions/'+slug+'/reservation.mjs'),'utf8');
+    assert.deepEqual(JSON.parse(reservationText.slice('export default '.length,-2)),{ownerId,recipient:testMailbox,noticeId,
+      reservedAt:writes[0].at,expiresAt:writes[0].at+600_000,inactivityCopy:true});
+    const deployedSender=fs.readFileSync(path.join(writes[0].options.cwd,'supabase/functions/'+slug+'/inactivity-notice-mail.mjs'));
+    assert(deployedSender.equals(fs.readFileSync(path.join(root,'supabase/functions/_shared/inactivity-notice-mail.mjs'))));
+    assert.equal(writes[1].at-writes[0].at,600_000);
+    assert(!JSON.stringify(f.announcements).includes(testMailbox));
+    const requestCalls=f.calls.filter(c=>c.url);
+    assert.equal(requestCalls.length,3);
+    assert(requestCalls[1].url.endsWith('/auth/v1/admin/users/'+ownerId));
+    assert.deepEqual(requestCalls.map(c=>c.options.method??'GET'),['GET','GET','OPTIONS']);
   }finally{f.cleanup();}
 });
 for(const [name,change,code,deploys,deletes]of [
@@ -198,8 +223,8 @@ for(const [name,change,code]of [
     }finally{f.cleanup();}
   });
 }
-test('cleanup-only removes the matched expired fixed probe without deploy, new UUID, OPTIONS or mail',async()=>{
-  const f=fixture({cleanupOnly:true});try{
+for(const inactivityCopy of [false,true])test('cleanup-only removes the matched expired '+(inactivityCopy?'inactivity copy':'technical probe'),async()=>{
+  const f=fixture({cleanupOnly:true,...(inactivityCopy?{cleanupReservation:{recipient:testMailbox,inactivityCopy:true}}:{})});try{
     f.options.uuid=()=>assert.fail('Cleanup must not mint another reservation');
     f.options.sleep=()=>assert.fail('Already expired cleanup must not open a window');
     assert.deepEqual(await runOwnerProbeWindow(f.options),{temporaryProbeRemoved:true,permanentFunctionsUnchanged:true,mailDeliveryProved:false,cleanupOnly:true});
@@ -213,6 +238,8 @@ test('cleanup-only removes the matched expired fixed probe without deploy, new U
 for(const [name,change,code,deletes]of [
   ['active reservation',{cleanupReservation:{reservedAt:1_800_000_000_000-599_999,expiresAt:1_800_000_000_001}},'OWNER_PROBE_RESERVATION_UNPROVED',0],
   ['different owner reservation',{cleanupReservation:{ownerId:noticeId}},'OWNER_PROBE_RESERVATION_UNPROVED',0],
+  ['different inactivity copy recipient',{cleanupReservation:{inactivityCopy:true}},'OWNER_PROBE_RESERVATION_UNPROVED',0],
+  ['nonliteral inactivity copy mode',{cleanupReservation:{recipient:testMailbox,inactivityCopy:'true'}},'OWNER_PROBE_RESERVATION_UNPROVED',0],
   ['wrong reservation interval',{cleanupReservation:{reservedAt:1_800_000_000_000-600_002}},'OWNER_PROBE_RESERVATION_UNPROVED',0],
   ['executable reservation',{cleanupReservationText:'export default (()=>({}));\n'},'OWNER_PROBE_JSON_UNPROVED',0],
   ['changed source',{sourceChanged:true},'OWNER_PROBE_RESERVATION_UNPROVED',0],
@@ -238,25 +265,29 @@ for(const scenario of [
   {body:null,slowAccept:false,expectedReads:2,diagnostic:'delivered',name:'null body'},
   {body:'',slowAccept:false,expectedReads:1,diagnostic:'permission-denied',name:'empty-string body'},
   {body:null,slowAccept:true,expectedReads:0,diagnostic:null,name:'a late provider acceptance'},
+  {body:null,slowAccept:false,expectedReads:1,diagnostic:'delivered',name:'the exact inactivity copy',inactivityCopy:true},
 ])test('the normal owner button returns acceptance and bounds receipt reads with '+scenario.name,async()=>{
-  const {body,slowAccept,expectedReads,diagnostic}=scenario;
+  const {body,slowAccept,expectedReads,diagnostic,inactivityCopy=false}=scenario;
+  const recipient=inactivityCopy?testMailbox:user.email;
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rr-mail-owner-'));
   const oldFetch=globalThis.fetch,oldDeno=globalThis.Deno,oldInfo=console.info,oldNow=Date.now;
   let sends=0,deliveryReads=0,auths=0,profiles=0,registered;
   let providerDelay=0;
-  const statuses=[],deliveryDiagnostics=[];
+  const statuses=[],deliveryDiagnostics=[],acceptedDigests=[];
   let sentBody;
   const providerId='5b4529f7-1f0d-4276-a253-dbe5c1baa4f0',session={user:{id:ownerId},access_token:'synthetic.owner.token'};
   try{
     Date.now=()=>oldNow()+providerDelay;
-    materializeOwnerProbe({sourceRoot:root,target:tmp,reservation:null});
-    // Restore the existing inert template: deployment materialization above deliberately writes null.
+    const binding={ownerId,recipient,noticeId,reservedAt:Date.now()-100,expiresAt:Date.now()+30_000,
+      ...(inactivityCopy?{inactivityCopy:true}:{})};
+    materializeOwnerProbe({sourceRoot:root,target:tmp,reservation:inactivityCopy?binding:null});
     globalThis.Deno={serve:h=>{registered=h;},env:{get:key=>({
       SUPABASE_URL:project,SUPABASE_ANON_KEY:'synthetic-public',
       TRIP_GATEWAY_SHARED_SECRET:'synthetic-shared'.repeat(3),RAVRADAR_RESEND_NOTICE_SEND_KEY:'re_synthetic',
     })[key]}};
     console.info=(label,...data)=>{
       if(label==='OWNER_NOTICE_PROBE_PROVIDER_DELIVERY')deliveryDiagnostics.push(data);
+      if(label==='ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED')acceptedDigests.push(data);
     };
     globalThis.fetch=async(input,options)=>{
       const url=String(input);
@@ -269,17 +300,19 @@ for(const scenario of [
         assert.equal(options.body,undefined);
         if(body!==null)return new Response(null,{status:403});
         return Response.json({...sentBody,id:providerId,
-          last_event:deliveryReads===1?'sent':'delivered',reply_to:[sentBody.reply_to]});
+          last_event:deliveryReads===1&&!inactivityCopy?'sent':'delivered',reply_to:[sentBody.reply_to]});
       }
       assert.equal(url,'https://api.resend.com/emails');sends++;
       sentBody=JSON.parse(options.body);
-      assert.deepEqual(sentBody.to,[user.email]);
+      assert.deepEqual(sentBody,inactivityNoticeBody(recipient,!inactivityCopy));
+      assert.equal(options.headers['Idempotency-Key'],(inactivityCopy?'rr-inactivity/':'rr-inactivity-probe/')+noticeId);
       if(slowAccept)providerDelay=23_001;
       return Response.json({id:providerId.toUpperCase()});
     };
     const {createOwnerNoticeEdgeHandler}=await import(pathToFileURL(path.join(tmp,'supabase/functions/'+slug+'/index.ts')).href);
     assert.equal((await registered(new Request(project+'/functions/v1/'+slug,{method:'POST'}))).status,404);
-    const handler=createOwnerNoticeEdgeHandler({ownerId,recipient:user.email,noticeId,reservedAt:Date.now()-100,expiresAt:Date.now()+30_000});
+    if(inactivityCopy)assert.throws(()=>createOwnerNoticeEdgeHandler({...binding,recipient:user.email}),/INVALID_CONFIGURATION/);
+    const handler=inactivityCopy?registered:createOwnerNoticeEdgeHandler(binding);
     const button={disabled:false,isConnected:true},status={textContent:''};
     const content={insertAdjacentHTML(){},querySelector:id=>id==='#sendOwnerNoticeProbe'?button:status};
     const context={content,state:{tab:'system',access:{profile:{role:'owner'}}},SITE_TEST_MODE:false,
@@ -297,7 +330,14 @@ for(const scenario of [
     assert.deepEqual(statuses,[200]);assert.equal(auths,1);assert.equal(profiles,1);assert.equal(sends,1);
     assert.equal(deliveryReads,expectedReads);
     assert.deepEqual(deliveryDiagnostics,diagnostic===null?[]:[[diagnostic]]);
-    assert(status.textContent.includes(providerId));assert(!status.textContent.includes(user.email));
+    assert.deepEqual(acceptedDigests,inactivityCopy?[[createHash('sha256').update(providerId).digest('hex')]]:[]);
+    assert(status.textContent.includes(providerId));assert(!status.textContent.includes(recipient));
+    if(inactivityCopy){
+      const request=new Request(project+'/functions/v1/'+slug,{method:'POST',headers:{origin:'https://ravradar.dk',
+        authorization:'Bearer '+session.access_token}});
+      assert.equal((await registered(request)).status,200);
+      assert.equal(sends,1,'A repeat of the same authenticated reservation must not send a second message');
+    }
   }finally{
     globalThis.fetch=oldFetch;globalThis.Deno=oldDeno;console.info=oldInfo;Date.now=oldNow;
     const target=path.resolve(tmp);assert(target.startsWith(path.resolve(os.tmpdir())+path.sep));fs.rmSync(target,{recursive:true,force:true});
@@ -390,11 +430,11 @@ test('actual owner body guards preserve fixed OPTIONS diagnostics and POST refus
   }
 });
 test('normal workflow qualifies source and CLI before private credentials; no personal inputs',()=>{
-  const workflow=fs.readFileSync(path.join(root,'.github/workflows/test-owner-notice-mail.yml'),'utf8');
+  const workflow=fs.readFileSync(path.join(root,'.github/workflows/test-owner-notice-mail.yml'),'utf8').replaceAll('\r\n','\n');
   assert(workflow.indexOf('Qualify pinned CLI help')<workflow.indexOf('secrets.SUPABASE_ACCESS_TOKEN'));
   assert(workflow.indexOf('Reject missing actual source qualification')<workflow.indexOf('secrets.SUPABASE_ACCESS_TOKEN'));
   assert(workflow.includes('group: ravradar-weather-production-v2'));
-  assert(workflow.includes('options: [TEST-EXISTING-OWNER-MAIL-ONCE, CLEANUP-EXPIRED-OWNER-PROBE-ONLY]'));
+  assert(workflow.includes('options: [TEST-EXISTING-OWNER-MAIL-ONCE, TEST-INACTIVITY-NOTICE-COPY-ONCE, CLEANUP-EXPIRED-OWNER-PROBE-ONLY]'));
   assert(!/upload-artifact|--prune|recipient:|owner_id:|RAVRADAR_RESEND_NOTICE_SEND_KEY:/.test(workflow));
   assert.deepEqual([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]).sort(),
     ['SUPABASE_ACCESS_TOKEN','SUPABASE_SERVICE_ROLE_KEY']);
