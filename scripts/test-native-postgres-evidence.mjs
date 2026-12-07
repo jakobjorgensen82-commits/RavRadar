@@ -2285,7 +2285,7 @@ test('after597 actual normal CLI checks issued source or refuses unissued before
     (error,stdout,stderr)=>resolve({code:error?.code??0,stdout,stderr})));
   if(BALTIC_ACTIVE){
     assert.equal(result.code,0);assert.equal(result.stderr,'');
-    const predecessor=BALTIC_CURRENT_ACTIVE?604:603;
+    const predecessor=CURRENT_ASSISTANT.originalStateFamily;
     assert.equal(result.stdout.trim(),'Præcis efterfølger til det gemte '+predecessor+'-vejr, migration og genlæsning består.');
   }else if(AFTER601_ACTIVE){
     assert.equal(result.code,0);assert.equal(result.stderr,'');

@@ -62,6 +62,19 @@ assert(sharing.includes('node scripts/test-forecast-share-projection.mjs'));
 assert.equal(new Set(sharing).size,sharing.length);
 assert(!sharing.some(c=>/native-postgres|test-source-current-contracts/.test(c)));
 const pythonContracts='node --test scripts/test-current-operational-python-contracts.mjs';
+assert.deepEqual(sourceCommandsForChangedPaths([
+  'scripts/build-live-current-pilot.py','scripts/lib/copernicus_current.py',
+  'scripts/lib/copernicus_current_donor_bank.py','scripts/lib/copernicus_current_segment_journal.py',
+  'scripts/lib/copernicus_current_source_stage.py','scripts/lib/live-current-pilot.mjs',
+  'scripts/run-copernicus-current-pilot.py','scripts/test-copernicus-current-source-stage.py',
+  'scripts/test-copernicus-segment-journal.py','scripts/test-current-operational-live-builder.py',
+]),[
+  'python -B scripts/test-current-operational-live-builder.py',
+  'python -B scripts/test-copernicus-range-runner-v2.py',
+  'python -B scripts/test-copernicus-current-source-stage.py',
+  'python -B scripts/test-copernicus-segment-journal.py',
+  'node scripts/test-current-operational-live-adapter.mjs',
+]);
 const dmiFixture='scripts/test-dmi-native-provenance.py';
 assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
 const directPythonTests=['scripts/test-dmi-transactional-checkpoint.py',
