@@ -1,0 +1,102 @@
+name: Read two pinned weather archive catalogs
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "READ-EXACT-159-160-EPOCH-CATALOGS"
+        required: true
+        type: string
+      expected_main_head:
+        description: "Eksakt main-commit med grøn kildekontrol"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+# The two immutable historical catalogs have their own digests. This read
+# does not take the production lock used for moving weather snapshots.
+concurrency:
+  group: ravradar-paired-epoch-catalog-read-v1
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  read-paired-catalogs:
+    if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' && github.ref == 'refs/heads/main'
+    name: Compare two pinned historical weather catalogs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      EPOCH_CATALOG_INPUTS: ${{ toJSON(inputs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Require this exact main source to have existing proof
+        id: source-proof
+        env:
+          EXPECTED_MAIN_HEAD: ${{ inputs.expected_main_head }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED_MAIN_HEAD" = "$GITHUB_SHA"
+          node scripts/weather-source-gate.mjs check
+      - name: Verify the two pinned historical GitHub receipts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_REQUIRED: ${{ steps.source-proof.outputs.required }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE_REQUIRED" = false
+          node --input-type=module <<'JS' | node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs-authorize
+          import { execFileSync } from 'node:child_process';
+          const repository = 'jakobjorgensen82-commits/RavRadar';
+          const sources = [
+            { runId: '38877518847', jobId: 116899764278, targetReferenceAt: '2026-10-16T09:00:00.000Z' },
+            { runId: '38885455059', jobId: 116925602179, targetReferenceAt: '2026-10-16T10:00:00.000Z' },
+          ];
+          const env = { PATH: process.env.PATH, GH_TOKEN: process.env.GITHUB_TOKEN,
+            GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat' };
+          function onlyValue(log, name) {
+            const matches = [...log.matchAll(new RegExp(`\\s${name}:[ \\t]*([a-f0-9]{64})[ \\t\\r]*$`, 'gm'))];
+            const values = new Set(matches.map(match => match[1]));
+            if (values.size !== 1) throw new Error('locator');
+            return values.values().next().value;
+          }
+          try {
+            if (process.env.GITHUB_REPOSITORY !== repository || !env.GH_TOKEN) throw new Error('scope');
+            const pinned = sources.map(source => {
+              const log = execFileSync('gh', ['run', 'view', source.runId, '--repo', repository,
+                '--job', String(source.jobId), '--log'], {
+                env, encoding: 'utf8', timeout: 20_000, maxBuffer: 8 * 1024 * 1024,
+                stdio: ['ignore', 'pipe', 'pipe'],
+              });
+              return { ...source,
+                archiveId: onlyValue(log, 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE_ID'),
+                archiveCatalogSha256: onlyValue(log, 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE_CATALOG_SHA256') };
+            });
+            process.stdout.write(JSON.stringify(pinned));
+          } catch {
+            console.error('PAIRED_EPOCH_LOCATOR_LOG_READ_CLOSED');
+            process.exitCode = 1;
+          }
+          JS
+      - name: Read exact R2 catalogs and report identity and storage overlap
+        timeout-minutes: 3
+        run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs
+        env:
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+      - name: Remove the private locator handoff
+        if: always()
+        run: rm -f -- "${RUNNER_TEMP:?}/ravradar-historical-paired-epoch-locators.json"

@@ -6,6 +6,8 @@ Den samme skrivefri gennemgang aflæser størrelsen af vejrspanden gennem den ek
 
 To dokumenterede arkiver fra 16. oktober blev gemt med forskellige prognosetidspunkter som mål. Den eksisterende arkiveringskode gemmer delene under hver gruppes egen identitet, selv når originalerne har samme indhold. Lageraflæsningen tæller derfor mulige identiske dele på tværs af grupper. Den genlæser højst seks par med en samlet listet størrelse på højst 150 MB på hver side. Rapporten oplyser mulige og bytekontrollerede størrelser særskilt. Gendannelse og sletteret kræver fortsat individuel bevaring af hvert arkivs identitet og en faktisk afprøvet læsevej.
 
+En særskilt skrivefri kontrol henter de to eksakte kvitteringer fra GitHub og sammenholder katalogerne og de listede arkivdele i det private lager. Katalogernes oprindelige mål, identitet og SHA-256 skal stemme. Den læser de fastlagte historiske arkiver uafhængigt af den almindelige vejrskriver. Den private midlertidige kvittering fjernes efter brug, og kun antal, bytes og sammenligningsresultat rapporteres. Faktisk genlæsning af alle arkivdele og efterfølgende gendannelse kræver deres egne beviser.
+
 En lokal kandidat til den parrede historiske arkivlæser bruger den normale sti først. Når det private lager bekræfter, at netop en arkivdel mangler, kan læseren prøve en fælles del med samme SHA-256 og verificeret privat adgang. Den eksisterende gendannelse kontrollerer stadig længden, de oprindelige filer, katalogets hash og tidspunkt. To isolerede testarkiver er gendannet med den fælles del og deres egne kataloger. Faktisk genlæsning af de historiske arkiver, gemning af en fælles original og en eventuel oprydning kræver efterfølgende bevis.
 
 ## 7. december — afgrænset strømhistorik ved Bornholm

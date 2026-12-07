@@ -13,7 +13,8 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
-  verifyCompact429ArchiveSource, inspectCompactArchiveBucket } from './audit-saved-weather-inputs.mjs';
+  verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs } from './audit-saved-weather-inputs.mjs';
+import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
@@ -128,6 +129,83 @@ test('compact archive bucket audit confirms shared bytes only after both groups 
     pairs: 1, verifiedBytes: same.length, unverifiedPairs: 0 });
   assert.deepEqual(await audit(second), { listedPartIdentities: 1, additionalListedCopyBytes: 2 * same.length,
     pairs: 1, verifiedBytes: 0, unverifiedPairs: 1 });
+});
+
+test('historical paired epoch audit binds both complete catalogs and reports only physical size matches', async () => {
+  const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+  const orderedJson = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+  function fixture(number, run, job, target, checkpoint = 'fixed checkpoint') {
+    const originalBObjects = [{ index: 0, objectPath: 'fixture-original-pointer', objectBytes: 73, objectSha256: sha('original B') }];
+    const originalFiles = ['original-S.json', ...WEATHER_STATE_EPOCH_PUBLIC_FILES].sort().map(relativePath => ({
+      role: relativePath === 'original-S.json' ? 'checkpoint' : 'public-snapshot', relativePath, bytes: 11,
+      sha256: sha(relativePath === 'original-S.json' ? checkpoint : relativePath),
+    }));
+    const source = { originalPointerRow: { version: 5 }, originalFileDigests: [], checkpointVersion: 7,
+      checkpointDocumentKey: 'fixture-only', publicPackReference: { sha256: sha('fixture public pack') } };
+    const identity = { schemaVersion: 1, kind: 'RAVRADAR_WEATHER_STATE_EPOCH_ARCHIVE', admission: 'NO_ADMISSION',
+      targetReferenceAt: target.replace('Z', '.000Z'), source, originalBObjects, originalFiles };
+    const archiveId = sha(orderedJson(identity));
+    const root = 'bundles/sha256/' + archiveId;
+    const partPath = (index, digest) => root + '/part-' + String(index).padStart(3, '0') + '-' + digest + '.json.gz.part';
+    const bObjects = [{ ...originalBObjects[0], localFile: 'original-b-000.part',
+      archivedObjectPath: partPath(0, originalBObjects[0].objectSha256) }];
+    const files = originalFiles.map((original, index) => {
+      const digest = sha('wire:' + original.sha256);
+      return { ...original, localFile: 'original-file-' + String(index).padStart(3, '0') + '.bin',
+        encoding: 'GZIP_CHUNKS_OF_EXACT_ORIGINAL_BYTES', chunks: [{ objectPath: partPath(index + 1, digest),
+          bytes: 17, sha256: digest, rawBytes: original.bytes, rawSha256: original.sha256 }] };
+    });
+    const compressed = gzipSync(orderedJson({ ...identity, archiveId, bObjects, files }));
+    return { pin: { kind: 'AUTHENTICATED_GH_HISTORICAL_WEATHER_EPOCH_LOCATOR_V1', number, run, job, attempt: 1,
+      target, archiveId, catalogSha256: sha(compressed) }, compressed, catalogKey: root + '.json.gz',
+      parts: [[bObjects[0].archivedObjectPath, originalBObjects[0].objectBytes],
+        ...files.map(file => [file.chunks[0].objectPath, file.chunks[0].bytes])] };
+  }
+  const first = fixture(159, 38877518847, 116899764278, '2026-10-16T09:00:00Z');
+  const second = fixture(160, 38885455059, 116925602179, '2026-10-16T10:00:00Z');
+  const credentialFixture = { accountId: 'a'.repeat(32), accessKeyId: 'test-key', secretAccessKey: 'test-secret' };
+  const calls = [];
+  const invoke = async (second, pins = [first.pin, second.pin]) => {
+    const sizes = new Map([[first.catalogKey, first.compressed.length], [second.catalogKey, second.compressed.length],
+      ...first.parts, ...second.parts.slice(1)]);
+    sizes.set(second.parts[1][0], 18);
+    return auditHistoricalPairedEpochCatalogs({ ...credentialFixture, pins, async fetchImpl(url, request) {
+      assert.equal(request.method, 'GET');
+      assert.equal(request.redirect, 'manual');
+      assert.equal(request.body, undefined);
+      const target = new URL(url);
+      const signed = new Headers(request.headers).has('authorization');
+      if (target.searchParams.get('list-type') === '2') {
+        calls.push('listing');
+        assert.ok(signed);
+        return new Response('<ListBucketResult><IsTruncated>false</IsTruncated>' + [...sizes].map(([key, bytes]) => '<Contents><Key>' + key + '</Key><Size>' + bytes + '</Size></Contents>').join('') + '</ListBucketResult>');
+      }
+      const key = target.pathname.split('/').slice(2).join('/');
+      const item = [first, second].find(archive => archive.catalogKey === key);
+      assert.ok(item, 'Part payloads are outside the read-only catalog qualification');
+      calls.push(signed ? 'catalog' : 'denial');
+      return signed ? new Response(item.compressed) : new Response(null, { status: 403 });
+    } });
+  };
+  const output = await invoke(second);
+  assert.deepEqual(calls, ['catalog', 'denial', 'catalog', 'denial', 'listing']);
+  assert.deepEqual(output.originals, { sourceMatches: true, bundleMatches: true, checkpointMatches: true,
+    publicSnapshotMatches: true });
+  assert.deepEqual(output.archive159, { catalogSizeMatches: true, parts: 8, sizeMatches: 8, missing: 0, sizeMismatches: 0 });
+  assert.deepEqual(output.archive160, { catalogSizeMatches: true, parts: 8, sizeMatches: 6, missing: 1, sizeMismatches: 1 });
+  assert.deepEqual(output.sharedCatalogParts, { parts: 8, bytes: 192 });
+  assert.deepEqual(output.sharedListedParts, { parts: 6, bytes: 102 });
+  const displayed = JSON.stringify(output);
+  for (const secret of [first.pin.archiveId, second.pin.catalogSha256, 'fixture-original-pointer', 'original-S.json'])
+    assert.ok(!displayed.includes(secret));
+  const changed = await invoke(fixture(160, 38885455059, 116925602179, '2026-10-16T10:00:00Z', 'different checkpoint'));
+  assert.equal(changed.originals.checkpointMatches, false);
+  assert.equal(changed.originals.publicSnapshotMatches, true);
+  await assert.rejects(invoke(second, [first.pin, { ...second.pin, catalogSha256: '0'.repeat(64) }]), /HISTORICAL_EPOCH_CATALOG_DIGEST/);
+  const before = calls.length;
+  await assert.rejects(invoke(second, [first.pin, { ...second.pin, attempt: 2 }]), /HISTORICAL_EPOCH_SCOPE/);
+  assert.equal(calls.length, before);
 });
 
 test('compact #429 lookup binds the exact completed producer job and cache before access', async () => {
