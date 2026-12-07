@@ -1,3 +1,7 @@
+## 7. december — mål bytes til den manglende arkivrest
+
+Den skrivefri sammenligning af #429 med det forseglede #428-arkiv måler også den samlede rå størrelse og den faktiske gzip-størrelse for de originale #429-medlemmer, der afviger eller mangler. Gzip-målet omfatter medlemslisten i det eksisterende pakkeformat. En eventuel kryptering kommer oveni. Sammenligningen afgiver kun status og samlede tal. Rotation kræver stadig bevis for, at alle #429-medlemmer er bevaret.
+
 ## 7. december — afgrænset strømhistorik ved Bornholm
 
 Den kontrollerede udgivelse #471 viste 36 af 48 strømhistoriktimer i Bornholm sydøst og Dueodde ved prognosens start. Senere i samme prognose havde Dueodde Strand fuld historik, mens Balka Strand stadig kunne være zonens bedste kystdel og begrænsede den viste historik. Den observation afgrænser, hvilken kystdel der skal undersøges.

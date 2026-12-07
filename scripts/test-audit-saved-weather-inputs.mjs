@@ -59,9 +59,10 @@ test('compact archive comparison requires the exact original path, length and di
   const members = [member('same', 2, 'a'), member('length', 4, 'b'), member('content', 5, 'c'), member('absent', 2, 'd')];
   const inventory = files => new Map(files.map(file => [file.relativePath, file]));
   const archive = inventory([members[0], member('length', 5, 'b'), member('content', 5, 'd'), member('renamed', 2, 'd')]);
-  assert.deepEqual(compactArchiveMemberCounts(members, archive), { total: 4, identical: 1, different: 2, absent: 1 });
+  assert.deepEqual(compactArchiveMemberCounts(members, archive),
+    { total: 4, identical: 1, different: 2, absent: 1, unprovedPaths: ['length', 'content', 'absent'] });
   assert.deepEqual(compactArchiveMemberCounts(members, inventory([...members, member('extra', 1, 'e')])),
-    { total: 4, identical: 4, different: 0, absent: 0 });
+    { total: 4, identical: 4, different: 0, absent: 0, unprovedPaths: [] });
   assert.throws(() => compactArchiveMemberCounts([], archive), /COMPACT_OVERLAP_EMPTY_MEMBERS/);
 });
 

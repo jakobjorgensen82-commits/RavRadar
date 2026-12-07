@@ -2563,13 +2563,17 @@ export async function verifyCompact429ArchiveSource({ getJson }) {
 }
 
 export function compactArchiveMemberCounts(members, archive) {
-  const counts = { total: members.length, identical: 0, different: 0, absent: 0 };
+  const counts = { total: members.length, identical: 0, different: 0, absent: 0, unprovedPaths: [] };
   if (!counts.total) fail('COMPACT_OVERLAP_EMPTY_MEMBERS');
   for (const member of members) {
     const saved = archive.get(member.relativePath);
-    if (!saved) counts.absent += 1;
-    else if (saved.bytes === member.bytes && saved.sha256 === member.sha256) counts.identical += 1;
-    else counts.different += 1;
+    if (saved && saved.bytes === member.bytes && saved.sha256 === member.sha256) {
+      counts.identical += 1;
+      continue;
+    }
+    counts.unprovedPaths.push(member.relativePath);
+    if (saved) counts.different += 1;
+    else counts.absent += 1;
   }
   return counts;
 }
@@ -2643,11 +2647,13 @@ async function runCompact429ArchiveAudit(mode, env) {
       || archive.cipherBytes !== catalogue.cipherBytes || archive.cipherSha256 !== catalogue.cipherSha256
       || archive.originalBaselineBundle !== catalogue.originalBaselineBundle) fail('COMPACT_OVERLAP_ARCHIVE_UNPROVED');
     const comparison = await withoutSavedAuditSecrets(() => compareAuthenticatedCompactProgress({
-      archiveRoot: REPOSITORY, snapshotKey: pin.key, repository: pin.repository, masterSecret,
+      archiveRoot: REPOSITORY, snapshotKey: pin.key, repository: pin.repository, masterSecret, measureUnproved: true,
     }, members => compactArchiveMemberCounts(members, archivedMembers)));
-    const { members, identical, different, absent } = comparison;
+    const { members, identical, different, absent, remainder } = comparison;
     report = { status: identical === members ? 'ALL_429_MEMBERS_MATCH' : 'PARTIAL_429_MATCH',
-      members, identical, different, absent };
+      members, identical, different, absent,
+      unpreservedBytes: remainder?.originalBytes ?? 0,
+      unpreservedGzipBytes: remainder?.gzipBytes ?? 0 };
   } finally {
     await fs.unlink(cipherPath).catch(error => { if (error.code !== 'ENOENT') throw error; });
     await fs.rmdir(folder).catch(error => { if (error.code !== 'ENOENT') throw error; });
