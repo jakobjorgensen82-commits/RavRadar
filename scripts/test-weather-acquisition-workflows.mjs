@@ -161,6 +161,25 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
   const refresh = step(source, 'Reclaim a bounded Copernicus quality slice for the next normal run');
   const refreshStop = step(source, 'Require physically stopped ordinary Copernicus after optional quality work');
   const seal = step(source, 'Encrypt newly saved private weather progress before later production steps');
+  const cache = step(source, 'Restore encrypted private weather progress only');
+  const restore = step(source, 'Bind optional progress to the exact protected baseline');
+  const donor = step(source, 'Classify one-time DMI PART continuity donor');
+  const admittedProgress = blocks(source).filter(block => /^        id: ordinary-provider-progress$/m.test(block));
+  assert.equal(admittedProgress.length, 1);
+  const [admission] = admittedProgress;
+  const admissionPosition = source.indexOf(admission);
+  for (const [, dependency] of admission.matchAll(/\bsteps\.([a-z][\w-]*)/g)) {
+    const producer = source.indexOf('        id: ' + dependency + '\n');
+    assert.ok(producer >= 0 && producer < admissionPosition, dependency + ' must run before checkpoint selection');
+  }
+  assert.ok(source.indexOf(donor) < admissionPosition && admissionPosition < source.indexOf(cache));
+  assert.match(admission, /^        if: always\(\)$/m);
+  assert.match(admission, /true\|false\) printf "enabled=%s\\n" "\$MANAGED_PROVIDER_PROGRESS" >> "\$GITHUB_OUTPUT"/);
+  for (const producer of [dmi, fill, openMeteo, refresh]) assert.match(producer, /test "\$\{\{ steps\.ordinary-provider-progress\.outputs\.enabled \}\}" = true/);
+  assert.match(cache, /key: .*ordinary-provider-progress\.outputs\.enabled == 'true' && 3 \|\| 2/);
+  assert.match(cache, /ordinary-provider-progress\.outputs\.enabled == 'true'.*weather-private-progress-encrypted-v3/);
+  assert.match(restore, /ORDINARY_PROGRESS: .*ordinary-provider-progress\.outputs\.enabled == 'true'/);
+  assert.match(seal, /ORDINARY_PROGRESS: .*ordinary-provider-progress\.outputs\.enabled == 'true'/);
   const sequence = [dmi, dmiStop, rawWrite, fill, fillStop, fillRead, openMeteo, openMeteoStop,
     openMeteoRead, refresh, refreshStop, seal]
     .map(block => source.indexOf(block));
@@ -173,7 +192,7 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
   assert.match(refresh, /timeout-minutes: 7/);
   assert.match(refresh, /run-ordinary-provider-cgroup.py copernicus 380 --/);
   for (const stop of [dmiStop, fillStop, openMeteoStop, refreshStop]) {
-    assert.match(stop, /if: always\(\) && env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE == 'true'/);
+    assert.match(stop, /if: always\(\) && steps\.ordinary-provider-progress\.outputs\.enabled == 'true'/);
     assert.match(stop, /test "\$PRODUCER_CLOSED" != true/);
     assert.doesNotMatch(stop, /continue-on-error/);
   }
@@ -195,20 +214,76 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
     assert.match(reader, /steps.open-meteo-fill-closure.outcome == 'success'/);
   }
 
-  const enabled = (block, steps) => {
-    const condition = /^        if: (.*)$/m.exec(block)[1]
-      .replace(/\bsteps\.([a-z][\w-]*)/g, 'steps["$1"]');
-    return runInNewContext(condition, { steps, always:()=>true, inputs:{},
-      env:{RAVRADAR_ORDINARY_PROVIDER_CLOSURE:'true'}, github:{ref:'refs/heads/main'} });
+  const evaluate = (expression, steps, ordinaryClosure = 'true', jobStatus = 'success') => runInNewContext(
+    expression.replace(/\bsteps\.([a-z][\w-]*)/g, 'steps["$1"]'),
+    { steps, always: () => true, inputs: {}, env: { RAVRADAR_ORDINARY_PROVIDER_CLOSURE: ordinaryClosure },
+      github: { ref: 'refs/heads/main' }, job: { status: jobStatus } },
+    { timeout: 250 },
+  );
+  const output = (block, name) => {
+    const expression = new RegExp('^ +' + name + ': \\$\\{\\{([\\s\\S]*?)\\}\\}', 'm').exec(block)?.[1];
+    assert.ok(expression, 'Missing workflow output expression for ' + name);
+    return expression.trim();
   };
+  const enabled = (block, steps) => evaluate(/^        if: (.*)$/m.exec(block)[1], steps);
+  const manages = (steps, ordinaryClosure) => String(evaluate(output(admission, 'MANAGED_PROVIDER_PROGRESS'),
+    steps, ordinaryClosure)) === 'true';
   const steps = {
     preflight:{outputs:{should_run:'true'}}, 'operational-action':{outputs:{action:'integrated'}},
+    'ordinary-provider-progress':{outputs:{enabled:'true'}},
     'weather-source-handoff':{outputs:{reused:'false'}}, 'dmi-bulk':{outcome:'success'},
     'dmi-producer-closure':{outcome:'success'}, 'copernicus-fill':{outcome:'skipped'},
     'copernicus-next-run-refresh':{outcome:'skipped'},
     'component-progress-restore':{outcome:'success',outputs:{captured:'true'}},
     'open-meteo-fill':{outcome:'success'}, 'open-meteo-fill-closure':{outcome:'success'},
   };
+  assert.equal(manages(steps), true, 'Keep the existing ordinary integrated route');
+  const historical = { ...steps,
+    'operational-action': { outputs: { action: 'integrated-historical-maintenance' } },
+    'operational-model': { outputs: { model: 'integrated', binding_current: 'false' } },
+    'assistant-later-h0-source': { outputs: { required: 'true' } },
+    'assistant-later-h0-prepare': { outcome: 'success' },
+    'private-runtime-install': { outcome: 'success', outputs: { raw_baseline_proved: 'true' } },
+    'private-runtime-state': { outputs: { available: 'true' } },
+    'dmi-part-continuity-donor': { outputs: { continuity_schema: '2' } },
+    'historical-wave-transition': { outputs: { required: 'false' } },
+    'exact-weather-recovery': { outputs: { required: 'false' } },
+  };
+  assert.equal(manages(historical), true, 'The verified assistant-successor model transition preserves progress');
+  assert.equal(manages(historical, 'false'), false, 'Special callers must remain outside managed progress');
+  for (const [id, patch] of [
+    ['operational-model', { outputs: { model: 'candidate-g', binding_current: 'false' } }],
+    ['operational-model', { outputs: { model: 'integrated', binding_current: 'true' } }],
+    ['assistant-later-h0-source', { outputs: { required: 'false' } }],
+    ['assistant-later-h0-prepare', { outcome: 'skipped' }],
+    ['private-runtime-install', { outcome: 'success', outputs: { raw_baseline_proved: '' } }],
+    ['private-runtime-install', { outcome: 'failure', outputs: { raw_baseline_proved: 'true' } }],
+    ['dmi-part-continuity-donor', { outputs: { continuity_schema: '1' } }],
+    ['private-runtime-state', { outputs: { available: 'false' } }],
+    ['private-runtime-state', { outputs: {} }],
+    ['historical-wave-transition', { outputs: { required: 'true' } }],
+    ['exact-weather-recovery', { outputs: { required: 'true' } }],
+    ['weather-source-handoff', { outputs: { reused: 'true' } }],
+    ['operational-action', { outputs: { action: 'integrated-cutover' } }],
+  ]) assert.equal(manages({ ...historical, [id]: patch }), false, 'Historical permission must fail with ' + id);
+
+  const terminal = (steps, jobStatus) => String(evaluate(output(seal, 'TERMINAL_PROGRESS_SAVE'), steps,
+    undefined, jobStatus)) === 'true';
+  assert.equal(terminal(historical, 'failure'), true);
+  assert.equal(terminal(historical, 'success'), false);
+  const unmanaged = { ...historical, 'ordinary-provider-progress': { outputs: { enabled: 'false' } } };
+  assert.equal(terminal(unmanaged, 'failure'), false);
+  assert.equal(String(evaluate(output(restore, 'ORDINARY_PROGRESS'), unmanaged)), 'false');
+
+  assert.equal(enabled(seal, historical), true);
+  for (const id of ['dmi-bulk', 'copernicus-fill', 'open-meteo-fill', 'copernicus-next-run-refresh']) {
+    const closure = id === 'dmi-bulk' ? 'dmi-producer-closure' : id + '-closure';
+    const current = { ...historical, [id]: { outcome: 'failure' }, [closure]: { outcome: 'success' } };
+    assert.equal(enabled(seal, current), true, 'Closed partial result can be sealed after ' + id);
+    assert.equal(enabled(seal, { ...current, [closure]: { outcome: 'failure' } }), false, 'Reject open producer ' + id);
+    assert.equal(enabled(seal, { ...current, [closure]: { outcome: 'skipped' } }), false, 'Require closure receipt from ' + id);
+  }
+  assert.equal(enabled(seal, { ...historical, 'dmi-bulk': { outcome: 'skipped' } }), false);
   assert.equal(enabled(openMeteo,steps),true);
   assert.equal(enabled(openMeteoStop,steps),true);
   for (const outcome of ['success','failure']) {
