@@ -1554,6 +1554,7 @@ test('paired October catalog read uses exact receipts with split credentials and
   assert.equal((workflow.match(/CLOUDFLARE_API_TOKEN: /g) ?? []).length, 1);
   assert.match(job.slice(retention, cleanup), /if: inputs\.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION'/);
   assert.match(job.slice(retention, cleanup), /KEEPER_EXPIRATION: \$\{\{ steps\.catalog-read\.outputs\.keeper_expiration \}\}/);
+  assert.match(job.slice(retention, cleanup), /KEEPER_SELECTION_SHA256: \$\{\{ steps\.catalog-read\.outputs\.keeper_selection_sha256 \}\}/);
   assert.match(job.slice(retention, cleanup), /auditHistoricalKeeperLifecycle/);
   assert.match(job.slice(retention, cleanup), /HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR/);
   assert.doesNotMatch(job.slice(retention, cleanup), /RAVRADAR_R2_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY)/);
@@ -1579,4 +1580,7 @@ test('one historical keeper is a separately authorized production writer', async
   assert.doesNotMatch(job.slice(mutation), /GITHUB_TOKEN|SUPABASE_/);
   assert.doesNotMatch(write, /actions\/(?:cache|upload-artifact)|supabase db|wrangler deploy|(?:contents|actions|pages|id-token): write/);
   assert.doesNotMatch(read, /\bpaired-epoch-keeper(?:-authorize)?\b|STORE-ONE-VERIFIED-|group: ravradar-weather-production-v2/);
+  for (const workflow of [write, read.replace(/\r\n/g, '\n')]) {
+    assert.match(workflow, /keeper_slot:\n(?:[^\n]*\n){4}\s*- smallest\n\s*- largest-1\n\s*- largest-2\n\s*- largest-3\n/);
+  }
 });

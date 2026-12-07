@@ -11,6 +11,15 @@ on:
         description: "Eksakt main-commit med groen kildekontrol"
         required: true
         type: string
+      keeper_slot:
+        description: "Gem én del. De store vælges i rækkefølge efter størrelse."
+        type: choice
+        default: smallest
+        options:
+          - smallest
+          - largest-1
+          - largest-2
+          - largest-3
 
 permissions:
   contents: read

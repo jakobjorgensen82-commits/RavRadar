@@ -1,3 +1,7 @@
+## 7. december — gem og gendan større fælles vejrarkivdele
+
+De tre største fælles dele har en fast rækkefølge i de to verificerede arkivkataloger. Hver skriverkørsel gemmer højst én del og måler plads og reservationer på ny. Genoptagelse genlæser den samme fælles del. Ved næste gendannelsesprøve skal begge uændrede arkivkataloger kunne gendannes med alle fælles dele frem til det valgte trin. En kontrolsum knytter skrivning, udløbskontrol og gendannelse til samme udvalg. Ændringen giver ingen adgang til at fjerne arkivdele.
+
 ## 7. december — opgørelse af valgte baltiske strømserier
 
 Den almindelige strømrapport tæller, hvor mange kystdelstimer der faktisk fik direkte verificeret strøm fra hver baltisk modeludgave i beregningen. Rapporten opgør også genafspillede timer i den godkendte historik ved prognosens start, når kilden er entydig. Timer med blandede kilder eller allerede komprimeret historik uden originalidentitet får ingen serieangivelse. Tallene er knyttet til den almindelige prognoses datasæt og reference. Faktisk observation i en udgivelse afventer.

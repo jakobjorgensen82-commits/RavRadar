@@ -2794,36 +2794,43 @@ async function loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options) {
   return archives;
 }
 
-export async function auditHistoricalPairedEpochCatalogs({ pins, checkKeeper = false,
+export async function auditHistoricalPairedEpochCatalogs({ pins, checkKeeper = false, keeperSlot = 'smallest',
   fetchImpl = globalThis.fetch, ...options } = {}) {
   const archives = await loadHistoricalPairedEpochCatalogs(pins, fetchImpl, options);
   const { objectSizes } = await readCompactArchiveBucketListing(fetchImpl, options);
   const summary = summarizeHistoricalEpochParts(archives, objectSizes);
   if (!checkKeeper) return summary;
 
-  const { selectHistoricalEpochKeeperPart } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
-  const { key, primary } = selectHistoricalEpochKeeperPart(archives);
+  const { selectHistoricalEpochKeeperParts, historicalEpochKeeperSelectionSha256 } =
+    await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const parts = selectHistoricalEpochKeeperParts(archives, keeperSlot);
   const bucketId = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId;
-  let expirationHeaderPresent;
-  const reader = createR2PrivateReadDenialStorage({ ...options, bucketId, maximumObjectBytes: primary.bytes,
-    bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes,
-    async fetchImpl(url, request) {
-      const target = new URL(url);
-      if (request?.method !== 'GET' || request.body !== undefined || target.search
-        || target.pathname !== '/' + bucketId + '/' + key || !new Headers(request.headers).has('authorization')) {
-        fail('HISTORICAL_EPOCH_READ_ONLY');
-      }
-      const response = await fetchImpl(url, request);
-      expirationHeaderPresent = response.headers.has('x-amz-expiration');
-      return response;
-    },
-  });
-  const body = await reader.download(key);
-  if (body.length !== primary.bytes || crypto.createHash('sha256').update(body).digest('hex') !== primary.sha256
-    || typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
+  let expires = false;
+  for (const { key, primary } of parts) {
+    let expirationHeaderPresent;
+    const reader = createR2PrivateReadDenialStorage({ ...options, bucketId, maximumObjectBytes: primary.bytes,
+      bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes,
+      async fetchImpl(url, request) {
+        const target = new URL(url);
+        if (request?.method !== 'GET' || request.body !== undefined || target.search
+          || target.pathname !== '/' + bucketId + '/' + key || !new Headers(request.headers).has('authorization')) {
+          fail('HISTORICAL_EPOCH_READ_ONLY');
+        }
+        const response = await fetchImpl(url, request);
+        expirationHeaderPresent = response.headers.has('x-amz-expiration');
+        return response;
+      },
+    });
+    const body = await reader.download(key);
+    if (body.length !== primary.bytes || crypto.createHash('sha256').update(body).digest('hex') !== primary.sha256
+      || typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
+    expires ||= expirationHeaderPresent;
+  }
 
   const [first, second] = archives.map(archive => archive.parts.filter(part => objectSizes.get(part.path) === part.bytes));
-  return { ...summary, keeper: { bytes: primary.bytes, expirationHeaderPresent },
+  return { ...summary, keeper: { bytes: parts.reduce((bytes, { primary }) => bytes + primary.bytes, 0),
+    parts: parts.length, keeperSlot, selectionSha256: historicalEpochKeeperSelectionSha256(parts),
+    expirationHeaderPresent: expires },
     sharedListedPartSizesLargestFirst: matchingHistoricalEpochPartSizes(first, second).sort((a, b) => b - a) };
 }
 
@@ -2947,7 +2954,7 @@ async function verifyHistoricalKeeperRestore(get) {
   }
 }
 
-async function authorizeHistoricalCatalogRead(env, markers, keeper = false) {
+async function authorizeHistoricalCatalogRead(env, markers, keeper, keeperSlot) {
   if (!env.GITHUB_TOKEN || ['RAVRADAR_R2_ACCOUNT_ID', 'RAVRADAR_R2_ACCESS_KEY_ID', 'RAVRADAR_R2_SECRET_ACCESS_KEY']
     .some(name => env[name])) fail('HISTORICAL_EPOCH_SCOPE');
   const extracted = keeper ? await readHistoricalKeeperLocators(env) : await historicalCatalogJson(process.stdin, 4096);
@@ -2990,7 +2997,7 @@ async function authorizeHistoricalCatalogRead(env, markers, keeper = false) {
     }
     pin.observedAt = new Date(completion).toISOString();
   }
-  await fs.writeFile(markers, JSON.stringify({ head: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, pins }),
+  await fs.writeFile(markers, JSON.stringify({ head: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, keeperSlot, pins }),
     { flag: 'wx', mode: 0o600 });
   console.log('HISTORICAL_PAIRED_EPOCH_CATALOGS_AUTHORIZED');
 }
@@ -3004,6 +3011,9 @@ async function runHistoricalCatalogAudit(mode, env) {
   const restore = physicalKeeper || inputs?.confirmation === 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES';
   const keeper = mode === 'paired-epoch-keeper-authorize' || mode === 'paired-epoch-keeper';
   const keeperConfirmed = inputs?.confirmation === 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER';
+  const inputKeys = Object.keys(inputs ?? {}).sort().join(',');
+  const keeperSlot = Object.hasOwn(inputs ?? {}, 'keeper_slot') ? inputs.keeper_slot : 'smallest';
+  const { HISTORICAL_EPOCH_KEEPER_SLOTS } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
   const authorizedWorkflow = keeper ? HISTORICAL_KEEPER_WORKFLOW : HISTORICAL_CATALOG_WORKFLOW;
   const authorizedJob = keeper ? 'store-paired-keeper' : 'read-paired-catalogs';
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.RUNNER_OS !== 'Linux'
@@ -3011,7 +3021,9 @@ async function runHistoricalCatalogAudit(mode, env) {
     || env.GITHUB_WORKFLOW_REF !== HISTORICAL_CATALOG_REPOSITORY + '/' + authorizedWorkflow + '@refs/heads/main'
     || env.GITHUB_JOB !== authorizedJob || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
     || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
-    || !inputs || Object.keys(inputs).sort().join(',') !== 'confirmation,expected_main_head'
+    || !['confirmation,expected_main_head', 'confirmation,expected_main_head,keeper_slot'].includes(inputKeys)
+    || !HISTORICAL_EPOCH_KEEPER_SLOTS.includes(keeperSlot)
+    || (!keeper && !checkKeeper && !physicalKeeper && keeperSlot !== 'smallest')
     || (keeper ? !keeperConfirmed : !compare && !restore) || inputs.expected_main_head !== env.GITHUB_SHA
     || !path.isAbsolute(env.RUNNER_TEMP ?? '') || await fs.realpath(env.RUNNER_TEMP) !== env.RUNNER_TEMP) {
     fail('HISTORICAL_EPOCH_SCOPE');
@@ -3019,7 +3031,7 @@ async function runHistoricalCatalogAudit(mode, env) {
   const markers = path.join(env.RUNNER_TEMP, keeper ? 'ravradar-historical-paired-epoch-keeper-locators.json'
     : 'ravradar-historical-paired-epoch-locators.json');
   if (mode === 'paired-epoch-catalogs-authorize' || mode === 'paired-epoch-keeper-authorize') {
-    return authorizeHistoricalCatalogRead(env, markers, keeper);
+    return authorizeHistoricalCatalogRead(env, markers, keeper, keeperSlot);
   }
   if (env.GITHUB_TOKEN || (!keeper && mode !== (restore ? 'paired-epoch-catalogs-restore' : 'paired-epoch-catalogs'))) {
     fail('HISTORICAL_EPOCH_SCOPE');
@@ -3030,7 +3042,8 @@ async function runHistoricalCatalogAudit(mode, env) {
       fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
     }
     const marker = await readJson(markers, 4096);
-    if (marker?.head !== env.GITHUB_SHA || marker.runId !== env.GITHUB_RUN_ID) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
+    if (marker?.head !== env.GITHUB_SHA || marker.runId !== env.GITHUB_RUN_ID
+      || marker.keeperSlot !== keeperSlot) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
     const deadline = AbortSignal.timeout(restore ? 29 * 60 * 1000 : keeper ? 120_000 : 90_000);
     const readOnly = (url, request) => {
       if (!['GET', 'HEAD'].includes(request?.method) || request.body !== undefined) fail('HISTORICAL_EPOCH_READ_ONLY');
@@ -3044,14 +3057,15 @@ async function runHistoricalCatalogAudit(mode, env) {
         || summary.sharedCatalogParts.parts !== parts || summary.sharedCatalogParts.bytes !== bytes
         || archives.some(archive => archive.parts.length !== parts)) fail('HISTORICAL_EPOCH_PRODUCER_UNVERIFIED');
       const { storeOneHistoricalEpochKeeper } = await import('./lib/historical-paired-weather-epoch-keeper.mjs');
-      const result = await storeOneHistoricalEpochKeeper({ archives,
+      const result = await storeOneHistoricalEpochKeeper({ archives, keeperSlot,
         fetchImpl: (url, request) => fetch(url, { ...request, signal: deadline }) });
       console.log(JSON.stringify(result));
     } else if (compare) {
-      const result = await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, checkKeeper, fetchImpl: readOnly });
+      const result = await auditHistoricalPairedEpochCatalogs({ pins: marker.pins, checkKeeper, keeperSlot, fetchImpl: readOnly });
       if (checkKeeper) {
         if (!path.isAbsolute(env.GITHUB_OUTPUT ?? '')) fail('HISTORICAL_EPOCH_KEEPER_READBACK');
-        await fs.appendFile(env.GITHUB_OUTPUT, 'keeper_expiration=' + result.keeper.expirationHeaderPresent + '\n');
+        await fs.appendFile(env.GITHUB_OUTPUT, 'keeper_expiration=' + result.keeper.expirationHeaderPresent
+          + '\nkeeper_selection_sha256=' + result.keeper.selectionSha256 + '\n');
       }
       console.log(JSON.stringify(result));
     } else {
@@ -3065,7 +3079,9 @@ async function runHistoricalCatalogAudit(mode, env) {
       const root = await fs.mkdtemp(path.join(env.RUNNER_TEMP, 'ravradar-paired-epoch-restore-'));
       try {
         const { verifyHistoricalPairedEpochRestores } = await import('./lib/historical-paired-weather-epoch-restore.mjs');
-        const result = await verifyHistoricalPairedEpochRestores({ archives, scratchRoot: root, fetchImpl: readOnly, physicalKeeper });
+        const result = await verifyHistoricalPairedEpochRestores({
+          archives, scratchRoot: root, fetchImpl: readOnly, physicalKeeper, keeperSlot,
+        });
         console.log(JSON.stringify(result));
       } finally {
         await fs.rm(root, { recursive: true, force: true });

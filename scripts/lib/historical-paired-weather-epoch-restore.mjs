@@ -4,7 +4,8 @@ import path from 'node:path';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
 import { createWeatherEpochR2ReadStorage, sharedWeatherEpochPartPath } from '../weather-state-epoch.mjs';
 import { createR2PrivateReadDenialStorage } from './r2-private-read-denial-storage.mjs';
-import { selectHistoricalEpochKeeperPart } from './historical-paired-weather-epoch-keeper.mjs';
+import { HISTORICAL_EPOCH_KEEPER_SLOTS, historicalEpochKeeperSelectionSha256,
+  selectHistoricalEpochKeeperParts } from './historical-paired-weather-epoch-keeper.mjs';
 import { PRIVATE_WEATHER_PUBLICATION_POLICY } from './operational-evidence-r2-slots.mjs';
 import { assertVerifiedWeatherStateEpochArchive, materializeWeatherStateEpochArchive } from './weather-state-epoch-archive.mjs';
 
@@ -29,7 +30,7 @@ export function createHistoricalEpochVerificationStorage({
 }) {
   if (!accountPattern.test(accountId ?? '') || !SHA256.test(archiveId ?? '') || !SHA256.test(alternateArchiveId ?? '')
     || archiveId === alternateArchiveId || !Array.isArray(partPairs) || partPairs.length === 0
-    || (physicalKeeper && partPairs.length !== 1)) refuse('PART_SCOPE');
+    || (physicalKeeper && partPairs.length >= HISTORICAL_EPOCH_KEEPER_SLOTS.length)) refuse('PART_SCOPE');
 
   const origin = 'https://' + accountId + '.eu.r2.cloudflarestorage.com';
   const archiveRoot = 'bundles/sha256/' + archiveId;
@@ -124,12 +125,14 @@ export function createHistoricalEpochVerificationStorage({
   } };
 }
 
-export async function verifyHistoricalPairedEpochRestores({ archives, scratchRoot, fetchImpl, physicalKeeper = false }) {
+export async function verifyHistoricalPairedEpochRestores({
+  archives, scratchRoot, fetchImpl, physicalKeeper = false, keeperSlot = 'smallest',
+}) {
   if (!path.isAbsolute(scratchRoot) || await fs.realpath(scratchRoot) !== scratchRoot
     || (await fs.readdir(scratchRoot)).length !== 0) refuse('SCRATCH_INVALID');
   // Both part inventories come from independently SHA-pinned catalogs.
   const [first, second] = archives;
-  const forward = physicalKeeper ? [selectHistoricalEpochKeeperPart(archives)] : [];
+  const forward = physicalKeeper ? selectHistoricalEpochKeeperParts(archives, keeperSlot) : [];
   if (!physicalKeeper) {
     const identity = part => part.sha256 + ':' + part.bytes;
     const firstParts = new Map(first.parts.map(part => [identity(part), part]));
@@ -181,5 +184,6 @@ export async function verifyHistoricalPairedEpochRestores({ archives, scratchRoo
   return { status: physicalKeeper ? 'HISTORICAL_PAIRED_EPOCH_PHYSICAL_KEEPER_RESTORES_VERIFIED'
     : 'HISTORICAL_PAIRED_EPOCH_SCRATCH_RESTORES_VERIFIED', restoredArchives: archives.length,
     sharedParts: forward.length, sharedPartBytes: forward.reduce((sum, { primary }) => sum + primary.bytes, 0),
-    simulatedPrimaryAbsences: forward.length + reverse.length, newSharedObjectVerified: physicalKeeper };
+    simulatedPrimaryAbsences: forward.length + reverse.length, newSharedObjectVerified: physicalKeeper,
+    ...(physicalKeeper ? { keeperSlot, selectionSha256: historicalEpochKeeperSelectionSha256(forward) } : {}) };
 }
