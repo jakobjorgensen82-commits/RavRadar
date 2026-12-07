@@ -6,10 +6,12 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
+import {OWNER_INACTIVITY_COPY_RECIPIENT} from './fixtures/owner-notice-probe/owner-notice-probe.mjs';
 
 const PROJECT='afqhhdrkjfjtpadntdzo',ORIGIN='https://'+PROJECT+'.supabase.co';
 const SLUG='inactivity-notice-owner-probe',WORKFLOW='Test one RavRadar owner notice';
 const PERMANENT=['ravradar-assistant','submit-observation','trip-log'];
+const CONFIRM_INACTIVITY_COPY='TEST-INACTIVITY-NOTICE-COPY-ONCE';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const TEMPLATE='scripts/fixtures/owner-notice-probe/';
 const SHARED=['public-gateway.ts','trip-storage.js','trip-storage-contract-probe.js','inactivity-notice-mail.mjs'];
@@ -82,6 +84,10 @@ export function materializeOwnerProbe({sourceRoot,target,reservation}){
   for(const name of SHARED)inputs.set('supabase/functions/_shared/'+name,
     regular(path.join(sourceRoot,'supabase/functions/_shared',name)));
   for(const name of PROBE)inputs.set(sourcePath(name),regular(path.join(sourceRoot,TEMPLATE,name)));
+  if(reservation?.inactivityCopy===true){
+    // Use the canonical production sender bytes for the real template test.
+    inputs.set(sourcePath('inactivity-notice-mail.mjs'),inputs.get('supabase/functions/_shared/inactivity-notice-mail.mjs'));
+  }
   need(inputs.get(sourcePath('reservation.mjs')).toString('utf8').trim().endsWith('export default null;'),'OWNER_PROBE_INERT_TEMPLATE');
   inputs.set(sourcePath('reservation.mjs'),Buffer.from('export default '+JSON.stringify(reservation)+';\n'));
   privateFile(target,'supabase/config.toml',CONFIG);
@@ -96,10 +102,13 @@ function readExpiredOwnerProbeReservation(directory,owner,now){
   let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(raw);}catch{fail('OWNER_PROBE_RESERVATION_UNPROVED');}
   need(text.startsWith('export default ')&&text.endsWith(';\n'),'OWNER_PROBE_RESERVATION_UNPROVED');
   const reservation=json(text.slice('export default '.length,-2));
+  const keys=['expiresAt','noticeId','ownerId','recipient','reservedAt'];
+  const inactivityCopy=reservation?.inactivityCopy===true;
   need(reservation&&typeof reservation==='object'&&!Array.isArray(reservation)
-    &&isDeepStrictEqual(Object.keys(reservation).sort(),['expiresAt','noticeId','ownerId','recipient','reservedAt'])
+    &&isDeepStrictEqual(Object.keys(reservation).sort(),inactivityCopy?keys.concat('inactivityCopy').sort():keys)
     &&raw.equals(Buffer.from('export default '+JSON.stringify(reservation)+';\n'))
-    &&reservation.ownerId===owner.ownerId&&reservation.recipient===owner.recipient&&UUID.test(reservation.noticeId||'')
+    &&reservation.ownerId===owner.ownerId
+    &&reservation.recipient===(inactivityCopy?OWNER_INACTIVITY_COPY_RECIPIENT:owner.recipient)&&UUID.test(reservation.noticeId||'')
     &&Number.isSafeInteger(reservation.reservedAt)&&reservation.reservedAt>=0
     &&Number.isSafeInteger(reservation.expiresAt)&&reservation.expiresAt-reservation.reservedAt===10*60_000
     &&Number.isSafeInteger(now)&&now>=reservation.expiresAt,'OWNER_PROBE_RESERVATION_UNPROVED');
@@ -114,7 +123,8 @@ export async function runOwnerProbeWindow({
     &&env.GITHUB_WORKFLOW===WORKFLOW&&env.GITHUB_RUN_ATTEMPT==='1'
     &&/^[a-f0-9]{40}$/.test(env.GITHUB_SHA||'')&&/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID||'')
     &&/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(env.GITHUB_REPOSITORY||'')
-    &&['TEST-EXISTING-OWNER-MAIL-ONCE','CLEANUP-EXPIRED-OWNER-PROBE-ONLY'].includes(env.OWNER_NOTICE_CONFIRMATION),'OWNER_PROBE_AUTHORITY');
+    &&['TEST-EXISTING-OWNER-MAIL-ONCE',CONFIRM_INACTIVITY_COPY,'CLEANUP-EXPIRED-OWNER-PROBE-ONLY']
+      .includes(env.OWNER_NOTICE_CONFIRMATION),'OWNER_PROBE_AUTHORITY');
   need(typeof env.SUPABASE_ACCESS_TOKEN==='string'&&env.SUPABASE_ACCESS_TOKEN
     &&typeof env.SUPABASE_SERVICE_ROLE_KEY==='string'&&env.SUPABASE_SERVICE_ROLE_KEY
     &&typeof env.GITHUB_TOKEN==='string'&&env.GITHUB_TOKEN,'OWNER_PROBE_EXISTING_CREDENTIALS_REQUIRED');
@@ -181,6 +191,10 @@ export async function runOwnerProbeWindow({
   const before=list(false);
   const owner=await readUniqueConfirmedOwner({key:env.SUPABASE_SERVICE_ROLE_KEY,fetchImpl});
   const reservedAt=clock(),reservation={...owner,noticeId:uuid(),reservedAt,expiresAt:reservedAt+10*60_000};
+  if(env.OWNER_NOTICE_CONFIRMATION===CONFIRM_INACTIVITY_COPY){
+    reservation.recipient=OWNER_INACTIVITY_COPY_RECIPIENT;
+    reservation.inactivityCopy=true;
+  }
   need(UUID.test(reservation.noticeId),'OWNER_PROBE_RESERVATION');
   const deployment=path.join(dir,'deploy');fs.mkdirSync(deployment,{mode:0o700});
   const inputs=materializeOwnerProbe({sourceRoot,target:deployment,reservation});

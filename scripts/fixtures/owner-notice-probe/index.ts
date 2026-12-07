@@ -20,6 +20,7 @@ type Reservation = {
   noticeId: string;
   reservedAt: number;
   expiresAt: number;
+  inactivityCopy?: true;
 };
 
 function notFound() {
@@ -97,9 +98,9 @@ export function createOwnerNoticeEdgeHandler(binding: Reservation | null) {
     return notFound();
   };
 
-  const { ownerId, recipient, noticeId, reservedAt, expiresAt } = binding;
+  const { ownerId, recipient, noticeId, reservedAt, expiresAt, inactivityCopy = false } = binding;
   const handleProbe = createHostedOwnerNoticeProbe({
-    ownerId, recipient, noticeId, reservedAt, expiresAt,
+    ownerId, recipient, noticeId, reservedAt, expiresAt, inactivityCopy,
     projectUrl: Deno.env.get("SUPABASE_URL"),
     anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
     requireAuthenticatedUserId,
@@ -136,6 +137,16 @@ export function createOwnerNoticeEdgeHandler(binding: Reservation | null) {
         method: request.method, headers: request.headers, signal: request.signal,
       }) : request;
     const response = await handleProbe(probeRequest);
+    if (response.status === 200 && inactivityCopy) {
+      try {
+        const { providerId } = await response.clone().json();
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(providerId));
+        const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        console.info("ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED", hex);
+      } catch {
+        // Mail acceptance is independent of this diagnostic.
+      }
+    }
     if (response.status === 200 && Date.now() < receiptDeadline) {
       // Only the authenticated, one-recipient acceptance can authorize this read.
       // Keep the admin response and send result unchanged.
@@ -145,7 +156,7 @@ export function createOwnerNoticeEdgeHandler(binding: Reservation | null) {
         if (Date.now() < stopAt) {
           const checkDelivery = () => readInactivityNoticeDelivery({
             key: Deno.env.get("RAVRADAR_RESEND_NOTICE_SEND_KEY"),
-            providerId, recipient, probe: true,
+            providerId, recipient, probe: !inactivityCopy,
             signal: AbortSignal.timeout(Math.max(1, Math.min(3_000, stopAt - Date.now()))),
           });
           let delivery = await checkDelivery();

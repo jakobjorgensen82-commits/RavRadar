@@ -6,7 +6,8 @@ import { eraseTripOwnerSources } from '../supabase/functions/_shared/trip-owner-
 import { deleteCloudflareTrips, externalOwnerSubject, listCloudflareTrips, sha256Hex, verifyTripGatewaySignature }
   from '../supabase/functions/_shared/trip-storage.js';
 import { inactivityNoticeBody } from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
-import { assertAutomaticAccountActivityHook, runAutomaticAccountErasureSchedule } from './run-automatic-account-erasure.mjs';
+import { accountErasureCadenceDue, assertAutomaticAccountActivityHook, runAutomaticAccountErasureSchedule }
+  from './run-automatic-account-erasure.mjs';
 import { AUTOMATIC_ACCOUNT_ERASURE_HEADER, runScheduledAccountErasure, runManualAccountErasure,
   MANUAL_ACCOUNT_ERASURE_CONFIRMATION, validateManualAccountErasurePayload }
   from '../supabase/functions/_shared/account-lifecycle.js';
@@ -412,11 +413,127 @@ test('scheduled account erasure refuses browser calls and unknown secrets before
     assert.deepEqual(f.calls,[]);
   }
 });
+
+const cadenceEnv = {
+  GITHUB_REPOSITORY: 'jakobjorgensen82-commits/RavRadar', GITHUB_REPOSITORY_ID: '1306858343',
+  GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_run', GITHUB_RUN_ATTEMPT: '1',
+  GITHUB_JOB: 'account-erasure', GITHUB_RUN_ID: '308', GITHUB_SHA: 'a'.repeat(40),
+  GITHUB_WORKFLOW_REF: 'jakobjorgensen82-commits/RavRadar/.github/workflows/process-due-account-erasures.yml@refs/heads/main',
+};
+const noticeStep = 'Send or reconcile a bounded batch of account notices';
+const erasureStep = 'Process a bounded batch of due account erasures';
+
+function accountCadenceFixture() {
+  const repository = { id: 1306858343, full_name: cadenceEnv.GITHUB_REPOSITORY };
+  const owned = { repository, head_repository: repository, head_branch: 'main', head_sha: cadenceEnv.GITHUB_SHA, run_attempt: 1 };
+  const current = { ...owned, id: 308, workflow_id: 433625860, event: 'workflow_run', status: 'in_progress',
+    path: '.github/workflows/process-due-account-erasures.yml', created_at: '2026-12-07T12:19:40Z' };
+  const owner = { ...owned, id: 307, workflow_id: 368678463, event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
+    path: '.github/workflows/watch-missed-weather-schedule.yml', display_title: 'Guard external RavRadar weather cadence',
+    actor: { id: 307218967 }, triggering_actor: { id: 307218967 }, created_at: '2026-12-07T12:19:10Z' };
+  const dispatch = { id: 501, run_id: 307, name: 'dispatch', head_branch: 'main', head_sha: owner.head_sha,
+    run_attempt: 1, status: 'completed', conclusion: 'success', steps: [{
+      name: 'Dispatch one ordinary current-weather run', status: 'completed', conclusion: 'success',
+      started_at: '2026-12-07T12:19:31Z', completed_at: '2026-12-07T12:19:32Z',
+    }] };
+  const event = { repository, action: 'completed', workflow_run: structuredClone(owner) };
+  const prior = { ...current, id: 306, event: 'schedule', status: 'completed', conclusion: 'failure',
+    created_at: '2026-12-07T07:47:01Z' };
+  const priorJob = { id: 500, run_id: 306, name: 'account-erasure', head_branch: 'main', head_sha: prior.head_sha,
+    run_attempt: 1, status: 'completed', conclusion: 'failure', steps: [{
+      name: 'Require the configured Auth activity hook before account automation', status: 'completed', conclusion: 'failure',
+      started_at: '2026-12-07T09:10:01Z', completed_at: '2026-12-07T09:10:02Z',
+    }] };
+  const priorJobs = [priorJob];
+  const calls = [];
+  const runs = { total_count: 1, workflow_runs: [current] };
+  const readMetadata = async route => {
+    const root = '/repos/' + cadenceEnv.GITHUB_REPOSITORY + '/actions/';
+    calls.push(route);
+    if (route === root + 'runs/307') return owner;
+    if (route === root + 'runs/307/attempts/1/jobs?per_page=100') return { total_count: 1, jobs: [dispatch] };
+    if (route === root + 'workflows/433625860/runs?branch=main&created=%3E%3D2026-12-07T00%3A00%3A00.000Z&per_page=100') return runs;
+    if (route === root + 'runs/306/attempts/1/jobs?per_page=100') return { total_count: priorJobs.length, jobs: priorJobs };
+    assert.fail('unexpected GitHub metadata request: ' + route);
+  };
+  return { calls, current, owner, event, dispatch, runs, prior, priorJob, priorJobs, check: () => accountErasureCadenceDue({
+    env: cadenceEnv, event, readMetadata, now: Date.parse('2026-12-07T12:20:05Z'),
+  }), addPrior() {
+    runs.total_count++;
+    runs.workflow_runs.push(prior);
+  } };
+}
+
+test('ordinary external cadence admits only the owned completed watchdog dispatch in the current UTC slot', async () => {
+  const first = accountCadenceFixture();
+  assert.equal(await first.check(), true);
+  assert.equal(first.calls.length, 3);
+  const minimalEvent = accountCadenceFixture();
+  delete minimalEvent.event.workflow_run.triggering_actor;
+  assert.equal(await minimalEvent.check(), true);
+  minimalEvent.owner.triggering_actor.id = 99;
+  await assert.rejects(minimalEvent.check(), /ACCOUNT_ERASURE_CADENCE_PARENT/);
+  for (const change of [{ actor: { id: 99 } }, { triggering_actor: { id: 99 } }, { run_attempt: 2 },
+    { display_title: 'Owner weather request' }, { head_repository: { id: 12 } }, { workflow_id: 1 },
+    { created_at: '2026-12-07T12:21:00Z' }, { created_at: '2026-12-07T04:19:00Z' },
+    { created_at: '2026-12-06T20:19:00Z' }]) {
+    const denied = accountCadenceFixture();
+    Object.assign(denied.event.workflow_run, change);
+    assert.equal(await denied.check(), false);
+    assert.deepEqual(denied.calls, []);
+  }
+  const altered = accountCadenceFixture();
+  altered.owner.head_sha = 'b'.repeat(40);
+  await assert.rejects(altered.check(), /ACCOUNT_ERASURE_CADENCE_PARENT/);
+  const dry = accountCadenceFixture();
+  dry.dispatch.conclusion = 'skipped';
+  dry.dispatch.steps = [];
+  assert.equal(await dry.check(), false);
+  assert.equal(dry.calls.length, 2);
+  const noDispatch = accountCadenceFixture();
+  noDispatch.dispatch.steps[0].conclusion = 'skipped';
+  assert.equal(await noDispatch.check(), false);
+});
+
+test('daily account cadence refuses duplicate Edge work or uncertain inventory and allows known prewrite stops', async () => {
+  const prewrite = accountCadenceFixture();
+  prewrite.addPrior();
+  assert.equal(await prewrite.check(), true);
+  const skipped = accountCadenceFixture();
+  skipped.addPrior();
+  skipped.prior.conclusion = 'skipped';
+  skipped.priorJob.conclusion = 'skipped';
+  skipped.priorJob.steps = [];
+  assert.equal(await skipped.check(), true);
+  skipped.priorJobs.length = 0;
+  assert.equal(await skipped.check(), true);
+  for (const name of [noticeStep, erasureStep]) {
+    const ran = accountCadenceFixture();
+    ran.addPrior();
+    ran.priorJob.steps.push({
+      name, status: 'completed', conclusion: 'failure', started_at: '2026-12-07T09:10:03Z',
+    });
+    assert.equal(await ran.check(), false);
+    ran.priorJob.steps.at(-1).started_at = null;
+    await assert.rejects(ran.check(), /ACCOUNT_ERASURE_CADENCE_STEP/);
+  }
+  const partial = accountCadenceFixture();
+  partial.addPrior();
+  partial.priorJob.steps = [];
+  await assert.rejects(partial.check(), /ACCOUNT_ERASURE_CADENCE_STEP/);
+  const truncated = accountCadenceFixture();
+  truncated.runs.total_count++;
+  await assert.rejects(truncated.check(), /ACCOUNT_ERASURE_CADENCE_INVENTORY/);
+  const changed = accountCadenceFixture();
+  changed.current.head_sha = 'c'.repeat(40);
+  await assert.rejects(changed.check(), /ACCOUNT_ERASURE_CADENCE_CURRENT/);
+});
+
 test('only the scheduled runner sends one fixed request and checks the private receipt', async () => {
   const productionOrigin = 'https://afqhhdrkjfjtpadntdzo.supabase.co';
   const env={
-    GITHUB_REPOSITORY:'jakobjorgensen82-commits/RavRadar',GITHUB_REF:'refs/heads/main',
-    GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',SUPABASE_URL:productionOrigin,SUPABASE_SERVICE_ROLE_KEY:erasureServiceKey,
+    ...cadenceEnv, RAVRADAR_ACCOUNT_CADENCE_DUE: 'true',
+    SUPABASE_URL:productionOrigin,SUPABASE_SERVICE_ROLE_KEY:erasureServiceKey,
   };
   const reply={selected:2,completed:1,pending:1,failed:0};
   const transport=async (url, init)=>{
@@ -431,6 +548,9 @@ test('only the scheduled runner sends one fixed request and checks the private r
   assert.deepEqual(await runAutomaticAccountErasureSchedule(env,transport),reply);
   const neverContact=()=>assert.fail('unexpected private request');
   await assert.rejects(runAutomaticAccountErasureSchedule({...env,GITHUB_EVENT_NAME:'workflow_dispatch'},neverContact),/SCHEDULE_REQUIRED/);
+  await assert.rejects(runAutomaticAccountErasureSchedule({...env,GITHUB_EVENT_NAME:'schedule'},neverContact),/SCHEDULE_REQUIRED/);
+  await assert.rejects(runAutomaticAccountErasureSchedule({...env,RAVRADAR_ACCOUNT_CADENCE_DUE:'false'},neverContact),/CADENCE_REQUIRED/);
+  await assert.rejects(runAutomaticAccountErasureSchedule({...env,GITHUB_JOB:'different-job'},neverContact),/SCHEDULE_REQUIRED/);
   await assert.rejects(runAutomaticAccountErasureSchedule({...env,SUPABASE_URL:'https://supabase.co.example.invalid'},neverContact),/TARGET_INVALID/);
   for (const kind of ['schedule-v1', 'notice-v1']) {
     await assert.rejects(
@@ -446,10 +566,7 @@ test('only the scheduled runner sends one fixed request and checks the private r
 
 test('the scheduled login check reads only the expected Auth configuration and refuses changes', async () => {
   const env = {
-    GITHUB_REPOSITORY: 'jakobjorgensen82-commits/RavRadar',
-    GITHUB_REF: 'refs/heads/main',
-    GITHUB_EVENT_NAME: 'schedule',
-    GITHUB_RUN_ATTEMPT: '1',
+    ...cadenceEnv, RAVRADAR_ACCOUNT_CADENCE_DUE: 'true',
     SUPABASE_ACCESS_TOKEN: 'test-management-token',
   };
   const uri = 'pg-functions://postgres/public/account_native_activity_token_hook';
@@ -474,6 +591,8 @@ test('the scheduled login check reads only the expected Auth configuration and r
     /ACTIVITY_HOOK_UNVERIFIED/);
   await assert.rejects(assertAutomaticAccountActivityHook({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' },
     () => assert.fail('unexpected private request')), /SCHEDULE_REQUIRED/);
+  await assert.rejects(assertAutomaticAccountActivityHook({ ...env, RAVRADAR_ACCOUNT_CADENCE_DUE: undefined },
+    () => assert.fail('unexpected private request')), /CADENCE_REQUIRED/);
 });
 
 test('manual continuation refuses an automatic operation', async () => {

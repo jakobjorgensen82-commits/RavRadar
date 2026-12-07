@@ -7,6 +7,7 @@ const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const MAILBOX = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const KEY = /^re_[A-Za-z0-9_-]+$/;
 const PROBE_WINDOW_MS = 15 * 60 * 1000;
+export const OWNER_INACTIVITY_COPY_RECIPIENT = "ravradar@outlook.dk";
 
 function validateReservation({ noticeId, reservedAt, expiresAt }) {
   if (typeof noticeId !== "string" || !UUID.test(noticeId)
@@ -32,11 +33,12 @@ function json(status, body) {
 // The private deployment adapter must bind exactly one reviewed reservation and
 // recipient. Nothing from the request can replace those values or the message.
 export function createOwnerNoticeProbe({
-  noticeId, reservedAt, expiresAt, recipient, verifySignature, readSecret,
+  noticeId, reservedAt, expiresAt, recipient, inactivityCopy = false, verifySignature, readSecret,
   clock = Date.now, fetchImpl = fetch,
 }) {
   validateReservation({ noticeId, reservedAt, expiresAt });
   if (typeof recipient !== "string" || recipient.length > 254 || !MAILBOX.test(recipient)
+      || typeof inactivityCopy !== "boolean" || (inactivityCopy && recipient !== OWNER_INACTIVITY_COPY_RECIPIENT)
       || typeof verifySignature !== "function" || typeof readSecret !== "function") {
     throw new Error("OWNER_NOTICE_PROBE_INVALID_CONFIGURATION");
   }
@@ -72,7 +74,7 @@ export function createOwnerNoticeProbe({
       const key = readSecret("RAVRADAR_RESEND_NOTICE_SEND_KEY");
       if (typeof key !== "string" || !KEY.test(key)) return json(503, { state: "unavailable" });
       // The same immutable noticeId also deduplicates across Edge isolates.
-      result = sendInactivityNotice({ key, recipient, noticeId, reservedAt, now: authorizedAt, probe: true, fetchImpl });
+      result = sendInactivityNotice({ key, recipient, noticeId, reservedAt, now: authorizedAt, probe: !inactivityCopy, fetchImpl });
     }
     const receipt = await result;
     if (receipt.state === "accepted") return json(200, receipt);

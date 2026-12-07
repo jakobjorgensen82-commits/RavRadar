@@ -23,7 +23,7 @@ function json(status, state) {
 }
 
 export function createHostedOwnerNoticeProbe({
-  projectUrl, ownerId, recipient, noticeId, reservedAt, expiresAt, anonKey,
+  projectUrl, ownerId, recipient, noticeId, reservedAt, expiresAt, anonKey, inactivityCopy = false,
   requireAuthenticatedUserId, sign, verifySignature, readSecret, fetchImpl, clock = Date.now,
 }) {
   if (projectUrl !== PROJECT_ORIGIN || typeof ownerId !== "string" || !UUID.test(ownerId)
@@ -31,7 +31,7 @@ export function createHostedOwnerNoticeProbe({
     throw new Error("OWNER_NOTICE_HOST_BINDING_INVALID");
   }
   const signedProbe = createOwnerNoticeProbe({
-    noticeId, reservedAt, expiresAt, recipient, verifySignature, readSecret, clock, fetchImpl,
+    noticeId, reservedAt, expiresAt, recipient, inactivityCopy, verifySignature, readSecret, clock, fetchImpl,
   });
   const profileUrl = new URL(PROJECT_ORIGIN + "/rest/v1/profiles");
   profileUrl.search = new URLSearchParams({ select: "id,role,is_active", id: "eq." + ownerId, limit: "1" });

@@ -1,8 +1,6 @@
 name: Private RavRadar trip weather study
 
 on:
-  schedule:
-    - cron: '47 6 1-2 * *'
   workflow_run:
     workflows: ["Guard external RavRadar weather cadence"]
     types: [completed]
@@ -119,7 +117,6 @@ jobs:
       PRIVATE_STUDY_VERIFY_R2_CAPTURE: ${{ inputs.verify_r2_capture && 'true' || 'false' }}
       PRIVATE_STUDY_R2_RESTORE_CAPTURE_RUN: ${{ inputs.r2_restore_capture_run }}
       PRIVATE_STUDY_SCHEMA_WRITE_REQUESTED: ${{ (inputs.allow_004 || inputs.allow_005 || inputs.allow_006 || inputs.allow_007 || inputs.allow_008) && 'true' || 'false' }}
-      PRIVATE_STUDY_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
       PRIVATE_STUDY_ENABLE_CONFIRMATION: ${{ inputs.enable_confirmation }}
       PRIVATE_STUDY_EXPORT_MODE: ${{ github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode }}
       PRIVATE_STUDY_FROZEN_MONTH: ${{ inputs.frozen_month }}
@@ -129,12 +126,6 @@ jobs:
       - name: Validate fixed private study operation
         shell: bash
         run: |
-          if [[ "$PRIVATE_STUDY_EVENT_NAME" == schedule ]]; then
-            test "$PRIVATE_STUDY_EVENT_SCHEDULE" = '47 6 1-2 * *'
-            test "$PRIVATE_STUDY_OPERATION" = export
-            test "${PRIVATE_STUDY_EXPORT_MODE:-ordinary}" = ordinary
-            test -z "$PRIVATE_STUDY_ENABLE_CONFIRMATION$PRIVATE_STUDY_FROZEN_MONTH$PRIVATE_STUDY_FROZEN_BINDING_SHA256$PRIVATE_STUDY_FROZEN_REPORT_SHA256"
-          fi
           if [[ "$PRIVATE_STUDY_VERIFY_PORTABLE_RECOVERY" == true ]]; then
             test "$PRIVATE_STUDY_EVENT_NAME" = workflow_dispatch
             test "$PRIVATE_STUDY_OPERATION" = plan
@@ -305,7 +296,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-          PRIVATE_STUDY_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
           PRIVATE_STUDY_MONTHLY_PERIOD: ${{ steps.monthly.outputs.period }}
           PRIVATE_STUDY_EXPORT_MODE: ${{ github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode }}
           PRIVATE_STUDY_FROZEN_MONTH: ${{ inputs.frozen_month }}

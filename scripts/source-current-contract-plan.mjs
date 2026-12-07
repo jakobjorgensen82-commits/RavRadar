@@ -645,6 +645,7 @@ const PATH_AREAS=freeze({
   ],
   tripRestoreProbe:TRIP_R2_PROBE_PATHS,
   ownerErasure:[
+    '.github/workflows/process-due-account-erasures.yml',
     'scripts/run-automatic-account-erasure.mjs',
     'supabase/functions/_shared/trip-owner-erasure.js',
     'scripts/test-delete-trip-owner-data-readback.mjs',
@@ -887,7 +888,6 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/lib/account-automatic-off-install-proof.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/verify-account-automatic-off-schema.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
   'scripts/run-automatic-account-erasure.mjs':[...COMMANDS.ownerErasure],
-  '.github/workflows/process-due-account-erasures.yml':[...COMMANDS.ownerErasure],
   'scripts/verify-code-only-migration-plan.mjs':[ACCOUNT_SCHEMA_SOURCE_TEST],
   'supabase/functions/_shared/admin-account-categories.ts':[TRIP_HYBRID_SOURCE_TEST],
   'cloudflare/trip-gateway/migrations/008_trip_forecast_witness.sql':[TRIP_HYBRID_SOURCE_TEST,...COMMANDS.privateStudy],

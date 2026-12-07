@@ -32,6 +32,18 @@ function coverageTime(value) {
   return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value.slice(0, 23) + 'Z';
 }
 
+async function readBoundedJson(response, maxBytes, reason) {
+  need(response.status === 200 && !response.redirected && response.body, reason);
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    need(size <= maxBytes, reason);
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
+}
+
 async function readMetadata(route, githubToken, fetchImpl) {
   try {
     const response = await fetchImpl('https://api.github.com/repos/' + REPOSITORY + '/actions/' + route, {
@@ -39,15 +51,7 @@ async function readMetadata(route, githubToken, fetchImpl) {
       signal: AbortSignal.timeout(10_000),
       headers: { authorization: 'Bearer ' + githubToken, accept: 'application/vnd.github+json' },
     });
-    need(response.status === 200 && !response.redirected && response.body, 'ACCOUNT_GUARDED_PROOF_GITHUB_READ');
-    let size = 0;
-    const chunks = [];
-    for await (const chunk of response.body) {
-      size += chunk.byteLength;
-      need(size <= MAX_METADATA, 'ACCOUNT_GUARDED_PROOF_GITHUB_READ');
-      chunks.push(chunk);
-    }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
+    return await readBoundedJson(response, MAX_METADATA, 'ACCOUNT_GUARDED_PROOF_GITHUB_READ');
   } catch {
     throw new Error('ACCOUNT_GUARDED_PROOF_GITHUB_READ');
   }
@@ -130,4 +134,135 @@ export async function readVerifiedGuardedCoverageProof({
     throw new Error('ACCOUNT_GUARDED_PROOF_LOG');
   }
   return readProofMarker(log, runId, run.head_sha);
+}
+
+// The reviewed test-only source exercises both actual isolated CLI dumps and
+// the later erasure journal. A generic green restore run is a different proof.
+const ERASURE_RESTORE_PROOF = Object.freeze({
+  runId: 47733908398,
+  jobId: 146349370183,
+  workflowId: 407263891,
+  sourceHead: '6538d933f2de66f3fe20244883cc341d57068f89',
+  branch: 'codex/account-erasure-two-dump-proof-20261207',
+  workflow: '.github/workflows/verify-supabase-cli-local-restore.yml',
+});
+
+export async function readVerifiedIsolatedErasureRestoreProof({
+  githubToken, fetchImpl = globalThis.fetch,
+} = {}) {
+  need(typeof githubToken === 'string' && githubToken.trim(), 'ACCOUNT_ERASURE_RESTORE_PROOF_SELECTOR');
+  const { runId, jobId, workflowId, sourceHead, branch, workflow } = ERASURE_RESTORE_PROOF;
+  const route = 'runs/' + runId;
+  const run = await readMetadata(route, githubToken, fetchImpl);
+  need(run?.id === runId && run.run_attempt === 1 && run.event === 'workflow_dispatch'
+    && run.workflow_id === workflowId && run.path === workflow && run.head_branch === branch
+    && ownedRepository(run.repository) && ownedRepository(run.head_repository)
+    && run.head_sha === sourceHead && run.status === 'completed' && run.conclusion === 'success',
+  'ACCOUNT_ERASURE_RESTORE_PROOF_RUN');
+
+  const inventory = await readMetadata(route + '/attempts/1/jobs?per_page=100', githubToken, fetchImpl);
+  const [job] = Array.isArray(inventory?.jobs) ? inventory.jobs : [];
+  need(inventory?.total_count === 1 && Array.isArray(inventory.jobs) && inventory.jobs.length === 1 && job?.id === jobId
+    && job.name === 'standard-local-restore' && job.run_id === runId && job.run_attempt === 1
+    && job.head_sha === sourceHead && job.status === 'completed' && job.conclusion === 'success'
+    && Array.isArray(job.steps), 'ACCOUNT_ERASURE_RESTORE_PROOF_JOB');
+  const sourceStep = successfulStep(job.steps, 'Require the exact reviewed manual source');
+  const checkoutStep = successfulStep(job.steps, 'Require actual checkout identity');
+  const restoreStep = successfulStep(job.steps, 'Run only the standard synthetic local restore');
+  need(sourceStep < checkoutStep && checkoutStep < restoreStep,
+    'ACCOUNT_ERASURE_RESTORE_PROOF_STEP');
+
+  return Object.freeze({ kind: 'RAVRADAR_ISOLATED_ERASURE_RESTORE_PROOF', runId, jobId, sourceHead });
+}
+
+const NOTICE_WORKFLOW = '.github/workflows/test-owner-notice-mail.yml';
+const NOTICE_PROBE_STEP = 'Open one fixed temporary owner window and remove only that probe';
+const NOTICE_SEND_MARKER = 'ACCOUNT_INACTIVITY_TEST_SEND_ACCEPTED';
+const NOTICE_DELIVERY_MARKER = 'ACCOUNT_INACTIVITY_TEST_DELIVERY_SIGNATURE_VERIFIED';
+const NOTICE_CALLBACK_GRACE_MS = 15 * 60_000;
+const NOTICE_LOGS_URL = 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/analytics/endpoints/logs';
+const ISO_SECOND = /^[1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+
+function noticeProbeTime(value) {
+  const millis = typeof value === 'string' && ISO_SECOND.test(value) ? Date.parse(value) : NaN;
+  need(Number.isFinite(millis) && new Date(millis).toISOString().replace('.000Z', 'Z') === value,
+    'ACCOUNT_NOTICE_DELIVERY_WINDOW');
+  return millis;
+}
+
+function readNoticeDeliveryMarkers(envelope) {
+  const rows = envelope?.result;
+  need(!envelope?.error && Array.isArray(rows) && rows.length === 2, 'ACCOUNT_NOTICE_DELIVERY_MATCH');
+  const sent = rows.find(row => row?.kind === NOTICE_SEND_MARKER);
+  const delivered = rows.find(row => row?.kind === NOTICE_DELIVERY_MARKER);
+  need(rows.every(row => Object.keys(row ?? {}).length === 3 && SHA256.test(row?.providerSha256 ?? ''))
+    && sent?.outcome === '' && delivered?.outcome === 'RETRY'
+    && delivered.providerSha256 === sent.providerSha256, 'ACCOUNT_NOTICE_DELIVERY_MATCH');
+}
+
+// A one-shot proof from the existing owner workflow and callback. No delivery
+// state can be written by this reader, even if the logs contain several events.
+export async function readVerifiedInactivityTestDelivery({
+  runId: requestedRunId, sourceHead, githubToken, supabaseToken, fetchImpl = globalThis.fetch, now = Date.now(),
+} = {}) {
+  const runId = typeof requestedRunId === 'number' && Number.isSafeInteger(requestedRunId)
+    ? String(requestedRunId) : requestedRunId;
+  need(positiveId(runId) && /^[a-f0-9]{40}$/.test(sourceHead ?? '')
+    && typeof githubToken === 'string' && githubToken.trim()
+    && typeof supabaseToken === 'string' && supabaseToken.trim(), 'ACCOUNT_NOTICE_DELIVERY_SELECTOR');
+  const route = 'runs/' + runId;
+  const run = await readMetadata(route, githubToken, fetchImpl);
+  need(String(run?.id) === runId && run.run_attempt === 1 && run.event === 'workflow_dispatch'
+    && run.workflow_id === 416498759 && run.path === NOTICE_WORKFLOW && run.head_branch === 'main'
+    && run.head_sha === sourceHead && ownedRepository(run.repository) && ownedRepository(run.head_repository)
+    && run.status === 'completed' && run.conclusion === 'success', 'ACCOUNT_NOTICE_DELIVERY_RUN');
+  const inventory = await readMetadata(route + '/attempts/1/jobs?per_page=100', githubToken, fetchImpl);
+  const [job] = Array.isArray(inventory?.jobs) ? inventory.jobs : [];
+  need(inventory?.total_count === 1 && Array.isArray(inventory.jobs) && inventory.jobs.length === 1 && job?.name === 'owner-probe'
+    && String(job.run_id) === runId && job.run_attempt === 1 && job.head_sha === sourceHead
+    && job.status === 'completed' && job.conclusion === 'success' && Array.isArray(job.steps),
+  'ACCOUNT_NOTICE_DELIVERY_JOB');
+  successfulStep(job.steps, NOTICE_PROBE_STEP);
+  const start = noticeProbeTime(job.started_at);
+  const sendEnd = noticeProbeTime(job.completed_at) + 1_000;
+  // The provider receipt can arrive after the temporary sender has been removed.
+  const readEnd = Math.min(sendEnd + NOTICE_CALLBACK_GRACE_MS, (Math.floor(now / 1_000) + 1) * 1_000);
+  need(sendEnd > start && sendEnd - start <= 20 * 60_000 && readEnd >= sendEnd,
+    'ACCOUNT_NOTICE_DELIVERY_WINDOW');
+
+  const isoSecond = millis => new Date(millis).toISOString().replace('.000Z', 'Z');
+  const startIso = job.started_at;
+  const sendEndIso = isoSecond(sendEnd);
+  const endIso = isoSecond(readEnd);
+  const kinds = NOTICE_SEND_MARKER + '|' + NOTICE_DELIVERY_MARKER;
+  const statuses = 'COMPLETE|REFUSED|RETRY|UNRESOLVED';
+  const sqlTime = value => value.slice(0, -1).replace('T', ' ');
+  const url = new URL(NOTICE_LOGS_URL);
+  url.searchParams.set('iso_timestamp_start', startIso);
+  url.searchParams.set('iso_timestamp_end', endIso);
+  url.searchParams.set('sql', `SELECT DISTINCT
+  extract(event_message, '^(${kinds}) ') AS kind,
+  extract(event_message, '^[A-Z_]+ ([a-f0-9]{64})') AS providerSha256,
+  extract(event_message, '^[A-Z_]+ [a-f0-9]{64} (${statuses})') AS outcome
+FROM logs
+WHERE source = 'function_logs'
+  AND timestamp >= '${sqlTime(startIso)}'
+  AND timestamp < '${sqlTime(endIso)}'
+  AND ((timestamp < '${sqlTime(sendEndIso)}' AND match(event_message, '^${NOTICE_SEND_MARKER} [a-f0-9]{64}[[:space:]]*$'))
+    OR match(event_message, '^${NOTICE_DELIVERY_MARKER} [a-f0-9]{64} (${statuses})[[:space:]]*$'))
+LIMIT 5`);
+  let markers;
+  try {
+    const response = await fetchImpl(url.href, {
+      method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+      headers: { authorization: 'Bearer ' + supabaseToken, accept: 'application/json' },
+    });
+    markers = await readBoundedJson(response, 8_192, 'ACCOUNT_NOTICE_DELIVERY_LOG_READ');
+  } catch {
+    throw new Error('ACCOUNT_NOTICE_DELIVERY_LOG_READ');
+  }
+  readNoticeDeliveryMarkers(markers);
+  return Object.freeze({ kind: 'RAVRADAR_INACTIVITY_TEST_DELIVERY_PROOF', runId: Number(runId), sourceHead });
 }

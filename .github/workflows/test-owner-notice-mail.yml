@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: One owner probe or cleanup of the expired fixed probe; no user deletion
+        description: One technical owner test, one inactivity template test to the fixed RavRadar mailbox, or expired probe cleanup
         type: choice
         required: true
-        options: [TEST-EXISTING-OWNER-MAIL-ONCE, CLEANUP-EXPIRED-OWNER-PROBE-ONLY]
+        options: [TEST-EXISTING-OWNER-MAIL-ONCE, TEST-INACTIVITY-NOTICE-COPY-ONCE, CLEANUP-EXPIRED-OWNER-PROBE-ONLY]
 permissions:
   contents: read
   actions: read

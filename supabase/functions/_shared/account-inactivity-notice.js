@@ -7,6 +7,8 @@ import { sha256Hex } from './trip-storage.js';
 
 const PREFIX='account-inactivity-';
 export const NOTICE_CONFIRMATION='SEND-ACCOUNT-INACTIVITY-NOTICE';
+// Complete normal notice body digest for the fixed, approved test mailbox.
+const TEST_NOTICE_RECIPIENT_DIGEST='e511c19b260d482eb0fd3800f320e1f968f309b35edcb9f0f6bd436d79cbeaa0';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const id=value=>typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
 const KEYS=['noticeId','targetUserId','state','holdReason','revision','activityRevision','accepted','delivered','deleteNotBefore','automaticDeletionEnabled'];
@@ -109,13 +111,25 @@ export async function receiveInactivityNoticeDelivery(request) {
  const result=status=>new Response(null,{status,headers:{'Cache-Control':'private, no-store'}});
  if(receipt===null)return result(401);
  if(receipt.ignored)return result(200);
+ let outcome;
  try{
-  const outcome=await rpc(configuration(),'confirm_account_notice_webhook_delivery',{
+  outcome=await rpc(configuration(),'confirm_account_notice_webhook_delivery',{
     p_provider:receipt.providerId,p_recipient_digest:receipt.recipientDigest,
     p_recipient_address_sha256:receipt.recipientAddressSha256,
   },serviceHeaders(setting('SUPABASE_SERVICE_ROLE_KEY')));
   return result(['COMPLETE','REFUSED'].includes(outcome)?200:503);
  }catch{return result(503);}
+ finally{
+  if(receipt.recipientDigest===TEST_NOTICE_RECIPIENT_DIGEST){
+   try{
+    const category=['COMPLETE','REFUSED','RETRY'].includes(outcome)?outcome:'UNRESOLVED';
+    const providerIdSha256=await sha256Hex(receipt.providerId);
+    console.info(`ACCOUNT_INACTIVITY_TEST_DELIVERY_SIGNATURE_VERIFIED ${providerIdSha256} ${category}`);
+   }catch{
+    // The test receipt is diagnostic only and cannot affect delivery handling.
+   }
+  }
+ }
 }
 
 async function advanceBoundInactivityNotice({config,actorId,noticeId,attemptId,status,readStatus,scheduleKind=null}) {
