@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Skriv AUDIT-SAVED-WEATHER-INPUTS"
+        description: "AUDIT-SAVED-WEATHER-INPUTS eller READ-COMPACT-429-ARCHIVE-428-OVERLAP"
         required: true
         type: string
       expected_main_head:
@@ -118,7 +118,7 @@ concurrency:
 
 jobs:
   audit:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true))
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true)) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Authenticate existing packages and report only bounded aggregates
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.include_current_window_diagnostic && 75 || 30 }}
@@ -602,7 +602,7 @@ jobs:
           retention-days: 14
 
   component-summary:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true)
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Read only the authenticated protected component summary
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -731,7 +731,7 @@ jobs:
           retention-days: 14
 
   voersaa-water-trace:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true)
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Read two exact original B water traces privately
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1196,7 +1196,7 @@ jobs:
           retention-days: 1
 
   water-level-basis-272:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.water_level_basis_272_only == true && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES'
+    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.water_level_basis_272_only == true && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Read only the fixed authenticated B272 water-level metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1627,3 +1627,61 @@ jobs:
           path: ${{ runner.temp }}/ravradar-b374-water-result/source-support.json
           if-no-files-found: error
           retention-days: 1
+
+  compact-archive-overlap:
+    if: inputs.confirmation == 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
+    name: Compare the two exact encrypted archives without storing new data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      COMPACT_OVERLAP_INPUTS: ${{ toJSON(inputs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify the exact main checkout and original cache producer
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/audit-saved-weather-inputs.mjs compact-archive-overlap-authorize
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Reuse the live source proof for this exact main checkout
+        id: compact-source-proof
+        run: node scripts/weather-source-gate.mjs check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Require existing source proof
+        env:
+          COMPACT_SOURCE_REQUIRED: ${{ steps.compact-source-proof.outputs.required }}
+        run: test "$COMPACT_SOURCE_REQUIRED" = false
+      - name: Restore only the fixed GitHub cache
+        id: compact-429-cache
+        uses: actions/cache/restore@v6
+        with:
+          key: weather-private-progress-encrypted-v3-Linux-main-46417758591-1
+          path: .cache/weather-private-progress.encrypted
+          fail-on-cache-miss: true
+      - name: Require the exact GitHub cache hit
+        env:
+          COMPACT_CACHE_HIT: ${{ steps.compact-429-cache.outputs.cache-hit }}
+          COMPACT_MATCHED_KEY: ${{ steps.compact-429-cache.outputs.cache-matched-key }}
+        run: test "$COMPACT_CACHE_HIT" = true && test "$COMPACT_MATCHED_KEY" = weather-private-progress-encrypted-v3-Linux-main-46417758591-1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install existing offline archive reader dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-copernicus.txt
+      - name: Read only the fixed sealed R2 archive and report member counts
+        timeout-minutes: 4
+        run: node scripts/audit-saved-weather-inputs.mjs compact-archive-overlap
+        env:
+          COMPACT_CACHE_HIT: ${{ steps.compact-429-cache.outputs.cache-hit }}
+          COMPACT_MATCHED_KEY: ${{ steps.compact-429-cache.outputs.cache-matched-key }}
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+          WEATHER_PROGRESS_MASTER_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
