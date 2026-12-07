@@ -90,9 +90,44 @@ test('compact archive bucket audit uses signed listing pages and reports only ca
   assert.deepEqual(output, { usedBytes: 63, objectCount: 5, weatherArchiveGroups: 1,
     largestWeatherArchiveGroupBytes: 24, categories: { weatherArchives: { objects: 2, bytes: 24 },
       compactArchive: { objects: 1, bytes: 17 }, operationalEvidence: { objects: 1, bytes: 3 },
-      other: { objects: 1, bytes: 19 } } });
+      other: { objects: 1, bytes: 19 } },
+    sharedParts: { listedPartIdentities: 0, additionalListedCopyBytes: 0, pairs: 0,
+      verifiedBytes: 0, unverifiedPairs: 0 } });
   await assert.rejects(inspectCompactArchiveBucket({ ...credentials, fetchImpl: async () => page([entries[0], entries[0]]) }),
     /COMPACT_BUCKET_LISTING_INVALID/);
+});
+
+test('compact archive bucket audit confirms shared bytes only after both groups match the part hash', async () => {
+  const credentials = { accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret' };
+  const same = Buffer.from('archive content');
+  const hash = crypto.createHash('sha256').update(same).digest('hex');
+  const part = (group, index) => `bundles/sha256/${group.repeat(64)}/part-${index}-${hash}.json.gz.part`;
+  const first = part('a', '000'), alsoFirst = part('a', '003'), second = part('b', '011'), third = part('c', '014');
+  const catalog = `bundles/sha256/${hash}.json.gz`;
+  const keys = [first, alsoFirst, second, third, catalog];
+  const audit = async change => {
+    const reads = [];
+    const result = await inspectCompactArchiveBucket({ ...credentials, fetchImpl: async (url, request) => {
+      assert.equal(request.method, 'GET');
+      assert.equal(request.body, undefined);
+      assert.match(new Headers(request.headers).get('authorization'), /^AWS4-HMAC-SHA256 /);
+      const target = new URL(url);
+      if (target.searchParams.get('list-type') === '2') return new Response(
+        `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>`
+        + keys.map(key => `<Contents><Key>${key}</Key><Size>${same.length}</Size></Contents>`).join('')
+        + '</ListBucketResult>');
+      const key = target.pathname.split('/').slice(2).join('/');
+      reads.push(key);
+      return new Response(key === change ? Buffer.alloc(same.length) : same);
+    }});
+    assert.deepEqual(reads, [alsoFirst, second]);
+    assert.ok(!JSON.stringify(result).includes(hash));
+    return result.sharedParts;
+  };
+  assert.deepEqual(await audit(null), { listedPartIdentities: 1, additionalListedCopyBytes: 2 * same.length,
+    pairs: 1, verifiedBytes: same.length, unverifiedPairs: 0 });
+  assert.deepEqual(await audit(second), { listedPartIdentities: 1, additionalListedCopyBytes: 2 * same.length,
+    pairs: 1, verifiedBytes: 0, unverifiedPairs: 1 });
 });
 
 test('compact #429 lookup binds the exact completed producer job and cache before access', async () => {
