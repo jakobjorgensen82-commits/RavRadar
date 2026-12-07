@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "READ-EXACT-159-160-EPOCH-CATALOGS"
+        description: "READ-EXACT-159-160-EPOCH-CATALOGS or RESTORE-EXACT-159-160-EPOCH-ARCHIVES"
         required: true
         type: string
       expected_main_head:
@@ -26,10 +26,13 @@ concurrency:
 
 jobs:
   read-paired-catalogs:
-    if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' && github.ref == 'refs/heads/main'
-    name: Compare two pinned historical weather catalogs
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' ||
+       inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES')
+    name: Read or restore two pinned historical weather archives
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 36
     env:
       EPOCH_CATALOG_INPUTS: ${{ toJSON(inputs) }}
     steps:
@@ -91,9 +94,19 @@ jobs:
           }
           JS
       - name: Read exact R2 catalogs and report identity and storage overlap
+        if: inputs.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS'
         timeout-minutes: 3
         run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs
         env:
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+      - name: Verify both complete archives in isolated runner storage
+        if: inputs.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES'
+        timeout-minutes: 32
+        run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-catalogs-restore
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
           RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}

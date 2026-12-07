@@ -15,6 +15,7 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
   verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs } from './audit-saved-weather-inputs.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
+import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
@@ -206,6 +207,59 @@ test('historical paired epoch audit binds both complete catalogs and reports onl
   const before = calls.length;
   await assert.rejects(invoke(second, [first.pin, { ...second.pin, attempt: 2 }]), /HISTORICAL_EPOCH_SCOPE/);
   assert.equal(calls.length, before);
+});
+
+
+test('historical epoch scratch fallback signs the actual alternate key and preserves its anonymous refusal', async () => {
+  const part = Buffer.from('archive bytes');
+  const digest = crypto.createHash('sha256').update(part).digest('hex');
+  const primaryId = 'c'.repeat(64), alternateId = 'd'.repeat(64);
+  const primary = { path: 'bundles/sha256/' + primaryId + '/part-001-' + digest + '.json.gz.part',
+    sha256: digest, bytes: part.length };
+  const alternate = { ...primary, path: primary.path.replace(primaryId, alternateId) };
+  const nextPart = Buffer.from('second distinct part');
+  const nextSha = crypto.createHash('sha256').update(nextPart).digest('hex');
+  const nextPrimary = { path: primary.path.replace('part-001-' + digest, 'part-002-' + nextSha),
+    sha256: nextSha, bytes: nextPart.length };
+  const nextAlternate = { ...nextPrimary, path: nextPrimary.path.replace(primaryId, alternateId) };
+  const pairs = [{ primary, alternate }, { primary: nextPrimary, alternate: nextAlternate }];
+  function exercise({ payload = part, anonymousStatus = 403, partPairs = pairs } = {}) {
+    const calls = [];
+    const storage = createHistoricalEpochVerificationStorage({
+      archiveId: primaryId, alternateArchiveId: alternateId, partPairs,
+      accountId: 'a'.repeat(32), accessKeyId: 'fixture-key', secretAccessKey: 'fixture-secret', delayImpl: async () => {},
+      async fetchImpl(url, request) {
+        const target = new URL(url), signed = new Headers(request.headers).has('authorization');
+        const wanted = [alternate, nextAlternate].find(item => target.pathname === '/' + policy.bucketId + '/' + item.path);
+        assert.ok(wanted);
+        assert.equal(request.method, 'GET');
+        assert.equal(request.body, undefined);
+        assert.equal(request.redirect, 'manual');
+        calls.push([wanted.path, signed ? 'real-signed-alternate-get' : 'real-anonymous-alternate-get']);
+        return signed ? new Response(wanted === alternate ? payload : nextPart) : new Response(null, { status: anonymousStatus });
+      },
+    });
+    return { ...storage, calls };
+  }
+
+  const valid = exercise();
+  assert.throws(valid.assertAlternateUsed, /ALTERNATE_NOT_PROVED/);
+  assert.deepEqual(await valid.storage.download(primary.path), part);
+  assert.throws(valid.assertAlternateUsed, /ALTERNATE_NOT_PROVED/, 'One restored part cannot verify both');
+  assert.deepEqual(await valid.storage.download(nextPrimary.path), nextPart);
+  valid.assertAlternateUsed();
+  assert.deepEqual(valid.calls, [alternate.path, nextAlternate.path].flatMap(key => [
+    [key, 'real-signed-alternate-get'], [key, 'real-anonymous-alternate-get'],
+  ]));
+  assert.throws(() => exercise({ partPairs: [pairs[0], pairs[0]] }), /PART_SCOPE/);
+  await assert.rejects(valid.storage.download(primary.path), error => error.cause?.message === 'HISTORICAL_EPOCH_RESTORE_REPEATED_ABSENCE');
+
+  const corrupt = exercise({ payload: Buffer.alloc(part.length, 23) });
+  await assert.rejects(corrupt.storage.download(primary.path), error => error.cause?.message === 'HISTORICAL_EPOCH_RESTORE_ALTERNATE_DIGEST');
+  assert.ok(corrupt.calls.length > 0);
+  assert.ok(corrupt.calls.every(([key, kind]) => key === alternate.path && kind === 'real-signed-alternate-get'));
+  const publicCopy = exercise({ anonymousStatus: 206 });
+  await assert.rejects(publicCopy.storage.download(primary.path), /WEATHER_STATE_EPOCH_ARCHIVE_REQUIRED/);
 });
 
 test('compact #429 lookup binds the exact completed producer job and cache before access', async () => {

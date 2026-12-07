@@ -27,6 +27,10 @@ import { migrateOwnedI71NativeIdentityWorkingRuntime } from './migrate-post-cuto
 import { rebindNativeIdentityStagingWorkingCopy } from './lib/native-identity-staging-working-copy.mjs';
 import { installRestoredPrivateRuntime } from './private-production-runtime-workflow.mjs';
 import { installComponents, weatherComponentProgressCache } from './weather-component-progress-cache.mjs';
+import { PROTECTED_PRIVATE_RUNTIME_POLICY } from './protected-private-production-runtime.mjs';
+import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
+import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
+import { hasR2MissingObjectCode, PRIVATE_WEATHER_PUBLICATION_POLICY } from './lib/operational-evidence-r2-slots.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exec = promisify(execFile), SHA = /^[a-f0-9]{64}$/;
@@ -80,6 +84,59 @@ export function weatherStateEpochRefusal(error) {
 }
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const same = (a, b) => assert.deepEqual(a, b, 'WEATHER_STATE_EPOCH_ORIGINAL_CHANGED');
+const sharedEpochPartGroup = sha('RAVRADAR_EPOCH_SHARED_ARCHIVE_PARTS_V1');
+
+export function sharedWeatherEpochPartPath(partSha256) {
+  requireCode(SHA.test(partSha256 ?? ''), 'ARCHIVE_REQUIRED');
+  return `bundles/sha256/${sharedEpochPartGroup}/part-000-${partSha256}.json.gz.part`;
+}
+
+// Used only by the paired archive reader. The catalog and its target stay
+// pinned, and the unchanged materializer still verifies the exact part size
+// and digest from that catalog, whichever physical copy supplied the bytes.
+export function createWeatherEpochR2ReadStorage({ archiveId, fetchImpl = globalThis.fetch, ...options } = {}) {
+  requireCode(SHA.test(archiveId ?? '') && archiveId !== sharedEpochPartGroup, 'ARCHIVE_REQUIRED');
+  const root = `bundles/sha256/${archiveId}`;
+  const catalogKey = root + '.json.gz';
+  const partPattern = new RegExp(`^${root}/part-[0-9]{3}-([a-f0-9]{64})\\.json\\.gz\\.part$`);
+  const runtime = PROTECTED_PRIVATE_RUNTIME_POLICY;
+  const readOnlyFetch = (url, request) => {
+    requireCode(['GET', 'HEAD'].includes(request?.method) && request.body === undefined, 'ARCHIVE_REQUIRED');
+    return fetchImpl(url, request);
+  };
+  const transportOptions = { ...options, bucketId: runtime.bucketId, maximumObjectBytes: runtime.maximumArchivePartBytes,
+    bucketCeilingBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes, fetchImpl: readOnlyFetch };
+  const storage = createR2PrivateReadDenialStorage(transportOptions);
+  const checkedPart = objectPath => {
+    const match = partPattern.exec(objectPath);
+    requireCode(objectPath === catalogKey || match !== null, 'ARCHIVE_REQUIRED');
+    return match?.[1];
+  };
+  return {
+    async ensurePrivateBucket() { return storage.ensurePrivateBucket({ allowCreate: false }); },
+    async uploadImmutable() { requireCode(false, 'ARCHIVE_REQUIRED'); },
+    async anonymousStatus(objectPath) {
+      checkedPart(objectPath);
+      return storage.anonymousStatus(objectPath);
+    },
+    async download(objectPath) {
+      const digest = checkedPart(objectPath);
+      if (!digest) return storage.download(objectPath);
+      let confirmedMissing = false;
+      const direct = createR2PrivateRuntimeStorage({ ...transportOptions, async fetchImpl(url, request) {
+        const response = await readOnlyFetch(url, request);
+        confirmedMissing = await hasR2MissingObjectCode(response);
+        return response;
+      } });
+      try { return await direct.download(objectPath); }
+      catch (error) { if (!confirmedMissing) throw error; }
+      const sharedKey = sharedWeatherEpochPartPath(digest);
+      const bytes = await storage.download(sharedKey);
+      requireCode(sha(bytes) === digest && (await storage.anonymousReadDenial(sharedKey)).denied, 'ARCHIVE_REQUIRED');
+      return bytes;
+    },
+  };
+}
 const inside = (parent, child) => { const rel = path.relative(parent, child);
   return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); };
 async function phase(name, operation) {
@@ -395,7 +452,9 @@ async function installEpoch(old, clients, files, original) {
   requireCode(SHA.test(archiveId ?? '') && SHA.test(archiveCatalogSha256 ?? ''), 'ARCHIVE_REQUIRED');
   await phase('DATABASE', () => database(old, 'install'));
   const publicManifest = await liveManifest(), publicProof = { bytes: publicManifest.bytes, sha256: publicManifest.sha256 };
-  const archive = await phase('ARCHIVE', () => materializeWeatherStateEpochArchive({ storage: clients.storage,
+  const epochStorage = process.env.RAVRADAR_PRIVATE_RUNTIME_STORAGE_BACKEND === 'r2'
+    ? createWeatherEpochR2ReadStorage({ archiveId }) : clients.storage;
+  const archive = await phase('ARCHIVE', () => materializeWeatherStateEpochArchive({ storage: epochStorage,
     archiveRoot: files.archiveRoot, archiveId, archiveCatalogSha256, targetReferenceAt: files.targetReferenceAt,
     verifyOriginalSnapshot: originalVerifier(old, clients, files, original, publicProof) }));
   const sealed = assertVerifiedWeatherStateEpochArchive(archive);

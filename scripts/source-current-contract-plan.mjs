@@ -167,6 +167,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   ],
   ownedCacheNative:[OWNED_CACHE_DEPENDENCY_COMMAND,OWNED_CACHE_NATIVE_COMMAND],
   rawCacheRotation:[RAW_CACHE_ROTATION_SOURCE_COMMAND],
+  weatherEpochArchiveRestore:['node --test scripts/test-weather-state-epoch-archive.mjs'],
   sourceControls:[
     'node --test scripts/test-source-current-contracts.mjs',
     'node scripts/test-source-impact-workflow.mjs',
@@ -485,6 +486,7 @@ const PATH_AREAS=freeze({
     'scripts/weather-state-epoch-budget.mjs',
     'scripts/weather-state-epoch.mjs',
   ],
+  weatherEpochArchiveRestore:['scripts/weather-state-epoch.mjs','scripts/test-weather-state-epoch-archive.mjs'],
   ownedCacheNative:[
     '.github/actions/save-owned-dmi-grib/action.yml',
     '.github/actions/save-owned-dmi-grib/index.cjs',
@@ -696,6 +698,8 @@ const PATH_AREAS=freeze({
     'scripts/test-audit-saved-weather-inputs.mjs',
     'scripts/audit-b358-water-level-trend.mjs',
     'scripts/lib/audit-accepted-dmi-current-original.mjs',
+    'scripts/lib/historical-paired-weather-epoch-restore.mjs',
+    'scripts/lib/historical-paired-weather-epoch-snapshot.mjs',
     'scripts/test-saved-weather-audit-workflow.mjs',
   ],
   historicalUpdaterOracles:[
