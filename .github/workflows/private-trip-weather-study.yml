@@ -296,7 +296,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-              PRIVATE_STUDY_MONTHLY_PERIOD: ${{ steps.monthly.outputs.period }}
+          PRIVATE_STUDY_MONTHLY_PERIOD: ${{ steps.monthly.outputs.period }}
           PRIVATE_STUDY_EXPORT_MODE: ${{ github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode }}
           PRIVATE_STUDY_FROZEN_MONTH: ${{ inputs.frozen_month }}
           PRIVATE_STUDY_FROZEN_BINDING_SHA256: ${{ inputs.frozen_binding_sha256 }}
