@@ -2,6 +2,10 @@
 
 Den almindelige strømrapport tæller, hvor mange kystdelstimer der faktisk fik direkte verificeret strøm fra hver baltisk modeludgave i beregningen. Rapporten opgør også genafspillede timer i den godkendte historik ved prognosens start, når kilden er entydig. Timer med blandede kilder eller allerede komprimeret historik uden originalidentitet får ingen serieangivelse. Tallene er knyttet til den almindelige prognoses datasæt og reference. Faktisk observation i en udgivelse afventer.
 
+## 7. december — præcis fejl ved aflæsning af udløbsregler
+
+Den første aflæsning bekræftede den fælles arkivdel uden en udløbsheader. Aflæsningen af Cloudflares regler stoppede uden at vise, om der kom et HTTP-svar. Cloudflares egen Wrangler kan angive en regel for alle objekter med tomme betingelser. Læseren genkender nu den form, og en aktiv global udløbsregel stopper stadig godkendelsen. Ved fejl viser læseren kun en fast fejlkategori og en eventuel HTTP-status. Et manglende eller ukendt regelsæt afvises fortsat. Aflæsningen af det faktiske lager afventer.
+
 ## 7. december — kontrollér udløb for vejrarkivets fælles dele
 
 De to historiske vejrarkiver er gendannet i et isoleret GitHub-job med den samme fysiske fælleskopi. Den skrivefri arkivlæser kan særskilt kontrollere de aktuelle udløbsregler og læse fælleskopiens egne udløbsoplysninger fra det private lager. Samme kontrol opgør størrelsen af de identiske katalogdele uden at hente dem. Udløbsopslaget bruger den eksisterende Cloudflare-adgang i sit eget trin. Prøven består kun, hvis både udløbsreglerne og den genlæste arkivdel viser, at delen ikke har automatisk udløb. Prøven ændrer ingen lagerindstillinger eller arkivdele. Den faktiske aflæsning af udløbsreglerne afventer.

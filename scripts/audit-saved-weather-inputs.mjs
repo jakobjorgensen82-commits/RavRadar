@@ -2835,30 +2835,55 @@ export async function auditHistoricalKeeperLifecycle({ accountId, token, expirat
   }
   const bucket = protectedApi.PROTECTED_PRIVATE_RUNTIME_POLICY.bucketId;
   const url = 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/r2/buckets/' + bucket + '/lifecycle';
+  const unverified = (reason, httpStatus = null) =>
+    ({ status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus, reason });
+  let response;
   try {
-    const response = await fetchImpl(url, {
+    response = await fetchImpl(url, {
       method: 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15_000),
       headers: { Authorization: 'Bearer ' + token, 'cf-r2-jurisdiction': 'eu' },
     });
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => {});
-      return { status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus: response.status };
-    }
-    const body = await historicalCatalogJson(response.body, 1024 * 1024);
-    const rules = body?.result?.rules;
-    if (body?.success !== true || !Array.isArray(body.errors) || body.errors.length || !Array.isArray(rules)
-      || !rules.every(rule => typeof rule?.enabled === 'boolean' && typeof rule.conditions?.prefix === 'string'
-        && (!Object.hasOwn(rule, 'deleteObjectsTransition') || typeof rule.deleteObjectsTransition?.condition === 'object'
-          && rule.deleteObjectsTransition.condition !== null))) fail('HISTORICAL_EPOCH_LIFECYCLE_RESPONSE');
-    const groupPrefix = sharedWeatherEpochPartPath('0'.repeat(64)).split('/part-')[0] + '/';
-    const couldExpireKeeper = rules.some(rule => rule.enabled && Object.hasOwn(rule, 'deleteObjectsTransition')
-      && (groupPrefix.startsWith(rule.conditions.prefix) || rule.conditions.prefix.startsWith(groupPrefix)));
-    const status = couldExpireKeeper || expirationHeaderPresent ? 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT'
-      : 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR';
-    return { status, couldExpireKeeper, expirationHeaderPresent, rules: rules.length };
   } catch {
-    return { status: 'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED', httpStatus: null };
+    return unverified('REQUEST_FAILED');
   }
+  const { status: httpStatus } = response;
+  if (httpStatus !== 200) {
+    await response.body?.cancel().catch(() => {});
+    return unverified('HTTP_STATUS', httpStatus);
+  }
+
+  let text;
+  try { text = await historicalCatalogText(response.body, 1024 * 1024); }
+  catch { return unverified('BODY_UNREADABLE', httpStatus); }
+  let body;
+  try { body = JSON.parse(text); }
+  catch { return unverified('INVALID_JSON', httpStatus); }
+  if (body?.success !== true || !Array.isArray(body.errors) || body.errors.length
+    || !body.result || typeof body.result !== 'object' || Array.isArray(body.result)) {
+    return unverified('INVALID_ENVELOPE', httpStatus);
+  }
+  const { rules } = body.result;
+  if (!Array.isArray(rules)) return unverified('RULES_UNAVAILABLE', httpStatus);
+  if (!rules.every(rule => {
+    const conditions = rule?.conditions;
+    return typeof rule?.enabled === 'boolean' && conditions && typeof conditions === 'object'
+      && !Array.isArray(conditions)
+      && Object.entries(conditions).every(([key, value]) => key === 'prefix' && typeof value === 'string')
+      && (!Object.hasOwn(rule, 'deleteObjectsTransition') || typeof rule.deleteObjectsTransition?.condition === 'object'
+        && rule.deleteObjectsTransition.condition !== null);
+  })) {
+    return unverified('INVALID_RULE', httpStatus);
+  }
+  const groupPrefix = sharedWeatherEpochPartPath('0'.repeat(64)).split('/part-')[0] + '/';
+  const couldExpireKeeper = rules.some(rule => {
+    // Wrangler sends an empty conditions object for rules applying to every object.
+    const prefix = rule.conditions.prefix ?? '';
+    return rule.enabled && Object.hasOwn(rule, 'deleteObjectsTransition')
+      && (groupPrefix.startsWith(prefix) || prefix.startsWith(groupPrefix));
+  });
+  const status = couldExpireKeeper || expirationHeaderPresent ? 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT'
+    : 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR';
+  return { status, couldExpireKeeper, expirationHeaderPresent, rules: rules.length };
 }
 
 const HISTORICAL_CATALOG_REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
@@ -2868,7 +2893,7 @@ const HISTORICAL_KEEPER_RESTORE_PROOF = Object.freeze({ run: 47858242784, job: 1
   head: 'f0f7ce3dc0bdb02045cbadd4c82ab5d64f897247', parts: 24, bytes: 223439637 });
 const HISTORICAL_PRODUCER_HEADS = ['75a94010112e4a40996ba6d426c6e38e936d93ec', 'dd4efe3346d3569323b8b19902b5f6d86452eec6'];
 
-async function historicalCatalogJson(stream, maximum) {
+async function historicalCatalogText(stream, maximum) {
   const chunks = [];
   let bytes = 0;
   if (!stream) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
@@ -2877,7 +2902,12 @@ async function historicalCatalogJson(stream, maximum) {
     if (bytes > maximum) fail('HISTORICAL_EPOCH_RECEIPT_INVALID');
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function historicalCatalogJson(stream, maximum) {
+  const text = await historicalCatalogText(stream, maximum);
+  try { return JSON.parse(text); }
   catch { fail('HISTORICAL_EPOCH_RECEIPT_INVALID'); }
 }
 
