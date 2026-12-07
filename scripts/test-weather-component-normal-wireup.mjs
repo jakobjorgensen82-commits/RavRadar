@@ -750,31 +750,50 @@ test('retained scalar physical CLI preserves original files through offline CP a
     assert.equal(partContinuity.schemaVersion,2,'The normal packer actually produced schema2');
     const workflow = fs.readFileSync(new URL('../.github/workflows/reusable-weather-build.yml',import.meta.url),'utf8')
       .replaceAll('\r\n','\n');
-    const selector = workflow.match(/RAVRADAR_RETAINED_SCALAR_CONTEXT: \$\{\{ (.+) \}\}/)?.[1];
+    const selector = workflow.match(/^ {10}RAVRADAR_RETAINED_SCALAR_CONTEXT: >-\n {12}\$\{\{([\s\S]*?)^ {12}\}\}$/m)?.[1];
     assert.ok(selector,'Use the actual before-DMI work selector');
-    const scalarContext = schema => vm.runInNewContext(selector.replace(/steps\.([a-z][a-z0-9-]*)/g,
+    const evaluateScalarContext = (schema, {
+      action = 'integrated', bindingCurrent = 'true', predecessorRequired = 'false',
+      predecessorPrepared = 'skipped', rawBaselineProved = '', privateRuntime = 'success',
+      coldStart = false,
+    } = {}) => vm.runInNewContext(selector.replace(/steps\.([a-z][a-z0-9-]*)/g,
       (_,name) => 'steps['+JSON.stringify(name)+']'), {
       steps: {
         'dmi-part-continuity-donor': {outputs:{continuity_schema:schema}},
-        'private-runtime-install': {outcome:'success'},
-        'operational-model': {outputs:{model:'integrated',binding_current:'true'}},
-        'operational-action': {outputs:{action:'integrated'}},
+        'private-runtime-install': {outcome:privateRuntime,outputs:{raw_baseline_proved:rawBaselineProved}},
+        'operational-model': {outputs:{model:'integrated',binding_current:bindingCurrent}},
+        'operational-action': {outputs:{action}},
+        'assistant-later-h0-source': {outputs:{required:predecessorRequired}},
+        'assistant-later-h0-prepare': {outcome:predecessorPrepared},
         'legacy-bootstrap': {outputs:{stateless_integrated_recovery:'false'}},
       },
       inputs: {
         completed_private_runtime:false,completed_private_runtime_pin:'',completed_stage_source:'',
         checkpoint_only:false,quick_confirmation:false,quick_progress_source:'',
-        current_family_cold_start:false,weather_state_epoch_bootstrap:false,weather_state_epoch_checkpoint_reentry:false,
+        current_family_cold_start:coldStart,weather_state_epoch_bootstrap:false,weather_state_epoch_checkpoint_reentry:false,
         weather_state_epoch_raw_cache_key:'',weather_state_epoch_archive_key:'',weather_state_epoch_archive_catalog_sha256:'',
         native_sampling_identity_original_recovery:false,ravscore_integrated_weather_handoff_run_id:'',produce_weather_handoff:false,
         ravscore_integrated_first_cutover:false,ravscore_integrated_return:false,ravscore_candidate_g_rollback_mode:'',
       },
     });
-    assert.equal(scalarContext('1'),'ordinary-restored','Keep the existing known schema1 route');
-    const selectedScalarContext = scalarContext(String(partContinuity.schemaVersion));
-    assert.equal(selectedScalarContext,'ordinary-restored','Normal schema2 must reach the actual Node planner');
+    const schema = String(partContinuity.schemaVersion);
+    assert.equal(evaluateScalarContext('1'),'ordinary-restored','Keep the existing known schema1 route');
+    assert.equal(evaluateScalarContext(schema),'ordinary-restored','Normal schema2 reaches the existing planner');
     for (const unknown of ['', '0', '3', '2.0', 'unexpected', null, undefined]) {
-      assert.equal(scalarContext(unknown),'','Unknown continuity schemas remain conservative');
+      assert.equal(evaluateScalarContext(unknown),'','Unknown continuity schemas remain conservative');
+    }
+    const transition = {
+      action:'integrated-historical-maintenance',bindingCurrent:'false',predecessorRequired:'true',
+      predecessorPrepared:'success',rawBaselineProved:'true',
+    };
+    const selectedScalarContext = evaluateScalarContext(schema,transition);
+    assert.equal(selectedScalarContext,'ordinary-restored','An authenticated schema2 predecessor reaches the same planner');
+    assert.equal(evaluateScalarContext('1',transition),'','A transition needs a schema2 predecessor');
+    for (const missing of [
+      {action:'integrated'}, {bindingCurrent:'true'}, {predecessorRequired:'false'},
+      {predecessorPrepared:'failure'}, {rawBaselineProved:''}, {privateRuntime:'failure'}, {coldStart:true},
+    ]) {
+      assert.equal(evaluateScalarContext(schema,{...transition,...missing}),'','Unqualified transitions retain native planning');
     }
     await writeDmiForecastFileAtomic(path.join(root,'data/live/dmi-forecast-cache.json'),
       {schemaVersion:1,zones:{},partContinuity});

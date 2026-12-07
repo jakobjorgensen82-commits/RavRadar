@@ -1,5 +1,10 @@
 ## 7. december — vejrberegningen stoppede ved genbrug af en gemt prognose
 
+## 7. december — sene vandstandstimer ved den første kørsel efter modelskift
+
+I #471 mangler 1.404 vandstandstimer pr. jagtform før de fire ydertimer. Hentningsplanen blev holdt tilbage, selv om den beskyttede forgænger var verificeret. En rettelse i planlægningen er under kvalifikation. Den næste ordinære prognose på en allerede aktiv model viser, om den eksisterende prioritering vender tilbage. Den nye modelovergang skal afprøves særskilt fra en almindelig kørsel på samme model.
+
+
 Vejrkørsel #470 hentede vejr fra DMI, Copernicus og Open-Meteo. Beregningen stoppede, fordi den normale læser ikke genkendte 4.0.603 som en tilladt gemt prognose. DMI-rådata blev gemt, og den tidligere prognose forblev offentlig. 4.0.605 forbinder den eksisterende bekræftede læser med beregningstrinnet og bevarer 4.0.604-migrationen i databasen. Afslut når en normal kørsel har genbrugt de gemte originaler og bekræftet en ny offentlig prognose. [Vejrkørsel #470](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47721807634)
 
 ## 7. december — udfasning af Copernicus’ ældre strømserie i Østersøen

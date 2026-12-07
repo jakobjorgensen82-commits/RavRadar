@@ -1,3 +1,9 @@
+## 7. december — vandstandsprioritering ved en normal modelovergang
+
+Vejrkørsel #471 blev offentliggjort med ny strøm fra Østersøen. Før de fire yderste timer manglede vandstand i 1.404 af 23.940 zonetimer for hver jagtform. Den eksisterende plan for sene DMI-vandstandsfiler blev slået fra, fordi kørslen byggede videre på en anden, verificeret modelversion. DMI havde et komplet katalog. RavRadar nåede ikke de relevante filer inden for tidsbudgettet.
+
+Den afgrænsede ændring tillader den normale plan, når en ordinær modelovergang har genlæst og bekræftet både den beskyttede forgænger og dens grundlag for rådata. Planen angiver, hvilke huller DMI skal prioritere. Vandstandsværdier kræver fortsat samme kvalificerede DMI-kilde, og tids- og bytegrænserne består. Faktisk dækning kontrolleres i den almindelige offentliggørelse. De fire accepterede ydertimer indgår stadig i optællingen.
+
 ## 7. december — ny baltisk strømserie og bevaring af strømhistorik
 
 Den nye Copernicus-serie `202611` bruges til nye strømopslag i den baltiske reserve. De to strømkomponenter bindes til samme modeltime, vandcelle og dybde. En gyldig tidligere prøve fra `202411` beholder sin identitet og kan genlæses som historik. DMI er førstevalg. Den eksisterende kombination af kildeprioritet, godkendte vandpunkter og afstandsgrænser bestemmer fortsat, om en reserveprøve må bruges.
