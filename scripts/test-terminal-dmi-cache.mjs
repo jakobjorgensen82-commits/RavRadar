@@ -443,8 +443,8 @@ const inertLegacy = {
 const queuedAudit = {
   ...ordinaryOwner, id: 112, status: 'queued', path: '.github/workflows/audit-saved-weather-inputs.yml',
 };
-const readActivity = async (rows, respond) => readRawCacheReaderActivity({
-  repository, sourceHead: headSha, ownerRunId: ordinaryOwner.id,
+const readActivity = async (rows, respond, reportCensus) => readRawCacheReaderActivity({
+  repository, sourceHead: headSha, ownerRunId: ordinaryOwner.id, reportCensus,
   getJson: async route => {
     const status = new URL(route, 'https://example.invalid').searchParams.get('status');
     if (status) {
@@ -551,6 +551,50 @@ assert.deepEqual(await readActivity([ordinaryOwner], route => {
   }
 }), {status: 'CLEAR', checkedRuns: 1, inertLegacy: 0});
 assert.deepEqual([...checkedStates.values()], [2, 2, 2, 2, 2]);
+for (const readerOnSecondSample of [false, true]) {
+  let samples = 0;
+  const categories = [];
+  const result = await readActivity([ordinaryOwner], route => {
+    const status = new URL(route, 'https://example.invalid').searchParams.get('status');
+    if (status === 'queued') samples += 1;
+    if (status === 'in_progress' && samples === 1) {
+      return {total_count: 2, workflow_runs: [ordinaryOwner,
+        {...queuedAudit, status: 'completed', conclusion: 'success'}]};
+    }
+    if (status === 'queued' && samples > 1 && readerOnSecondSample) {
+      return {total_count: 1, workflow_runs: [queuedAudit]};
+    }
+  }, category => categories.push(category));
+  assert.equal(samples, 2);
+  assert.deepEqual(categories, ['status-pages-changed']);
+  assert.deepEqual(result, readerOnSecondSample
+    ? {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'}
+    : {status: 'CLEAR', checkedRuns: 1, inertLegacy: 0});
+}
+for (const mismatch of ['active-reader', 'duplicate', 'owner']) {
+  const categories = [];
+  let samples = 0;
+  const completedReader = {...queuedAudit, status: 'completed', conclusion: 'success'};
+  const result = await readActivity([ordinaryOwner], route => {
+    const status = new URL(route, 'https://example.invalid').searchParams.get('status');
+    if (status === 'queued') {
+      samples += 1;
+      if (mismatch === 'active-reader') {
+        return {total_count: 1, workflow_runs: [{...queuedAudit, status: 'waiting'}]};
+      }
+      if (mismatch === 'duplicate') return {total_count: 1, workflow_runs: [completedReader]};
+    }
+    if (status === 'in_progress' && mismatch === 'owner') {
+      return {total_count: 1, workflow_runs: [{...ordinaryOwner, status: 'completed', conclusion: 'success'}]};
+    }
+    if (status === 'waiting' && mismatch === 'duplicate') {
+      return {total_count: 1, workflow_runs: [{...queuedAudit, status: 'waiting'}]};
+    }
+  }, category => categories.push(category));
+  assert.deepEqual(result, {status: 'HOLD', reason: 'incomplete-reader-inventory'});
+  assert.deepEqual(categories, [mismatch === 'duplicate' ? 'duplicate-status-row' : 'status-row-state']);
+  assert.equal(samples, 1);
+}
 incompleteCensus = true;
 assert.deepEqual(await readActivity([ordinaryOwner], route => {
   if (route.includes('status=queued') && !incompleteCensus) {
@@ -1046,7 +1090,10 @@ console.log('OK: verified two-copy stock needs no write, while a possible reader
 
 const confirmed = projectRawRotationDecision(nextScope, privateSha256, {status: 'READY', retiredCount: 2});
 assert.deepEqual(requireRawRotationDecision(Buffer.from(JSON.stringify(confirmed)), nextScope, privateSha256), confirmed);
-for (const change of [{status: 'HOLD'}, {sourceHead: '2'.repeat(40)}, {runAttempt: '2'}, {retiredCount: 3},
+const authenticatedHold = projectRawRotationDecision(nextScope, privateSha256, {status: 'HOLD', retiredCount: 0});
+assert.throws(() => requireRawRotationDecision(
+  Buffer.from(JSON.stringify(authenticatedHold)), nextScope, privateSha256), /RAW_ROTATION_DECISION_HELD/);
+for (const change of [{sourceHead: '2'.repeat(40)}, {runAttempt: '2'}, {retiredCount: 3},
   {privateProofSha256: '3'.repeat(64)}, {datasetId: successorBoundary.datasetId}]) {
   assert.throws(() => requireRawRotationDecision(
     Buffer.from(JSON.stringify({...confirmed, ...change})), nextScope, privateSha256), /HANDOFF_EVIDENCE_INVALID/);

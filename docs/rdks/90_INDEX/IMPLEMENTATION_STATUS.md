@@ -1,3 +1,7 @@
+## 7. december — genlæsning af GitHubs status ved råcacheoprydning
+
+I #475 beholdt RavRadar alle tre råkopier, da GitHubs oversigt over aktive kørsler ikke kunne verificeres. Byggejobbet viste derefter den generelle fejltekst for en ukendt kvittering, selv om stopkvitteringen kunne genlæses. Koden skelner nu mellem et bekræftet stop og en ugyldig kvittering. Hvis listen over aktive kørsler stadig viser en bekræftet afsluttet kørsel, ventes kort på en ny, fuld aflæsning. Ved fortsat usikkerhed bevares kopierne. Loggen viser en fast fejlkategori uden at dele statusopslagets indhold.
+
 ## 7. december — opgørelse af valgte baltiske strømserier
 
 Den almindelige strømrapport tæller, hvor mange kystdelstimer der faktisk fik direkte verificeret strøm fra hver baltisk modeludgave i beregningen. Rapporten opgør også genafspillede timer i den godkendte historik ved prognosens start, når kilden er entydig. Timer med blandede kilder eller allerede komprimeret historik uden originalidentitet får ingen serieangivelse. Tallene er knyttet til den almindelige prognoses datasæt og reference. Faktisk observation i en udgivelse afventer.
