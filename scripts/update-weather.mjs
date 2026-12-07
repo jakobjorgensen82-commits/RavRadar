@@ -113,7 +113,7 @@ import { preferQualifiedDmiComponentSource } from './lib/weather-component-selec
 import { prepareWeatherComponentRuntime, persistWeatherComponentSelections, verifiedPartScalarPlanningHourly } from './lib/weather-component-runtime.mjs';
 import {
   observeLf7ReplayCurrentCollections, safeCurrentHistoryComparison, safeLf7CurrentHistoryPart, safeWeatherComponentSummary,
-  safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, summarizeLf7CurrentHistory,
+  safeWaterTemperatureEligibility, safeWeatherSourceAgeComparison, shouldCompareCurrentHistoryPart, summarizeLf7CurrentHistory,
 } from './lib/weather-component-safe-summary.mjs';
 import { recordSelectedWeatherComponents } from './lib/weather-component-selection-history.mjs';
 import {
@@ -270,13 +270,6 @@ const RAVSCORE_CURRENT_TRACE_PATH =
   process.env.RAVSCORE_CURRENT_TRACE_PATH?.trim() || null;
 const RAVSCORE_HISTORICAL_WAVE_TRANSITION_PATH =
   process.env.RAVSCORE_HISTORICAL_WAVE_TRANSITION_PATH?.trim() || null;
-const CURRENT_HISTORY_COMPARISON_PARTS = new Set([
-  'dk-b03-04-national-part-01',
-  'dk-b03-04-national-part-02',
-  'dk-b03-04-national-part-03',
-  'dk-b03-04-national-part-04',
-  'dk-b03-07-national-part-02',
-]);
 const RAVSCORE_CURRENT_TRACE_PART_IDS = new Set(
   (process.env.RAVSCORE_CURRENT_TRACE_PART_IDS ?? '')
     .split(',')
@@ -2839,8 +2832,7 @@ function scoreCoastalPartsRuntime(
         { ...part, zoneId },
       );
       if (retainedCurrentTransition) currentSourceDomainTransitions[part.partId] = retainedCurrentTransition;
-      if (RAVSCORE_CURRENT_TRACE_PATH
-        && (zoneId === 'DK-B05-17' || CURRENT_HISTORY_COMPARISON_PARTS.has(part.partId))) {
+      if (RAVSCORE_CURRENT_TRACE_PATH && shouldCompareCurrentHistoryPart(zoneId, part.partId)) {
         try {
           currentHistoryComparison.push({
             partId: part.partId,
