@@ -38,6 +38,12 @@ on:
         required: false
         default: ''
 
+      notice_delivery_run_id:
+        description: GitHub run ID for the completed signed inactivity test, required only when enabling notices.
+        type: string
+        required: false
+        default: ''
+
 permissions:
   contents: read
   actions: read
@@ -1708,12 +1714,20 @@ jobs:
         env:
           HOOK_OPERATION: ${{ inputs.operation }}
           HOOK_CONFIRMATION: ${{ inputs.activity_hook_confirmation }}
+          NOTICE_DELIVERY_RUN: ${{ inputs.notice_delivery_run_id }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = jakobjorgensen82-commits/RavRadar
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_RUN_ATTEMPT" = 1
+          case "$HOOK_OPERATION:$HOOK_CONFIRMATION" in
+            fixed-account-notice-activation:*|fixed-account-guarded-coverage-start:START-FIRST-GUARDED-ACCOUNT-COVERAGE-AND-NOTICES-AFTER-VERIFIED-DELIVERY)
+              [[ "$NOTICE_DELIVERY_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
+              (( 10#$NOTICE_DELIVERY_RUN < 10#$GITHUB_RUN_ID ))
+              ;;
+            *) test -z "$NOTICE_DELIVERY_RUN" ;;
+          esac
           case "$HOOK_OPERATION" in
             fixed-account-activity-hook-enable)
               test "$HOOK_CONFIRMATION" = ENABLE-FIXED-ACCOUNT-ACTIVITY-HOOK
@@ -1862,6 +1876,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_OPERATION: ${{ steps.fixed_hook_purpose.outputs.operation }}
           RAVRADAR_FIXED_ACTIVITY_HOOK_CONFIRMATION: ${{ inputs.activity_hook_confirmation }}
+          RAVRADAR_NOTICE_DELIVERY_RUN_ID: ${{ inputs.notice_delivery_run_id }}
           RAVRADAR_AUTOMATIC_ACCOUNT_SCHEDULE_ENABLED: ${{ vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' }}
           RAVRADAR_GUARDED_COVERAGE_PROOF: ${{ steps.final_guarded_coverage.outputs.proof }}
         run: node scripts/read-fixed-account-activity-hook.mjs --activate-verified-notices
