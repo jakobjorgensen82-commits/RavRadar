@@ -1,3 +1,9 @@
+## 89.362 — Strøm fra Copernicus i Østersøen
+
+Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611.
+
+De to strømkomponenter skal komme fra samme modeltime, vandcelle og dybdelag. En prøve med data fra overfladen vises med den tilhørende kvalitet. Den gemte strømhistorik bevarer oplysninger om den modeludgave, der leverede data.
+
 ## 89.361 — Vandtemperatur fra Copernicus i Østersøen
 
 RavRadar kan hente vandtemperatur fra det øverste lag i Copernicus’ nye Østersøserie. Laget ligger cirka 0,50 meter nede. Læseren kræver, at havmasken og temperaturen bruger det samme verificerede lag, og at cellen er godkendt som vand.

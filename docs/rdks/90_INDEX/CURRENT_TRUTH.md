@@ -1,3 +1,13 @@
+## 7. december — strømreserven i Østersøen
+
+Den forberedte 4.0.605 bruger Copernicus `202611` til nye strømsvar. Tidligere strømprøver beholder deres registrerede kilde. Revisionens faktiske drift og dækning måles ved en ordinær vejrlevering. Se håndbog 89.362.
+
+## 7. december — afsluttede opgaver for Fur og månedsrapporten
+
+Fejlen ved de to dokumenterede afbrydelser af DMI-hentningen ved Fur er lukket. Den ene kørsel reserverede tid til andre modeller, og den anden nåede filgrænsen for Limfjordsmodellen. Kontrollen af gyldige timer stoppede begge udgivelser. Ved sammenligningen af #461 og #462 blev alle 110 tidligere gyldige vandstandstimer bevaret, og de resterende fire fik vandstand. [Fejlsag #514](https://github.com/jakobjorgensen82-commits/RavRadar/issues/514) · [Vejrkørsel #462](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47519124918)
+
+Den private månedsrapport har almindelig planlægning og automatisk genforsøg efter dokumenteret stop før skrivning. Overgang til en ny måned er afprøvet med testdata. Den næste månedsrapport følger den almindelige plan uden en kontrolopgave i Codex. [Rettelse #1278](https://github.com/jakobjorgensen82-commits/RavRadar/pull/1278)
+
 ## 6. december — prognosekontrollen i admin
 
 Den offentlige prognose indeholder 210 zoner og 673 kystdele. Administrationens sitetest kunne fejlagtigt melde nul kystdele og ingen fremtidige timer, fordi den brugte en tidligere pakkeform. Rettelsen benytter den verificerede kystdelspakke og zonepanelets eksisterende læser. Den offentlige kontrol af rettelsen afventer.

@@ -1,3 +1,7 @@
+## 4.0.605 — ny Copernicus-strømserie i Østersøen
+
+Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611. Den gemte strømhistorik bevarer sin kildeidentitet.
+
 ## 4.0.604 — Copernicus-vandtemperatur i Østersøen
 
 Læs det samme godkendte øverste lag i havmasken og temperaturserien. En senere prognose kan genbruge den eksisterende gemte tilstand gennem den normale modelovergang.

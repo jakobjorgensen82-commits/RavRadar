@@ -5,6 +5,13 @@
   "updatedAt": "2026-11-29",
   "sections": [
     {
+      "id": "baltic-current-605",
+      "chapter": "89.362",
+      "title": "Strøm fra Copernicus i Østersøen",
+      "summary": "Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611.",
+      "body": "<div class=\"reader-guide\"><p>Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611.</p></div><p>De to strømkomponenter skal komme fra samme modeltime, vandcelle og dybdelag. En prøve med data fra overfladen vises med den tilhørende kvalitet. Den gemte strømhistorik bevarer oplysninger om den modeludgave, der leverede data.</p>"
+    },
+    {
       "id": "baltic-temperature-604",
       "chapter": "89.361",
       "title": "Vandtemperatur fra Copernicus i Østersøen",

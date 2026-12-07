@@ -1,3 +1,7 @@
+## 7. december 2026 — strømserien for Østersøen klargjort til 4.0.605
+
+RavRadar kan fortsætte fra det gemte 4.0.604-checkpoint ved skift til nye strømsvar fra Copernicus. Versionssynkronisering, genlæsning af ældre tilstand og den afgrænsede installationsplan er gennemført i en isoleret prøve. GitHub-kvalifikation og faktisk offentlig virkning afventer. De aftalte stop for arbejdet med ydertimer og assistentudvidelser gælder fortsat.
+
 ## 6. december 2026 — 4.0.604 klargjort til Copernicus-temperatur
 
 Den nye temperaturserie bruger det dokumenterede fælles overfladelag i havmasken og vejrgitteret. En afgrænset modelovergang bevarer den eksisterende prognosetilstand frem til en senere almindelig vejrhentning. Ejerens beslutninger om de fire ydertimer, vandstandsfeltet og assistenten består. Kildekontrol, databaseafprøvning og offentlig måling af virkningen afventer.

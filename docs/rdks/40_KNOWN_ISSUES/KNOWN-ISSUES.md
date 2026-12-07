@@ -1,3 +1,7 @@
+## 7. december — udfasning af Copernicus’ ældre strømserie i Østersøen
+
+Copernicus angiver 12. januar 2027 kl. 13.00 UTC som udfasningstidspunkt for `202411`. Overgangen til `202611` er klargjort og afprøvet lokalt. PostgreSQL-prøven og første ordinære levering afventer. Overgangen skal gennemføres i december, så drift og almindelig overvågning kan fortsætte uden Codex i januar. [Copernicus’ produktkatalog](https://data.marine.copernicus.eu/product/BALTICSEA_ANALYSISFORECAST_PHY_003_006/description)
+
 ## 6. december — Copernicus-temperatur i Østersøen
 
 Østersøseriens øverste lag ligger på 0,5016462206840515 m. Den tidligere læser afviser laget ved at kræve 0,5 m. Kandidaten bruger det verificerede lag i både havmaske og temperatur. Den almindelige kvalifikation og første offentlige vejrpakke med rettelsen afventer. Den ældre timeseries udfasning 12. januar 2027 kræver særskilt kontrol af strømreserven. Se håndbog 89.361.
