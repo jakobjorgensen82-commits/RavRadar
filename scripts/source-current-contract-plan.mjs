@@ -810,7 +810,10 @@ const COASTAL_POINT_STAGING_SOURCE_TESTS=[
   'python scripts/test-coastal-point-staging-4.0.292.py',
   'node scripts/test-coastal-point-staging-4.0.292.mjs',
 ];
+const WEATHER_CONTROL_SUMMARY_TESTS=['node scripts/test-weather-operational-control-summary.mjs'];
 const SOURCE_EXECUTION_TARGETS=freeze({
+  'scripts/weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_TESTS,
+  'scripts/test-weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_TESTS,
   '.gitattributes':['node scripts/test-source-validation-once.mjs'],
   'scripts/check-fixed-supabase-account-read-idle.mjs':COMMANDS.accountActivityHookRead,
   'scripts/lib/coastal_point_staging.py':COASTAL_POINT_STAGING_SOURCE_TESTS,

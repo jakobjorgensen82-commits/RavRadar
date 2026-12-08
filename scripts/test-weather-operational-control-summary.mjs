@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { buildWeatherOperationalControlSummary }
+import { buildWeatherOperationalControlSummary, readWeatherBuildMemoryPeaks }
   from './weather-operational-control-summary.mjs';
 
 const input = {
@@ -52,5 +52,27 @@ assert.throws(() => buildWeatherOperationalControlSummary({
   ...input,
   checks: ['bad|unknown|failure'],
 }), /id\|kind\|outcome/);
+
+const basis = { kind: 'ordinary-weather-build-memory', basis: 'linux-cgroup-since-creation' };
+const fixture = files => async filename => {
+  if (!Object.hasOwn(files, filename)) throw new Error('test file not present');
+  return files[filename];
+};
+
+assert.deepEqual(await readWeatherBuildMemoryPeaks(1001, fixture({
+  '/proc/self/cgroup': '0::/user.slice/user-1001.slice/session-3.scope\n',
+  '/sys/fs/cgroup/user.slice/user-1001.slice/memory.peak': '3150766080\n',
+})), { ...basis, sharedScopePeakBytes: 3150766080 });
+
+assert.deepEqual(await readWeatherBuildMemoryPeaks(1001, fixture({
+  '/proc/self/cgroup': '0::/system.slice/runner.service\n',
+  '/sys/fs/cgroup/system.slice/runner.service/memory.peak': '2110000',
+  '/sys/fs/cgroup/user.slice/user-1001.slice/memory.peak': '3150000',
+})), { ...basis, runnerScopePeakBytes: 2110000, providerScopePeakBytes: 3150000 });
+
+assert.deepEqual(await readWeatherBuildMemoryPeaks(1001, fixture({
+  '/proc/self/cgroup': '0::/\n',
+  '/sys/fs/cgroup/user.slice/user-1001.slice/memory.peak': 'not available',
+})), { ...basis, runnerScopePeakBytes: null, providerScopePeakBytes: null });
 
 console.log('Weather operational control summary tests: passed');

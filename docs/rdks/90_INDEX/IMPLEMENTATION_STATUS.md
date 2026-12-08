@@ -1,3 +1,7 @@
+## 8. december — mål hukommelsesforbrug i den almindelige vejrberegning
+
+Den eksisterende byggeoversigt kan læse Linux-kernens registrerede hukommelsestop efter feltberegning og kontrol af udgivelsespakken. Det rapporterer en fælles måling, når runneren og de særskilte leverandørprocesser er under samme læsbare cgroup. Ellers rapporteres målingerne separat eller som ukendte. De separate belastningstoppe kan være nået på forskellige tidspunkter. Aflæsningen bruger ingen leverandørkald og indgår ikke som godkendelseskrav for prognosen. Den første måling fra den almindelige GitHub-kørsel afventer.
+
 ## 7. december — afgrænset udfasning af dubletter i to vejrarkiver
 
 Den lokale kandidat udfaser kun de to oprindelige kopier af én navngiven stor arkivdel gennem den eksisterende lås for vejrskrivere. Kravene omfatter en afsluttet gendannelsesprøve med den varige private kvittering for samme udvalgte fællesdele og samme kode, de aktuelle udløbsregler og en ny signeret kontrol af fælleskopi og originaldele. Den aktuelle hovedgren bekræftes igen før sletning. Hver sletning kræver en efterfølgende signeret bekræftelse af fravær, før næste sletning kan begynde. Ved uklart svar kan en ny kørsel kun fortsætte fra en frisk aflæsning. Katalogerne og fælleskopien er uden for slettevejen. Den faktiske udfasning forudsætter godkendelse, og begge arkiver skal genlæses bagefter.
