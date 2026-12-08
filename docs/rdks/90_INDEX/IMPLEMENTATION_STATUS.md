@@ -1,3 +1,7 @@
+## 8. december – daglig turlager- og backupkontrol følger vejrvagten
+
+Den daglige D1-måling og bekræftelse af Supabase-backup starter via den ordinære eksterne vejrvagt. Den samme arbejdsgang udførte allerede begge kontroller i #153, mens #155 genkendte dagens kvitteringer og sprang nye opslag over. GitHubs indbyggede plan fjernes fra dette workflow, så GitHubs inaktivitetsregel for planlagte workflows ikke kan ramme den almindelige start. Den daglige grænse kl. 06.37 UTC og de eksisterende adgange består. Manuel D1-kontrol er fortsat mulig. [Kontrol #153](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48018675849) · [Kontrol #155](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48104934446) · [GitHubs inaktivitetsregel](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
+
 ## 8. december – genlæsning af GitHub-metadata før databasebackup
 
 Backupplanen og en eventuel udførelse har hver højst ét genforsøg på en midlertidigt fejlet GitHub-læsning. Den normale kildekontrol, beviset for tidligere skrivninger og den oprindelige tidsfrist for backup består. Afvist adgang, forbrugsbegrænsning, ulæselige svar og vedvarende fejl stopper handlingen. Forløbet skriver kun faste kategorier i GitHub-loggen. Prøven af selve læseren består lokalt. Faktisk effekt i automatisk vedligeholdelse afventer.

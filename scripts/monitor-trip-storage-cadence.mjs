@@ -72,7 +72,7 @@ export async function dailyMeasurementDue({jobId, fetchMetadata, currentRunId, n
 async function main() {
   const env = process.env;
   if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
-    || !['schedule', 'workflow_run'].includes(env.GITHUB_EVENT_NAME)
+    || env.GITHUB_EVENT_NAME !== 'workflow_run'
     || !MEASUREMENTS.has(env.GITHUB_JOB) || !env.GITHUB_TOKEN || !env.GITHUB_OUTPUT) {
     throw new Error('DAILY_MONITOR_CADENCE_CONTEXT');
   }
