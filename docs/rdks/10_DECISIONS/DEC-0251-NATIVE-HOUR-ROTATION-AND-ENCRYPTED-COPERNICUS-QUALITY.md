@@ -1,5 +1,10 @@
 # DEC-0251 – Rotér kritiske DMI-timer og giv Copernicus en krypteret kvalitetstur
 
+## 8. december — tid til den målrettede strømhistorik
+
+I #477 og #478 blev den valgfrie Copernicus-opdatering afbrudt efter fire minutter, før den havde bekræftet en samlet opdatering. Den primære hentning i #478 meldte 24 manglende historikpar. Det efterfølgende job brugte sin tid på op til fire operationelle delkald, inden det kunne hente historik og gemme resultatet. Den almindelige opdatering af data til næste kørsel må nu åbne ét operationelt delkald før den eksisterende afgrænsede historikopfyldning. Den primære Copernicus-hentning, kildeordenen, tidslofter, valideret genlæsning og krypteret gemning følger den hidtidige vej. Jo færre operationelle opfriskninger i den valgfrie tur, desto mere tid kan historikken få. Det skal måles i ordinær drift, om ny historik faktisk gemmes og bliver taget i brug. [Vejrkørsel #478](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47985816752/job/147206339697#step:160:1)
+
+
 **Dato:** 2026-09-24  
 **Status:** Merged 4.0.481; liveeffekt afventer efter 4.0.482-restore, se DEC-0252
 

@@ -1,3 +1,7 @@
+## 8. december — giv Copernicus tid til strømhistorikken
+
+To almindelige kørsler nåede tidsgrænsen under den valgfrie Copernicus-opdatering. #478 viste 24 manglende verificerede historikpar. Opdateringen til næste kørsel bruger højst ét operationelt delkald, før den eksisterende historikopfyldning kan hente data. Dagens prognose er allerede beregnet på dette tidspunkt. De normale kildekrav og tidslofter består. Faktisk gemning og brug i en almindelig kørsel afventer. Se DEC-0251.
+
 ## 8. december — send den eksisterende nøgle til kontrol af R2-udløb
 
 I #478 bestod den offentlige udgivelse og oprydningen af almindelige DMI-råkopier. Checkpoint #429 blev bevaret, fordi det genbrugelige job manglede nøglen til at læse Cloudflares udløbsregler. Rettelsen forbinder den eksisterende nøgle med det ene afgrænsede læsetrin i den almindelige vejrhentning. Faktisk genlæsning og arkivering skal bekræftes i en ordinær kørsel. Se DEC-0255.
