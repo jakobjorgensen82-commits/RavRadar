@@ -1,3 +1,7 @@
+## 8. december — én registrering af den samme diagnoseprøve i begge kildeveje
+
+Hukommelsesoversigtens faktiske prøve tog 35 millisekunder i #1303. Registreringen sendte ændringen gennem en kildekontrol på 21 minutter og 25 sekunder. En eksplicit registreret diagnose vælger nu den samme hele Node-prøve i både den fulde og den målrettede plan. Den korte vej kræver, at registeret og de relevante kontrolinput er uændrede mod det godkendte grundlag, og at begge versioner indeholder prøven som en almindelig Git-fil. Ændringer af selve prøvefilen bevarer kravet om uafhængig kontrol. Beskyttede data-, model- og workflowændringer beholder deres normale kontroller. Den første levering af planændringen skal kvalificeres, før en senere GitHub-kørsel kan bevise tidsgevinsten.
+
 ## 8. december — mål hukommelsesforbrug i den almindelige vejrberegning
 
 Den eksisterende byggeoversigt kan læse Linux-kernens registrerede hukommelsestop efter feltberegning og kontrol af udgivelsespakken. Det rapporterer en fælles måling, når runneren og de særskilte leverandørprocesser er under samme læsbare cgroup. Ellers rapporteres målingerne separat eller som ukendte. De separate belastningstoppe kan være nået på forskellige tidspunkter. Aflæsningen bruger ingen leverandørkald og indgår ikke som godkendelseskrav for prognosen. Den første måling fra den almindelige GitHub-kørsel afventer.
