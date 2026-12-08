@@ -521,7 +521,6 @@ const PATH_AREAS=freeze({
     'scripts/test-native-original-continuity-callers.mjs',
   ],
   compatibility:[
-    'requirements-dmi.txt',
     '.github/workflows/deploy-code-only-repair.yml',
     'scripts/lib/archived-production-gate-review.mjs',
     'scripts/lib/completed-private-runtime-workflow-review.mjs',
