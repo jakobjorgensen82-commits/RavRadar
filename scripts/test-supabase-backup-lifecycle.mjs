@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,databaseRestoreCommitment,
+import {backupGithubReader,verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,databaseRestoreCommitment,
   databaseReserveReceiptReady,DATABASE_BACKUP_INTERVAL_MS} from './supabase-backup-lifecycle.mjs';
 import {databaseBackupWorkflowOutputs,runAutonomousDatabaseBackup,runCurrentDatabaseArchiveRestore} from './run-autonomous-supabase-backup.mjs';
 
@@ -27,6 +27,54 @@ function report(){return {status:'PASS',scope:'authenticated-archive-isolated-sq
   archiveDataParity:{status:'PASS',scope:'AUTHENTICATED_ARCHIVE_CONTENT_AND_DUPLICATES',digest:'c'.repeat(64)},
   productionDatabaseRestoreExecuted:false,productionBackupVerified:false,productionAuthRestoreVerified:false,
   atomicDatabaseSnapshot:false,storageObjectBytesRestored:false,erasureBarriersVerified:false,freeReady:false};}
+test('backup metadata retries one known temporary GET failure per plan and logs only fixed diagnostics', () => {
+  const issues = [
+    {code: 'ETIMEDOUT'},
+    Buffer.from('{}'),
+    {stderr: Buffer.from('gh: Service Unavailable (HTTP 503)\nprivate response')},
+  ];
+  const calls = [], diagnostics = [];
+  const read = backupGithubReader({GITHUB_TOKEN: 'test-token', SUPABASE_SERVICE_ROLE_KEY: 'excluded'},
+    (file, args, options) => {
+      assert.equal(file, 'gh');
+      assert.deepEqual(args.slice(0, 3), ['api', '--method', 'GET']);
+      assert.equal(options.env.GH_TOKEN, 'test-token');
+      assert.equal(options.env.SUPABASE_SERVICE_ROLE_KEY, undefined);
+      calls.push(args.at(-1));
+      const issue = issues.shift();
+      if (Buffer.isBuffer(issue)) return issue;
+      throw issue;
+    }, message => diagnostics.push(message));
+  assert.deepEqual(read('runs/100/attempts/1/jobs?per_page=100'), {});
+  assert.throws(() => read('workflows/maintain-admin-document-history.yml/runs?per_page=100'),
+    {code: 'DATABASE_BACKUP_GITHUB_READ'});
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0], calls[1]);
+  assert.deepEqual(diagnostics, [
+    'DATABASE_BACKUP_GITHUB_READ run-jobs request-timeout retrying',
+    'DATABASE_BACKUP_GITHUB_READ backup-history http-503',
+  ]);
+});
+
+test('backup metadata does not repeat refused or unreadable responses', () => {
+  for (const [result, category] of [
+    [{stderr: Buffer.from('gh: Forbidden (HTTP 403)')}, 'http-403'],
+    [{stderr: Buffer.from('gh: Too Many Requests (HTTP 429)')}, 'http-429'],
+    [Buffer.from('raw private response'), 'unreadable-body'],
+  ]) {
+    let calls = 0;
+    const diagnostics = [];
+    const read = backupGithubReader({}, () => {
+      calls++;
+      if (Buffer.isBuffer(result)) return result;
+      throw result;
+    }, message => diagnostics.push(message));
+    assert.throws(() => read('runs/100'), {code: 'DATABASE_BACKUP_GITHUB_READ'});
+    assert.equal(calls, 1);
+    assert.deepEqual(diagnostics, ['DATABASE_BACKUP_GITHUB_READ workflow-run ' + category]);
+  }
+});
+
 test('normal direct database handoff binds terminal source, actual recipient and original next weather slot',()=>{
   const f=fixture(),at=time=>verifyDatabaseBackupTrigger(env,{read:f.read,now:()=>Date.parse(time)});
   assert.equal(at('2026-11-10T03:44:00Z').proceed,true);assert.equal(at('2026-11-10T03:44:01Z').proceed,false);
@@ -254,9 +302,15 @@ test('normal coordinator is disabled before IO, restores before rotation and cap
   let clock=Date.parse('2026-11-10T03:10:00Z'),captures=0,restores=0,rotations=0,receipts=0,preflights=0;
   const current={indexSha256:index,remoteIndexAuthenticated:true,completedAt:new Date(clock-DATABASE_BACKUP_INTERVAL_MS).toISOString(),
     context:{runId:'90'},restoreVerified:false,rotationPending:true,rotationHeld:false,usedBytes:250_000_000};
-  const dependencies={env,now:()=>clock,verifyTrigger:()=>({proceed:true,nextWeatherSlot:new Date(clock+60*60_000).toISOString()}),
-    requireSettled:()=>{},inspectCurrent:async()=>current,
-    runHosted:({phase})=>{if(phase==='preflight'){preflights++;return {};}
+  let phaseReader;
+  const dependencies={env,now:()=>clock,verifyTrigger:(_env,{read})=>{
+      assert.equal(typeof read,'function');
+      assert.notEqual(read,phaseReader);
+      phaseReader=read;
+      return {proceed:true,nextWeatherSlot:new Date(clock+60*60_000).toISOString()};
+    },
+    requireSettled:(_current,{read})=>assert.equal(read,phaseReader),inspectCurrent:async()=>current,
+    runHosted:({phase},{readGithub})=>{assert.equal(readGithub,phaseReader);if(phase==='preflight'){preflights++;return {};}
       captures++;current.completedAt=new Date(clock).toISOString();current.restoreVerified=false;
       return {archiveWrittenThisOperation:true,centralLocatorVerified:true};},
     restore:()=>{restores++;return report();},persistRestore:async()=>{receipts++;current.restoreVerified=true;

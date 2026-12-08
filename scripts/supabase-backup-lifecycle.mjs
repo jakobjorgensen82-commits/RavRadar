@@ -34,19 +34,43 @@ export function databaseReserveReceiptReady(report,{sourceHead,indexCommitment}=
       'atomicDatabaseSnapshot','storageObjectBytesRestored','erasureBarriersVerified','freeReady']
       .every(field=>report[field]===false);
 }
-export function backupGithubReader(env=process.env,execute=execFileSync){
-  return suffix=>{
-    const childEnv=Object.fromEntries(['PATH','Path','HOME','USERPROFILE','SystemRoot','WINDIR','TEMP','TMP']
-      .filter(key=>typeof env[key]==='string').map(key=>[key,env[key]]));
-    childEnv.GH_TOKEN=env.GITHUB_TOKEN;
-    try{
-      const response=execute('gh',['api','--method','GET','-H','Accept: application/vnd.github+json',
-        'repos/'+repository+'/actions/'+suffix],{env:childEnv,shell:false,windowsHide:true,
+function backupGithubReadFailure(error) {
+  const match = /(?:^|\n)gh: [^\r\n]* \(HTTP ([1-5]\d{2})\)(?:\r?\n|$)/.exec(String(error?.stderr ?? ''));
+  if (match) return 'http-' + match[1];
+  if (error?.code === 'ETIMEDOUT') return 'request-timeout';
+  if (error?.code === 'ENOBUFS') return 'response-limit';
+  if (error instanceof SyntaxError || error?.code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return 'unreadable-body';
+  return 'request-failed';
+}
+
+export function backupGithubReader(env=process.env, execute=execFileSync, report=console.error) {
+  const childEnv = Object.fromEntries(['PATH','Path','HOME','USERPROFILE','SystemRoot','WINDIR','TEMP','TMP']
+    .filter(key=>typeof env[key]==='string').map(key=>[key,env[key]]));
+  childEnv.GH_TOKEN = env.GITHUB_TOKEN;
+  let retryAvailable = true;
+
+  function read(suffix) {
+    try {
+      const response = execute('gh', ['api','--method','GET','-H','Accept: application/vnd.github+json',
+        'repos/'+repository+'/actions/'+suffix], {env:childEnv,shell:false,windowsHide:true,
         timeout:10000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']});
       return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(response));
+    } catch (error) {
+      const resource = suffix.startsWith('workflows/') ? 'backup-history'
+        : suffix.split('?', 1)[0].endsWith('/jobs') ? 'run-jobs' : 'workflow-run';
+      const category = backupGithubReadFailure(error);
+      const retry = retryAvailable && ['request-timeout','http-502','http-503','http-504'].includes(category);
+      // The workflow log is public. Do not include CLI output, routes or tokens.
+      report('DATABASE_BACKUP_GITHUB_READ ' + resource + ' ' + category + (retry ? ' retrying' : ''));
+      if (retry) {
+        retryAvailable = false;
+        return read(suffix);
+      }
+      need(false, 'DATABASE_BACKUP_GITHUB_READ');
     }
-    catch{need(false,'DATABASE_BACKUP_GITHUB_READ');}
-  };
+  }
+
+  return read;
 }
 function runIdentity(run,runId,path){
   const own=value=>value?.id===repositoryId&&value.full_name===repository;

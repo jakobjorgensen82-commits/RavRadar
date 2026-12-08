@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {runHostedSupabaseBackup} from './run-hosted-supabase-backup.mjs';
 import {inspectSupabaseDatabaseBackupLifecycle,rotateSupabaseDatabaseBackups,persistSupabaseDatabaseRestoreReceipt,
   DB_BACKUP_CAPTURE_RESERVATION_BYTES,DB_REMOTE_BACKUP_POLICY} from './archive-supabase-database-backup.mjs';
-import {verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,DATABASE_BACKUP_INTERVAL_MS,DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED,
+import {backupGithubReader,verifyDatabaseBackupTrigger,requireNoUnresolvedDatabaseCapture,DATABASE_BACKUP_INTERVAL_MS,DATABASE_BACKUP_ARCHIVE_RESTORE_FAILED,
   databaseRestoreCommitment,databaseReserveReceiptReady} from './supabase-backup-lifecycle.mjs';
 
 const need=(ok,code)=>{if(!ok){const e=new Error(code);e.code=code;throw e;}};
@@ -60,11 +60,13 @@ export function runCurrentDatabaseArchiveRestore(env,{execute=execFileSync,execP
 export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies={}){
   const env={...(dependencies.env??process.env),SUPABASE_BACKUP_OPERATION:'capture',
     SUPABASE_BACKUP_CONFIRMATION:'CAPTURE-PRIVATE-SUPABASE-DATABASE-BACKUP',SUPABASE_BACKUP_INDEX_SHA:''};
-  const own={...dependencies,env},now=dependencies.now??Date.now;
+  const now=dependencies.now??Date.now;
   need(['plan','execute'].includes(phase),'DATABASE_BACKUP_PHASE');
   if(env.SUPABASE_BACKUP_AUTOMATION!=='weekly')return {
     status:'DATABASE_BACKUP_AUTOMATION_DISABLED',proceed:false,privateAccessStarted:false};
-  const trigger=(dependencies.verifyTrigger??verifyDatabaseBackupTrigger)(env,{read:dependencies.readGithub,now});
+  const readGithub=dependencies.readGithub??backupGithubReader(env);
+  const own={...dependencies,env,readGithub};
+  const trigger=(dependencies.verifyTrigger??verifyDatabaseBackupTrigger)(env,{read:readGithub,now});
   if(!trigger.proceed)return {status:'DATABASE_BACKUP_SKIPPED_ORIGINAL_WEATHER_WINDOW',proceed:false,privateAccessStarted:false};
   // Source qualification is earlier in the ordinary workflow. Main, private
   // bucket and original weather window are checked again after setup/queueing.
@@ -72,7 +74,7 @@ export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies
   const current=await (dependencies.inspectCurrent??inspectSupabaseDatabaseBackupLifecycle)(own);
   need(current?.remoteIndexAuthenticated===true&&typeof current.restoreVerified==='boolean'
     &&typeof current.rotationPending==='boolean'&&typeof current.rotationHeld==='boolean','DATABASE_BACKUP_CURRENT_NOT_QUALIFIED');
-  (dependencies.requireSettled??requireNoUnresolvedDatabaseCapture)(current,{env,read:dependencies.readGithub});
+  (dependencies.requireSettled??requireNoUnresolvedDatabaseCapture)(current,{env,read:readGithub});
   const age=now()-Date.parse(current.completedAt);
   need(Number.isFinite(age)&&age>=0,'DATABASE_BACKUP_CURRENT_TIME');
   const measuredPlanStock = phase === 'plan' && Number.isSafeInteger(current.usedBytes) && current.usedBytes >= 0
