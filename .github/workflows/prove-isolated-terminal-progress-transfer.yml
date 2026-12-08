@@ -13,6 +13,7 @@ permissions:
 jobs:
   produce:
     name: Seal and finalize the synthetic progress on the first runner
+    cache-mode: write-only
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -36,18 +37,15 @@ jobs:
           python -B scripts/test-owned-dmi-grib-save-native.py \
             --node24-path "$(command -v node)" \
             --export-cross-runner-fixture "$RUNNER_TEMP/ravradar-cross-runner-proof"
-      - name: Transfer the synthetic bytes only within this run
-        uses: actions/upload-artifact@v7
+      - name: Save only the finalized synthetic checkpoint in the Actions cache
+        uses: actions/cache/save@v6
         with:
-          name: terminal-progress-v3-isolated-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/ravradar-cross-runner-proof/manifest.json
-            ${{ runner.temp }}/ravradar-cross-runner-proof/weather-progress-v3.synthetic.encrypted
-          retention-days: 1
-          if-no-files-found: error
+          key: terminal-progress-v3-isolated-${{ github.run_id }}-${{ github.run_attempt }}-cache
+          path: ${{ runner.temp }}/ravradar-cross-runner-proof
 
   consume:
     name: Verify the ordinary reader on a different runner
+    cache-mode: read
     needs: produce
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -63,13 +61,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@v8
+      - name: Restore exactly the synthetic checkpoint from the first runner
+        id: restore-proof-cache
+        uses: actions/cache/restore@v6
         with:
-          name: terminal-progress-v3-isolated-${{ github.run_id }}-${{ github.run_attempt }}
+          key: terminal-progress-v3-isolated-${{ github.run_id }}-${{ github.run_attempt }}-cache
           path: ${{ runner.temp }}/ravradar-cross-runner-proof
+          fail-on-cache-miss: true
       - name: Check different boot, matching restore, and wrong baseline refusal
+        env:
+          PROOF_CACHE_HIT: ${{ steps.restore-proof-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
+          test "$PROOF_CACHE_HIT" = true
           python -B scripts/test-owned-dmi-grib-save-native.py \
             --node24-path "$(command -v node)" \
             --read-cross-runner-fixture "$RUNNER_TEMP/ravradar-cross-runner-proof"
