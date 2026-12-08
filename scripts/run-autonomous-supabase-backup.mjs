@@ -60,11 +60,12 @@ export function runCurrentDatabaseArchiveRestore(env,{execute=execFileSync,execP
 export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies={}){
   const env={...(dependencies.env??process.env),SUPABASE_BACKUP_OPERATION:'capture',
     SUPABASE_BACKUP_CONFIRMATION:'CAPTURE-PRIVATE-SUPABASE-DATABASE-BACKUP',SUPABASE_BACKUP_INDEX_SHA:''};
-  const own={...dependencies,env},now=dependencies.now??Date.now;
+  const now=dependencies.now??Date.now;
   need(['plan','execute'].includes(phase),'DATABASE_BACKUP_PHASE');
   if(env.SUPABASE_BACKUP_AUTOMATION!=='weekly')return {
     status:'DATABASE_BACKUP_AUTOMATION_DISABLED',proceed:false,privateAccessStarted:false};
   const readGithub=dependencies.readGithub??backupGithubReader(env);
+  const own={...dependencies,env,readGithub};
   const trigger=(dependencies.verifyTrigger??verifyDatabaseBackupTrigger)(env,{read:readGithub,now});
   if(!trigger.proceed)return {status:'DATABASE_BACKUP_SKIPPED_ORIGINAL_WEATHER_WINDOW',proceed:false,privateAccessStarted:false};
   // Source qualification is earlier in the ordinary workflow. Main, private

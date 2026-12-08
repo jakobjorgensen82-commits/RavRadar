@@ -302,9 +302,15 @@ test('normal coordinator is disabled before IO, restores before rotation and cap
   let clock=Date.parse('2026-11-10T03:10:00Z'),captures=0,restores=0,rotations=0,receipts=0,preflights=0;
   const current={indexSha256:index,remoteIndexAuthenticated:true,completedAt:new Date(clock-DATABASE_BACKUP_INTERVAL_MS).toISOString(),
     context:{runId:'90'},restoreVerified:false,rotationPending:true,rotationHeld:false,usedBytes:250_000_000};
-  const dependencies={env,now:()=>clock,verifyTrigger:()=>({proceed:true,nextWeatherSlot:new Date(clock+60*60_000).toISOString()}),
-    requireSettled:()=>{},inspectCurrent:async()=>current,
-    runHosted:({phase})=>{if(phase==='preflight'){preflights++;return {};}
+  let phaseReader;
+  const dependencies={env,now:()=>clock,verifyTrigger:(_env,{read})=>{
+      assert.equal(typeof read,'function');
+      assert.notEqual(read,phaseReader);
+      phaseReader=read;
+      return {proceed:true,nextWeatherSlot:new Date(clock+60*60_000).toISOString()};
+    },
+    requireSettled:(_current,{read})=>assert.equal(read,phaseReader),inspectCurrent:async()=>current,
+    runHosted:({phase},{readGithub})=>{assert.equal(readGithub,phaseReader);if(phase==='preflight'){preflights++;return {};}
       captures++;current.completedAt=new Date(clock).toISOString();current.restoreVerified=false;
       return {archiveWrittenThisOperation:true,centralLocatorVerified:true};},
     restore:()=>{restores++;return report();},persistRestore:async()=>{receipts++;current.restoreVerified=true;
