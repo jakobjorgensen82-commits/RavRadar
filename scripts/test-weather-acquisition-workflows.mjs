@@ -50,6 +50,16 @@ test('fixed 429 retention reads only management metadata and gates its separate 
   const readback = step(actualNormalWorkflow, 'Confirm every older compact original in the protected checkpoint');
   const restore = step(actualNormalWorkflow, 'Read only the older compact weather checkpoint in scratch');
   assert.match(retention, /outputs\.compact_429 == 'true'.*outputs\.compact_readback == 'true'/);
+  assert.match(actualNormalWorkflow, /^      CLOUDFLARE_API_TOKEN:\n        required: false$/m);
+  const ordinary = read('.github/workflows/run-current-weather-once.yml');
+  const buildCall = ordinary.split(/\n(?=  [a-z][\w-]*:\n)/)
+    .find(job => job.includes('uses: ./.github/workflows/reusable-weather-build.yml'));
+  assert.ok(buildCall);
+  const rotationGate = buildCall.match(/^      enforce_raw_cache_rotation: \$\{\{ (.+) \}\}$/m);
+  assert.ok(rotationGate);
+  assert.ok(buildCall.includes('      CLOUDFLARE_API_TOKEN: ' +
+    '${{ ' + rotationGate[1] + " && secrets.CLOUDFLARE_API_TOKEN || '' }}"));
+  assert.doesNotMatch(orchestrator, /CLOUDFLARE_API_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
   assert.match(retention, /CLOUDFLARE_API_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
   assert.doesNotMatch(retention, /GITHUB_TOKEN|SERVICE_ROLE|RAVRADAR_R2_ACCESS_KEY_ID|RAVRADAR_R2_SECRET_ACCESS_KEY/);
   assert.doesNotMatch(readback, /CLOUDFLARE_API_TOKEN/);
