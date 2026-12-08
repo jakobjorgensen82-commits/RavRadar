@@ -76,7 +76,7 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   const text = fs.readFileSync(new URL('../.github/workflows/monitor-trip-storage.yml', import.meta.url), 'utf8');
   const observer = text.split(/^  monitor-database-backup-confirmation:\r?$/m).at(1);
   assert.ok(observer);
-  assert.match(observer, /github\.event_name == 'schedule' \|\|/);
+  assert.doesNotMatch(text, /^  schedule:/m);
   assert.match(observer, /github\.event_name == 'workflow_run' && github\.event\.workflow_run\.workflow_id == 368678463/);
   assert.match(observer, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
   assert.match(observer, /github\.event\.workflow_run\.head_branch == 'main'/);
@@ -104,7 +104,7 @@ function checkDailyCadence({
   jobId = 'monitor-trip-storage', runs = [d1Run], jobs = [d1Job], runCount = runs.length,
 } = {}) {
   return dailyMeasurementDue({
-    jobId, now: d1Slot + 3_600_000,
+    jobId, now: Date.parse('2026-12-02T08:21:00Z'),
     currentRunId: d1Run.id + 1,
     fetchMetadata: async route => {
       if (route.includes('/workflows/')) {
@@ -121,7 +121,7 @@ function checkDailyCadence({
   });
 }
 
-test('the first external tick after the daily slot can replace a missed measurement', async () => {
+test('the first ordinary weather tick after the daily threshold runs a missing measurement', async () => {
   assert.equal(await dailyMeasurementDue({
     jobId: 'monitor-trip-storage', now: d1Slot - 1, currentRunId: 46793760916,
     fetchMetadata: () => assert.fail('API used before slot'),
@@ -133,7 +133,7 @@ test('the first external tick after the daily slot can replace a missed measurem
   assert.equal(await checkDailyCadence({jobs: [{...d1Job, steps: [earlyAudit]}]}), true);
 });
 
-test('late native and external starts share the actual measurement proof', async () => {
+test('completed historical schedules and current starts count as measurement proof', async () => {
   for (const event of ['schedule', 'workflow_dispatch', 'workflow_run']) {
     assert.equal(await checkDailyCadence({runs: [{...d1Run, event}]}), false);
   }
@@ -142,7 +142,7 @@ test('late native and external starts share the actual measurement proof', async
   await assert.rejects(checkDailyCadence({jobs: [{...d1Job, completed_at: d1Audit.started_at}]}), /STEP_TIME/);
 });
 
-test('a late native schedule and its external fallback count the same completed backup proof', async () => {
+test('completed historical schedules and current starts count as backup proof', async () => {
   const jobId = 'monitor-database-backup-confirmation';
   const step = {...d1Audit, name: 'Require a recent positive backup confirmation from GitHub'};
   const observer = {...d1Job, name: 'Check recent database backup confirmation', steps: [step]};
@@ -155,7 +155,7 @@ test('a late native schedule and its external fallback count the same completed 
   assert.equal(await checkDailyCadence({jobId, jobs: [{...observer, conclusion: 'failure'}]}), true);
 });
 
-test('the fallback uses the trusted default source and releases Cloudflare access only for the existing measurement', () => {
+test('the external trigger uses trusted source and passes Cloudflare access only to the measurement', () => {
   const text = fs.readFileSync(new URL('../.github/workflows/monitor-trip-storage.yml', import.meta.url), 'utf8');
   const d1 = text.split(/^  monitor-database-backup-confirmation:\r?$/m)[0];
   assert.match(d1, /workflow_run:\s+workflows: \["Guard external RavRadar weather cadence"\]\s+types: \[completed\]\s+branches: \[main\]/);
