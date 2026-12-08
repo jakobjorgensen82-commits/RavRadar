@@ -3399,6 +3399,8 @@ jobs:
         shell: bash
         timeout-minutes: 7
         env:
+          # Give the bounded history fill time after the first operational refresh shard.
+          COPERNICUS_OPERATIONAL_REFRESH_MAX_SHARDS: '1'
           COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
           COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
         run: |

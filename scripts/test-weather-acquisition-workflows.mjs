@@ -213,6 +213,8 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
   assert.match(fill, /provider=\(python scripts\/run-copernicus-current-pilot-with-retry.py\)/);
   assert.match(fill, /run-ordinary-provider-cgroup.py copernicus 1560 --/);
   assert.match(refresh, /timeout-minutes: 7/);
+  assert.match(refresh, /^          COPERNICUS_OPERATIONAL_REFRESH_MAX_SHARDS: '1'$/m);
+  assert.doesNotMatch(fill, /COPERNICUS_OPERATIONAL_REFRESH_MAX_SHARDS/);
   assert.match(refresh, /run-ordinary-provider-cgroup.py copernicus 380 --/);
   for (const stop of [dmiStop, fillStop, openMeteoStop, refreshStop]) {
     assert.match(stop, /if: always\(\) && steps\.ordinary-provider-progress\.outputs\.enabled == 'true'/);
