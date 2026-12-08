@@ -30,6 +30,8 @@ const sourcePlannerLineEndings=execFileSync('git',['check-attr','-z','eol','--',
   {encoding:'utf8',timeout:10000}).split('\0').slice(0,-1);
 assert.deepEqual(sourcePlannerLineEndings,sourcePlannerFiles.flatMap(file=>[file,'eol','lf']));
 assert.deepEqual(sourceCommandsForChangedPaths(['.gitattributes']),['node scripts/test-source-validation-once.mjs']);
+assert.deepEqual(sourceCommandsForChangedPaths(['requirements-dmi.txt']),
+  ['python -B scripts/smoke-test-eccodes.py']);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/check-fixed-supabase-account-read-idle.mjs']),
   ['node --test scripts/test-fixed-account-activity-hook.mjs']);
 assert.deepEqual(sourceCommandsForChangedPaths(['scripts/lib/r2-private-read-denial-storage.mjs',

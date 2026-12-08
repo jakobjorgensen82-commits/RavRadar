@@ -521,6 +521,7 @@ const PATH_AREAS=freeze({
     'scripts/test-native-original-continuity-callers.mjs',
   ],
   compatibility:[
+    'requirements-dmi.txt',
     '.github/workflows/deploy-code-only-repair.yml',
     'scripts/lib/archived-production-gate-review.mjs',
     'scripts/lib/completed-private-runtime-workflow-review.mjs',
@@ -813,6 +814,7 @@ const COASTAL_POINT_STAGING_SOURCE_TESTS=[
 ];
 const WEATHER_CONTROL_SUMMARY_DIAGNOSTIC={diagnosticTest:'scripts/test-weather-operational-control-summary.mjs'};
 const SOURCE_EXECUTION_TARGETS=freeze({
+  'requirements-dmi.txt':['python -B scripts/smoke-test-eccodes.py'],
   'scripts/weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_DIAGNOSTIC,
   'scripts/test-weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_DIAGNOSTIC,
   '.gitattributes':['node scripts/test-source-validation-once.mjs'],
