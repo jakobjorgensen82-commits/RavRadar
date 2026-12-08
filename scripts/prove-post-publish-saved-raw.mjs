@@ -8,10 +8,11 @@ import { verifySavedRawCaptureCoverage } from './lib/verify-saved-raw-capture-co
 import { readPublishedRawRotationInputs, readPublishedProgressPreservationInputs } from './read-published-raw-rotation-runtime.mjs';
 import { compareAuthenticatedCompactProgress, WEATHER_PROGRESS_CIPHER_PATH } from './weather-component-progress-cache.mjs';
 import { projectCompactProgressPreservation } from './lib/verified-compact-progress-rotation.mjs';
-import { LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+import { COMPACT_429_ARCHIVE, isExactCompact429Copy, LEGACY_COMPACT_PROGRESS_ARCHIVE, LEGACY_COMPACT_PROGRESS_CACHE_ID,
+  LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   legacyCompactProgressNeedsCompletion, preserveLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { createLegacyCompactProgressR2, createPrivateWeatherUploadReservationR2, PRIVATE_WEATHER_PUBLICATION_POLICY,
-  PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES, readPrivateWeatherArchiveUploadReservationBytes }
+  PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES, readCompactProgressArchiveReservationBytes, readPrivateWeatherArchiveUploadReservationBytes }
   from './lib/operational-evidence-r2-slots.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from './protected-private-production-runtime.mjs';
 import { RETIREMENT_MARKER_BYTES } from './lib/private-weather-runtime-retirement.mjs';
@@ -79,9 +80,10 @@ async function main(env) {
   console.log('DMI_RAW_POST_PUBLISH_PROOF_COMPLETE');
 }
 
-async function preserveLegacyArchive({ archive, archiveRoot, comparison, view, scope, env }) {
+async function preserveHistoricalArchive({ profile, archive, archiveRoot, comparison, view, scope, env }) {
   requireProof(env.GITHUB_TOKEN && env.GITHUB_API_URL === 'https://api.github.com'
-    && comparison.cipherBytes === LEGACY_COMPACT_PROGRESS_CIPHER_BYTES);
+    && comparison.snapshotKey === profile.snapshotKey && comparison.cipherBytes <= profile.maxCipherBytes
+    && (profile !== LEGACY_COMPACT_PROGRESS_ARCHIVE || comparison.cipherBytes === LEGACY_COMPACT_PROGRESS_CIPHER_BYTES));
   const verifyMain = async () => {
     const ref = await readRawRotationGithubMetadata('/repos/' + env.GITHUB_REPOSITORY + '/git/ref/heads/main',
       env.GITHUB_TOKEN);
@@ -94,10 +96,11 @@ async function preserveLegacyArchive({ archive, archiveRoot, comparison, view, s
   const cipher = await fs.readFile(cipherPath);
   await verifyMain();
   await view.verify();
-  const preserved = await preserveLegacyCompactProgress({ cipher, comparison, archive, reserveCapacity: async bytes => {
+  const preserved = await preserveLegacyCompactProgress({ profile, cipher, comparison, archive, reserveCapacity: async bytes => {
     const usage = await archive.bucketUsage();
     const reservation = createPrivateWeatherUploadReservationR2();
-    const carried = await readPrivateWeatherArchiveUploadReservationBytes(reservation);
+    const carried = await readPrivateWeatherArchiveUploadReservationBytes(reservation)
+      + await readCompactProgressArchiveReservationBytes(undefined, profile);
     const { bucketCeilingBytes, reserveBytes } = PRIVATE_WEATHER_PUBLICATION_POLICY;
     // At most one part can be physically present before its catalog update.
     // During that gap ordinary writers count it both in stock and in reserve.
@@ -106,13 +109,13 @@ async function preserveLegacyArchive({ archive, archiveRoot, comparison, view, s
       + PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes
       + PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes;
     const admitted = neededBytes <= bucketCeilingBytes;
-    console.log('LEGACY_COMPACT_PROGRESS_R2_ADMISSION '
-      + JSON.stringify({ status: admitted ? 'ADMIT' : 'HOLD', usedBytes: usage.usedBytes, neededBytes, bucketCeilingBytes }));
+    const admission = profile === COMPACT_429_ARCHIVE ? 'COMPACT_429_R2_ADMISSION' : 'LEGACY_COMPACT_PROGRESS_R2_ADMISSION';
+    console.log(admission + ' ' + JSON.stringify({ status: admitted ? 'ADMIT' : 'HOLD', usedBytes: usage.usedBytes, neededBytes, bucketCeilingBytes }));
     requireProof(admitted);
   } });
   await verifyMain();
   await view.verify();
-  console.log('LEGACY_COMPACT_PROGRESS_R2_READBACK_VERIFIED');
+  console.log(profile === COMPACT_429_ARCHIVE ? 'COMPACT_429_R2_READBACK_VERIFIED' : 'LEGACY_COMPACT_PROGRESS_R2_READBACK_VERIFIED');
   return preserved;
 }
 
@@ -125,11 +128,14 @@ async function compareCompactProgress(env) {
   requireProof(plan.status === 'READ_EXACT' && typeof plan.older?.key === 'string' && plan.keeper);
   const view = await readPublishedProgressPreservationInputs();
   const legacy = plan.older.id === LEGACY_COMPACT_PROGRESS_CACHE_ID && plan.older.key === LEGACY_COMPACT_PROGRESS_KEY;
+  const compact429 = isExactCompact429Copy(plan.older);
+  const compact429RetentionClear = compact429 && env.RAVRADAR_COMPACT_429_RETENTION_CLEAR === 'true';
+  const profile = legacy ? LEGACY_COMPACT_PROGRESS_ARCHIVE : compact429 ? COMPACT_429_ARCHIVE : null;
   let routes;
   const archiveRoot = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive');
   const comparison = await compareAuthenticatedCompactProgress({
     archiveRoot, snapshotKey: plan.older.key,
-    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY, measureUnproved: !legacy,
+    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY, measureUnproved: !legacy && !compact429RetentionClear,
   }, async members => {
     let unprovedPaths;
     const counts = await view.compareProgressMembers(members, (summary, paths) => {
@@ -142,16 +148,21 @@ async function compareCompactProgress(env) {
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
   const pairSha256 = rawRotationPairDigest({ ...view.boundary, ...view.published });
   let receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256 });
-  if (legacy) {
+  if (profile) {
     try {
-      const archive = createLegacyCompactProgressR2();
-      if (!receipt || await legacyCompactProgressNeedsCompletion(archive.readCatalog)) {
-        const archived = await preserveLegacyArchive({ archive, archiveRoot, comparison, view, scope, env });
-        receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, archived });
+      const archive = createLegacyCompactProgressR2(undefined, profile);
+      if (legacy || compact429RetentionClear) {
+        if (!receipt || await legacyCompactProgressNeedsCompletion(archive.readCatalog, profile)) {
+          const archived = await preserveHistoricalArchive({ profile, archive, archiveRoot, comparison, view, scope, env });
+          receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, archived, compact429RetentionClear });
+        }
+      } else if (receipt && await legacyCompactProgressNeedsCompletion(archive.readCatalog, profile)) {
+        // Keep the source of an admitted unfinished upload available for resume.
+        receipt = null;
       }
     } catch {
       receipt = null;
-      console.log('LEGACY_COMPACT_PROGRESS_R2_READBACK_UNCONFIRMED');
+      console.log(compact429 ? 'COMPACT_429_R2_READBACK_UNCONFIRMED' : 'LEGACY_COMPACT_PROGRESS_R2_READBACK_UNCONFIRMED');
     }
   }
   if (receipt) await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');

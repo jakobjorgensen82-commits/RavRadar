@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { planCompactProgressReadback, readGithubActionsCacheStock } from './github-actions-cache-stock.mjs';
 import { readRawCacheReaderActivity } from './verified-raw-cache-rotation.mjs';
 import { DMI_PRODUCER_JOB, successfulStep } from './terminal-dmi-cache.mjs';
-import { LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY }
+import { COMPACT_429_ARCHIVE, isExactCompact429Copy, LEGACY_COMPACT_PROGRESS_CACHE_ID,
+  LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY }
   from './legacy-compact-weather-progress.mjs';
 
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
@@ -43,7 +44,7 @@ export async function proveCompactProgressProducer(copy, getJson) {
 }
 // A receipt transfers a private comparison result between the existing
 // builder and the same run's verified-publication cache-write job.
-export function projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, archived }) {
+export function projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, archived, compact429RetentionClear = false }) {
   if (plan?.status !== 'READ_EXACT' || plan.older?.key !== comparison?.snapshotKey
     || !SHA.test(pairSha256 ?? '') || !SHA.test(comparison?.cipherSha256 ?? '')
     || !SHA.test(comparison?.originalBaselineBundle ?? '')
@@ -52,9 +53,13 @@ export function projectCompactProgressPreservation({ scope, plan, comparison, pa
     || comparison.members < 1 || comparison.members > 65_536) return null;
   const protectedCopiesMatch = comparison.members === comparison.identical
     && comparison.different === 0 && comparison.absent === 0;
-  const archiveMatches = archived && plan.older.id === LEGACY_COMPACT_PROGRESS_CACHE_ID
-    && archived.snapshotKey === LEGACY_COMPACT_PROGRESS_KEY && archived.snapshotKey === comparison.snapshotKey
-    && comparison.cipherBytes === LEGACY_COMPACT_PROGRESS_CIPHER_BYTES
+  const archivedLegacy = plan.older.id === LEGACY_COMPACT_PROGRESS_CACHE_ID
+    && comparison.snapshotKey === LEGACY_COMPACT_PROGRESS_KEY
+    && comparison.cipherBytes === LEGACY_COMPACT_PROGRESS_CIPHER_BYTES;
+  const archived429 = compact429RetentionClear === true && isExactCompact429Copy(plan.older)
+    && comparison.snapshotKey === COMPACT_429_ARCHIVE.snapshotKey
+    && comparison.cipherBytes <= COMPACT_429_ARCHIVE.maxCipherBytes && comparison.members === COMPACT_429_ARCHIVE.members;
+  const archiveMatches = archived && (archivedLegacy || archived429) && archived.snapshotKey === comparison.snapshotKey
     && archived.cipherBytes === comparison.cipherBytes && archived.cipherSha256 === comparison.cipherSha256
     && archived.originalBaselineBundle === comparison.originalBaselineBundle && archived.members === comparison.members;
   if (!protectedCopiesMatch && !archiveMatches) return null;

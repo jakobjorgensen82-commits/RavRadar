@@ -1,6 +1,10 @@
+## 8. december — bevar det faste checkpoint #429 ved tilstrækkelig plads
+
+Den lokale kildekandidat bruger samme signerede arkiv- og genoptagelsesmekanisme som #428 i et særskilt katalog. Begge reservationer læses af den almindelige udgiver. Den ordinære oprydning kan først bruge det nye R2-bevis efter en aktuel udløbskontrol og fuld genlæsning med samme krypterede bytes. Den ældre cache forbliver tilgængelig ved utilstrækkelig plads eller uafklaret bevis. Faktisk plads, gennemført bevaring, normal oprydning af #429 og efterfølgende cacheupload afventer. Se DEC-0255.
+
 ## 8. december — én registrering af den samme diagnoseprøve i begge kildeveje
 
-Hukommelsesoversigtens faktiske prøve tog 35 millisekunder i #1303. Registreringen sendte ændringen gennem en kildekontrol på 21 minutter og 25 sekunder. En eksplicit registreret diagnose vælger nu den samme hele Node-prøve i både den fulde og den målrettede plan. Den korte vej kræver, at registeret og de relevante kontrolinput er uændrede mod det godkendte grundlag, og at begge versioner indeholder prøven som en almindelig Git-fil. Ændringer af selve prøvefilen bevarer kravet om uafhængig kontrol. Beskyttede data-, model- og workflowændringer beholder deres normale kontroller. Den første levering af planændringen skal kvalificeres, før en senere GitHub-kørsel kan bevise tidsgevinsten.
+Hukommelsesoversigtens faktiske prøve tog 35 millisekunder i #1303. Registreringen sendte ændringen gennem en kildekontrol på 21 minutter og 25 sekunder. En eksplicit registreret diagnose vælger nu den samme hele Node-prøve i både den fulde og den målrettede plan. Den korte vej kræver, at registeret og de relevante kontrolinput er uændrede mod det godkendte grundlag, og at begge versioner indeholder prøven som en almindelig Git-fil. Ændringer af selve prøvefilen bevarer kravet om uafhængig kontrol. Beskyttede data-, model- og workflowændringer beholder deres normale kontroller. Planændringen #1305 er på hovedgrenen efter en fuld GitHub-kontrol på 15 minutter og 34 sekunder. En senere almindelig diagnoserettelse skal måle tidsgevinsten. [Kildekontrol #2068](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47979955010)
 
 ## 8. december — mål hukommelsesforbrug i den almindelige vejrberegning
 

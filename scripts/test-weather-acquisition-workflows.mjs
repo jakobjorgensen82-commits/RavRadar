@@ -45,6 +45,19 @@ test('a prepared coastal point requires central approval before durable publicat
   assert.ok(actualNormalWorkflow.indexOf(activation) < actualNormalWorkflow.indexOf(pages));
 });
 
+test('fixed 429 retention reads only management metadata and gates its separate archive proof', () => {
+  const retention = step(actualNormalWorkflow, 'Check R2 expiry rules for the exact older weather checkpoint');
+  const readback = step(actualNormalWorkflow, 'Confirm every older compact original in the protected checkpoint');
+  const restore = step(actualNormalWorkflow, 'Read only the older compact weather checkpoint in scratch');
+  assert.match(retention, /outputs\.compact_429 == 'true'.*outputs\.compact_readback == 'true'/);
+  assert.match(retention, /CLOUDFLARE_API_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.doesNotMatch(retention, /GITHUB_TOKEN|SERVICE_ROLE|RAVRADAR_R2_ACCESS_KEY_ID|RAVRADAR_R2_SECRET_ACCESS_KEY/);
+  assert.doesNotMatch(readback, /CLOUDFLARE_API_TOKEN/);
+  assert.match(readback, /RAVRADAR_COMPACT_429_RETENTION_CLEAR:.*compact-429-retention\.outcome == 'success'.*outputs\.clear == 'true'/);
+  assert.ok(actualNormalWorkflow.indexOf(restore) < actualNormalWorkflow.indexOf(retention));
+  assert.ok(actualNormalWorkflow.indexOf(retention) < actualNormalWorkflow.indexOf(readback));
+});
+
 test('verified RAW handoffs use the exact ID and digest without listing artifacts again', () => {
   const current = read('.github/workflows/run-current-weather-once.yml');
   for (const [workflow, name, finder, kind] of [

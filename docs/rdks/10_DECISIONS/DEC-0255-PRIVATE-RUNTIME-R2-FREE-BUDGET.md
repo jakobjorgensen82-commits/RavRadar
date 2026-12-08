@@ -1,3 +1,11 @@
+## 8. december — særskilt bevaring af checkpoint #429
+
+Den almindelige kontrol i #477 fandt 184 af checkpointets 7.125 originaler uden byteidentisk modstykke i de beskyttede generationer. Hele den eksisterende krypterede fil bevares i sin egen faste plads i den private R2-vejrspand, når den aktuelle plads rækker. #428 beholder sit katalog og sine dele. Mængden til reservation og skrivning kommer fra den autentificerede krypterede fil, hvis samlede hash genlæses fra R2.
+
+Skrivning af den første del forudsætter aktuel plads og et signeret genlæst katalog. Begge uafsluttede kataloger tæller i reserverne for vejrpublicering, oprydningsmarkører, driftsbeviser og arkivoprettelse. Signeret fravær med R2-koden NoSuchKey betyder, at den pågældende reservation aldrig er åbnet. Uklart svar reserverer det pågældende faste maksimum. Ved genoptagelse kan en allerede skrevet del genlæses før en ny skrivning. Uafsluttet bevaring holder den oprindelige cache tilgængelig som kilde.
+
+Kun den eksakte #429-kopi kan bruge den nye R2-kvittering. Den kræver en frisk kontrol af udløbsreglerne og en signeret genlæsning af kataloget og samtlige dele, med byte- og privathedsbevis og uden udløbsheader. En regel for overgang til Infrequent Access eller en afvigende lagerklasse holder beviset tilbage. Den eksisterende cacheoprydning genlæser fortsat ejer, kopier og læsere. Loftet på 2,5 GB, reservation til næste vejrpakke og begge GitHub-cachepladsers adgangsbetingelser gælder. Lokal kvalifikation og faktisk drift er særskilte.
+
 ## 6. december — mål den komprimerede rest på de autentificerede filer
 
 I #467 manglede 151 af 7.125 filer fra den ældste kompakte kopi et byteidentisk modstykke i de to beskyttede generationer. Filerne optog 851.454.186 bytes før komprimering. Højst 75.604.844 bytes var til rådighed ved kørslens begyndelse efter den eksisterende reservation og før ny vejrpublicering.

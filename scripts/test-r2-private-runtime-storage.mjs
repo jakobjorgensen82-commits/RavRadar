@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
-import { createLegacyCompactProgressR2 } from './lib/operational-evidence-r2-slots.mjs';
-import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+import { createLegacyCompactProgressR2, readCompactProgressArchiveReservationBytes } from './lib/operational-evidence-r2-slots.mjs';
+import { COMPACT_429_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+  readSealedLegacyCompactProgress,
   legacyCompactProgressNeedsCompletion, legacyCompactProgressReservedBytes, preserveLegacyCompactProgress }
   from './lib/legacy-compact-weather-progress.mjs';
 import { createPrivateWeatherPublicationStorage, assertPrivateWeatherPublicationPolicy,
@@ -215,7 +216,7 @@ test('weather publication has one internal weather-only budget and no override r
 });
 
 test('weather publication admits the whole generation before first PUT and keeps idempotent HEAD/readback', async () => {
-  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false }) => {
+  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false, compact429Unavailable = false }) => {
     const store = new Map(existing ? [[objectPath, object]] : []), observed = [];
     let puts = 0;
     const fetchImpl = async (url, request) => {
@@ -230,6 +231,9 @@ test('weather publication admits the whole generation before first PUT and keeps
       const key = decodeURIComponent(u.pathname.slice(`/${bucketId}/`.length));
       if (request.method === 'GET' && key === `${legacyPath}/catalog.json`) {
         return legacyUnavailable ? new Response(null, { status: 503 }) : missingObject();
+      }
+      if (request.method === 'GET' && key === COMPACT_429_ARCHIVE.prefix + '/catalog.json') {
+        return compact429Unavailable ? new Response(null, { status: 404 }) : missingObject();
       }
       if (request.method === 'HEAD') return new Response(null, { status: store.has(key) ? 200 : 404 });
       if (request.method === 'PUT') {
@@ -274,6 +278,12 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.equal(unseenLegacy.puts(), 0);
   const roomForUnseenLegacy = make({ used: 2_050_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, legacyUnavailable: true });
   assert.deepEqual(await roomForUnseenLegacy.storage.uploadImmutable(objectPath, object), { created: true });
+  const unseen429 = make({ used: 2_050_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes + 1, compact429Unavailable: true });
+  await assert.rejects(unseen429.storage.uploadImmutable(objectPath, object), error =>
+    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
+  assert.equal(unseen429.puts(), 0);
+  const roomForUnseen429 = make({ used: 2_050_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes, compact429Unavailable: true });
+  assert.deepEqual(await roomForUnseen429.storage.uploadImmutable(objectPath, object), { created: true });
   const reused = make({ used: 2_490_000_000, existing: true });
   assert.deepEqual(await reused.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });
   assert.deepEqual(await reused.storage.download(objectPath), object);
@@ -284,6 +294,67 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.deepEqual(await unknown.storage.download(objectPath), object);
   assert.equal(unknown.puts(), 2, 'Only the frozen adapter\'s existing immutable retry is retained; no outer retry.');
   assert.equal(unknown.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, 2);
+});
+
+test('exact 429 has a separate durable journal and resumes after lost PUT acknowledgement', async () => {
+  const profile = COMPACT_429_ARCHIVE;
+  const cipher = Buffer.from('synthetic encrypted checkpoint 429');
+  const comparison = { snapshotKey: profile.snapshotKey, cipherBytes: cipher.length, cipherSha256: sha256(cipher),
+    originalBaselineBundle: 'c'.repeat(64), members: profile.members };
+  const oldObject = '/' + bucketId + '/' + legacyPath + '/catalog.json';
+  const base = '/' + bucketId + '/' + profile.prefix + '/';
+  const catalogKey = base + 'catalog.json', partKey = base + 'part-0.bin', stored = new Map();
+  let puts = 0, expires = false, storageClass;
+  const options = { accountId, accessKeyId: 'synthetic-id', secretAccessKey: 'synthetic-secret', async fetchImpl(url, request) {
+    const key = new URL(url).pathname, headers = new Headers(request.headers);
+    if (key === oldObject) {
+      assert.equal(request.method, 'GET');
+      return missingObject();
+    }
+    assert.ok(key === catalogKey || key === partKey);
+    if (!headers.has('authorization')) {
+      assert.equal(request.method, 'GET');
+      assert.equal(key, partKey);
+      return new Response(null, { status: 403 });
+    }
+    const before = stored.get(key);
+    if (request.method === 'GET') return before ? new Response(before.bytes, { headers: {
+      etag: before.etag, ...(expires && key === partKey ? { 'x-amz-expiration': 'test' } : {}),
+      ...(storageClass && key === partKey ? { 'x-amz-storage-class': storageClass } : {}),
+    } }) : missingObject();
+    assert.equal(request.method, 'PUT');
+    assert.equal(headers.get(before ? 'if-match' : 'if-none-match'), before?.etag ?? '*');
+    const bytes = Buffer.from(request.body);
+    stored.set(key, { bytes, etag: '"' + sha256(bytes) + '"' });
+    if (key === partKey) {
+      assert.ok(stored.has(catalogKey), 'a durable catalogue precedes every new part');
+      if (++puts === 1) throw new Error('test interrupted after accepted PUT');
+    }
+    return new Response(null, { status: 200 });
+  } };
+  const archive = createLegacyCompactProgressR2(options, profile);
+  const save = reserveCapacity => preserveLegacyCompactProgress({ profile, cipher, comparison, archive, reserveCapacity });
+  assert.equal(await readCompactProgressArchiveReservationBytes(options), 0);
+  await assert.rejects(save(async () => { throw new Error('no room'); }), /no room/);
+  assert.equal(stored.size, 0);
+  await assert.rejects(save(async bytes => assert.equal(bytes, cipher.length)), /test interrupted/);
+  assert.equal(await readCompactProgressArchiveReservationBytes(options), cipher.length);
+  assert.equal(await readCompactProgressArchiveReservationBytes(options, profile), 0);
+  assert.deepEqual(await save(() => assert.fail('known persisted part needs no second PUT')), comparison);
+  assert.equal(puts, 1);
+  assert.equal(await readCompactProgressArchiveReservationBytes(options), 0);
+  const recovered = [];
+  const sealed = await readSealedLegacyCompactProgress(archive, part => recovered.push(part), profile);
+  assert.equal(sealed.cipherSha256, comparison.cipherSha256);
+  assert.deepEqual(Buffer.concat(recovered), cipher);
+  expires = true;
+  await assert.rejects(save(() => assert.fail('an expiring part must never be replaced')), /EXPIRATION_PRESENT/);
+  await assert.rejects(readSealedLegacyCompactProgress(archive, () => {}, profile), /EXPIRATION_PRESENT/);
+  expires = false;
+  storageClass = 'STANDARD';
+  assert.equal((await readSealedLegacyCompactProgress(archive, () => {}, profile)).cipherSha256, comparison.cipherSha256);
+  storageClass = 'STANDARD_IA';
+  await assert.rejects(readSealedLegacyCompactProgress(archive, () => {}, profile), /STORAGE_CLASS_UNVERIFIED/);
 });
 
 test('confirmed compact parts are rechecked concurrently and hashed in original order', async () => {
