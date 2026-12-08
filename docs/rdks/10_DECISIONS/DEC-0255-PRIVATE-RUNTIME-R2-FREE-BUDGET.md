@@ -1,3 +1,7 @@
+## 8. december — adgang til udløbsregler for checkpoint #429
+
+Vejrkørsel #478 udgav prognosen. Kontrollen af udløbsreglerne stoppede før Cloudflare-kaldet, fordi den almindelige kørsel ikke sendte den eksisterende nøgle til det genbrugelige job. Nøglen overføres nu udtrykkeligt, når den almindelige kørsel håndhæver råcacheoprydning. Det genbrugelige job giver kun nøglen videre til læsekontrollen for den eksakte #429-kopi. Friske regler, signeret genlæsning og pladsreserven er fortsat påkrævet før automatisk fjernelse af den ældre cache. [Vejrkørsel #478](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47985816752)
+
 ## 8. december — særskilt bevaring af checkpoint #429
 
 Den almindelige kontrol i #477 fandt 184 af checkpointets 7.125 originaler uden byteidentisk modstykke i de beskyttede generationer. Hele den eksisterende krypterede fil bevares i sin egen faste plads i den private R2-vejrspand, når den aktuelle plads rækker. #428 beholder sit katalog og sine dele. Mængden til reservation og skrivning kommer fra den autentificerede krypterede fil, hvis samlede hash genlæses fra R2.

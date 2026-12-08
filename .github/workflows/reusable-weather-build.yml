@@ -104,6 +104,8 @@ on:
         required: true
         type: string
     secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
       RAVRADAR_R2_ACCOUNT_ID:
         required: false
       CLOUDFLARE_TRIP_GATEWAY_URL:

@@ -1,3 +1,7 @@
+## 8. december — send den eksisterende nøgle til kontrol af R2-udløb
+
+I #478 bestod den offentlige udgivelse og oprydningen af almindelige DMI-råkopier. Checkpoint #429 blev bevaret, fordi det genbrugelige job manglede nøglen til at læse Cloudflares udløbsregler. Rettelsen forbinder den eksisterende nøgle med det ene afgrænsede læsetrin i den almindelige vejrhentning. Faktisk genlæsning og arkivering skal bekræftes i en ordinær kørsel. Se DEC-0255.
+
 ## 8. december — bevar det faste checkpoint #429 ved tilstrækkelig plads
 
 Den lokale kildekandidat bruger samme signerede arkiv- og genoptagelsesmekanisme som #428 i et særskilt katalog. Begge reservationer læses af den almindelige udgiver. Den ordinære oprydning kan først bruge det nye R2-bevis efter en aktuel udløbskontrol og fuld genlæsning med samme krypterede bytes. Den ældre cache forbliver tilgængelig ved utilstrækkelig plads eller uafklaret bevis. Faktisk plads, gennemført bevaring, normal oprydning af #429 og efterfølgende cacheupload afventer. Se DEC-0255.
