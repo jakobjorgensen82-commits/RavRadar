@@ -71,6 +71,11 @@ assert.deepEqual(await readWeatherBuildMemoryPeaks(1001, fixture({
 })), { ...basis, runnerScopePeakBytes: 2110000, providerScopePeakBytes: 3150000 });
 
 assert.deepEqual(await readWeatherBuildMemoryPeaks(1001, fixture({
+  '/proc/self/cgroup': '0::/user.slice/user-1001.slice/session-3.scope\n',
+  '/sys/fs/cgroup/user.slice/user-1001.slice/session-3.scope/memory.peak': '2100000',
+})), { ...basis, runnerScopePeakBytes: 2100000, providerScopePeakBytes: null });
+
+assert.deepEqual(await readWeatherBuildMemoryPeaks(1001, fixture({
   '/proc/self/cgroup': '0::/\n',
   '/sys/fs/cgroup/user.slice/user-1001.slice/memory.peak': 'not available',
 })), { ...basis, runnerScopePeakBytes: null, providerScopePeakBytes: null });

@@ -3023,6 +3023,46 @@ function collect(file){
       const changes=files.map(file=>[file,Buffer.concat([bytes.get(file)??fixtureControlBytes(file),Buffer.from('\n// Synthetic permanent weather owner delta\n')])]);
       const child=commit(rewrite(seedTree,[...changes,...extra]),[seed],label);return run(seed,child);
     };
+    // BEGIN FOCUSED SOURCE DIAGNOSTIC CASES
+    const diagnostic='scripts/weather-operational-control-summary.mjs';
+    const diagnosticTest='scripts/test-weather-operational-control-summary.mjs';
+    const diagnosticCommand='node '+diagnosticTest;
+    for(const file of [diagnostic,diagnosticTest])assert.deepEqual(currentSourceTargets(file),
+      {path:file,owners:[{area:'sourceExecution',commands:[diagnosticCommand]}]});
+    const diagnosticCommands=[...CURRENT_CONTRACT_COMMANDS.core,diagnosticCommand];
+    positive(select([diagnostic],'synthetic diagnostic implementation only'),
+      ['sourceDiagnostics'],diagnosticCommands,false);
+    const diagnosticPair=select([diagnostic,diagnosticTest],'synthetic diagnostic and its test');
+    positive(diagnosticPair,['sourceDiagnostics'],diagnosticCommands);
+    assert.deepEqual(diagnosticPair.areas.sourceDiagnostics.changedPaths,[diagnostic,diagnosticTest].sort());
+    const rejectDiagnostic=(selected,reason)=>{
+      assert.equal(selected.selection,'FULL');
+      assert.deepEqual(selected.reasonCodes,[reason]);
+      assert.deepEqual(selected.commands,[]);
+      assert.equal(selected.authority,'PLANNING_ONLY');
+      for(const key of ['baselineQualified','skipAuthorized','productionAuthority'])assert.equal(selected[key],false);
+      checked++;
+    };
+    const planner='scripts/source-current-contract-plan.mjs';
+    rejectDiagnostic(select([diagnostic,planner],'synthetic changed diagnostic catalog'),
+      'CURRENT_SOURCE_DIAGNOSTIC_CATALOG_CHANGED');
+    rejectDiagnostic(select([diagnostic],'synthetic unregistered diagnostic neighbor',[
+      ['scripts/unregistered-weather-diagnostic.mjs',Buffer.from('// Synthetic unregistered script\n')],
+    ]),'CURRENT_UNCLASSIFIED_PATH');
+    git(root,['read-tree',seedTree]);
+    git(root,['update-index','--cacheinfo','100755,'+text(root,['rev-parse',seed+':'+diagnostic])+','+diagnostic]);
+    const executableDiagnostic=commit(text(root,['write-tree']),[seed],'synthetic executable diagnostic');
+    rejectDiagnostic(run(seed,executableDiagnostic),'CURRENT_SOURCE_DIAGNOSTIC_REQUIRES_EXISTING_REGULAR_SOURCE');
+    git(root,['read-tree',seedTree]);
+    git(root,['update-index','--force-remove','--',diagnosticTest]);
+    const withoutDiagnosticTestTree=text(root,['write-tree']);
+    const withoutDiagnosticTest=commit(withoutDiagnosticTestTree,[seed],'synthetic missing diagnostic test');
+    const changeWithoutTest=commit(rewrite(withoutDiagnosticTestTree,[
+      [diagnostic,Buffer.concat([fixtureControlBytes(diagnostic),Buffer.from('\n// Synthetic diagnostic delta\n')])],
+    ]),[withoutDiagnosticTest],'synthetic diagnosed change without its test');
+    rejectDiagnostic(run(withoutDiagnosticTest,changeWithoutTest),'CURRENT_SOURCE_DIAGNOSTIC_TEST_UNVERIFIED');
+    console.log(JSON.stringify({kind:'FOCUSED_SOURCE_DIAGNOSTIC_SELECTION_CASES',cases:6,realIsolatedGit:true}));
+    // END FOCUSED SOURCE DIAGNOSTIC CASES
     const scalarPaths=Object.entries(ownerAreas).filter(([,areas])=>areas.includes('weatherScalarPlanning')).map(([file])=>file);
     const scalarSingletons=new Set(['scripts/lib/weather-component-runtime.mjs','scripts/test-weather-component-runtime.mjs']);
     for(const file of scalarPaths)assert.deepEqual(currentSourceTargets(file),

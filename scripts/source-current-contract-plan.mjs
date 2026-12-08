@@ -282,6 +282,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node --test scripts/test-saved-current-window-scratch.mjs',
   ],
 
+  sourceDiagnostics:[],
   weatherPublication:WEATHER_PUBLICATION_COMMANDS,
   // Aktuel faktisk kildegate + arkivkontrakt. Det er ikke et løfte om at
   // samtlige historiske whole-oracles er udført.
@@ -810,10 +811,10 @@ const COASTAL_POINT_STAGING_SOURCE_TESTS=[
   'python scripts/test-coastal-point-staging-4.0.292.py',
   'node scripts/test-coastal-point-staging-4.0.292.mjs',
 ];
-const WEATHER_CONTROL_SUMMARY_TESTS=['node scripts/test-weather-operational-control-summary.mjs'];
+const WEATHER_CONTROL_SUMMARY_DIAGNOSTIC={diagnosticTest:'scripts/test-weather-operational-control-summary.mjs'};
 const SOURCE_EXECUTION_TARGETS=freeze({
-  'scripts/weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_TESTS,
-  'scripts/test-weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_TESTS,
+  'scripts/weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_DIAGNOSTIC,
+  'scripts/test-weather-operational-control-summary.mjs':WEATHER_CONTROL_SUMMARY_DIAGNOSTIC,
   '.gitattributes':['node scripts/test-source-validation-once.mjs'],
   'scripts/check-fixed-supabase-account-read-idle.mjs':COMMANDS.accountActivityHookRead,
   'scripts/lib/coastal_point_staging.py':COASTAL_POINT_STAGING_SOURCE_TESTS,
@@ -918,14 +919,31 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'supabase/functions/_shared/account-lifecycle.js':[TRIP_LOG_SOURCE_TEST,...COMMANDS.ownerErasure],
 });
 
-// Execution-only lookup for the normal source driver. The complete Git diff
-// chooses existing natural owners; this is not a baseline or reuse receipt.
+// Explicit diagnostic registrations use the same whole Node test in either
+// source route. All other execution registrations retain their existing scope.
+function registeredSourceDiagnosticTest(relative){
+  if(!/^scripts\/(?:lib\/)?[A-Za-z0-9_.-]+\.mjs$/.test(relative)
+    ||!Object.hasOwn(SOURCE_EXECUTION_TARGETS,relative))return null;
+  const test=SOURCE_EXECUTION_TARGETS[relative].diagnosticTest;
+  return typeof test==='string'&&/^scripts\/test-[A-Za-z0-9_.-]+\.mjs$/.test(test)?test:null;
+}
+
+function sourceExecutionCommands(relative){
+  if(!Object.hasOwn(SOURCE_EXECUTION_TARGETS,relative))return null;
+  const entry=SOURCE_EXECUTION_TARGETS[relative];
+  if(Array.isArray(entry))return entry;
+  const test=registeredSourceDiagnosticTest(relative);
+  assert(test,'SOURCE_DIAGNOSTIC_TEST_REGISTRATION_INVALID');
+  return ['node '+test];
+}
+
 export function currentSourceTargets(relative){
   assert.equal(arguments.length,1);
   if(typeof relative!=='string'||!/^[A-Za-z0-9_.\/-]+$/.test(relative)
     ||relative.startsWith('/')||relative.split('/').some(part=>part==='.'||part==='..'))return null;
-  if(Object.hasOwn(SOURCE_EXECUTION_TARGETS,relative))
-    return freeze({path:relative,owners:[{area:'sourceExecution',commands:[...SOURCE_EXECUTION_TARGETS[relative]]}]});
+  const execution=sourceExecutionCommands(relative);
+  if(execution)
+    return freeze({path:relative,owners:[{area:'sourceExecution',commands:[...execution]}]});
   let areas=pathAreas.get(relative);
   if(ASSISTANT_SUCCESSOR_TESTS.has(relative))
     return freeze({path:relative,owners:[{area:'assistantSuccessor',commands:['node '+releaseGateTestArguments(relative).join(' ')]}]});
@@ -1709,6 +1727,8 @@ export function planSourceCurrentContractsFromGit(input){
     if(required.length)return refuse('CURRENT_PROTECTED_INPUT_CHANGED',required);
     if(!out.changedRows)return refuse('CURRENT_EMPTY_DIFF_REQUIRES_NO_NEW_SHORT_PROOF');
     const selected=new Map([['core',[]]]),unknown=[],changedInputs=[];
+    const diagnosticCommands=new Set();
+    let diagnosticCatalogUnchanged;
     for(const row of analysis.completeGitDiff.inventory){
       const bytes=Buffer.from(row.pathUtf8Hex,'hex');
       const file=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
@@ -1800,8 +1820,23 @@ export function planSourceCurrentContractsFromGit(input){
         readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file));
       const pagesAndSupportOnly=file===WEATHER_BUILD&&!supportOnly&&isPagesAndSupportOnlyWeatherBuildChange(
         readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file));
-      const areas=(recoveryAreas??(recoveryScope?['dmiCollectionRecovery']:dmiAreas))??(supportOnly?['workflowSupport']:pagesAndSupportOnly?['pages','workflowSupport']:
+      let areas=(recoveryAreas??(recoveryScope?['dmiCollectionRecovery']:dmiAreas))??(supportOnly?['workflowSupport']:pagesAndSupportOnly?['pages','workflowSupport']:
         tripWorkerHistoryOnly?['tripStorage']:pathAreas.get(file)??(/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
+      const diagnosticTest=!areas&&registeredSourceDiagnosticTest(file);
+      if(diagnosticTest){
+        if(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644')
+          return refuse('CURRENT_SOURCE_DIAGNOSTIC_REQUIRES_EXISTING_REGULAR_SOURCE');
+        diagnosticCatalogUnchanged??=Object.values(analysis.evidenceControls).every(control=>control.unchanged)
+          && readCommittedText(input.baselineCommit,SOURCE_CONTROL_PLANNER,true)
+            ===readCommittedText(input.candidateCommit,SOURCE_CONTROL_PLANNER,true);
+        if(!diagnosticCatalogUnchanged)return refuse('CURRENT_SOURCE_DIAGNOSTIC_CATALOG_CHANGED');
+        try{
+          readCommittedText(input.baselineCommit,diagnosticTest,true);
+          readCommittedText(input.candidateCommit,diagnosticTest,true);
+        }catch{return refuse('CURRENT_SOURCE_DIAGNOSTIC_TEST_UNVERIFIED');}
+        areas=['sourceDiagnostics'];
+        diagnosticCommands.add('node '+diagnosticTest);
+      }
       if(!areas){unknown.push(file);continue;}
       for(const area of areas){if(!selected.has(area))selected.set(area,[]);selected.get(area).push(file);}
       if(HISTORICAL_UPDATER_PATHS.has(file)||WEATHER_OPERATION_PATHS.has(file)||sourceControlPaths.has(file)||TRIP_R2_PROBE_PATHS.includes(file)||historicalPaths.has(file)||areas.includes('compatibility')||areas.includes('assistantEdge')||areas.includes('assistantDiagnostic')||areas.includes('assistantDiagnostic1712')||areas.includes('accountActivityHookRead')||areas.includes('mailOwnerProbe')||areas.includes('currentInstalledCodeOnly')||areas.includes('workflowSupport')||areas.includes('weatherPublication')||areas.includes('dmiBudget')||areas.includes('dmiCollectionRecovery')||areas.includes('adminHistory')||areas.includes('sharing')||areas.includes('privateStudy')||areas.includes('tripStorage')||areas.includes('tripRecovery')||areas.includes('releaseMetadata')||areas.includes('ownerErasure')||areas.includes('weatherProgressRecovery')||areas.includes('ownedCacheNative')||file.startsWith('scripts/test-'))
@@ -1855,7 +1890,8 @@ export function planSourceCurrentContractsFromGit(input){
       status:area==='historicalTests'?'NOT_EXECUTED':'SELECTED',executed:false,
       commands:area==='pages'?pagesContractCommandsForChangedInputs(changedInputs)
         :area==='sourceControls'?sourceControlCommandsForChangedInputs(changedInputs)
-        :area==='tripStorage'?[...new Set(selected.get(area).flatMap(file=>SOURCE_EXECUTION_TARGETS[file]??COMMANDS.tripStorage))]
+        :area==='sourceDiagnostics'?[...diagnosticCommands]
+        :area==='tripStorage'?[...new Set(selected.get(area).flatMap(file=>sourceExecutionCommands(file)??COMMANDS.tripStorage))]
         :area==='historicalUpdaterOracles'?historicalUpdaterCommandsForChangedInputs(changedInputs):[...COMMANDS[area]],
       changedPaths:[...new Set(selected.get(area))].sort()};
     out.commands=[...new Set(Object.values(out.areas).flatMap(area=>area.commands))];
