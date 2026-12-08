@@ -6490,10 +6490,10 @@ def dkss_header_geometry_for_message(
         return None
     if classify_parameter(gid, collection) not in {"current-u", "current-v"}:
         return None
-    return _dkss_header_geometry_for_current(gid, collection, cache_signature)
+    return _dkss_regular_grib1_geometry(gid, collection, cache_signature)
 
 
-def _dkss_header_geometry_for_current(gid, collection, cache_signature):
+def _dkss_regular_grib1_geometry(gid, collection, cache_signature):
     # Internal caller has classified this SAME message, never a prior gid.
     if collection not in {"dkss_nsbs", "dkss_idw", "dkss_ws", "dkss_lf", "dkss_lb", "dkss_if"}:
         return None
@@ -6532,6 +6532,9 @@ class _GridMessageContext(NamedTuple):
     interpretation: str | None
 
 
+DKSS_LF_TEMPERATURE_INTERPRETATION = "dmi-dkss-lf-temperature-header-endpoints-v1"
+
+
 def _grid_message_context(gid, collection, signature=None, *, has_targets=True):
     """Capture only this call's actual field; no retained/global gid lookup.
 
@@ -6541,7 +6544,7 @@ def _grid_message_context(gid, collection, signature=None, *, has_targets=True):
     """
     current = collection in MARINE_COLLECTIONS and classify_parameter(gid, collection) in {"current-u", "current-v"}
     cache_signature = signature if signature is not None else grid_cache_signature(gid)
-    geometry = (_dkss_header_geometry_for_current(gid, collection, cache_signature)
+    geometry = (_dkss_regular_grib1_geometry(gid, collection, cache_signature)
                 if current and has_targets else None)
     resolved_signature = (cache_signature if signature is not None or current
                           else grid_definition_signature_from_cache(cache_signature))
@@ -6552,6 +6555,8 @@ def _grid_message_context(gid, collection, signature=None, *, has_targets=True):
 
 def _current_grid_cache_key(message, zone):
     legacy = (message.collection, message.signature, zone["id"], grid_candidate_target(message.collection, zone))
+    if message.interpretation == DKSS_LF_TEMPERATURE_INTERPRETATION:
+        return (DKSS_LF_TEMPERATURE_INTERPRETATION, *legacy)
     if message.interpretation is not None:
         return ("current-native-grid-sampling-v1", message.interpretation, *legacy)
     return legacy
@@ -6964,7 +6969,7 @@ def _water_temperature_candidate_counts(candidates, values, missing, maximum_dis
 
 def _compare_water_temperature_grid(message, zones, candidates_by_zone, values, missing, comparison):
     """Compare one actual temperature field using only the ordinary batch's decoded values."""
-    geometry = _dkss_header_geometry_for_current(message.gid, message.collection, message.signature)
+    geometry = _dkss_regular_grib1_geometry(message.gid, message.collection, message.signature)
     comparison["headerGeometry"] = "verified" if geometry is not None else "unsupported"
     header_message = message._replace(
         geometry=geometry, interpretation="dmi-dkss-grib1-header-endpoints-v1",
@@ -7000,6 +7005,13 @@ def nearest_valid_batch(
     """
     cache_signature = grid_cache_signature(gid)
     message = _grid_message_context(gid, collection, cache_signature, has_targets=bool(zones))
+    if (zones and collection == "dkss_lf" and classify_parameter(gid, collection) == "water-temperature"
+            and water_temperature_surface_layer(safe_get(gid, "typeOfLevel"), safe_get(gid, "level")) is not None):
+        # GRIB1 rounds the Limfjord latitude increment. Use the field's own
+        # endpoints to put its original bitmap cells at their native locations.
+        geometry = _dkss_regular_grib1_geometry(gid, collection, cache_signature)
+        if geometry is not None:
+            message = message._replace(geometry=geometry, interpretation=DKSS_LF_TEMPERATURE_INTERPRETATION)
     definition_sha256 = grid_definition_sha256_from_signature(
         grid_definition_signature_from_cache(cache_signature)
     )
@@ -9037,12 +9049,22 @@ def process_grib(path: pathlib.Path, collection: str, model_run: str, valid_time
                             ]
                     continue
 
-                if temperature_parts and collection == "dkss_nsbs" and "gridComparison" not in temperature_read:
-                    comparison = {"parts": {part_id: {} for part_id in temperature_parts}}
-                    resolved = nearest_valid_batch(gid, collection, wanted, temperature_comparison=comparison)
-                    temperature_read["gridComparison"] = comparison
-                else:
-                    resolved = nearest_valid_batch(gid, collection, wanted)
+                try:
+                    if temperature_parts and collection == "dkss_nsbs" and "gridComparison" not in temperature_read:
+                        comparison = {"parts": {part_id: {} for part_id in temperature_parts}}
+                        resolved = nearest_valid_batch(gid, collection, wanted, temperature_comparison=comparison)
+                        temperature_read["gridComparison"] = comparison
+                    else:
+                        resolved = nearest_valid_batch(gid, collection, wanted)
+                except DmiGridLookupError as error:
+                    if (collection, parameter, error.failure_code) != (
+                        "dkss_lf", "water-temperature", "DKSS_HEADER_GEOMETRY_INVALID",
+                    ):
+                        raise
+                    diagnostics["rejectedLfTemperatureGridMessages"] = (
+                        int(diagnostics.get("rejectedLfTemperatureGridMessages") or 0) + 1
+                    )
+                    continue
                 diagnostics["batchedGridReads"] = int(diagnostics.get("batchedGridReads") or 0) + 1
                 for zone in wanted:
                     nearest = resolved.get(zone["id"])

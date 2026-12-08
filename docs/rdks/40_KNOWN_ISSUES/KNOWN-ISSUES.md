@@ -281,6 +281,10 @@ Den lokale ændring gemmer den almindelige vandstand først. Derefter kan en kor
 
 Efter #412 er der stadig afgrænsede temperaturhuller ved Hennedal, Sølyst og Kollund Strand. Den eksisterende skrivefri arkivlæsning er lokalt udvidet til at sammenholde fire faste kystdelstimer fra #412 med de gemte kildebeviser. Bøsbæk Hage er positiv kontrol. Uden en kildeknyttet gemt time vises årsagen som ukendt. Læsningen kræver det forseglede arkiv fra #412 før dets udløb og starter ingen ny vejrhentning. Kildekontrol og faktisk arkivlæsning udestår.
 
+## 8. december — overfladetemperatur ved Aalborg øst og Nørresundby
+
+I #476 manglede vandtemperaturen for zonen i de første 114 timer. Den ordinære DMI-kalder åbnede Limfjordsmodellens 12Z-fil for den 7. december kl. 21 dansk tid. Filens oprindelige overfladefelt har celler med data ved Sølyst, og DMI's punktopslag bekræfter en værdi. RavRadars temperaturvej bruger ecCodes' breddegradstrin. Et opslag efter den algoritme forskyder de undersøgte celler. DMI's dokumenterede placering ud fra gitterets endepunkter finder celler med data tæt på alle tre berørte kystdele i den undersøgte original. Loggen viser ikke, om planlæggeren bad om temperatur ved netop denne læsning. Første ordinære prøve af den afgrænsede rettelse afventer. [Byggejob i #476](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47913513577/job/146957826798) · [DMI om gitterkoordinater](https://www.dmi.dk/friedata/dokumentation/faq)
+
 ## 27. november — svar på et samlet spørgsmål om UV-lygter
 
 Et almindeligt spørgsmål om, hvorfor rav lyser under UV, om lygten kan bruges i dagslys, og om alt lysende er rav, nåede den eksterne model. Assistenten bad om at få spørgsmålet delt op, selv om alle tre led var dækket af gennemgået viden.

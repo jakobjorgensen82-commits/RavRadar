@@ -197,6 +197,67 @@ class TransactionalAssetTests(unittest.TestCase):
                 })
                 self.assertEqual("gridComparison" in report, seen)
 
+    def test_limfjord_surface_temperature_reads_native_cell_with_legacy_cache_present(self):
+        gid = 42
+        collection = "dkss_lf"
+        zone = {"id": PUBLIC_ID, "coastType": "limfjord", "lat": 55.025, "lon": 8.025}
+        signature = ("a" * 32, "regular_ll", 5, 5, 25, 55.0, 8.0, 55.1, 8.1, 0.025, 0.03)
+        legacy = (collection, signature, PUBLIC_ID, producer.LIMFJORD_GRID_CANDIDATE_TARGET)
+        field_headers = {"edition": 1, "scanningMode": 64}
+        scalar_headers = {"typeOfLevel": "surface", "level": 0, "missingValue": 9999.0}
+
+        def values(_gid, indices, context):
+            self.assertEqual(context, "scalar")
+            return [7.25 if index == 6 else scalar_headers["missingValue"] for index in indices]
+
+        with (
+            patch.dict(producer.GRID_INDEX_CACHE, {legacy: []}, clear=True),
+            patch.object(producer, "grid_cache_signature", return_value=signature),
+            patch.object(producer, "classify_parameter", return_value="water-temperature"),
+            patch.object(producer, "codes_get", side_effect=lambda _gid, key: field_headers[key]),
+            patch.object(producer, "safe_get", side_effect=lambda _gid, key: scalar_headers[key]),
+            patch.object(producer, "batched_element_values", side_effect=values),
+        ):
+            result = producer.nearest_valid_batch(gid, collection, [zone])
+            self.assertEqual(result[PUBLIC_ID]["value"], 7.25)
+            self.assertEqual(result[PUBLIC_ID]["index"], 6)
+            self.assertAlmostEqual(result[PUBLIC_ID]["latitude"], zone["lat"])
+            self.assertEqual(producer.GRID_INDEX_CACHE[legacy], [])
+            self.assertIn((producer.DKSS_LF_TEMPERATURE_INTERPRETATION, *legacy), producer.GRID_INDEX_CACHE)
+
+            scalar_headers.update(typeOfLevel="depthBelowSea", level=1)
+            self.assertEqual(producer.nearest_valid_batch(gid, collection, [zone]), {})
+
+    def test_invalid_limfjord_temperature_grid_preserves_other_fields(self):
+        temperature_gid, water_gid = object(), object()
+        parameters = {temperature_gid: "water-temperature", water_gid: "sea-mean-deviation"}
+        headers = {"typeOfLevel": "surface", "level": 0}
+        zone = {"id": PUBLIC_ID, "coastalPart": True, "coastType": "limfjord"}
+        reader = Mock(capture={})
+        output = {"generatedAt": MODEL_RUN, "zones": {}}
+        diagnostics = {}
+        invalid_temperature = producer.DmiGridLookupError("synthetic grid", "DKSS_HEADER_GEOMETRY_INVALID")
+        water_points = {PUBLIC_ID: {"distanceKm": 1.0, "value": 0.25}}
+        with (
+            patch.object(producer, "_grib_read_scope", return_value=nullcontext(reader)),
+            patch.object(producer, "codes_grib_new_from_file", side_effect=[temperature_gid, water_gid, None]),
+            patch.object(producer, "_record_grib_field_inventory", return_value={}),
+            patch.object(producer, "classify_parameter", side_effect=lambda gid, _collection: parameters[gid]),
+            patch.object(producer, "safe_get", side_effect=lambda _gid, key: headers.get(key)),
+            patch.object(producer, "nearest_valid_batch", side_effect=[invalid_temperature, water_points]),
+            patch.object(producer, "native_component_source", return_value={}),
+            patch.object(producer, "prefer_marine_component_hour_candidate", return_value=True),
+            patch.object(producer, "should_stop_work", return_value=False),
+        ):
+            producer.process_grib(
+                Path("synthetic.grib"), "dkss_lf", MODEL_RUN, FIRST_TIME, [zone], output,
+                diagnostics, _owned_read=reader,
+            )
+        self.assertEqual(diagnostics["rejectedLfTemperatureGridMessages"], 1)
+        hour = output["zones"][PUBLIC_ID]["hourly"][FIRST_TIME]
+        self.assertNotIn("water-temperature", hour)
+        self.assertEqual(hour["sea-mean-deviation"], 0.25)
+
     def test_temperature_grid_comparison_uses_only_existing_scalar_batch_values(self):
         missing_part, control_part = producer.WATER_TEMPERATURE_READ_PARTS[:2]
         zones = [{"id": part_id, "coastType": "limfjord"} for part_id in (missing_part, control_part)]
@@ -232,7 +293,7 @@ class TransactionalAssetTests(unittest.TestCase):
             patch.object(producer, "warm_atmospheric_grid_cache"),
             patch.object(producer, "safe_get", return_value=9999.0),
             patch.object(producer, "_nearest_candidates_for_message", side_effect=nearest),
-            patch.object(producer, "_dkss_header_geometry_for_current", return_value=geometry) as header_geometry,
+            patch.object(producer, "_dkss_regular_grib1_geometry", return_value=geometry) as header_geometry,
             patch.object(producer, "batched_element_values", return_value=[9999.0, 4.0]) as read_values,
         ):
             result = producer.nearest_valid_batch(gid, collection, zones, temperature_comparison=comparison)
