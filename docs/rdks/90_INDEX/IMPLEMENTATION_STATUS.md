@@ -172,6 +172,10 @@ Backupjobbet gennemgår kørsler efter den aktuelle backup, før det må fortsæ
 
 Den normale kildedriver ejer nu registreringen af de to selvstændige DMI-prøver. En lokal prøve kontrollerer de præcise kommandoer og afvisning af en ukendt Python-fil. GitHub-kvalifikation og måling på en senere registrering afventer.
 
+## 8. december — ret placeringen af Limfjordsmodellens overfladetemperatur
+
+Den afgrænsede kandidat genbruger den verificerede udregning af gitterets endepunkter i det almindelige opslag for `dkss_lf`-overfladetemperatur. Den bruger særskilte temperaturindekser. Hvis gitteret ikke kan verificeres, afvises det enkelte temperaturfelt, mens vandstand og strøm kan læses videre fra filen. Afstandskrav, godkendte kystpunkter og oprindelige temperaturfelter anvendes fortsat. Den lokale prøve af den normale kalders valg af celle og bevarelse af vandstand er bestået. Linux-kildekontrol og dækningen i den næste almindelige udgivelse afventer.
+
 ## 4. december — mål temperaturens normale DMI-læsning
 
 Hennedal og Sølyst manglede vandtemperatur i #455 også ved H+24. Bøsbæk Hage havde samtidig en verificeret DMI-værdi. Den lokale måling bruger den samme time og højst én færdig, autentificeret læsning pr. samling. Rapporten oplyser, om temperatur indgik i læsningen, og markerer et accepteret overfladefelt, en egnet celle og en gemt værdi. Et uaflæst input er uafklaret. Diagnostikken følger den eksisterende transaktionsrulning og fjernes inden den færdige cache gemmes. Den lille loglinje indeholder ingen rå værdier eller koordinater. Den normale kildekontrol kører nu Python-prøven på Linux, når prøvefilen ændres. Hosted kvalifikation og almindelig driftsmåling afventer.
