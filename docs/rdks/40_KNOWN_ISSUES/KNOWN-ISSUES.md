@@ -1,3 +1,7 @@
+## 8. december – GitHub-læsning stoppede databasebackupplanen
+
+Efter vellykket vejr og dokumenthistorik stoppede backupplan #176 med `DATABASE_BACKUP_GITHUB_READ`. Intet backuptrin blev startet. Loggen kunne ikke skelne mellem timeout, afvist adgang og et svar, læseren ikke kunne bruge. Det normale forløb får en fast fejlbeskrivelse uden svarindhold og højst ét nyt læseforsøg ved timeout eller HTTP 502, 503 og 504. Den præcise årsag i #176 er fortsat ukendt. [Backupplan #176](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48091070626/job/147569035685#step:7:1)
+
 ## 7. december — vejrberegningen stoppede ved genbrug af en gemt prognose
 
 ## 7. december — sene vandstandstimer ved den første kørsel efter modelskift
