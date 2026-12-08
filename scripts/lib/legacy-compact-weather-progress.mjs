@@ -8,20 +8,45 @@ const KIND = 'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS';
 const PART_BYTES = PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchivePartBytes;
 // The original #428 encrypt step recorded this exact ciphertext length.
 export const LEGACY_COMPACT_PROGRESS_CIPHER_BYTES = 196_327_382;
+export const COMPACT_429_SOURCE = Object.freeze({
+  repository: 'jakobjorgensen82-commits/RavRadar',
+  runId: '46417758591', attempt: '1', producerHead: 'eba614135e694fdb741d3a12160247fafa9752d2',
+  producerJobId: 141845408110, cacheId: 11322561441, archiveBytes: 195_953_147,
+  createdAt: '2026-11-30T15:13:14.163376Z',
+  key: 'weather-private-progress-encrypted-v3-Linux-main-46417758591-1',
+});
+const prefix = 'operational-evidence/compact-progress-preservation/v1';
+export const LEGACY_COMPACT_PROGRESS_ARCHIVE = Object.freeze({
+  snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, prefix,
+  maxCipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, members: 7_111,
+});
+export const COMPACT_429_ARCHIVE = Object.freeze({
+  snapshotKey: COMPACT_429_SOURCE.key, prefix: prefix + '/checkpoint-429',
+  // This is an admission bound. The authenticated file supplies its actual length.
+  maxCipherBytes: 200_000_000, members: 7_125,
+});
+export const COMPACT_PROGRESS_ARCHIVES = Object.freeze([LEGACY_COMPACT_PROGRESS_ARCHIVE, COMPACT_429_ARCHIVE]);
+
+export function isExactCompact429Copy(copy) {
+  return copy?.id === COMPACT_429_SOURCE.cacheId && copy.key === COMPACT_429_SOURCE.key
+    && copy.ref === 'refs/heads/main' && copy.archiveBytes === COMPACT_429_SOURCE.archiveBytes
+    && copy.createdAt === COMPACT_429_SOURCE.createdAt;
+}
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const positive = (value, limit) => Number.isSafeInteger(value) && value > 0 && value <= limit;
 const refuse = () => { throw new Error('LEGACY_COMPACT_PROGRESS_PRESERVATION_REFUSED'); };
 
-function parseCatalog(bytes) {
+function parseCatalog(bytes, profile) {
   let record;
   try { record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { refuse(); }
   if (!record || record.schemaVersion !== 1 || record.kind !== KIND
     || Object.keys(record).sort().join(',') !== 'cipherBytes,cipherSha256,confirmedParts,kind,members,originalBaselineBundle,parts,schemaVersion,sealed,snapshotKey'
-    || record.snapshotKey !== LEGACY_COMPACT_PROGRESS_KEY || !sha(record.originalBaselineBundle)
+    || record.snapshotKey !== profile.snapshotKey || !sha(record.originalBaselineBundle)
     || !sha(record.cipherSha256) || !positive(record.members, 65_536)
-    || !positive(record.cipherBytes, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES)
+    || (profile === COMPACT_429_ARCHIVE && record.members !== profile.members)
+    || !positive(record.cipherBytes, profile.maxCipherBytes)
     || !Array.isArray(record.parts) || record.parts.length !== Math.ceil(record.cipherBytes / PART_BYTES)
     || !Number.isSafeInteger(record.confirmedParts) || record.confirmedParts < 0
     || record.confirmedParts > record.parts.length || typeof record.sealed !== 'boolean'
@@ -38,31 +63,31 @@ const remainingBytes = record => record.parts.slice(record.confirmedParts).reduc
 
 // Completed parts have been read back and are counted in the bucket listing.
 // After an interruption only the remaining parts still need a reservation.
-export async function legacyCompactProgressReservedBytes(readCatalog) {
+export async function legacyCompactProgressReservedBytes(readCatalog, profile = LEGACY_COMPACT_PROGRESS_ARCHIVE) {
   try {
     const found = await readCatalog();
     if (!found) return 0;
-    return remainingBytes(parseCatalog(found.bytes));
+    return remainingBytes(parseCatalog(found.bytes, profile));
   } catch {
     // A partial archive can still finish writing after a runner stops. A bad
     // catalog read must reserve at most this one authorized ciphertext, not 0.
-    return LEGACY_COMPACT_PROGRESS_CIPHER_BYTES;
+    return profile.maxCipherBytes;
   }
 }
 
-export async function legacyCompactProgressNeedsCompletion(readCatalog) {
+export async function legacyCompactProgressNeedsCompletion(readCatalog, profile = LEGACY_COMPACT_PROGRESS_ARCHIVE) {
   const found = await readCatalog();
-  return found !== null && !parseCatalog(found.bytes).sealed;
+  return found !== null && !parseCatalog(found.bytes, profile).sealed;
 }
 
 // Inspect the one previously sealed object set. The consumer writes only to
 // its private scratch, and must still authenticate the reconstructed snapshot.
-export async function readSealedLegacyCompactProgress({ readCatalog, readPart }, consumePart) {
+export async function readSealedLegacyCompactProgress({ readCatalog, readPart }, consumePart, profile = LEGACY_COMPACT_PROGRESS_ARCHIVE) {
   const found = await readCatalog();
   if (!found) refuse();
-  const record = parseCatalog(found.bytes);
-  if (!record.sealed || record.cipherBytes !== LEGACY_COMPACT_PROGRESS_CIPHER_BYTES
-    || record.members !== 7_111) refuse();
+  const record = parseCatalog(found.bytes, profile);
+  if (!record.sealed || record.members !== profile.members
+    || (profile === LEGACY_COMPACT_PROGRESS_ARCHIVE && record.cipherBytes !== profile.maxCipherBytes)) refuse();
   const fullDigest = createHash('sha256');
   for (const [index, part] of record.parts.entries()) {
     const remote = await readPart(index);
@@ -76,11 +101,12 @@ export async function readSealedLegacyCompactProgress({ readCatalog, readPart },
   return record;
 }
 
-function describe(cipher, comparison) {
-  if (!Buffer.isBuffer(cipher) || !positive(cipher.length, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES)
-    || comparison?.snapshotKey !== LEGACY_COMPACT_PROGRESS_KEY || comparison.cipherBytes !== cipher.length
+function describe(cipher, comparison, profile) {
+  if (!Buffer.isBuffer(cipher) || !positive(cipher.length, profile.maxCipherBytes)
+    || comparison?.snapshotKey !== profile.snapshotKey || comparison.cipherBytes !== cipher.length
     || comparison.cipherSha256 !== digest(cipher) || !sha(comparison.originalBaselineBundle)
-    || !positive(comparison.members, 65_536)) refuse();
+    || !positive(comparison.members, 65_536)
+    || (profile === COMPACT_429_ARCHIVE && comparison.members !== profile.members)) refuse();
   const parts = [];
   for (let offset = 0; offset < cipher.length; offset += PART_BYTES) {
     const bytes = cipher.subarray(offset, offset + PART_BYTES);
@@ -96,8 +122,9 @@ function describe(cipher, comparison) {
 
 // The caller authenticates the original ciphertext under its existing cache
 // key before calling this function. Exact readback preserves that whole file.
-export async function preserveLegacyCompactProgress({ cipher, comparison, archive, reserveCapacity }) {
-  const expected = describe(cipher, comparison);
+export async function preserveLegacyCompactProgress({ cipher, comparison, archive, reserveCapacity,
+  profile = LEGACY_COMPACT_PROGRESS_ARCHIVE }) {
+  const expected = describe(cipher, comparison, profile);
   let current = await archive.readCatalog();
   let capacityChecked = false;
   async function checkCapacity(record) {
@@ -116,7 +143,7 @@ export async function preserveLegacyCompactProgress({ cipher, comparison, archiv
     await checkCapacity(expected);
     current = await saveCatalog(expected, null);
   }
-  let record = parseCatalog(current.bytes);
+  let record = parseCatalog(current.bytes, profile);
   if (!isDeepStrictEqual({ ...record, confirmedParts: 0, sealed: false }, expected)) refuse();
 
   const readback = createHash('sha256');

@@ -5293,6 +5293,30 @@ jobs:
           operation: restore-older-encrypted-progress
           key: ${{ steps.compact-retirement-plan.outputs.compact_readback_key }}
 
+      - name: Check R2 expiry rules for the exact older weather checkpoint
+        id: compact-429-retention
+        if: ${{ steps.compact-retirement-plan.outputs.compact_429 == 'true' && steps.compact-retirement-archive.outcome == 'success' && steps.compact-retirement-archive.outputs.compact_readback == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs/promises';
+          import { auditCompact429Lifecycle } from './scripts/audit-saved-weather-inputs.mjs';
+          const result = await auditCompact429Lifecycle({
+            accountId: process.env.RAVRADAR_R2_ACCOUNT_ID,
+            token: process.env.CLOUDFLARE_API_TOKEN,
+          });
+          if (result.status !== 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR') {
+            console.log('COMPACT_429_RETENTION_HELD ' + result.status);
+            process.exitCode = 1;
+          } else {
+            await fs.appendFile(process.env.GITHUB_OUTPUT, 'clear=true\n');
+          }
+          JS
+
       - name: Confirm every older compact original in the protected checkpoint
         id: compact-retirement-readback
         if: ${{ steps.compact-retirement-archive.outcome == 'success' && steps.compact-retirement-archive.outputs.compact_readback == 'true' }}
@@ -5304,6 +5328,7 @@ jobs:
           RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
           RAVRADAR_COMPACT_READBACK_PLAN: ${{ steps.compact-retirement-plan.outputs.compact_readback_plan }}
+          RAVRADAR_COMPACT_429_RETENTION_CLEAR: ${{ steps.compact-429-retention.outcome == 'success' && steps.compact-429-retention.outputs.clear == 'true' }}
           RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
           RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}
           OPERATIONAL_ACTION: ${{ steps.operational-action.outputs.action }}

@@ -21,7 +21,7 @@ import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-arch
 import { sharedWeatherEpochPartPath } from './weather-state-epoch.mjs';
 import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup, privateWeatherArchivePartSha,
   PRIVATE_WEATHER_PUBLICATION_POLICY } from './lib/operational-evidence-r2-slots.mjs';
-import { LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
+import { COMPACT_429_ARCHIVE, COMPACT_429_SOURCE, LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
 import { PRIVATE_RUNTIME_BASE_FILES, PRIVATE_WEATHER_COMPONENT_FILES,
@@ -2520,11 +2520,7 @@ export async function auditB272WaterLevelBasis(options={}){
 
 export const COMPACT_429_ARCHIVE_428 = Object.freeze({
   confirmation: 'READ-COMPACT-429-ARCHIVE-428-OVERLAP',
-  repository: 'jakobjorgensen82-commits/RavRadar',
-  runId: '46417758591', attempt: '1', producerHead: 'eba614135e694fdb741d3a12160247fafa9752d2',
-  producerJobId: 141845408110, cacheId: 11322561441, archiveBytes: 195_953_147,
-  createdAt: '2026-11-30T15:13:14.163376Z',
-  key: 'weather-private-progress-encrypted-v3-Linux-main-46417758591-1',
+  ...COMPACT_429_SOURCE,
 });
 const COMPACT_OVERLAP_DISABLED_INPUTS = new Map([
   ...['include_raw_manifest', 'include_raw_file_presence', 'include_selected_current_preflight',
@@ -2834,8 +2830,19 @@ export async function auditHistoricalPairedEpochCatalogs({ pins, checkKeeper = f
     sharedListedPartSizesLargestFirst: matchingHistoricalEpochPartSizes(first, second).sort((a, b) => b - a) };
 }
 
-export async function auditHistoricalKeeperLifecycle({ accountId, token, expirationHeaderPresent,
-  fetchImpl = globalThis.fetch }) {
+export function auditHistoricalKeeperLifecycle(options) {
+  const prefix = sharedWeatherEpochPartPath('0'.repeat(64)).split('/part-')[0] + '/';
+  return auditWeatherArchiveLifecycle(options, prefix);
+}
+
+export function auditCompact429Lifecycle({ accountId, token, fetchImpl }) {
+  // The archive writer separately demands signed object responses without an expiry header.
+  return auditWeatherArchiveLifecycle({ accountId, token, fetchImpl, expirationHeaderPresent: false },
+    COMPACT_429_ARCHIVE.prefix + '/', true);
+}
+
+async function auditWeatherArchiveLifecycle({ accountId, token, expirationHeaderPresent,
+  fetchImpl = globalThis.fetch }, groupPrefix, requireStandard = false) {
   if (typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
   if (!/^[a-f0-9]{32}$/.test(accountId ?? '') || typeof token !== 'string' || !token || /[\r\n]/.test(token)) {
     fail('HISTORICAL_EPOCH_LIFECYCLE_ACCESS');
@@ -2877,17 +2884,24 @@ export async function auditHistoricalKeeperLifecycle({ accountId, token, expirat
       && !Array.isArray(conditions)
       && Object.entries(conditions).every(([key, value]) => key === 'prefix' && typeof value === 'string')
       && (!Object.hasOwn(rule, 'deleteObjectsTransition') || typeof rule.deleteObjectsTransition?.condition === 'object'
-        && rule.deleteObjectsTransition.condition !== null);
+        && rule.deleteObjectsTransition.condition !== null)
+      && (!requireStandard || !Object.hasOwn(rule, 'storageClassTransitions')
+        || Array.isArray(rule.storageClassTransitions) && rule.storageClassTransitions.every(transition =>
+          ['Standard', 'InfrequentAccess'].includes(transition?.storageClass)
+          && ['Age', 'Date'].includes(transition.condition?.type)));
   })) {
     return unverified('INVALID_RULE', httpStatus);
   }
-  const groupPrefix = sharedWeatherEpochPartPath('0'.repeat(64)).split('/part-')[0] + '/';
-  const couldExpireKeeper = rules.some(rule => {
+  const applies = rule => {
     // Wrangler sends an empty conditions object for rules applying to every object.
     const prefix = rule.conditions.prefix ?? '';
-    return rule.enabled && Object.hasOwn(rule, 'deleteObjectsTransition')
-      && (groupPrefix.startsWith(prefix) || prefix.startsWith(groupPrefix));
-  });
+    return rule.enabled && (groupPrefix.startsWith(prefix) || prefix.startsWith(groupPrefix));
+  };
+  if (requireStandard && rules.some(rule => applies(rule)
+    && rule.storageClassTransitions?.some(transition => transition.storageClass === 'InfrequentAccess'))) {
+    return { status: 'COMPACT_429_STORAGE_CLASS_TRANSITION_PRESENT' };
+  }
+  const couldExpireKeeper = rules.some(rule => applies(rule) && Object.hasOwn(rule, 'deleteObjectsTransition'));
   const status = couldExpireKeeper || expirationHeaderPresent ? 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT'
     : 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR';
   return { status, couldExpireKeeper, expirationHeaderPresent, rules: rules.length };

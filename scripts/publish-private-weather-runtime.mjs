@@ -8,13 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { canonicalPrivateRuntimeJson, privateRuntimeBundleContentSha256, PRIVATE_PRODUCTION_RUNTIME_BUNDLE_POLICY }
   from './private-production-runtime-bundle.mjs';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
-import { createPrivateWeatherUploadReservationR2, createLegacyCompactProgressR2, PRIVATE_WEATHER_PUBLICATION_POLICY,
+import { createPrivateWeatherUploadReservationR2, readCompactProgressArchiveReservationBytes, PRIVATE_WEATHER_PUBLICATION_POLICY,
   PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES, ARCHIVE_UPLOAD_JOURNAL_KIND, RESERVED_ARCHIVE_UPLOAD_MAXIMUM_ENTRIES,
   RESERVED_ARCHIVE_UPLOAD_MAXIMUM_BYTES, privateWeatherArchivePartSha, privateWeatherArchivePartGroup,
   sumPrivateWeatherArchiveReservationBytes,
   decodePrivateWeatherArchiveReservation, readPrivateWeatherArchiveUploadReservationBytes, hasR2MissingObjectCode }
   from './lib/operational-evidence-r2-slots.mjs';
-import { legacyCompactProgressReservedBytes } from './lib/legacy-compact-weather-progress.mjs';
 export { PRIVATE_WEATHER_PUBLICATION_POLICY };
 import { createProtectedPrivateRuntimeClients, publishProtectedPrivateProductionRuntime,
   PROTECTED_PRIVATE_RUNTIME_POLICY } from './protected-private-production-runtime.mjs';
@@ -323,7 +322,6 @@ export function createPrivateWeatherPublicationStorage(options = {}, reserveReti
   assertPrivateWeatherPublicationBackend(options.storageBackend);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') fail('PRIVATE_WEATHER_PUBLICATION_OPTION_INVALID');
-  const compact = createLegacyCompactProgressR2(options);
   let storage;
   let beforeFirstPut;
   const archivePath = url => {
@@ -356,7 +354,7 @@ export function createPrivateWeatherPublicationStorage(options = {}, reserveReti
       beforeFirstPut ??= (async () => {
         await reservation?.recover(storage);
         const carried = (reservation ? reservation.pendingBytes() + PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES : 0)
-          + await legacyCompactProgressReservedBytes(compact.readCatalog);
+          + await readCompactProgressArchiveReservationBytes(options);
         const usage = await storage.bucketUsage();
         if (usage.usedBytes + carried > policy.bucketCeilingBytes - policy.reserveBytes
           - PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes
@@ -402,7 +400,6 @@ export async function publishPrivateWeatherRuntime(options, storageOptions) {
     priorRetirementSettled = true;
   };
   const reservation = archiveUploadReservation(storageOptions);
-  const compact = createLegacyCompactProgressR2(storageOptions);
   let bucketUsageBeforeArchiveUpload;
   const storage = createPrivateWeatherPublicationStorage(storageOptions, true, usage => {
     if (priorRetirementSettled) bucketUsageBeforeArchiveUpload = usage;
@@ -417,7 +414,7 @@ export async function publishPrivateWeatherRuntime(options, storageOptions) {
   const validateMarkerCapacity = async bytes => {
     await reservation.recover(storage);
     const usage = await storage.bucketUsage();
-    const carried = reservation.pendingBytes() + await legacyCompactProgressReservedBytes(compact.readCatalog);
+    const carried = reservation.pendingBytes() + await readCompactProgressArchiveReservationBytes(storageOptions);
     if (usage.usedBytes + bytes + policy.reserveBytes + carried > policy.bucketCeilingBytes) {
       fail('PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
     }
@@ -571,9 +568,8 @@ export async function checkCodeOnlyPrivateWeatherRebind(request, storageOptions,
   const retirement = createPrivateWeatherRetirement(storageOptions, policy.bucketCeilingBytes);
   await retirement.assertCodeOnlyAdmissionClear(before);
   const reservation = createPrivateWeatherUploadReservationR2(storageOptions);
-  const compact = createLegacyCompactProgressR2(storageOptions);
   const carried = await readPrivateWeatherArchiveUploadReservationBytes(reservation)
-    + await legacyCompactProgressReservedBytes(compact.readCatalog);
+    + await readCompactProgressArchiveReservationBytes(storageOptions);
   const { usedBytes } = await createPrivateWeatherPublicationStorage(storageOptions).bucketUsage();
   if (usedBytes + carried > policy.bucketCeilingBytes - policy.reserveBytes
       - PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes - RETIREMENT_MARKER_BYTES

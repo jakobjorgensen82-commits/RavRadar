@@ -3,6 +3,7 @@ import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-productio
 import { sharedWeatherEpochPartPath } from '../weather-state-epoch.mjs';
 import { createOperationalEvidenceR2Slots, hasR2MissingObjectCode,
   PRIVATE_WEATHER_PUBLICATION_POLICY, PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES } from './operational-evidence-r2-slots.mjs';
+import { COMPACT_PROGRESS_ARCHIVES } from './legacy-compact-weather-progress.mjs';
 import { createR2PrivateReadDenialStorage } from './r2-private-read-denial-storage.mjs';
 import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs';
 
@@ -12,7 +13,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const refuse = code => { throw new Error('HISTORICAL_EPOCH_KEEPER_' + code); };
 const reservations = new Set([
   root + '/operational-evidence/weather-archive-upload/v1.json',
-  root + '/operational-evidence/compact-progress-preservation/v1/catalog.json',
+  ...COMPACT_PROGRESS_ARCHIVES.map(({ prefix }) => root + '/' + prefix + '/catalog.json'),
 ]);
 
 export const HISTORICAL_EPOCH_KEEPER_SLOTS = Object.freeze(['smallest', 'largest-1', 'largest-2', 'largest-3']);

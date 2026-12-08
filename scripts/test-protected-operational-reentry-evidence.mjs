@@ -1105,6 +1105,10 @@ function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRo
         : new Response('<Error><Code>'+archiveReservationError+'</Code></Error>',
           {status:404,headers:{'content-type':'application/xml'}});
     }
+    if(u.pathname==='/' + bucket + '/operational-evidence/compact-progress-preservation/v1/checkpoint-429/catalog.json' && method==='GET'){
+      assert.equal(options.cache,'no-store');
+      return new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
+    }
     if(u.pathname==='/'+bucket+'/'+compactCatalogKey&&method==='GET'){
       assert.equal(options.cache,'no-store');
       return compactCatalog ? new Response(compactCatalog,{headers:{etag:etag(compactCatalog)}})

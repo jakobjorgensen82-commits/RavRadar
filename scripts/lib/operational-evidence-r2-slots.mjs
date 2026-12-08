@@ -5,7 +5,7 @@ import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs'
 import { classifyR2AnonymousReadDenial } from './r2-private-read-denial-storage.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
 import { RETIREMENT_MARKER_BYTES } from './private-weather-runtime-retirement.mjs';
-import { legacyCompactProgressReservedBytes } from './legacy-compact-weather-progress.mjs';
+import { COMPACT_429_ARCHIVE, COMPACT_PROGRESS_ARCHIVES, LEGACY_COMPACT_PROGRESS_ARCHIVE, legacyCompactProgressReservedBytes } from './legacy-compact-weather-progress.mjs';
 
 export const OPERATIONAL_EVIDENCE_SLOT_LIMIT = 6;
 export const OPERATIONAL_EVIDENCE_SLOT_BYTES = 10 * 1024 * 1024 + 16 * 1024;
@@ -43,7 +43,7 @@ export async function hasR2MissingObjectCode(response) {
 }
 
 function fixedR2ConditionalObject({
-  accountId, accessKeyId, secretAccessKey, fetchImpl, now, objectPath, maximumBytes, typedAbsence = false,
+  accountId, accessKeyId, secretAccessKey, fetchImpl, now, objectPath, maximumBytes, typedAbsence = false, requireStandardRetention = false,
 }) {
   const host = `${accountId}.eu.r2.cloudflarestorage.com`;
   async function request(method, object, body = null, etag = undefined) {
@@ -72,6 +72,14 @@ function fixedR2ConditionalObject({
       return null;
     }
     if (response.status !== 200) { await response.body?.cancel?.(); throw new Error('OPERATIONAL_SLOT_READ_REFUSED'); }
+    if (requireStandardRetention) {
+      const storageClass = response.headers.get('x-amz-storage-class');
+      const refusal = response.headers.has('x-amz-expiration') ? 'OPERATIONAL_SLOT_EXPIRATION_PRESENT'
+        : storageClass !== null && storageClass.toUpperCase() !== 'STANDARD' ? 'OPERATIONAL_SLOT_STORAGE_CLASS_UNVERIFIED' : null;
+      if (refusal) {
+        await response.body?.cancel?.(); throw new Error(refusal);
+      }
+    }
     const etag = response.headers.get('etag'), declared = response.headers.get('content-length');
     if (!validEtag(etag) || (declared !== null && (!/^[1-9][0-9]*$/.test(declared)
       || Number(declared) > maximumBytes))) {
@@ -210,18 +218,20 @@ export function createLegacyCompactProgressR2({
   accessKeyId = process.env.RAVRADAR_R2_ACCESS_KEY_ID,
   secretAccessKey = process.env.RAVRADAR_R2_SECRET_ACCESS_KEY,
   fetchImpl = globalThis.fetch, now = () => new Date(),
-} = {}) {
+} = {}, profile = LEGACY_COMPACT_PROGRESS_ARCHIVE) {
+  if (!COMPACT_PROGRESS_ARCHIVES.includes(profile)) throw new Error('OPERATIONAL_SLOT_ID_INVALID');
   const { bucketId, maximumArchivePartBytes: maximumBytes, maximumArchiveObjectCount } = PROTECTED_PRIVATE_RUNTIME_POLICY;
   const bucketCeilingBytes = PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes;
   const scopedFetch = (url, request) => fetchImpl(url, { ...request, cache: 'no-store', signal: AbortSignal.timeout(30_000) });
   const normal = createR2PrivateRuntimeStorage({ accountId, accessKeyId, secretAccessKey, fetchImpl: scopedFetch, now,
     bucketId, maximumObjectBytes: maximumBytes, bucketCeilingBytes });
-  const prefix = `/${bucketId}/operational-evidence/compact-progress-preservation/v1`;
+  const prefix = `/${bucketId}/${profile.prefix}`;
   const partPath = index => {
     if (!Number.isInteger(index) || index < 0 || index >= maximumArchiveObjectCount) throw new Error('OPERATIONAL_SLOT_ID_INVALID');
     return `${prefix}/part-${index}.bin`;
   };
-  const options = { accountId, accessKeyId, secretAccessKey, now, fetchImpl: scopedFetch, typedAbsence: true };
+  const options = { accountId, accessKeyId, secretAccessKey, now, fetchImpl: scopedFetch, typedAbsence: true,
+    requireStandardRetention: profile === COMPACT_429_ARCHIVE };
   const catalog = fixedR2ConditionalObject({ ...options, objectPath: () => `${prefix}/catalog.json`,
     fetchImpl: (url, request) => fetchImpl(url, { ...request, cache: 'no-store', signal: AbortSignal.timeout(8_000) }),
     maximumBytes: PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES });
@@ -242,6 +252,17 @@ export function createLegacyCompactProgressR2({
     },
     bucketUsage: normal.bucketUsage,
   };
+}
+
+// A typed, signed NoSuchKey means no upload has been admitted for that slot.
+// An uncertain catalogue reserves its fixed maximum. The physical listing
+// already charges parts confirmed by a valid catalogue.
+export async function readCompactProgressArchiveReservationBytes(options, writingProfile) {
+  const values = await Promise.all(COMPACT_PROGRESS_ARCHIVES.filter(profile => profile !== writingProfile).map(profile => {
+    const { readCatalog } = createLegacyCompactProgressR2(options, profile);
+    return legacyCompactProgressReservedBytes(readCatalog, profile);
+  }));
+  return values.reduce((total, bytes) => total + bytes, 0);
 }
 
 export function createOperationalEvidenceR2Slots({
@@ -269,11 +290,10 @@ export function createOperationalEvidenceR2Slots({
     return found === null ? null : { slot, ...found };
   };
   const reservation = createPrivateWeatherUploadReservationR2({ accountId, accessKeyId, secretAccessKey, fetchImpl, now });
-  const compact = createLegacyCompactProgressR2({ accountId, accessKeyId, secretAccessKey, fetchImpl, now });
   return Object.freeze({ read, compareAndSwap: transport.compareAndSwap, ensurePrivateBucket: normal.ensurePrivateBucket,
     bucketUsage: normal.bucketUsage,
     archiveUploadReservationBytes: async () => await readPrivateWeatherArchiveUploadReservationBytes(reservation)
-      + await legacyCompactProgressReservedBytes(compact.readCatalog),
+      + await readCompactProgressArchiveReservationBytes({ accountId, accessKeyId, secretAccessKey, fetchImpl, now }),
     // Preserve the normal next-generation admission, including its marker.
     maximumBucketBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes - PRIVATE_WEATHER_PUBLICATION_POLICY.reserveBytes
       - PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes - RETIREMENT_MARKER_BYTES

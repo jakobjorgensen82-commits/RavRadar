@@ -14,11 +14,11 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
   verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs,
-  auditHistoricalKeeperLifecycle, readHistoricalCatalogLocatorReceipt } from './audit-saved-weather-inputs.mjs';
+  auditCompact429Lifecycle, auditHistoricalKeeperLifecycle, readHistoricalCatalogLocatorReceipt } from './audit-saved-weather-inputs.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
-import { LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+import { COMPACT_429_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { cachedCoherentOriginalFailureCode } from './lib/prove-cached-coherent-current-originals.mjs';
 import {VOERSAA_WATER_TRACE_TARGETS,VOERSAA_WATER_TRACE_CONTRACTS,VOERSAA_WATER_TRACE_TIMES,openVoersaaWaterTrace,sealVoersaaWaterTrace,validateVoersaaWaterTraceReport,sealVoersaaWaterTraceForRecipient,openVoersaaWaterTraceForRecipient,VOERSAA_WATER_TRACE_RECIPIENT_SPKI_SHA256} from './lib/voersaa-water-level-trace.mjs';
@@ -154,6 +154,23 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
       return Response.json({ success: true, errors: [], result: { rules } }, { status });
     },
   });
+  const compact = rules => auditCompact429Lifecycle({ accountId, token, fetchImpl: async (url, request) => {
+    assert.equal(new URL(url).pathname, '/client/v4/accounts/' + accountId + '/r2/buckets/ravradar-private-production-runtime/lifecycle');
+    assert.equal(request.method, 'GET');
+    assert.equal(request.body, undefined);
+    return Response.json({ success: true, errors: [], result: { rules } });
+  } });
+  for (const prefix of ['', 'operational-evidence/', COMPACT_429_ARCHIVE.prefix + '/part-2.bin']) {
+    assert.equal((await compact([expire(prefix)])).status, 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT');
+  }
+  assert.equal((await compact([expire('bundles/'), expire('operational-evidence/compact-progress-preservation/v1/part-0.bin')])).status,
+    'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR');
+  const transition = prefix => ({ enabled: true, conditions: { prefix },
+    storageClassTransitions: [{ condition: { type: 'Age', maxAge: 86400 }, storageClass: 'InfrequentAccess' }] });
+  assert.equal((await compact([transition('operational-evidence/')])).status, 'COMPACT_429_STORAGE_CLASS_TRANSITION_PRESENT');
+  assert.equal((await compact([transition('bundles/')])).status, 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR');
+  assert.equal((await compact([{ ...transition(''), storageClassTransitions: { unknown: true } }])).status,
+    'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
   const stable = await inspect([expire('unrelated/'), { ...expire(''), enabled: false },
     { enabled: true, conditions: {}, abortMultipartUploadsTransition: {
       condition: { type: 'Age', maxAge: 604800 },
@@ -2808,7 +2825,8 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
           return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>existing-stock</Key><Size>${stock}</Size></Contents></ListBucketResult>`);
         }
         if (object === 'operational-evidence/weather-archive-upload/v1.json'
-          || object === 'operational-evidence/compact-progress-preservation/v1/catalog.json') {
+          || object === 'operational-evidence/compact-progress-preservation/v1/catalog.json'
+          || object === COMPACT_429_ARCHIVE.prefix + '/catalog.json') {
           assert.ok(signed);
           return journal && object.includes('weather-archive-upload')
             ? new Response(JSON.stringify(journal), { headers: { etag: '"fixture"' } }) : missing();
