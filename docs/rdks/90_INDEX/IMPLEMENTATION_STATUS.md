@@ -1,3 +1,7 @@
+## 8. december — én forklaring ved delvis DMI-hentning
+
+I #478 og #479 skrev den afsluttende DMI-oversigt, at hentningen var fejlet, selv om klassificeringen bekræftede delvis tilgængelighed. Begge kørsler gemte verificerede DMI-data og udgav nyt vejr. Den eksisterende klassificering giver den ene advarsel med årsagskoden. Oversigten mærker producentens egen status som råstatus og gentager ikke advarslen. Afgørelsen om at bruge vejrdata træffes fortsat i kildeklassificeringen og de efterfølgende kontroller. Se [DMI-status i #479](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48018655763/job/147314505985#step:135:1).
+
 ## 8. december — giv Copernicus tid til strømhistorikken
 
 To almindelige kørsler nåede tidsgrænsen under den valgfrie Copernicus-opdatering. #478 viste 24 manglende verificerede historikpar. Opdateringen til næste kørsel bruger højst ét operationelt delkald, før den eksisterende historikopfyldning kan hente data. Dagens prognose er allerede beregnet på dette tidspunkt. De normale kildekrav og tidslofter består. Faktisk gemning og brug i en almindelig kørsel afventer. Se DEC-0251.
