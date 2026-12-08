@@ -3021,7 +3021,7 @@ jobs:
       - name: Report DMI bulk result
         if: inputs.completed_private_runtime != true && (steps.preflight.outputs.should_run == 'true' && always())
         run: |
-          echo "DMI bulk status: ${{ steps.dmi-bulk.outputs.status || 'unknown' }}"
+          echo "DMI producer status (raw): ${{ steps.dmi-bulk.outputs.status || 'unknown' }}"
           echo "Fresh collections this run: ${{ steps.dmi-bulk.outputs.fresh_collections || '0' }}"
           echo "Partial collections this run: ${{ steps.dmi-bulk.outputs.partial_collections || '0' }}"
           echo "Zones in bulk cache: ${{ steps.dmi-bulk.outputs.zone_count || '0' }}"
@@ -3029,9 +3029,6 @@ jobs:
           echo "DMI terminal code: ${{ steps.dmi-terminal-gate.outputs.code || 'DMI_UNCLASSIFIED' }}"
           echo "Strict current anchor ready: ${{ steps.dmi-terminal-gate.outputs.strict_current_anchor_ready || 'false' }}"
           echo "WAM bootstrap code: ${{ steps.wam-bootstrap-readiness.outputs.code || 'unknown' }}"
-          if [ "${{ steps.dmi-bulk.outputs.status }}" = "failed" ]; then
-            echo "::warning::DMI bulk refresh failed. RavRadar preserves the previous DMI cache and uses fallback providers where necessary."
-          fi
 
       - name: Select exact-hour DMI gaps for targeted Copernicus supplement
         if: inputs.completed_private_runtime != true && (steps.preflight.outputs.should_run == 'true')
