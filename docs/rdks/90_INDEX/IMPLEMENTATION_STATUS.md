@@ -1,3 +1,7 @@
+## 8. december — ecCodes ved lokal Windows-klargøring
+
+Windows-klargøringen stoppede, fordi den særskilte ecCodes-bibliotekspakke ikke udgives til Windows. Den låste Python-pakke indeholder allerede biblioteket på Windows. Installationen bruger samme låste Python-pakke på begge platforme og installerer kun den særskilte bibliotekspakke på systemer uden for Windows. Pakkeklargøringen kunne gennemføres på ejerens pc, men Windows Programkontrol blokerede indlæsningen af biblioteket. GitHubs Linux-kørsel har sin egen klargøring. Kildekontrollen forbinder filen med den eksisterende ecCodes-prøve, der indlæser biblioteket og kontrollerer API'et. Se [ECMWF’s installationsvejledning](https://github.com/ecmwf/eccodes-python#installation).
+
 ## 8. december — én forklaring ved delvis DMI-hentning
 
 I #478 og #479 skrev den afsluttende DMI-oversigt, at hentningen var fejlet, selv om klassificeringen bekræftede delvis tilgængelighed. Begge kørsler gemte verificerede DMI-data og udgav nyt vejr. Den eksisterende klassificering giver den ene advarsel med årsagskoden. Oversigten mærker producentens egen status som råstatus og gentager ikke advarslen. Afgørelsen om at bruge vejrdata træffes fortsat i kildeklassificeringen og de efterfølgende kontroller. Se [DMI-status i #479](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48018655763/job/147314505985#step:135:1).
