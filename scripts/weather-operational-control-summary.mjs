@@ -66,6 +66,29 @@ function value(arguments_, name) {
   return found[0];
 }
 
+export async function readWeatherBuildMemoryPeaks(uid, readText = file => fs.readFile(file, 'utf8')) {
+  const basis = { kind: 'ordinary-weather-build-memory', basis: 'linux-cgroup-since-creation' };
+  const membership = await readText('/proc/self/cgroup').catch(() => '');
+  const runner = membership.split('\n').find(line => line.startsWith('0::/'))?.slice(3);
+  const providers = '/user.slice/user-' + uid + '.slice';
+
+  async function peakBytes(group) {
+    if (!group || group === '/' || group.split('/').includes('..')) return null;
+    const value = (await readText('/sys/fs/cgroup' + group + '/memory.peak').catch(() => '')).trim();
+    const bytes = /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
+    return Number.isSafeInteger(bytes) ? bytes : null;
+  }
+
+  const shared = runner === providers || runner?.startsWith(providers + '/') ? providers
+    : runner === '/user.slice' || runner?.startsWith('/user.slice/') ? '/user.slice' : null;
+  const sharedScopePeakBytes = await peakBytes(shared);
+  if (sharedScopePeakBytes !== null) return { ...basis, sharedScopePeakBytes };
+
+  const [runnerScopePeakBytes, providerScopePeakBytes] = await Promise.all([peakBytes(runner), peakBytes(providers)]);
+  // Separate peaks can occur at different times, so they are not added as a measurement.
+  return { ...basis, runnerScopePeakBytes, providerScopePeakBytes };
+}
+
 async function main() {
   const arguments_ = process.argv.slice(2);
   const output = value(arguments_, '--output');
@@ -80,6 +103,10 @@ async function main() {
   console.log(`Operational controls: ${report.status}; ${report.failureCount} findings; ${report.deploymentDisposition}`);
   if (report.failureIds.length) {
     console.warn(`Operational control findings: ${report.failureIds.join(', ')}`);
+  }
+  if (process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true'
+    && process.env.RAVRADAR_ORDINARY_PROVIDER_CLOSURE === 'true') {
+    console.log(JSON.stringify(await readWeatherBuildMemoryPeaks(process.getuid())));
   }
 }
 
