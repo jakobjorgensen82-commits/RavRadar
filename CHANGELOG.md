@@ -10,6 +10,10 @@ Læs det samme godkendte øverste lag i havmasken og temperaturserien. En senere
 
 Når Nu viser en senere time end prognosens start, tegner kortet strømpile fra den viste times verificerede vandpunkter.
 
+## 10. december – tydeligere kontrol før udgivelse
+
+- Bekræft den aktive GitHub-kørsel med op til to korte genlæsninger ved ventestatus. Skriv årsagen i loggen, hvis udgivelsen fortsat skal standses.
+
 ## 8. december – kortvarige GitHub-fejl i databasebackupplanen
 
 - Gentag højst ét midlertidigt fejlet GitHub-opslag pr. plan eller udførelse. Vis typen af opslag og fejlen, så et vedvarende stop kan undersøges ud fra loggen.

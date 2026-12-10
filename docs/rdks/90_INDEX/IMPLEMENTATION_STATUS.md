@@ -1,3 +1,7 @@
+## 10. december – frisk kørselsstatus før en Pages-bestilling
+
+Hvis GitHub viser en midlertidig ventestatus for den præcise, godkendte kørsel, læser RavRadar status igen efter ét og ved behov yderligere to sekunder. Kun et friskt svar med aktiv status kan føre videre til den eksisterende reservation og udgivelseskontrol. Forkert kørsel, gren, commit, forsøg eller workflow afvises straks. Loggen viser ved et nyt stop, om felterne afveg, om kørslen var afsluttet, eller om ventestatus fortsatte. En målrettet prøve af den normale kaldesti består lokalt. Samlet kildekontrol og almindelig produktionsverifikation afventer.
+
 ## 8. december – daglig turlager- og backupkontrol følger vejrvagten
 
 Den daglige D1-måling og bekræftelse af Supabase-backup starter via den ordinære eksterne vejrvagt. Den samme arbejdsgang udførte allerede begge kontroller i #153, mens #155 genkendte dagens kvitteringer og sprang nye opslag over. GitHubs indbyggede plan fjernes fra dette workflow, så GitHubs inaktivitetsregel for planlagte workflows ikke kan ramme den almindelige start. Den daglige grænse kl. 06.37 UTC og de eksisterende adgange består. Manuel D1-kontrol er fortsat mulig. [Kontrol #153](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48018675849) · [Kontrol #155](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48104934446) · [GitHubs inaktivitetsregel](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
