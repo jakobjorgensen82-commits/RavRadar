@@ -1,3 +1,7 @@
+## 10. december — samme verificerede PR-grundlag i den fulde kildekontrol
+
+I #2083 kom en allerede leveret backupændring med i den fulde kontrol, fordi hændelsen stadig nævnte den gamle base. Backupprøven tog 39 sekunder. En gammel base kan også overse, at den aktuelle PR ændrer en fil tilbage til dens gamle indhold. Når planlæggeren har verificeret første forælder til GitHubs faktiske merge-commit, bruger den fulde plan og dens udførelse dette anker. Driveren genberegner den entydige fælles forfader til testens eksakte head, kontrollerer forælderen mod main og bruger hændelsens grundlag ved manglende eller modstridende evidens. [Kildekontrol #2083](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48550722402)
+
 ## 5. december — registrér selvstændige Python-prøver i kildedriveren
 
 De to DMI-prøver for checkpoints og bølgeopstart køres fortsat som hele Python-filer, når deres egen kilde ændres. Registreringen ligger i kildedriveren. Ændringer af denne liste følger driverens eksisterende kontrol. Grupperede prøver, ukendte filer og ændringer af den målrettede kontrolplan følger deres hidtidige kontrol. I #1986 valgte registrering i den delte plan otte kontroller. Den selvstændige PostgreSQL-bevisprøve var allerede påkrævet, og de syv øvrige tog 9 minutter og 19 sekunder tilsammen. Den nye tidsgevinst skal måles ved en senere GitHub-levering.

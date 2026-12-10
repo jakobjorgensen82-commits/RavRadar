@@ -82,10 +82,26 @@ export function isOnlyReleaseVersionChange(before,after,oldVersion,newVersion){
   return projected!==before&&projected===after;
 }
 
+function sourceBaseForPullRequest(event,head,verifiedMainParent,git){
+  assert.equal(event.pull_request?.head?.sha,head,'SOURCE_DIFF_HEAD_CHANGED');
+  const eventBase=event.pull_request?.base?.sha;
+  assert.match(eventBase??'',/^[a-f0-9]{40}$/,'SOURCE_DIFF_BASE_UNAVAILABLE');
+  const isSha=value=>/^[a-f0-9]{40}$/.test(value??'');
+  if(event.pull_request.base.ref!=='main'||!isSha(verifiedMainParent))return eventBase;
+  try{
+    const mergeBase=(left,right)=>git(['merge-base','--all',left,right]).trim();
+    // A parent on the checked-out main history cannot cover a PR-only commit.
+    if(mergeBase(verifiedMainParent,'refs/remotes/origin/main')!==verifiedMainParent)return eventBase;
+    const verifiedBase=mergeBase(verifiedMainParent,head);
+    if(isSha(verifiedBase)&&verifiedBase!==head&&mergeBase(eventBase,verifiedBase)===eventBase)return verifiedBase;
+  }catch{/* Keep the original, wider comparison when the verified relation is unavailable. */}
+  return eventBase;
+}
+
 function changedSourcePaths(){
   const git=args=>{
     const result=spawnSync('git',args,{cwd:process.cwd(),encoding:'utf8',shell:false,
-      env:sourceChildEnvironment('git'),timeout:30000,maxBuffer:8*1024*1024});
+      env:{...sourceChildEnvironment('git'),GIT_NO_REPLACE_OBJECTS:'1'},timeout:30000,maxBuffer:8*1024*1024});
     assert(result.status===0&&!result.error&&!result.signal,'SOURCE_DIFF_UNAVAILABLE');
     return result.stdout;
   };
@@ -93,9 +109,7 @@ function changedSourcePaths(){
   let base='HEAD^1';
   if(process.env.GITHUB_EVENT_NAME==='pull_request'){
     const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
-    assert.equal(event.pull_request?.head?.sha,head,'SOURCE_DIFF_HEAD_CHANGED');
-    base=event.pull_request?.base?.sha;
-    assert.match(base??'',/^[a-f0-9]{40}$/,'SOURCE_DIFF_BASE_UNAVAILABLE');
+    base=sourceBaseForPullRequest(event,head,process.env.RAVRADAR_VERIFIED_PR_MAIN_PARENT,git);
   }
   const raw=git(['diff','--raw','-z','--no-abbrev','--no-renames','--no-ext-diff',
     '--no-textconv',base,head,'--']).split('\0');

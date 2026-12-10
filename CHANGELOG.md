@@ -1,3 +1,7 @@
+## 10. december – præcist sammenligningsgrundlag for fuld kildekontrol
+
+- Genbrug den verificerede main-forælder fra den aktuelle GitHub-kørsel ved valg af de berørte kildeprøver.
+
 ## 4.0.605 — ny Copernicus-strømserie i Østersøen
 
 Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611. Den gemte strømhistorik bevarer sin kildeidentitet. Den almindelige beregning kan genkende og genbruge den senest udgivne 4.0.603-prognose ved en senere prognosetime.

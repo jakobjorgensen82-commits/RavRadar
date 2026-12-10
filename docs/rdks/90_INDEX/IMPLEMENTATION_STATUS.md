@@ -1,3 +1,7 @@
+## 10. december – fuld kildekontrol planlægger fra GitHubs verificerede merge
+
+Den lokale rettelse genbruger den verificerede main-forælder i både planen og udførelsen af den fulde kildekontrol. Den almindelige driver er afprøvet med et rigtigt isoleret Git-træ. En leveret ændring vælges fra, en aktuel ændring tilbage til gamle bytes bliver prøvet, og et anker fra PR-grenen falder tilbage til det hidtidige grundlag. GitHub-kvalifikation afventer.
+
 ## 10. december – ny pladsmåling efter afvist DMI-råkopi
 
 Hvis GitHubs samlede måler står højere end den stabile lagerliste, kan en ordinær vejrkørsel lave ét nyt opslag efter to minutter. Det sker kun, når den første råkopi blev afvist lokalt på sin størrelse før upload, og den første måling identificerede to bevarede råkopier. Hovedcommitten og begge kopier skal stadig stemme. Den samme nye råkopi får ét nyt forsøg, hvis den friske måling giver mere plads. Et af forsøgene skal gemme og afslutte råkopien, før noget af det nye vejr kan bruges. Arbejdsgangen bruger kvitteringen fra det faktisk gennemførte forsøg. Loftet på 10 GB og sikkerhedsreserven på 1 GB gælder ved begge målinger. De lokale prøver dækker fravær af plads, ændret kopi, allerede brugt nøgle og normal fortsættelse. GitHub-kvalifikation og faktisk drift afventer.

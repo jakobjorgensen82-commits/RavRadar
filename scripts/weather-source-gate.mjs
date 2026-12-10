@@ -120,11 +120,15 @@ if (mode === 'digest' || mode === 'impact-digest') {
       'FULL_BASELINE_NOT_QUALIFIED', 'NO_QUALIFIED_FULL_ANCESTOR', 'TARGETED_PRECONDITION_UNAVAILABLE',
       'TARGETED_BASE_STEP_PROJECTION_INCOMPLETE',
     ].includes(reasonCode)) throw new Error('Source impact FULL reason differs from the fixed contract');
+    const changeBaseParent = env.GITHUB_ENV ? impact?.changeBaseParent : undefined;
+    if (changeBaseParent && !/^[a-f0-9]{40}$/.test(changeBaseParent))
+      throw new Error('Source impact FULL change base parent differs from the fixed contract');
     if (mode === 'impact-digest') {
       // Reject missing owners before the native test phases and before writing a source receipt.
       execFileSync(process.execPath, ['scripts/validate-source-once.mjs', '--plan'], {
         env: { PATH: env.PATH, SystemRoot: env.SystemRoot,
-          GITHUB_EVENT_NAME: env.GITHUB_EVENT_NAME, GITHUB_EVENT_PATH: env.GITHUB_EVENT_PATH },
+          GITHUB_EVENT_NAME: env.GITHUB_EVENT_NAME, GITHUB_EVENT_PATH: env.GITHUB_EVENT_PATH,
+          ...(changeBaseParent ? { RAVRADAR_VERIFIED_PR_MAIN_PARENT: changeBaseParent } : {}) },
         stdio: ['ignore', 'inherit', 'inherit'],
       });
     }
@@ -143,6 +147,8 @@ if (mode === 'digest' || mode === 'impact-digest') {
       sourceTreeSha256,
       privatePayloadIncluded: false,
     });
+    // Use the same verified PR change base in the following FULL source step.
+    if (changeBaseParent) await fs.appendFile(env.GITHUB_ENV, `RAVRADAR_VERIFIED_PR_MAIN_PARENT=${changeBaseParent}\n`);
     await fs.appendFile(env.GITHUB_OUTPUT, `source_tree_sha256=${sourceTreeSha256}\nartifact_name=${artifactName}\n`
       + (mode === 'impact-digest' ? `selection=FULL\nreason_code=${reasonCode}\nreceipt_path=${pullRequestProofPath}\n` : ''));
     if (mode === 'impact-digest') console.log('SOURCE_IMPACT ' + JSON.stringify({selection: 'FULL', reason_code: reasonCode}));

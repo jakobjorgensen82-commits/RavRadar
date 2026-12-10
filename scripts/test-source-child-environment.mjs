@@ -37,6 +37,7 @@ const production = {
   NODE_OPTIONS:'--no-warnings', NODE_PATH:'synthetic-node-modules', PYTHONPATH:'synthetic-python-modules',
   PYTHONHOME:'synthetic-python-home', GIT_DIR:'synthetic-git-dir', GIT_WORK_TREE:'synthetic-git-worktree',
   GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'protocol.allow', GIT_CONFIG_VALUE_0:'never',
+  RAVRADAR_VERIFIED_PR_MAIN_PARENT:'synthetic-unverified-parent',
 };
 const flags = {RAVRADAR_PYTHON:'synthetic-python', RAVRADAR_TEST_BASH:'synthetic-bash',
   RAVRADAR_TEST_LARGE_FORECAST:'1', RAVRADAR_TEST_DENSE_COHERENT_WORK_INPUT:'synthetic-dense-fixture',
@@ -103,6 +104,34 @@ try {
   assert.equal((rejected.stdout.match(/SYNTHETIC_SOURCE_CHILD_CLEAN:/g) ?? []).length,5,
     'A selected test failure must retain normal aggregate reporting and terminal gate execution');
   assert.match(rejected.stdout,/Critical source validation found 1 failing check\(s\): node scripts\/test-source-child\.mjs/);
+  await fs.writeFile(path.join(owned,'scripts/test-source-child.mjs'),child);
+  await fs.writeFile(path.join(owned,'scripts/source-current-contract-plan.mjs'),
+    "export const currentSourceTargets=relative=>({owners:[{commands:['node '+relative]}]});\n");
+  const delivered='scripts/test-already-delivered.mjs';
+  const reverted='scripts/test-reverted-on-pr.mjs';
+  const changed='scripts/test-changed-on-pr.mjs';
+  const stage=async(file,content)=>{
+    await fs.writeFile(path.join(owned,file),content);
+    git(['add','--',file]);
+  };
+  await stage(reverted,child);commit();const oldMain=git(['rev-parse','HEAD']);
+  await stage(delivered,child);
+  await stage(reverted,child+'// changed on main\n');commit();const mainParent=git(['rev-parse','HEAD']);
+  git(['update-ref','refs/remotes/origin/main',mainParent]);
+  await stage(changed,child);commit();const prOnly=git(['rev-parse','HEAD']);
+  await stage(reverted,child);commit();const prHead=git(['rev-parse','HEAD']);
+  await fs.writeFile(ci.GITHUB_EVENT_PATH,JSON.stringify({pull_request:{base:{sha:oldMain,ref:'main'},head:{sha:prHead}}}));
+  const actuallySelected=parent=>{
+    const result=run({...dirty,RAVRADAR_VERIFIED_PR_MAIN_PARENT:parent});
+    assert.equal(result.status,0,result.stderr);
+    return [...result.stdout.matchAll(/^SYNTHETIC_SOURCE_CHILD_CLEAN:(test-(?:already-delivered|reverted-on-pr|changed-on-pr)\.mjs)$/gm)]
+      .map(match=>match[1]).sort();
+  };
+  // The PR reverts the file to the webhook's older bytes. Compare against
+  // main to select it, while leaving already delivered source out of the run.
+  assert.deepEqual(actuallySelected(mainParent),[path.basename(changed),path.basename(reverted)]);
+  assert.deepEqual(actuallySelected(prOnly),[path.basename(delivered),path.basename(changed)]);
+  assert.deepEqual(actuallySelected(''),[path.basename(delivered),path.basename(changed)]);
   console.log('Source-child environment: actual normal CLI inherited-red -> isolated-green; host/CI/test options preserved, production settings absent, parent unchanged, real source failure remains red.');
 } finally {
   await fs.rm(owned,{recursive:true,force:true});
