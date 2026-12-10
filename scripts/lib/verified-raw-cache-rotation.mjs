@@ -604,8 +604,17 @@ export async function readFinalizedRawCache({cache, repository, getJson}) {
       || job.head_sha !== run.head_sha || !Array.isArray(job.steps)) return null;
   const dmi = successfulStep(job, DMI_PRODUCER_STEP);
   const save = successfulStep(job, 'Save progressed DMI GRIB download cache');
+  if (!dmi || !save || dmi.number >= save.number || dmi.completedAt > save.startedAt) return null;
+
   const created = finiteTime(cache.created_at);
-  if (!dmi || !save || dmi.number >= save.number || dmi.completedAt > save.startedAt
-      || created < save.startedAt - 1_000 || created > save.completedAt + 2_000) return null;
-  return identity;
+  const matchesSave = step => created >= step.startedAt - 1_000 && created <= step.completedAt + 2_000;
+  const retry = successfulStep(job, 'Save the same DMI RAW cache once after capacity recovers');
+  if (!retry) return matchesSave(save) ? identity : null;
+
+  const readmission = successfulStep(job, 'Remeasure RAW capacity after a proven local refusal');
+  if (runAttempt !== 1 || run.event !== 'workflow_dispatch' || run.actor?.login !== 'github-actions[bot]'
+      || run.triggering_actor?.login !== 'github-actions[bot]' || !readmission
+      || save.number >= readmission.number || readmission.number >= retry.number
+      || save.completedAt > readmission.startedAt || readmission.completedAt > retry.startedAt) return null;
+  return !matchesSave(save) && matchesSave(retry) ? identity : null;
 }

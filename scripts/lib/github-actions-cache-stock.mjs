@@ -120,6 +120,21 @@ export function planRawCacheUpload(stock, key, concurrentSaveReserveBytes) {
   return {status: 'ADMIT', rawCopies: raw.length, ...usage, rawUploadBudgetBytes};
 }
 
+export function planRawCacheReadmission(stock, key, concurrentSaveReserveBytes, previousBudget, previousPair) {
+  if (!isByteCount(previousBudget) || previousBudget < MIN_RAW_ARCHIVE_BYTES
+      || !/^[1-9]\d*,[1-9]\d*$/.test(previousPair ?? '')) {
+    throw new Error('RAW_CACHE_READMISSION_INPUT');
+  }
+  const plan = planRawCacheUpload(stock, key, concurrentSaveReserveBytes);
+  if (plan.status !== 'ADMIT') return plan;
+
+  const pair = rawCacheStockRows(stock).map(row => row.id).join(',');
+  if (pair === previousPair && plan.rawUploadBudgetBytes > previousBudget) return plan;
+
+  const {rawUploadBudgetBytes, ...facts} = plan;
+  return {...facts, status: 'HOLD', reason: pair !== previousPair ? 'raw-pair-changed' : 'capacity-not-recovered'};
+}
+
 function observeCompactProgressStock(stock) {
   const copies = stock.inventory.actions_caches.filter(row => row.key.startsWith(COMPACT_PROGRESS_PREFIX));
   if (stock.reportedUsageCount > stock.inventory.total_count) return { copies, refusal: 'stock-count-unconfirmed' };

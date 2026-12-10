@@ -1,3 +1,7 @@
+## 10. december – ny pladsmåling efter afvist DMI-råkopi
+
+Hvis GitHubs samlede måler står højere end den stabile lagerliste, kan en ordinær vejrkørsel lave ét nyt opslag efter to minutter. Det sker kun, når den første råkopi blev afvist lokalt på sin størrelse før upload, og den første måling identificerede to bevarede råkopier. Hovedcommitten og begge kopier skal stadig stemme. Den samme nye råkopi får ét nyt forsøg, hvis den friske måling giver mere plads. Et af forsøgene skal gemme og afslutte råkopien, før noget af det nye vejr kan bruges. Arbejdsgangen bruger kvitteringen fra det faktisk gennemførte forsøg. Loftet på 10 GB og sikkerhedsreserven på 1 GB gælder ved begge målinger. De lokale prøver dækker fravær af plads, ændret kopi, allerede brugt nøgle og normal fortsættelse. GitHub-kvalifikation og faktisk drift afventer.
+
 ## 10. december – reservekilde til det samme driftsarkiv ved ny databasebackup
 
 Ved verificeret fravær i de private R2-pladser kan en ny databasebackup læse det præcise driftsarkiv fra det primære Supabase-lager. Det er ét læseforsøg på højst 10 MiB. Størrelse, hash og indhold skal passe til den beskyttede peger før eksport. Ugyldig R2-evidens eller manglende godkendt arkiv stopper. Den krypterede backup indeholder stadig sit eget arkiv og kan gendannes fra backup-lageret. Den normale captureprøve består lokalt. Første faktiske nye kopi og isolerede gendannelse afventer.
