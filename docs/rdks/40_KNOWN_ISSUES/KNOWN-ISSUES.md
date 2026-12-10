@@ -1,3 +1,7 @@
+## 10. december – databasebackup afventer et driftsarkiv
+
+#182 stoppede før databaseeksport og arkivskrivning. Den aktuelle prognose var offentligt udgivet, men vejrets R2-lager afviste den ekstra driftskopi for at bevare pladsreserven. Backupjobbet krævede netop den kopi. #183–185 standsede, fordi GitHub-trinstatus alene ikke afgjorde, om #182 havde nået at skrive. Den seneste verificerede backup er fra 2. december og bestod isoleret gendannelse 3. december. [Backup #182](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48430395348/job/148756036301#step:9:1)
+
 ## 10. december – afbrudt Pages-udgivelse og plads til næste DMI-råkopi
 
 #486 beregnede og gemte prognosen den 9. december. Udgivelsen stoppede, før GitHub Pages modtog en bestilling, fordi ét opslag ikke bekræftede den aktive GitHub-kørsel. Fejlteksten angav hverken status eller det afvigende felt. De senere kørsler bestod samme kontrol på samme kode. [#486](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48300665861/job/148398570163#step:30:1)

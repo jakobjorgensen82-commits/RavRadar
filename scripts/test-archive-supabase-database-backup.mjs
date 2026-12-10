@@ -107,6 +107,21 @@ function fixture(temp,behavior={}){
       const rows=oldLocators.filter(row=>row.payload.index.sha256===wanted).slice(0,2);
       return json(behavior.historyRows?behavior.historyRows(clone(rows)):rows);
     }
+    if (u.origin === P.project && u.pathname.startsWith('/storage/v1/object/')) {
+      assert.ok(!behavior.denySupabase, 'restore must not contact the original storage');
+      const { row, archive } = await syntheticOperationalPublication(temp, env.GITHUB_REPOSITORY);
+      const objectPath = row.payload.current.objectPath;
+      assert.equal(u.pathname, '/storage/v1/object/authenticated/' + OPERATIONAL.bucketId + '/' + objectPath);
+      assert.equal(u.search, '');
+      assert.equal(headers.get('apikey'), env.SUPABASE_SERVICE_ROLE_KEY);
+      assert.equal(method, 'GET');
+      assert.equal(options.redirect, 'error');
+      assert.equal(body, undefined);
+      assert.equal(children.length, 0, 'capture proves publication before export');
+      if (behavior.publicationPrimaryStatus) return response('', behavior.publicationPrimaryStatus);
+      const result = behavior.publicationPrimaryCorrupt ? Buffer.alloc(archive.length, 0) : archive;
+      return response(result, 200, { 'content-length': String(result.length) });
+    }
     if(u.origin===P.project){assert.ok(!behavior.denySupabase,'bootstrap must never contact Supabase');assert.equal(u.pathname,'/rest/v1/admin_documents');assert.equal(headers.get('apikey'),env.SUPABASE_SERVICE_ROLE_KEY);
       if(method==='GET'){
         if(u.searchParams.get('document_key')==='eq.'+OPERATIONAL.documentKey){
@@ -132,6 +147,10 @@ function fixture(temp,behavior={}){
       assert.equal(options.redirect,'manual');assert.equal(body,undefined);assert.equal(u.search,'');
       const {wire}=await syntheticOperationalPublication(temp,env.GITHUB_REPOSITORY);
       if(slot[1]!=='1'||behavior.publicationSlotMissing)return response('<Error><Code>NoSuchKey</Code></Error>',404);
+      if (behavior.publicationSlotCorrupt) {
+        const malformed = Buffer.from('not-an-operational-slot');
+        return response(malformed, 200, { 'content-length': String(malformed.length), etag: '"' + sha(malformed) + '"' });
+      }
       return response(wire,200,{'content-length':String(wire.length),etag:'"'+sha(wire)+'"'});
     }
     assert.ok(u.pathname.startsWith('/'+P.bucket));
@@ -634,10 +653,33 @@ function rewriteSyntheticSelfIndex(f,mutate){
   base.payload.index={path:object,bytes:wire.length,sha256:digest};return base;
 }
 
-test('capture refuses a missing or changing publication before any backup write',async t=>{
-  const missing=fixture(await host(t),{publicationSlotMissing:true});
-  await rejectCode(()=>run({mode:'capture'},missing.dependencies()),'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE');
-  assert.equal(missing.children.length,0);assert.equal(writeCalls(missing).length,0);
+test('capture uses the exact primary publication when the live R2 slots have no matching archive', async t => {
+  const { f, result } = await captured(t, { publicationSlotMissing: true });
+  assert.equal(result.archiveWrittenThisOperation, true);
+  assert.equal(result.centralLocatorVerified, true);
+  assert.equal(f.calls.filter(call => call.url.includes('/storage/v1/object/authenticated/')).length, 1);
+  const { archive } = await syntheticOperationalPublication(f.env.RUNNER_TEMP, f.env.GITHUB_REPOSITORY);
+  assert.equal(encryptedIndex(f).index.publication.contentSha256, sha(archive));
+
+  const corruptReplica = fixture(await host(t), { publicationSlotCorrupt: true });
+  await rejectCode(() => run({ mode: 'capture' }, corruptReplica.dependencies()), 'DATABASE_ARCHIVE_FAILED_CLOSED');
+  assert.equal(corruptReplica.calls.filter(call => call.url.includes('/storage/v1/object/authenticated/')).length, 0);
+  assert.equal(corruptReplica.children.length, 0);
+  assert.equal(writeCalls(corruptReplica).length, 0);
+});
+
+test('capture refuses a missing, invalid or changing publication before any backup write',async t=>{
+  for (const [behavior, expected] of [
+    [{ publicationPrimaryStatus: 404 }, 'ARCHIVED_OPERATIONAL_EVIDENCE_PRIMARY_READ_FAILED'],
+    [{ publicationPrimaryStatus: 503 }, 'ARCHIVED_OPERATIONAL_EVIDENCE_PRIMARY_READ_FAILED'],
+    [{ publicationPrimaryCorrupt: true }, 'ARCHIVED_OPERATIONAL_EVIDENCE_PRIMARY_INTEGRITY_FAILED'],
+  ]) {
+    const unavailable = fixture(await host(t), { publicationSlotMissing: true, ...behavior });
+    await rejectCode(() => run({ mode: 'capture' }, unavailable.dependencies()), expected);
+    assert.equal(unavailable.calls.filter(call => call.url.includes('/storage/v1/object/authenticated/')).length, 1);
+    assert.equal(unavailable.children.length, 0);
+    assert.equal(writeCalls(unavailable).length, 0);
+  }
   const changed=fixture(await host(t),{mutatePublicationRow(row,reads){if(reads===2)row.version++;}});
   await rejectCode(()=>run({mode:'capture'},changed.dependencies()),'PUBLICATION_LOCATOR_CHANGED');
   assert.equal(changed.children.length,processesPerCapture);assert.equal(writeCalls(changed).length,0);

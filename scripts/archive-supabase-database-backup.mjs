@@ -9,7 +9,7 @@ import {createR2PrivateReadDenialStorage} from './lib/r2-private-read-denial-sto
 import {buildSupabaseAdminHeaders,createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
 import {BACKUP_ADMIN_PRIVACY_RPC_PATH,assertPrivateStudyAdminAccess} from './lib/private-trip-study-admin-transport.mjs';
 import {verifyDatabaseBackupReserve,confirmDatabaseBackupMain,databaseRestoreCommitment,databaseReserveReceiptReady} from './supabase-backup-lifecycle.mjs';
-import {PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as OPERATIONAL,readArchivedPublicationBytesFromR2} from './protected-operational-reentry-evidence.mjs';
+import {PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as OPERATIONAL,readArchivedPublicationBytesForBackup} from './protected-operational-reentry-evidence.mjs';
 
 export const DB_REMOTE_BACKUP_POLICY=Object.freeze({project:'https://afqhhdrkjfjtpadntdzo.supabase.co',bucket:'ravradar-supabase-backup',
   locatorKey:'supabase-database-backup-locator',maximumObjectBytes:50_000_000,maximumCipherBytes:CIPHER.partBytes,
@@ -373,7 +373,7 @@ async function capture(c,options,dependencies){
   await privacy(c);const preflightLocator=await readLocator(c);await c.r2.ensurePrivateBucket();const usage=await c.r2.bucketUsage();
   need(usage.usedBytes+DB_BACKUP_CAPTURE_RESERVATION_BYTES<=P.maximumBucketBytes,'R2_CAPTURE_HEADROOM');
   const publicationLocator=await readPublicationLocator(c);
-  const publicationBytes=await readArchivedPublicationBytesFromR2({pointerRow:publicationLocator,
+  const publicationBytes=await readArchivedPublicationBytesForBackup({pointerRow:publicationLocator,
     repository:expectedContext.repository,env:c.env,fetchImpl:dependencies.fetchImpl??globalThis.fetch});
   // The normal fixed export + local verifier is the only capture admission.
   // A supplied local directory, receipt or boolean cannot qualify a remote backup.
