@@ -1,3 +1,9 @@
+## 10. december – afbrudt Pages-udgivelse og plads til næste DMI-råkopi
+
+#486 beregnede og gemte prognosen den 9. december. Udgivelsen stoppede, før GitHub Pages modtog en bestilling, fordi ét opslag ikke bekræftede den aktive GitHub-kørsel. Fejlteksten angav hverken status eller det afvigende felt. De senere kørsler bestod samme kontrol på samme kode. [#486](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48300665861/job/148398570163#step:30:1)
+
+#487 fjernede den ældste af tre råkopier. Pladsberegningen viste fortsat 8,457 GB og gav kun 543 MB til næste råkopi. Forskellen til næste vellykkede måling svarer næsten byte for byte til den slettede kopi på 2,468 GB. Det peger på en forsinket forbrugsmåling. Loggen viste kun den højeste af lagerlistens sum og GitHubs forbrugsmåler. Kapacitetskontrollen og kravet om en faktisk gemt råkopi består. [#487](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48347973690/job/148461383540#step:129:1)
+
 ## 8. december – GitHub-læsning stoppede databasebackupplanen
 
 Efter vellykket vejr og dokumenthistorik stoppede backupplan #176 med `DATABASE_BACKUP_GITHUB_READ`. Intet backuptrin blev startet. Loggen kunne ikke skelne mellem timeout, afvist adgang og et svar, læseren ikke kunne bruge. Det normale forløb får en fast fejlbeskrivelse uden svarindhold og højst ét nyt læseforsøg ved timeout eller HTTP 502, 503 og 504. Den præcise årsag i #176 er fortsat ukendt. [Backupplan #176](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48091070626/job/147569035685#step:7:1)

@@ -954,6 +954,29 @@ test('closed ordinary phase retires only its authenticated unchanged-model defau
       return fetchImpl(url,options);
     };
     const beforePublicObservation=clone(state.row());
+    const writerUrl = 'https://api.github.com/repos/' + repository + '/actions/runs/' + producerId;
+    for (const [changes, refusal] of [
+      [{ status: 'queued', run_attempt: 2 }, /identity differs: attempt/],
+      [{ status: 'completed' }, /already completed/],
+      [{ status: 'unexpected' }, /status is unrecognized/],
+    ]) {
+      let reads = 0;
+      const mismatchedWriter = async (url, options) => {
+        assert.equal(String(url), writerUrl, 'refusal precedes all other reads');
+        reads += 1;
+        const matchingRun = await (await fetchImpl(url, options)).json();
+        return new Response(JSON.stringify({ ...matchingRun, ...changes }));
+      };
+      await assert.rejects(p.registerProtectedPagesWriter({
+        ...common,
+        owner: writer,
+        env: env(producerId),
+        baseUrl: 'https://ravradar.dk',
+        fetchImpl: mismatchedWriter,
+      }), refusal);
+      assert.equal(reads, 1, 'a mismatched identity or definitive status is not retried');
+      assert.deepEqual(state.row(), beforePublicObservation, 'refused readers cannot reserve Pages');
+    }
     for(const [baseUrl,publicResponse,error] of [
       ['https://untrusted.invalid',null,/Public source observation base differs/],
       ['https://ravradar.dk',new Response('',{status:302}),/Public source observation unavailable/],
@@ -963,8 +986,21 @@ test('closed ordinary phase retires only its authenticated unchanged-model defau
         fetchImpl:(url,options)=>String(url).includes('/data/live/manifest.json')?Promise.resolve(publicResponse):fetchImpl(url,options)}),error);
       assert.deepEqual(state.row(),beforePublicObservation,'invalid public observations cannot reserve the writer or change its protected target');
     }
+    let activationReads = 0;
+    const queuedThenActiveWriter = async (url, options) => {
+      const response = await pagesAliasFetch(url, options);
+      if (String(url) !== writerUrl) return response;
+      activationReads += 1;
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.headers['Cache-Control'], 'no-cache');
+      assert.equal(options.redirect, 'error');
+      if (activationReads !== 1) return response;
+      const matchingRun = await response.json();
+      return new Response(JSON.stringify({ ...matchingRun, status: 'queued' }));
+    };
     await p.registerProtectedPagesWriter({...common,owner:writer,env:env(producerId),
-      baseUrl:'https://jakobjorgensen82-commits.github.io/RavRadar',fetchImpl:pagesAliasFetch});
+      baseUrl:'https://jakobjorgensen82-commits.github.io/RavRadar',fetchImpl:queuedThenActiveWriter});
+    assert.equal(activationReads, 2, 'Pages reserves only after the fresh active read');
     assert.equal(publicObservations.length,2,'both fresh observations use the canonical public origin');
     assert.notEqual(publicObservations[0],publicObservations[1],'each observation keeps its fresh nonce');
     const firstReservation=clone(state.row());

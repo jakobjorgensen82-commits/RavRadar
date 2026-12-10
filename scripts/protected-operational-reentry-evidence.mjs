@@ -1471,12 +1471,42 @@ export async function registerProtectedPagesWriter({ request, storage, repositor
     || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REPOSITORY !== repository || env.GITHUB_SHA !== owner.headSha
     || Number(env.GITHUB_RUN_ID) !== owner.runId || Number(env.GITHUB_RUN_ATTEMPT) !== owner.runAttempt
     || env.GITHUB_JOB !== (recovery?'recover-operational-pages-target':'deploy-pages')) throw new Error('Pages writer is not the actual executor');
-  const run = await repairGithubJson(repository + '/actions/runs/' + owner.runId, fetchImpl);
-  if (run.id !== owner.runId || run.run_attempt !== owner.runAttempt || run.head_sha !== owner.headSha
-    || run.head_branch !== 'main' || run.repository?.full_name !== repository || run.status !== 'in_progress'
-    || ![DEFAULT_WEATHER_PATH,'.github/workflows/update-and-deploy.yml','.github/workflows/deploy-code-only-repair.yml',
-      '.github/workflows/resume-operational-checkpoint.yml'].includes(run.path))
-    throw new Error('Recovery writer run is not active exact main');
+  const route = repository + '/actions/runs/' + owner.runId;
+  const readFresh = (url, options) => fetchImpl(url, {
+    ...options,
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { ...options.headers, 'Cache-Control': 'no-cache' },
+  });
+  // A transient GitHub queue status cannot authorize a Pages write. Give it
+  // two short fresh reads before failing. The remaining writer checks still apply.
+  for (const delay of [0, 1000, 2000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const run = await repairGithubJson(route, readFresh);
+    const workflowMatches = [
+      DEFAULT_WEATHER_PATH,
+      '.github/workflows/update-and-deploy.yml',
+      '.github/workflows/deploy-code-only-repair.yml',
+      '.github/workflows/resume-operational-checkpoint.yml',
+    ].includes(run?.path);
+    const differentFields = Object.entries({
+      id: run?.id !== owner.runId,
+      attempt: run?.run_attempt !== owner.runAttempt,
+      head: run?.head_sha !== owner.headSha,
+      branch: run?.head_branch !== 'main',
+      repository: run?.repository?.full_name !== repository,
+      workflow: !workflowMatches,
+    }).filter(([, differs]) => differs).map(([field]) => field);
+    if (differentFields.length) {
+      throw new Error('Pages writer GitHub run identity differs: ' + differentFields.join(', '));
+    }
+    if (run.status === 'in_progress') break;
+    if (run.status === 'completed') throw new Error('Pages writer GitHub run already completed');
+    if (!['requested', 'queued', 'pending', 'waiting'].includes(run.status)) {
+      throw new Error('Pages writer GitHub run status is unrecognized');
+    }
+    if (delay === 2000) throw new Error('Pages writer GitHub run remained ' + run.status);
+  }
   const admission = pagesClosureAdmissions.get(writerClosure), policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
   const row = await readPointer(request, { allowMissing: false, policy });
   if ((recovery&&(row.version !== writerClosure.centralVersion || !same(row.payload, admission.pointer)))
