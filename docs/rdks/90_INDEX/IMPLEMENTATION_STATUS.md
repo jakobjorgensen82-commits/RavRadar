@@ -1,6 +1,6 @@
 ## 10. december – fuld kildekontrol planlægger fra GitHubs verificerede merge
 
-Den lokale rettelse genbruger den verificerede main-forælder i både planen og udførelsen af den fulde kildekontrol. Den almindelige driver er afprøvet med et rigtigt isoleret Git-træ. En leveret ændring vælges fra, en aktuel ændring tilbage til gamle bytes bliver prøvet, og et anker fra PR-grenen falder tilbage til det hidtidige grundlag. GitHub-kvalifikation afventer.
+Rettelsen genbruger den verificerede main-forælder i både planen og udførelsen af den fulde kildekontrol. Den almindelige driver er afprøvet med et rigtigt isoleret Git-træ. En leveret ændring vælges fra, en aktuel ændring tilbage til gamle bytes bliver prøvet, og et anker fra PR-grenen falder tilbage til det hidtidige grundlag. Den første GitHub-kørsel #2085 bestod planen og stoppede, da PostgreSQL afviste den nye indstilling i jobbets miljø. Sammenligningsgrundlaget overføres nu i en midlertidig runner-fil bundet til merge, PR-nummer og testet commit. Den korrigerede GitHub-kvalifikation afventer.
 
 ## 10. december – ny pladsmåling efter afvist DMI-råkopi
 

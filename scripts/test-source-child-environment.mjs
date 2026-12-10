@@ -37,7 +37,6 @@ const production = {
   NODE_OPTIONS:'--no-warnings', NODE_PATH:'synthetic-node-modules', PYTHONPATH:'synthetic-python-modules',
   PYTHONHOME:'synthetic-python-home', GIT_DIR:'synthetic-git-dir', GIT_WORK_TREE:'synthetic-git-worktree',
   GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'protocol.allow', GIT_CONFIG_VALUE_0:'never',
-  RAVRADAR_VERIFIED_PR_MAIN_PARENT:'synthetic-unverified-parent',
 };
 const flags = {RAVRADAR_PYTHON:'synthetic-python', RAVRADAR_TEST_BASH:'synthetic-bash',
   RAVRADAR_TEST_LARGE_FORECAST:'1', RAVRADAR_TEST_DENSE_COHERENT_WORK_INPUT:'synthetic-dense-fixture',
@@ -120,18 +119,30 @@ try {
   git(['update-ref','refs/remotes/origin/main',mainParent]);
   await stage(changed,child);commit();const prOnly=git(['rev-parse','HEAD']);
   await stage(reverted,child);commit();const prHead=git(['rev-parse','HEAD']);
-  await fs.writeFile(ci.GITHUB_EVENT_PATH,JSON.stringify({pull_request:{base:{sha:oldMain,ref:'main'},head:{sha:prHead}}}));
-  const actuallySelected=parent=>{
-    const result=run({...dirty,RAVRADAR_VERIFIED_PR_MAIN_PARENT:parent});
+  await fs.writeFile(ci.GITHUB_EVENT_PATH,JSON.stringify({number:17,pull_request:{base:{sha:oldMain,ref:'main'},head:{sha:prHead}}}));
+  const receipt={mainParent,head:prHead,merge:ci.GITHUB_SHA,pullRequest:17};
+  const receiptPath=path.join(owned,`ravradar-source-parent-${ci.GITHUB_SHA}.json`);
+  const writeReceipt=spawnSync(process.execPath,['--input-type=module','-e',
+    "import {recordFullSourceParent} from './scripts/validate-source-once.mjs';"
+    + `recordFullSourceParent(${JSON.stringify(receipt)});`],
+  {cwd:owned,env:{...host,RUNNER_TEMP:owned},encoding:'utf8',timeout:10000});
+  assert.equal(writeReceipt.status,0,writeReceipt.stderr);
+  const actuallySelected=()=>{
+    const result=run({...dirty,RUNNER_TEMP:owned});
     assert.equal(result.status,0,result.stderr);
     return [...result.stdout.matchAll(/^SYNTHETIC_SOURCE_CHILD_CLEAN:(test-(?:already-delivered|reverted-on-pr|changed-on-pr)\.mjs)$/gm)]
       .map(match=>match[1]).sort();
   };
   // The PR reverts the file to the webhook's older bytes. Compare against
   // main to select it, while leaving already delivered source out of the run.
-  assert.deepEqual(actuallySelected(mainParent),[path.basename(changed),path.basename(reverted)]);
-  assert.deepEqual(actuallySelected(prOnly),[path.basename(delivered),path.basename(changed)]);
-  assert.deepEqual(actuallySelected(''),[path.basename(delivered),path.basename(changed)]);
+  assert.deepEqual(actuallySelected(),[path.basename(changed),path.basename(reverted)]);
+  const webhookSelection=[path.basename(delivered),path.basename(changed)];
+  await fs.writeFile(receiptPath,JSON.stringify({...receipt,mainParent:prOnly}));
+  assert.deepEqual(actuallySelected(),webhookSelection);
+  await fs.writeFile(receiptPath,JSON.stringify({...receipt,pullRequest:18}));
+  assert.deepEqual(actuallySelected(),webhookSelection);
+  await fs.unlink(receiptPath);
+  assert.deepEqual(actuallySelected(),webhookSelection);
   console.log('Source-child environment: actual normal CLI inherited-red -> isolated-green; host/CI/test options preserved, production settings absent, parent unchanged, real source failure remains red.');
 } finally {
   await fs.rm(owned,{recursive:true,force:true});

@@ -19,6 +19,33 @@ const DIRECT_PYTHON_SOURCE_TESTS = new Set([
   'scripts/test_dmi_wave_bootstrap_update_integration.py',
 ]);
 
+const isGitSha=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
+
+function fullSourceParentPath(merge){
+  return path.join(process.env.RUNNER_TEMP,`ravradar-source-parent-${merge}.json`);
+}
+
+export function recordFullSourceParent({mainParent,head,merge,pullRequest}){
+  assert([mainParent,head,merge].every(isGitSha),'SOURCE_DIFF_PARENT_INVALID');
+  assert(Number.isSafeInteger(pullRequest)&&pullRequest>0,'SOURCE_DIFF_PULL_REQUEST_INVALID');
+  assert(path.isAbsolute(process.env.RUNNER_TEMP??''),'SOURCE_DIFF_RUNNER_TEMP_REQUIRED');
+  fs.writeFileSync(fullSourceParentPath(merge),JSON.stringify({mainParent,head,merge,pullRequest})+'\n',{flag:'wx'});
+}
+
+function readFullSourceParent(event,head){
+  const expectedMerge=process.env.GITHUB_SHA;
+  if(!isGitSha(expectedMerge)||!path.isAbsolute(process.env.RUNNER_TEMP??''))return null;
+  const receiptPath=fullSourceParentPath(expectedMerge);
+  try{
+    const file=fs.lstatSync(receiptPath);
+    if(!file.isFile()||file.size>512)return null;
+    const {mainParent,head:recordedHead,merge,pullRequest}=JSON.parse(fs.readFileSync(receiptPath,'utf8'));
+    if(isGitSha(mainParent)&&recordedHead===head&&merge===expectedMerge
+      &&Number.isSafeInteger(event.number)&&event.number>0&&pullRequest===event.number)return mainParent;
+  }catch{/* No verified handoff, so keep the webhook comparison. */}
+  return null;
+}
+
 export function expandSourceCommands(scripts, name, parents = []) {
   assert.ok(!parents.includes(name), `Cyclic source test script: ${name}`);
   assert.ok(typeof scripts[name] === 'string' && scripts[name].trim(), `Missing test script: ${name}`);
@@ -86,14 +113,13 @@ function sourceBaseForPullRequest(event,head,verifiedMainParent,git){
   assert.equal(event.pull_request?.head?.sha,head,'SOURCE_DIFF_HEAD_CHANGED');
   const eventBase=event.pull_request?.base?.sha;
   assert.match(eventBase??'',/^[a-f0-9]{40}$/,'SOURCE_DIFF_BASE_UNAVAILABLE');
-  const isSha=value=>/^[a-f0-9]{40}$/.test(value??'');
-  if(event.pull_request.base.ref!=='main'||!isSha(verifiedMainParent))return eventBase;
+  if(event.pull_request.base.ref!=='main'||!isGitSha(verifiedMainParent))return eventBase;
   try{
     const mergeBase=(left,right)=>git(['merge-base','--all',left,right]).trim();
     // A parent on the checked-out main history cannot cover a PR-only commit.
     if(mergeBase(verifiedMainParent,'refs/remotes/origin/main')!==verifiedMainParent)return eventBase;
     const verifiedBase=mergeBase(verifiedMainParent,head);
-    if(isSha(verifiedBase)&&verifiedBase!==head&&mergeBase(eventBase,verifiedBase)===eventBase)return verifiedBase;
+    if(isGitSha(verifiedBase)&&verifiedBase!==head&&mergeBase(eventBase,verifiedBase)===eventBase)return verifiedBase;
   }catch{/* Keep the original, wider comparison when the verified relation is unavailable. */}
   return eventBase;
 }
@@ -109,7 +135,7 @@ function changedSourcePaths(){
   let base='HEAD^1';
   if(process.env.GITHUB_EVENT_NAME==='pull_request'){
     const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
-    base=sourceBaseForPullRequest(event,head,process.env.RAVRADAR_VERIFIED_PR_MAIN_PARENT,git);
+    base=sourceBaseForPullRequest(event,head,readFullSourceParent(event,head),git);
   }
   const raw=git(['diff','--raw','-z','--no-abbrev','--no-renames','--no-ext-diff',
     '--no-textconv',base,head,'--']).split('\0');
