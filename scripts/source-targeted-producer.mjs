@@ -42,8 +42,8 @@ function clean(head){
 }
 const frontierRefused=(reason,frontierReason)=>Object.assign(new Error('SOURCE_TARGETED_FRONTIER_'+reason),
   {code:'SOURCE_TARGETED_FRONTIER_REFUSED',frontierReason});
-const full=reasonCode=>({schemaVersion:1,selection:'FULL',reasonCode,targetedCommandsExecuted:0,
-  receiptWritten:false,deliveryAuthority:false});
+const full=(reasonCode,changeBase)=>({schemaVersion:1,selection:'FULL',reasonCode,targetedCommandsExecuted:0,
+  receiptWritten:false,deliveryAuthority:false,...(changeBase?{changeBaseParent:changeBase.pullBaseCommit}:{})});
 // Hele det normale cache-native-mål; ingen fri Python-/SDK-kommando.
 function prepareSelectedOwnedCacheNativeSourceTarget(commands){
   const dependency=commands.includes(OWNED_CACHE_DEPENDENCY_COMMAND),native=commands.includes(OWNED_CACHE_NATIVE_COMMAND);
@@ -274,7 +274,7 @@ export async function coordinateTargetedSourceProducer(){
     const mergeBase=text(['merge-base','--all',pullBaseCommit,head]);assert(oid(mergeBase));
     changeBase={commit:mergeBase,gitTree:text(['rev-parse',mergeBase+'^{tree}']),pullBaseCommit};
     impactPlan=await selectImpactPlan(mergeBase,head,'change');
-    if(!impactPlan)return full('COMPLETE_DIFF_REQUIRES_FULL');
+    if(!impactPlan)return full('COMPLETE_DIFF_REQUIRES_FULL',changeBase);
     let baselineHint=null;
     try{
       const hint=readCurrentChangeReviewBaselineHint(pull,head);
@@ -310,7 +310,7 @@ export async function coordinateTargetedSourceProducer(){
         {...access,readGit:git});
       if(found.frontierAvailability==='INCOMPLETE_JOB_PROJECTION'){
         await requireClearMainSourceHistory(baseContext,access);
-        return full('TARGETED_BASE_STEP_PROJECTION_INCOMPLETE');
+        return full('TARGETED_BASE_STEP_PROJECTION_INCOMPLETE',changeBase);
       }
       frontierDiscovery=found;
       if(['CONTRADICTION','UNPROVED'].includes(found.frontierAvailability))throw frontierRefused('CONTRADICTION',found.reason);
@@ -327,7 +327,7 @@ export async function coordinateTargetedSourceProducer(){
       const plan=await selectImpactPlan(candidate,head,'cumulative');
       // Older ancestry can only add paths. Unknown/shared cumulative impact
       // needs the existing full workflow, without downloading private blobs.
-      if(!plan)return full('CUMULATIVE_DIFF_REQUIRES_FULL');
+      if(!plan)return full('CUMULATIVE_DIFF_REQUIRES_FULL',changeBase);
       let reference;
       if(originReference?.mergeCommit===candidate)reference=originReference;
       else {
@@ -366,11 +366,11 @@ export async function coordinateTargetedSourceProducer(){
       if(qualified.kind!==SOURCE_IMPACT_FULL_BASELINE_KIND){
         try{console.error('SOURCE_FULL_BASELINE_DIAGNOSTIC '+JSON.stringify({stage:qualified.diagnosticStage}));}
         catch{ /* A failed diagnostic must preserve the original fallback. */ }
-        return full('FULL_BASELINE_NOT_QUALIFIED');
+        return full('FULL_BASELINE_NOT_QUALIFIED',changeBase);
       }
       baseline=qualified;cumulativeImpactPlan=plan;break;
     }
-    if(!baseline)return full('NO_QUALIFIED_FULL_ANCESTOR');
+    if(!baseline)return full('NO_QUALIFIED_FULL_ANCESTOR',changeBase);
     preflightStage='CANDIDATE_READBACK';
     clean(head);assert.equal(sourceTreeContentSha256(head,{git}),content);
   }catch(error){
@@ -395,7 +395,7 @@ export async function coordinateTargetedSourceProducer(){
     // exact-base source history before choosing fresh cumulative targets.
     await requireClearMainSourceHistory(baseContext,access);
     if(found.frontierAvailability==='INCOMPLETE_JOB_PROJECTION')
-      return full('TARGETED_BASE_STEP_PROJECTION_INCOMPLETE');
+      return full('TARGETED_BASE_STEP_PROJECTION_INCOMPLETE',changeBase);
     frontier={schemaVersion:1,kind:'QUALIFIED_CHANGE_FRONTIER',mode:'FULL',repository:current.repository,
       commit:baseline.mergeCommit,gitTree:baseline.gitTree,sourceTreeSha256:baseline.sourceTreeSha256,
       sourceRecord:null,sourceProofTime:null,missingReason:found.frontierAvailability};

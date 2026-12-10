@@ -121,10 +121,16 @@ if (mode === 'digest' || mode === 'impact-digest') {
       'TARGETED_BASE_STEP_PROJECTION_INCOMPLETE',
     ].includes(reasonCode)) throw new Error('Source impact FULL reason differs from the fixed contract');
     if (mode === 'impact-digest') {
+      if (impact.changeBaseParent) {
+        const { recordFullSourceParent } = await import('./validate-source-once.mjs');
+        recordFullSourceParent({ mainParent: impact.changeBaseParent, head: headSha,
+          merge: env.GITHUB_SHA, pullRequest: pullRequestNumber });
+      }
       // Reject missing owners before the native test phases and before writing a source receipt.
       execFileSync(process.execPath, ['scripts/validate-source-once.mjs', '--plan'], {
         env: { PATH: env.PATH, SystemRoot: env.SystemRoot,
-          GITHUB_EVENT_NAME: env.GITHUB_EVENT_NAME, GITHUB_EVENT_PATH: env.GITHUB_EVENT_PATH },
+          GITHUB_EVENT_NAME: env.GITHUB_EVENT_NAME, GITHUB_EVENT_PATH: env.GITHUB_EVENT_PATH,
+          GITHUB_SHA: env.GITHUB_SHA, RUNNER_TEMP: env.RUNNER_TEMP },
         stdio: ['ignore', 'inherit', 'inherit'],
       });
     }

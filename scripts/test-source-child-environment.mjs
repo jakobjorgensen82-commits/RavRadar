@@ -103,6 +103,46 @@ try {
   assert.equal((rejected.stdout.match(/SYNTHETIC_SOURCE_CHILD_CLEAN:/g) ?? []).length,5,
     'A selected test failure must retain normal aggregate reporting and terminal gate execution');
   assert.match(rejected.stdout,/Critical source validation found 1 failing check\(s\): node scripts\/test-source-child\.mjs/);
+  await fs.writeFile(path.join(owned,'scripts/test-source-child.mjs'),child);
+  await fs.writeFile(path.join(owned,'scripts/source-current-contract-plan.mjs'),
+    "export const currentSourceTargets=relative=>({owners:[{commands:['node '+relative]}]});\n");
+  const delivered='scripts/test-already-delivered.mjs';
+  const reverted='scripts/test-reverted-on-pr.mjs';
+  const changed='scripts/test-changed-on-pr.mjs';
+  const stage=async(file,content)=>{
+    await fs.writeFile(path.join(owned,file),content);
+    git(['add','--',file]);
+  };
+  await stage(reverted,child);commit();const oldMain=git(['rev-parse','HEAD']);
+  await stage(delivered,child);
+  await stage(reverted,child+'// changed on main\n');commit();const mainParent=git(['rev-parse','HEAD']);
+  git(['update-ref','refs/remotes/origin/main',mainParent]);
+  await stage(changed,child);commit();const prOnly=git(['rev-parse','HEAD']);
+  await stage(reverted,child);commit();const prHead=git(['rev-parse','HEAD']);
+  await fs.writeFile(ci.GITHUB_EVENT_PATH,JSON.stringify({number:17,pull_request:{base:{sha:oldMain,ref:'main'},head:{sha:prHead}}}));
+  const receipt={mainParent,head:prHead,merge:ci.GITHUB_SHA,pullRequest:17};
+  const receiptPath=path.join(owned,`ravradar-source-parent-${ci.GITHUB_SHA}.json`);
+  const writeReceipt=spawnSync(process.execPath,['--input-type=module','-e',
+    "import {recordFullSourceParent} from './scripts/validate-source-once.mjs';"
+    + `recordFullSourceParent(${JSON.stringify(receipt)});`],
+  {cwd:owned,env:{...host,RUNNER_TEMP:owned},encoding:'utf8',timeout:10000});
+  assert.equal(writeReceipt.status,0,writeReceipt.stderr);
+  const actuallySelected=()=>{
+    const result=run({...dirty,RUNNER_TEMP:owned});
+    assert.equal(result.status,0,result.stderr);
+    return [...result.stdout.matchAll(/^SYNTHETIC_SOURCE_CHILD_CLEAN:(test-(?:already-delivered|reverted-on-pr|changed-on-pr)\.mjs)$/gm)]
+      .map(match=>match[1]).sort();
+  };
+  // The PR reverts the file to the webhook's older bytes. Compare against
+  // main to select it, while leaving already delivered source out of the run.
+  assert.deepEqual(actuallySelected(),[path.basename(changed),path.basename(reverted)]);
+  const webhookSelection=[path.basename(delivered),path.basename(changed)];
+  await fs.writeFile(receiptPath,JSON.stringify({...receipt,mainParent:prOnly}));
+  assert.deepEqual(actuallySelected(),webhookSelection);
+  await fs.writeFile(receiptPath,JSON.stringify({...receipt,pullRequest:18}));
+  assert.deepEqual(actuallySelected(),webhookSelection);
+  await fs.unlink(receiptPath);
+  assert.deepEqual(actuallySelected(),webhookSelection);
   console.log('Source-child environment: actual normal CLI inherited-red -> isolated-green; host/CI/test options preserved, production settings absent, parent unchanged, real source failure remains red.');
 } finally {
   await fs.rm(owned,{recursive:true,force:true});
