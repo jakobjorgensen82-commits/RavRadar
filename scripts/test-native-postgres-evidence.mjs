@@ -37,6 +37,93 @@ import {ASSISTANT_PUBLIC591_SUCCESSOR_COMMANDS,ASSISTANT_PUBLIC591_SUCCESSOR_SCR
 // The actual new production command is independently checked below.
 const NATIVE_SCRIPT='set -euo pipefail\n'+CURRENT_COMMANDS.join('\n')+'\n';
 const copy = value => structuredClone(value);
+
+test('source evidence retry is shared across authenticated metadata and signed artifacts', async () => {
+  const repositoryPath = '/repos/' + ORIGIN.repository + '/actions/';
+  const env = { GITHUB_TOKEN: 'synthetic-source-read-token' };
+  const signedUrl = 'https://artifacts.example/immutable-signed-object';
+  let calls = 0;
+  let signedCalls = 0;
+  const access = sourceImpactEvidenceAccess({
+    env,
+    retryTemporaryRead: true,
+    fetchImpl: async (url, options) => {
+      calls += 1;
+      if (url === signedUrl) {
+        signedCalls += 1;
+        assert.equal(options.headers, undefined, 'the signed request cannot receive the API token');
+        assert.equal(options.redirect, 'error');
+        return signedCalls === 1 ? new Response(null, { status: 503 }) : new Response('zip');
+      }
+      assert.equal(options.headers.Authorization, 'Bearer ' + env.GITHUB_TOKEN);
+      if (url.endsWith('/zip')) return new Response(null, { status: 302, headers: { location: signedUrl } });
+      return new Response(null, { status: 502 });
+    },
+  });
+  assert.equal((await access.getArtifactZip(repositoryPath + 'artifacts/1/zip')).toString(), 'zip');
+  await assert.rejects(() => access.getJson(repositoryPath + 'runs/1'), /NATIVE591_V2_EVIDENCE_UNAVAILABLE/);
+  assert.equal(signedCalls, 2);
+  assert.equal(calls, 4, 'one retry is available for the entire evidence phase');
+});
+
+test('source evidence retry preserves the physical call ceiling and definitive refusals', async () => {
+  const route = '/repos/' + ORIGIN.repository + '/actions/runs/1';
+  const env = { GITHUB_TOKEN: 'synthetic-source-read-token' };
+  let calls = 0;
+  const exhausted = sourceImpactEvidenceAccess({
+    env, retryTemporaryRead: true, fetchImpl: async () => {
+      calls += 1;
+      return calls === 64 ? new Response(null, { status: 503 }) : Response.json({ id: 1 });
+    },
+  });
+  for (let i = 0; i < 63; i++) await exhausted.getJson(route);
+  await assert.rejects(() => exhausted.getJson(route), /NATIVE591_V2_EVIDENCE_UNAVAILABLE/);
+  assert.equal(calls, 64);
+
+  for (const status of [403, 404, 429]) {
+    let definitiveCalls = 0;
+    const rejected = sourceImpactEvidenceAccess({
+      env, retryTemporaryRead: true, fetchImpl: async () => {
+        definitiveCalls += 1;
+        return new Response(null, { status });
+      },
+    });
+    await assert.rejects(() => rejected.getJson(route), /NATIVE591_V2_EVIDENCE_UNAVAILABLE/);
+    assert.equal(definitiveCalls, 1);
+  }
+
+  let timedCalls = 0;
+  let clock = 0;
+  const expired = sourceImpactEvidenceAccess({
+    env, retryTemporaryRead: true, now: () => clock, fetchImpl: async () => {
+      timedCalls += 1;
+      clock = 60_000;
+      return new Response(null, { status: 503 });
+    },
+  });
+  await assert.rejects(() => expired.getJson(route), /NATIVE591_V2_EVIDENCE_UNAVAILABLE/);
+  assert.equal(timedCalls, 1);
+});
+
+test('source evidence retry is opt-in and admits a temporary network failure', async () => {
+  const route = '/repos/' + ORIGIN.repository + '/actions/runs/1';
+  const env = { GITHUB_TOKEN: 'synthetic-source-read-token' };
+  const temporary = new TypeError('synthetic fetch rejected', { cause: { code: 'ECONNRESET' } });
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    if (calls === 1) throw temporary;
+    return Response.json({ id: 1 });
+  };
+  assert.deepEqual(await sourceImpactEvidenceAccess({ env, retryTemporaryRead: true, fetchImpl }).getJson(route), { id: 1 });
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(() => sourceImpactEvidenceAccess({ env, fetchImpl }).getJson(route), /NATIVE591_V2_EVIDENCE_UNAVAILABLE/);
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(() => assistantPublic591Reader({ env, fetchImpl })(route), /NATIVE591_V2_EVIDENCE_UNAVAILABLE/);
+  assert.equal(calls, 1);
+});
 import {ASSISTANT_AFTER597_BINDING as AFTER597_BINDING} from './lib/assistant-later-h0-successor-source.mjs';
 const AFTER597_ISSUED=AFTER597_BINDING!==null;
 import {ACTIVE_ASSISTANT_SUCCESSOR as CURRENT_ASSISTANT,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR as BALTIC,
@@ -1233,7 +1320,7 @@ import {
   captureAssistantPublic591Input,verifyAssistantPublic591Input,verifyAssistantPublic591Runtime,
   verifyAssistantPublic591Programs,verifyAssistantPublic591V2PhaseReceipt,verifyAssistantPublic591Metadata,
   verifyAssistantPublic591Artifact,decideAssistantPublic591Reuse,nativeProgramMarkerCollector,
-  assistantPublic591PackageScopePaths,assistantPublic591RootPackageScopes,assistantPublic591Reader,
+  assistantPublic591PackageScopePaths,assistantPublic591RootPackageScopes,assistantPublic591Reader,sourceImpactEvidenceAccess,
 } from './native-postgres-evidence.mjs';
 const v2Hash=value=>cryptoHash('sha256').update(value).digest('hex');
 const v2Input=()=>({schemaVersion:1,files:140,modules:65,sqlFiles:71,moduleSha256:ASSISTANT_PUBLIC591_REVIEWED_MODULE_SHA256,

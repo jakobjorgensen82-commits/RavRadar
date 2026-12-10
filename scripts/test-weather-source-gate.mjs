@@ -574,7 +574,8 @@ const targetedBody=normalCheckSource.slice(normalCheckSource.indexOf('async func
   normalCheckSource.indexOf('\nconst mode ='));
 const recordBody=normalCheckSource.slice(normalCheckSource.indexOf("} else if (mode === 'record') {"),
   normalCheckSource.indexOf("} else if (mode === 'check') {"));
-assert.equal((normalCheckSource.match(/sourceImpactEvidenceAccess\(\{ env \}\)/g)||[]).length,1);
+assert.equal((normalCheckSource.match(/sourceImpactEvidenceAccess\(/g)||[]).length,1);
+assert.match(checkEntrance,/sourceImpactEvidenceAccess\(\{ env, retryTemporaryRead: true \}\)/);
 assert.match(checkEntrance,/const githubJson = access\.getJson;/);
 assert.match(checkEntrance,/verifiedTargetedSourceProof\(record, env, sourceTreeSha256, access\)/);
 assert.doesNotMatch(targetedBody,/sourceImpactEvidenceAccess|async function githubJson|fetch\(/);

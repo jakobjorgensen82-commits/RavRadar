@@ -158,7 +158,7 @@ if (mode === 'digest' || mode === 'impact-digest') {
   // share the existing physical 64-request/60-second source envelope.
   // Record/digest remain offline and do not require a GitHub token.
   const { sourceImpactEvidenceAccess } = await import('./native-postgres-evidence.mjs');
-  const access = sourceImpactEvidenceAccess({ env });
+  const access = sourceImpactEvidenceAccess({ env, retryTemporaryRead: true });
   const githubJson = access.getJson;
   if (exactHead() !== env.GITHUB_SHA) throw new Error('Source proof checkout differs from GITHUB_SHA');
   const sourceTreeSha256 = sourceTreeContentSha256('HEAD');
