@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {calculateRawCacheUploadBudget, planRawCacheUpload, planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
+import {calculateRawCacheUploadBudget, planRawCacheUpload, planRawCacheReadmission, planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
 
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
 import {projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
@@ -107,6 +107,20 @@ test('a fourth RAW cache is refused despite measured storage headroom', async ()
   assert.equal(plan.status, 'HOLD');
   assert.equal(plan.reason, 'previous-raw-rotation-incomplete');
   assert.equal(Object.hasOwn(plan, 'rawUploadBudgetBytes'), false);
+});
+
+test('a late RAW allowance requires both original copies and recovered room under the same reserve', async () => {
+  const rows = [rawCache(1, 2_500_000_000), rawCache(2, 2_600_000_000), cache(3, 889_727_081)];
+  const initial = await stockForPlan(rows, 8_457_378_981);
+  const previous = planRawCacheUpload(initial, rawKey(4), 1_000_000_000);
+  assert.equal(previous.rawUploadBudgetBytes, 542_621_019);
+  const retry = stock => planRawCacheReadmission(stock, rawKey(4), 1_000_000_000, previous.rawUploadBudgetBytes, '1,2');
+  assert.equal(retry(initial).reason, 'capacity-not-recovered');
+  const fresh = retry(await stockForPlan(rows));
+  assert.equal(fresh.status, 'ADMIT');
+  assert.equal(fresh.rawUploadBudgetBytes, 3_010_272_919);
+  assert.equal(retry(await stockForPlan([rows[0], rawCache(5, 2_600_000_000), rows[2]])).reason, 'raw-pair-changed');
+  assert.equal(retry(await stockForPlan([...rows, rawCache(4, 1000)])).reason, 'requested-raw-copy-already-present');
 });
 
 test('no allowance is emitted with mixed RAW, unknown counts, reused identity or inadequate byte room', async () => {

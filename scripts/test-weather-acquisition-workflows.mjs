@@ -331,9 +331,11 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
 test('normal DMI save uses its measured allowance and must actually finalize before fresh weather', () => {
   const admission = step(actualNormalWorkflow, 'Measure room for the next DMI RAW cache');
   const save = step(actualNormalWorkflow, 'Save progressed DMI GRIB download cache');
+  const readmission = step(actualNormalWorkflow, 'Remeasure RAW capacity after a proven local refusal');
+  const retrySave = step(actualNormalWorkflow, 'Save the same DMI RAW cache once after capacity recovers');
   const finalization = step(actualNormalWorkflow, 'Require finalized RAW storage before using newly acquired DMI data');
   const scoring = step(actualNormalWorkflow, 'Update central weather cache');
-  for (const block of [admission, save]) {
+  for (const block of [admission, save, readmission, retrySave]) {
     assert.match(block, /dmi-grib-v4-\$\{\{ runner\.os \}\}-\$\{\{ steps\.dmi-cache-generation\.outputs\.generation \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   }
   assert.match(admission, /node scripts\/observe-github-raw-cache-stock\.mjs --admit-upload/);
@@ -348,8 +350,10 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
   };
   const makeContext = ({ rotating, managed = rotating, closed = 'success',
     measured = 'success', budget = '3000000000',
-    writer = 'success', completed = false, saved = '', isCancelled = false } = {}) => ({
+    writer = 'success', completed = false, saved = '', saveOutcome = 'success',
+    capacitySkipped = '', retryPair = '', retryBudget = '', retrySaved = '', isCancelled = false } = {}) => ({
     inputs: { enforce_raw_cache_rotation: rotating, completed_private_runtime: completed },
+    github: { actor: 'github-actions[bot]', triggering_actor: 'github-actions[bot]', run_attempt: '1' },
     cancelled: () => isCancelled,
     steps: {
       'ordinary-provider-progress': { outputs: { enabled: managed ? 'true' : 'false' } },
@@ -358,8 +362,10 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
       'dmi-producer-closure': { outcome: closed },
       'dmi-progress-write-authority': { outcome: writer },
       'dmi-cache-api-prepare': { outcome: 'success', outputs: { distribution_ready: 'true' } },
-      'dmi-raw-upload-admission': { outcome: measured, outputs: { raw_upload_budget_bytes: budget } },
-      'dmi-raw-save': { outputs: { saved } },
+      'dmi-raw-upload-admission': { outcome: measured, outputs: { raw_upload_budget_bytes: budget, raw_retry_pair: retryPair } },
+      'dmi-raw-save': { outcome: saveOutcome, outputs: { saved, archive_capacity_skipped: capacitySkipped } },
+      'dmi-raw-upload-readmission': { outcome: 'success', outputs: { raw_upload_budget_bytes: retryBudget } },
+      'dmi-raw-save-retry': { outputs: { saved: retrySaved } },
     },
   });
   for (const rotating of [true, false]) {
@@ -386,10 +392,22 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
   assert.equal(enabled(admission, interrupted), false);
   assert.equal(enabled(save, interrupted), false);
   assert.equal(enabled(finalization, interrupted), false);
-  assert.match(finalization, /\(steps\.dmi-bulk\.outcome == 'success' \|\| steps\.dmi-bulk\.outcome == 'failure'\) && steps\.dmi-raw-save\.outputs\.saved != 'true'/);
+  const refused = { rotating: true, retryPair: '1,2', capacitySkipped: 'true' };
+  assert.equal(enabled(readmission, makeContext(refused)), true);
+  assert.equal(enabled(readmission, makeContext({...refused, saveOutcome: 'failure'})), false);
+  assert.equal(enabled(readmission, makeContext({...refused, capacitySkipped: ''})), false);
+  assert.equal(enabled(readmission, makeContext({...refused, retryPair: ''})), false);
+  assert.equal(enabled(readmission, makeContext({...refused, rotating: false})), false);
+  assert.equal(enabled(retrySave, makeContext(refused)), false);
+  assert.equal(enabled(retrySave, makeContext({...refused, retryBudget: '3000000000'})), true);
+  assert.equal(enabled(finalization, makeContext(refused)), true);
+  assert.equal(enabled(finalization, makeContext({...refused, retrySaved: 'true'})), false);
+  assert.match(readmission, /git rev-parse origin\/main\^\{commit\}/);
+  assert.match(retrySave, /archive_limit: \$\{\{ steps\.dmi-raw-upload-readmission\.outputs\.raw_upload_budget_bytes \}\}/);
+  assert.match(finalization, /\(steps\.dmi-bulk\.outcome == 'success' \|\| steps\.dmi-bulk\.outcome == 'failure'\) &&/);
   assert.match(finalization, /exit 1/);
   assert.doesNotMatch(scoring.match(/^        if:.*$/m)?.[0] ?? '', /always\(|!cancelled\(/);
-  const order = [admission, save, finalization, scoring].map(block => actualNormalWorkflow.indexOf(block));
+  const order = [admission, save, readmission, retrySave, finalization, scoring].map(block => actualNormalWorkflow.indexOf(block));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
@@ -425,6 +443,7 @@ test('ordinary continuation verifies restored RAW and requires a local or cache-
     'private-runtime-publish':successful,
     'checkpoint-publish':{outcome:'success',outputs:{raw_s_central_version:'12'}},
     'dmi-raw-save':{outputs:{saved_inventory:'fixture-inventory'}},
+    'dmi-raw-save-retry':{outputs:{saved_inventory:''}},
     'raw-bootstrap-pre-dmi-proof':{outcome:'success',outputs:{raw_bootstrap_coverage_sha256:'a'.repeat(64)}},
     'raw-local-pair':{outputs:{}},
     'raw-rotation-decision-confirmed':successful,
@@ -470,6 +489,8 @@ test('ordinary continuation verifies restored RAW and requires a local or cache-
   assert.equal(enabled(savedProof,{'raw-rotation-decision-confirmed':{outcome:'skipped'}}),false);
   assert.equal(enabled(savedProof,{'checkpoint-publish':{outcome:'success',outputs:{raw_s_central_version:''}}}),false);
   assert.equal(enabled(savedProof,{'dmi-raw-save':{outputs:{saved_inventory:''}}}),false);
+  assert.equal(enabled(savedProof,{'dmi-raw-save':{outputs:{saved_inventory:''}},
+    'dmi-raw-save-retry':{outputs:{saved_inventory:'verified-retry-inventory'}}}),true);
 });
 
 test('ordinary source validation runs on committed files before any runtime overlay', () => {
@@ -495,6 +516,8 @@ test('ordinary checkpoint publishes a RAW receipt only for a completed upload in
   const publish = step(actualNormalWorkflow, 'Publish atomic RavScore checkpoint to protected admin storage');
   const proof = step(actualNormalWorkflow, 'Prove that this run saved the required DMI originals');
   assert.match(publish, /RAVRADAR_RAW_PUBLICATION_RECEIPT: .*steps\.dmi-raw-save\.outputs\.saved_inventory != ''/);
+  assert.match(publish, /RAVRADAR_RAW_PUBLICATION_RECEIPT: .*steps\.dmi-raw-save-retry\.outputs\.saved_inventory != ''/);
+  assert.match(proof, /RAW_SAVED_INVENTORY: .*steps\.dmi-raw-save\.outputs\.saved_inventory \|\| steps\.dmi-raw-save-retry\.outputs\.saved_inventory/);
   assert.match(publish, /if \[ "\$RAVRADAR_RAW_PUBLICATION_RECEIPT" = true \]; then\s+node scripts\/publish-checkpoint-with-raw-receipt\.mjs/);
   assert.match(publish, /else\s+node scripts\/protected-ravscore-continuation-checkpoint\.mjs\s+\\\s+--publish/);
   assert.match(proof, /RAW_PUBLISHED_S_VERSION: \$\{\{ steps\.checkpoint-publish\.outputs\.raw_s_central_version \}\}/);
@@ -795,12 +818,13 @@ test('ordinary WAM diagnostics survive a finalized partial DMI result only after
   assert.ok(reportExpression?.startsWith('${{') && reportExpression.endsWith('}}'));
   const expression = reportExpression.slice(3, -2).trim();
   const ready = {wave_acquisition_report_ready: 'true', status: 'failed', strict_current_anchor_ready: 'false'};
-  const selects = ({outcome = 'failure', outputs = ready, closed = 'success', saved = 'true'} = {}) =>
+  const selects = ({outcome = 'failure', outputs = ready, closed = 'success', saved = 'true', retrySaved = ''} = {}) =>
     runInNewContext(expression, {
       steps: {
         'dmi-bulk': {outcome, outputs},
         'dmi-producer-closure': {outcome: closed},
         'dmi-raw-save': {outputs: {saved}},
+        'dmi-raw-save-retry': {outputs: {saved: retrySaved}},
       },
     }, {timeout: 250});
 
@@ -811,6 +835,7 @@ test('ordinary WAM diagnostics survive a finalized partial DMI result only after
   assert.equal(selects({outputs: {...ready, strict_current_anchor_ready: 'true'}}), '');
   assert.equal(selects({closed: 'failure'}), '');
   assert.equal(selects({saved: ''}), '');
+  assert.equal(selects({saved: '', retrySaved: 'true'}), report);
   assert.equal(selects({outcome: 'cancelled'}), '');
   assert.equal(selects({outcome: 'skipped'}), '');
 });

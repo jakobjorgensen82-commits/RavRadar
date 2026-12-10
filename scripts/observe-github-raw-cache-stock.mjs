@@ -2,7 +2,7 @@
 import {appendFile, readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {
-  calculateRawCacheUploadBudget, isMainRawCache, isRawCacheKey, planRawCacheUpload, rawCacheStockRows,
+  calculateRawCacheUploadBudget, isMainRawCache, isRawCacheKey, planRawCacheUpload, planRawCacheReadmission, rawCacheStockRows,
   planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock,
 } from './lib/github-actions-cache-stock.mjs';
 import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
@@ -52,7 +52,8 @@ async function compactAdmissionSignal(env) {
 }
 
 async function main(env, mode) {
-  const admitUpload = mode === '--admit-upload' || mode === '--admit-progress-upload';
+  const readmitUpload = mode === '--readmit-upload';
+  const admitUpload = readmitUpload || mode === '--admit-upload' || mode === '--admit-progress-upload';
   const admitProgress = mode === '--admit-progress-upload';
   const planProgressReadback = mode === '--plan-progress-readback';
   const {GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt, GITHUB_TOKEN: token,
@@ -69,6 +70,8 @@ async function main(env, mode) {
       || (admitUpload ? !OWNED_SAVE_WORKFLOWS.has(env.GITHUB_WORKFLOW_REF) || !env.GITHUB_OUTPUT
         : env.GITHUB_WORKFLOW_REF !== WORKFLOW || env.GITHUB_ACTOR !== 'github-actions[bot]'
           || env.GITHUB_TRIGGERING_ACTOR !== 'github-actions[bot]' || attempt !== '1')
+      || (readmitUpload && (env.GITHUB_WORKFLOW_REF !== WORKFLOW || env.GITHUB_ACTOR !== 'github-actions[bot]'
+        || env.GITHUB_TRIGGERING_ACTOR !== 'github-actions[bot]' || attempt !== '1'))
       || !token || (planProgressReadback ? !env.GITHUB_OUTPUT : !validKey)) {
     throw new Error('RAW_CACHE_OBSERVATION_WORKFLOW');
   }
@@ -99,11 +102,19 @@ async function main(env, mode) {
     if (plan.status === 'ADMIT') await appendFile(env.GITHUB_OUTPUT, 'progress_upload_allowed=true\n');
     console.log(JSON.stringify({kind: 'PROGRESS_CACHE_UPLOAD_ADMISSION', ...plan}));
   } else if (admitUpload) {
-    const plan = planRawCacheUpload(stock, key, CONCURRENT_SAVE_RESERVE_BYTES);
+    const plan = readmitUpload
+      ? planRawCacheReadmission(stock, key, CONCURRENT_SAVE_RESERVE_BYTES,
+        Number(env.RAVRADAR_PREVIOUS_RAW_UPLOAD_BUDGET), env.RAVRADAR_EXPECTED_RAW_RETRY_PAIR)
+      : planRawCacheUpload(stock, key, CONCURRENT_SAVE_RESERVE_BYTES);
     if (plan.status === 'ADMIT') {
-      await appendFile(env.GITHUB_OUTPUT, 'raw_upload_budget_bytes=' + plan.rawUploadBudgetBytes + '\n');
+      let output = 'raw_upload_budget_bytes=' + plan.rawUploadBudgetBytes + '\n';
+      if (!readmitUpload && plan.rawCopies === 2 && stock.reportedUsageBytes > stock.inventoryBytes) {
+        output += 'raw_retry_pair=' + rawCacheStockRows(stock).map(row => row.id).join(',') + '\n';
+      }
+      await appendFile(env.GITHUB_OUTPUT, output);
     }
-    console.log(JSON.stringify({kind: 'RAW_CACHE_UPLOAD_ADMISSION', ...plan}));
+    console.log(JSON.stringify({kind: readmitUpload ? 'RAW_CACHE_UPLOAD_READMISSION' : 'RAW_CACHE_UPLOAD_ADMISSION',
+      listedBytes: stock.inventoryBytes, usageMeterBytes: stock.reportedUsageBytes, ...plan}));
   } else {
     console.log(JSON.stringify({...projectRawCacheStock(stock, key), runId, attempt, head: env.GITHUB_SHA}));
   }
@@ -112,7 +123,7 @@ async function main(env, mode) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
   try {
-    if (process.argv.length > 3 || ![undefined, '--admit-upload', '--admit-progress-upload', '--plan-progress-readback'].includes(mode)) {
+    if (process.argv.length > 3 || ![undefined, '--admit-upload', '--readmit-upload', '--admit-progress-upload', '--plan-progress-readback'].includes(mode)) {
       throw new Error('RAW_CACHE_OBSERVATION_ARGUMENT');
     }
     await main(process.env, mode);

@@ -2922,13 +2922,49 @@ jobs:
           path: .cache/dmi-grib
           key: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Remeasure RAW capacity after a proven local refusal
+        id: dmi-raw-upload-readmission
+        if: >-
+          !cancelled() && inputs.enforce_raw_cache_rotation == true &&
+          github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' &&
+          steps.dmi-raw-save.outcome == 'success' && steps.dmi-raw-save.outputs.archive_capacity_skipped == 'true' &&
+          steps.dmi-raw-upload-admission.outputs.raw_retry_pair != ''
+        timeout-minutes: 4
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.sha }}
+          RAVRADAR_EXPECTED_RAW_SAVE_KEY: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
+          RAVRADAR_EXPECTED_RAW_RETRY_PAIR: ${{ steps.dmi-raw-upload-admission.outputs.raw_retry_pair }}
+          RAVRADAR_PREVIOUS_RAW_UPLOAD_BUDGET: ${{ steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes }}
+        run: |
+          set -euo pipefail
+          sleep 120
+          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
+          test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
+          node scripts/observe-github-raw-cache-stock.mjs --readmit-upload
+
+      - name: Save the same DMI RAW cache once after capacity recovers
+        id: dmi-raw-save-retry
+        if: >-
+          !cancelled() && steps.dmi-raw-upload-readmission.outcome == 'success' &&
+          steps.dmi-raw-upload-readmission.outputs.raw_upload_budget_bytes != ''
+        uses: ./.github/actions/save-owned-dmi-grib
+        with:
+          archive_limit: ${{ steps.dmi-raw-upload-readmission.outputs.raw_upload_budget_bytes }}
+          path: .cache/dmi-grib
+          key: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Require finalized RAW storage before using newly acquired DMI data
         if: >-
           !cancelled() && steps.preflight.outputs.should_run == 'true' &&
           (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-producer-closure.outcome == 'success') &&
           (inputs.enforce_raw_cache_rotation == true || steps.dmi-raw-upload-admission.outcome == 'success' ||
            steps.dmi-raw-upload-admission.outcome == 'failure') &&
-          (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') && steps.dmi-raw-save.outputs.saved != 'true'
+          (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') &&
+          steps.dmi-raw-save.outputs.saved != 'true' && steps.dmi-raw-save-retry.outputs.saved != 'true'
         shell: bash
         run: |
           echo '::error::New DMI inputs cannot become a protected baseline without a finalized RAW cache.'
@@ -3213,7 +3249,7 @@ jobs:
           path: |
             data/diagnostics/weather-acquisition-plan-before-dmi.json
             data/diagnostics/dmi-restored-raw-observation.json
-            ${{ steps['dmi-bulk'].outputs.wave_acquisition_report_ready == 'true' && (steps['dmi-bulk'].outcome == 'success' || (steps['dmi-bulk'].outcome == 'failure' && steps['dmi-bulk'].outputs.status == 'failed' && steps['dmi-bulk'].outputs.strict_current_anchor_ready == 'false' && steps['dmi-producer-closure'].outcome == 'success' && steps['dmi-raw-save'].outputs.saved == 'true')) && 'data/diagnostics/dmi-wave-acquisition-safe.json' || '' }}
+            ${{ steps['dmi-bulk'].outputs.wave_acquisition_report_ready == 'true' && (steps['dmi-bulk'].outcome == 'success' || (steps['dmi-bulk'].outcome == 'failure' && steps['dmi-bulk'].outputs.status == 'failed' && steps['dmi-bulk'].outputs.strict_current_anchor_ready == 'false' && steps['dmi-producer-closure'].outcome == 'success' && (steps['dmi-raw-save'].outputs.saved == 'true' || steps['dmi-raw-save-retry'].outputs.saved == 'true'))) && 'data/diagnostics/dmi-wave-acquisition-safe.json' || '' }}
             data/diagnostics/weather-acquisition-plan-before-copernicus.json
             data/diagnostics/copernicus-current-source-stage-safe.env
             data/diagnostics/open-meteo-current-fetch.json
@@ -4122,7 +4158,7 @@ jobs:
               --publish --target-reference "$RAVRADAR_PRODUCTION_TARGET_HOUR"
           fi
         env:
-          RAVRADAR_RAW_PUBLICATION_RECEIPT: ${{ steps.dmi-raw-save.outputs.saved_inventory != '' && 'true' || 'false' }}
+          RAVRADAR_RAW_PUBLICATION_RECEIPT: ${{ (steps.dmi-raw-save.outputs.saved_inventory != '' || steps.dmi-raw-save-retry.outputs.saved_inventory != '') && 'true' || 'false' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
 
@@ -5226,7 +5262,8 @@ jobs:
           success() && steps.handoff-upload.outcome == 'success' &&
           (inputs.enforce_raw_cache_rotation == true || vars.RAVRADAR_RAW_BOOTSTRAP_PROOF == 'observe') &&
           steps.private-runtime-publish.outcome == 'success' && steps.checkpoint-publish.outcome == 'success' &&
-          steps.dmi-raw-save.outputs.saved_inventory != '' && steps.checkpoint-publish.outputs.raw_s_central_version != '' &&
+          (steps.dmi-raw-save.outputs.saved_inventory != '' || steps.dmi-raw-save-retry.outputs.saved_inventory != '') &&
+          steps.checkpoint-publish.outputs.raw_s_central_version != '' &&
           steps.dmi-part-continuity-donor.outputs.continuity_schema == '2' &&
           (steps.operational-action.outputs.action == 'integrated' ||
            (steps.operational-action.outputs.action == 'integrated-historical-maintenance' &&
@@ -5240,7 +5277,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         env:
-          RAW_SAVED_INVENTORY: ${{ steps.dmi-raw-save.outputs.saved_inventory }}
+          RAW_SAVED_INVENTORY: ${{ steps.dmi-raw-save.outputs.saved_inventory || steps.dmi-raw-save-retry.outputs.saved_inventory }}
           RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
           RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}
           OPERATIONAL_ACTION: ${{ steps.operational-action.outputs.action }}

@@ -880,6 +880,25 @@ assert.equal(await finalized({jobs:[{...sourceJob, steps:[sourceJob.steps[0],
   {...sourceJob.steps[1], conclusion:'skipped'}]}]}), null);
 console.log('OK: RAW archive finalization matches an exact successful save step, even if a later stage failed.');
 
+const retryRun = {...sourceRun, event:'workflow_dispatch', actor:{login:'github-actions[bot]'},
+  triggering_actor:{login:'github-actions[bot]'}};
+const firstFinished = Date.parse(rawCandidate.created_at);
+const retryAt = seconds => new Date(firstFinished + seconds * 1000).toISOString();
+const lateAdmission = {name:'Remeasure RAW capacity after a proven local refusal', number:118,
+  status:'completed', conclusion:'success', started_at:retryAt(1), completed_at:retryAt(122)};
+const lateSave = {name:'Save the same DMI RAW cache once after capacity recovers', number:119,
+  status:'completed', conclusion:'success', started_at:retryAt(123), completed_at:retryAt(130)};
+const lateRow = {...rawCandidate, created_at:retryAt(125)};
+const finalizedRetry = ({row=lateRow, result=retryRun, extra=[lateAdmission, lateSave]}={}) =>
+  finalized({row, result, jobs:[{...sourceJob, steps:[...sourceJob.steps, ...extra]}]});
+assert.deepEqual(await finalizedRetry(), rawIdentity(lateRow));
+assert.equal(await finalizedRetry({row:rawCandidate}), null);
+assert.equal(await finalizedRetry({extra:[lateSave]}), null);
+assert.equal(await finalizedRetry({extra:[lateAdmission, {...lateSave, started_at:retryAt(120)}]}), null);
+assert.equal(await finalizedRetry({extra:[lateAdmission, lateSave, lateSave]}), null);
+assert.equal(await finalizedRetry({result:{...retryRun, triggering_actor:{login:'someone-else'}}}), null);
+console.log('OK: the successor verifies a later RAW save only through the ordered ordinary readmission.');
+
 const privateHandoff = {
   schemaVersion: 2, kind: 'DMI_RAW_BOOTSTRAP_PRE_DMI_HANDOFF_V2', pairedBaseline,
   boundary: successorBoundary, coverage: bootProof,
