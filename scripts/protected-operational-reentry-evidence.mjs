@@ -1062,6 +1062,53 @@ export async function readArchivedPublicationBytesFromR2({
   return archive;
 }
 
+export async function readArchivedPublicationBytesForBackup({
+  pointerRow, repository, env = process.env, fetchImpl = globalThis.fetch,
+} = {}) {
+  try {
+    return await readArchivedPublicationBytesFromR2({ pointerRow, repository, env, fetchImpl });
+  } catch (error) {
+    if (error?.code !== 'ARCHIVED_OPERATIONAL_EVIDENCE_R2_COPY_UNAVAILABLE') throw error;
+  }
+
+  // Capture can seal the exact original when its optional live replica was held.
+  // Restoring an existing database archive still reads only its authenticated R2 copies.
+  const policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
+  const expected = await archivedPublicationDescriptor(pointerRow, repository);
+  const objectUrl = env.SUPABASE_URL.replace(/\/$/, '')
+    + '/storage/v1/object/authenticated/' + encodeURIComponent(policy.bucketId) + '/' + expected.objectPath;
+  const signal = AbortSignal.timeout(10_000);
+  const { storage } = createProtectedPrivateRuntimeClients({
+    supabaseUrl: env.SUPABASE_URL,
+    serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+    storageBackend: 'supabase',
+    policy,
+    fetchImpl: (resource, options) => {
+      if (resource !== objectUrl || (options.method ?? 'GET') !== 'GET' || options.body != null) {
+        throw new Error('Backup publication capture permits one exact primary object read');
+      }
+      return fetchImpl(resource, { ...options, redirect: 'error', signal });
+    },
+    delayImpl: () => { throw new Error('Backup publication primary read stopped after one attempt'); },
+  });
+  let archive;
+  try {
+    archive = await storage.download(expected.objectPath);
+  } catch (cause) {
+    const error = new Error('Exact primary publication read failed', { cause });
+    error.code = 'ARCHIVED_OPERATIONAL_EVIDENCE_PRIMARY_READ_FAILED';
+    throw error;
+  }
+  try {
+    await decodeArchive(archive, expected, policy);
+  } catch (cause) {
+    const error = new Error('Exact primary publication does not match the protected locator', { cause });
+    error.code = 'ARCHIVED_OPERATIONAL_EVIDENCE_PRIMARY_INTEGRITY_FAILED';
+    throw error;
+  }
+  return archive;
+}
+
 export async function verifyArchivedOperationalEvidenceFromR2({
   pointerRow, repository, runnerTemp, backupBytes, env = process.env, fetchImpl = globalThis.fetch,
 } = {}) {

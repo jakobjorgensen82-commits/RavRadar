@@ -10,6 +10,10 @@ Læs det samme godkendte øverste lag i havmasken og temperaturserien. En senere
 
 Når Nu viser en senere time end prognosens start, tegner kortet strømpile fra den viste times verificerede vandpunkter.
 
+## 10. december – databasen kan sikkerhedskopieres ved manglende driftskopi i R2
+
+- Brug ét godkendt opslag på det præcise primære driftsarkiv, når den aktuelle R2-kopi mangler. Gem de verificerede filer sammen med den krypterede databasebackup.
+
 ## 10. december – tydeligere kontrol før udgivelse
 
 - Bekræft den aktive GitHub-kørsel med op til to korte genlæsninger ved ventestatus. Skriv årsagen i loggen, hvis udgivelsen fortsat skal standses.
