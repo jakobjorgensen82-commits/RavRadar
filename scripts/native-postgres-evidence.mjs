@@ -1205,10 +1205,15 @@ async function readAssistantPublic591Body(response,limit,signal){
     try{reader.releaseLock();}catch{ /* Cancellation owns an outstanding read. */ }
   }
 }
-function assistantPublic591Transport({env=process.env,fetchImpl=globalThis.fetch,now=()=>performance.now()}={},physicalLimit){
+const sourceTemporaryHttp = new Set([502, 503, 504]);
+const sourceTemporaryConnection = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN']);
+
+function assistantPublic591Transport({env=process.env,fetchImpl=globalThis.fetch,now=()=>performance.now()}={},
+  physicalLimit, { retrySourceRead = false } = {}) {
   let calls=0;const deadline=now()+60000;
+  let retriedSourceRead = false;
   const remainingBudget=()=>{const value=deadline-now();assert(value>0,'NATIVE591_V2_TOTAL_TIME_LIMIT');return value;};
-  const request=async(url,options)=>{
+  const requestOnce=async(url,options)=>{
     assert(++calls<=physicalLimit,'NATIVE591_V2_CALL_LIMIT');
     const remaining=Math.floor(deadline-now());assert(remaining>0,'NATIVE591_V2_TOTAL_TIME_LIMIT');
     const signal=AbortSignal.timeout(Math.min(15000,remaining));
@@ -1217,16 +1222,39 @@ function assistantPublic591Transport({env=process.env,fetchImpl=globalThis.fetch
   const cancelUnused=response=>{
     if(response?.body&&!response.bodyUsed)response.body.cancel().catch(()=>{});
   };
+  const canRetry = () => !retriedSourceRead && calls < physicalLimit && Math.floor(deadline - now()) > 0;
+  const request = retrySourceRead ? async (url, options, stage) => {
+    let first;
+    try {
+      first = await requestOnce(url, options);
+    } catch (error) {
+      const temporary = (error instanceof TypeError && sourceTemporaryConnection.has(error.cause?.code))
+        || (error instanceof DOMException && error.name === 'TimeoutError');
+      if (!temporary || !canRetry()) throw error;
+      retriedSourceRead = true;
+      console.error('SOURCE_EVIDENCE_READ_RETRY ' + JSON.stringify({ stage, reason: 'NETWORK' }));
+      return requestOnce(url, options);
+    }
+
+    const status = first.response.status;
+    if (!sourceTemporaryHttp.has(status) || !canRetry()) return first;
+    retriedSourceRead = true;
+    cancelUnused(first.response);
+    console.error('SOURCE_EVIDENCE_READ_RETRY ' + JSON.stringify({ stage, reason: 'HTTP', status }));
+    return requestOnce(url, options);
+  } : requestOnce;
   const read=async(route,{zip=false,revalidate=false}={})=>{
     let api=null,signed=null;
+    let stage = zip ? 'ARTIFACT_METADATA' : 'GITHUB_METADATA';
     try{
       assert(typeof route==='string'&&route.startsWith('/repos/'+ORIGIN.repository+'/'));
       assert(typeof env.GITHUB_TOKEN==='string'&&env.GITHUB_TOKEN.length>0);
       api=await request('https://api.github.com'+route,{headers:{Authorization:'Bearer '+env.GITHUB_TOKEN,
         Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
-        ...(revalidate?{'Cache-Control':'no-cache'}:{})},redirect:'manual'});
+        ...(revalidate?{'Cache-Control':'no-cache'}:{})},redirect:'manual'}, stage);
       if(!zip){
         assert(revalidate?api.response.status===200:api.response.ok);
+        stage = 'GITHUB_METADATA_BODY';
         const raw=await readAssistantPublic591Body(api.response,2*1024*1024,api.signal);
         assert(now()<deadline,'NATIVE591_V2_TOTAL_TIME_LIMIT');
         return JSON.parse(raw.toString('utf8'));
@@ -1236,12 +1264,26 @@ function assistantPublic591Transport({env=process.env,fetchImpl=globalThis.fetch
       assert.equal(target.protocol,'https:');assert(!target.username&&!target.password);
       cancelUnused(api.response);
       // Never spread the repository request headers onto the signed request.
-      signed=await request(target.href,{redirect:'error'});assert(signed.response.ok);
+      stage = 'ARTIFACT_DOWNLOAD';
+      signed=await request(target.href,{redirect:'error'},stage);assert(signed.response.ok);
+      stage = 'ARTIFACT_BODY';
       const raw=await readAssistantPublic591Body(signed.response,65536,signed.signal);
       assert(now()<deadline,'NATIVE591_V2_TOTAL_TIME_LIMIT');return raw;
-    }catch{
+    }catch(error){
       // Errors from fetch/URL/JSON may contain a signed URL or body. Do not
       // retain their text, cause, headers or values in diagnostics.
+      if (retrySourceRead) {
+        const response = stage === 'ARTIFACT_DOWNLOAD' || stage === 'ARTIFACT_BODY'
+          ? signed?.response : api?.response;
+        const status = response?.status;
+        const limit = calls > physicalLimit ? 'REQUEST_LIMIT'
+          : now() >= deadline ? 'TIME_LIMIT' : null;
+        const reason = limit ?? (error instanceof DOMException && error.name === 'TimeoutError'
+          ? 'TIMEOUT' : 'UNAVAILABLE');
+        console.error('SOURCE_EVIDENCE_READ_STOP ' + JSON.stringify({
+          stage, reason, status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+        }));
+      }
       throw new Error('NATIVE591_V2_EVIDENCE_UNAVAILABLE');
     }finally{cancelUnused(api?.response);cancelUnused(signed?.response);}
   };
@@ -1262,8 +1304,10 @@ export function installed593Original591Reader(options={}){
 const sourceImpactEvidencePhases=new WeakMap();
 export function sourceImpactEvidenceAccess(options={}){
   assert(arguments.length<=1);assert(options&&Object.getPrototypeOf(options)===Object.prototype);
-  assert(Object.keys(options).every(key=>['env','fetchImpl','now'].includes(key)));
-  const transport=assistantPublic591Transport(options,64);
+  assert(Object.keys(options).every(key=>['env','fetchImpl','now','retryTemporaryRead'].includes(key)));
+  const { retryTemporaryRead = false, ...transportOptions } = options;
+  assert.equal(typeof retryTemporaryRead, 'boolean');
+  const transport=assistantPublic591Transport(transportOptions,64,{retrySourceRead:retryTemporaryRead});
   const getJson=route=>transport.read(route),getArtifactZip=route=>transport.read(route,{zip:true});
   const budget=Object.freeze({remaining:transport.remainingBudget});
   sourceImpactEvidencePhases.set(getJson,{getArtifactZip,budget});

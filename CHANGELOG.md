@@ -14,6 +14,10 @@ Når Nu viser en senere time end prognosens start, tegner kortet strømpile fra 
 
 - Brug ét godkendt opslag på det præcise primære driftsarkiv, når den aktuelle R2-kopi mangler. Gem de verificerede filer sammen med den krypterede databasebackup.
 
+## 10. december – genlæsning af kildebevis før drift
+
+- Den almindelige driftskontrol kan gentage ét GitHub-opslag ved en midlertidig forbindelses- eller serverfejl. Kontrollen bevarer sine tids- og kaldgrænser og skriver en kort fejlkategori ved afviste opslag.
+
 ## 10. december – tydeligere kontrol før udgivelse
 
 - Bekræft den aktive GitHub-kørsel med op til to korte genlæsninger ved ventestatus. Skriv årsagen i loggen, hvis udgivelsen fortsat skal standses.

@@ -2,6 +2,10 @@
 
 Ved verificeret fravær i de private R2-pladser kan en ny databasebackup læse det præcise driftsarkiv fra det primære Supabase-lager. Det er ét læseforsøg på højst 10 MiB. Størrelse, hash og indhold skal passe til den beskyttede peger før eksport. Ugyldig R2-evidens eller manglende godkendt arkiv stopper. Den krypterede backup indeholder stadig sit eget arkiv og kan gendannes fra backup-lageret. Den normale captureprøve består lokalt. Første faktiske nye kopi og isolerede gendannelse afventer.
 
+## 10. december – ét afgrænset genforsøg på læsning af kildebevis
+
+Den almindelige driftskontrol kan gentage ét faktisk fejlet GitHub-opslag pr. gennemgang ved en midlertidig forbindelsesfejl, timeout før svar eller HTTP 502, 503 og 504. Den nævner typen af opslag og en fast fejlkategori uden svarindhold. Begge kildekontroller og den samlede grænse på 64 faktiske kald og 60 sekunder pr. gennemgang gælder. Manglende, afviste eller ugyldige beviser stopper fortsat handlingen, med de eksisterende muligheder for faktisk fornyelse. Rettelsen er lokalt afprøvet. GitHub-kvalifikation og første driftsbrug afventer.
+
 ## 10. december – frisk kørselsstatus før en Pages-bestilling
 
 Hvis GitHub viser en midlertidig ventestatus for den præcise, godkendte kørsel, læser RavRadar status igen efter ét og ved behov yderligere to sekunder. Kun et friskt svar med aktiv status kan føre videre til den eksisterende reservation og udgivelseskontrol. Forkert kørsel, gren, commit, forsøg eller workflow afvises straks. Loggen viser ved et nyt stop, om felterne afveg, om kørslen var afsluttet, eller om ventestatus fortsatte. En målrettet prøve af den normale kaldesti består lokalt. Samlet kildekontrol og almindelig produktionsverifikation afventer.
