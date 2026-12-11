@@ -250,7 +250,7 @@ test('document history workflow: retention transition is explicit and uses the e
     preparationPointerBytes:632,preparationMetadataBytes:4516}});
   assert.equal(initCleanup.exitCode,0);assert.equal(initCleanup.log[0].measurements[0].preparationMetadataObjectsDeleted,1);
   const unresolvedCleanup=execute(triggered(),{controllerResult:{archiveObjectsDeleted:true,unresolvedPreparationObjectsDeleted:1,
-    unresolvedPreparationPointerBytes:700,unresolvedPreparationReservedBytes:4000000,preparedReservationBytes:8000000,retentionReservedBytes:2000000000}});
+    unresolvedPreparationPointerBytes:700,unresolvedPreparationReservedBytes:4000000,preparedReservationBytes:8000000,retentionReservedBytes:1700000000}});
   assert.equal(unresolvedCleanup.exitCode,0);assert.equal(unresolvedCleanup.log[0].measurements[0].unresolvedPreparationObjectsDeleted,1);
   assert.equal(execute(options,{controllerResult:{archiveObjectsDeleted:true,unresolvedPreparationObjectsDeleted:1}}).exitCode,1);
   for(const count of [0,-1,null,'1']){
@@ -259,7 +259,7 @@ test('document history workflow: retention transition is explicit and uses the e
   for(const bad of [{preparationPointerBytes:1024},{preparationMetadataBytes:4000001},
     {preparationMetadataObjectsDeleted:2,archiveObjectsDeleted:true},{locatorHistoryRowsExpired:2},
     {unresolvedPreparationObjectsDeleted:2},{unresolvedPreparationPointerBytes:1024},
-    {unresolvedPreparationReservedBytes:4000001},{preparedReservationBytes:8000001},{retentionReservedBytes:2000000001}])
+    {unresolvedPreparationReservedBytes:4000001},{preparedReservationBytes:8000001},{retentionReservedBytes:1700000001}])
     assert.equal(execute(triggered(),{controllerResult:bad}).exitCode,1);
   for(const writeOutcome of ['EXACT_ARCHIVE_ABSENT','EXACT_ARCHIVE_STILL_PRESENT','PREPARATION_POINTER_ABSENT',
     'PREPARATION_POINTER_PRESENT_VERIFIED','EXACT_PREPARATION_ABSENT','EXACT_PREPARATION_STILL_PRESENT',
@@ -299,7 +299,7 @@ test('document history workflow: one final report keeps only fixed safe counters
     adminResponses:111,r2ReadBytes:67890,wireWrites:28,retiredArchiveObjects:0,legacyRows:21,legacyObjects:4,keepNewVersions:10,
     preparationMetadataObjectsDeleted:0,preparationPointerBytes:700,preparationMetadataBytes:1000,locatorHistoryRowsExpired:0,
     unresolvedPreparationObjectsDeleted:0,unresolvedPreparationPointerBytes:700,unresolvedPreparationReservedBytes:4000000,
-    preparedReservationBytes:8000000,retentionReservedBytes:2000000000};
+    preparedReservationBytes:8000000,retentionReservedBytes:1700000000};
   const result=execute(triggered(),{controllerResult:{...counters,archiveRequired:true,
     indexSha256:'a'.repeat(64),paths:['PRIVATE-PATH-MUST-NOT-APPEAR'],rowIDs:[12345],
     payload:{private:'PRIVATE-DOCUMENT-MUST-NOT-APPEAR'},email:'private-user@example.invalid'}});

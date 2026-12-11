@@ -390,10 +390,12 @@ test('retention: explicit transition preserves all legacy and current originals,
   assert.equal(f.calls.slice(calls).filter(r=>['PUT','PATCH','POST','DELETE'].includes(r.method)).length,0,'settled empty pass makes no mutation');
 });
 test('retention: no implicit transition, no downgrade, complete byte reservation before PUT and unknown new objects held',async t=>{
+  assert.equal(P.maximumBucketBytes,1_700_000_000);
+  assert.equal(P.maximumR2ReadBytes,2_000_000_000);
   const {f}=await prepared(t);const original=f.locators[0].payload.indexSha256,puts=f.count('PUT');
   await assert.rejects(async()=>call(f,await host(t),'initialize-retention'),{code:'RETENTION_INITIALIZATION_CONFIRMATION'});
   assert.equal(f.count('PUT'),puts);assert.equal(f.locators[0].payload.indexSha256,original);
-  f.objects.set('large-unknown-legacy',Buffer.from('synthetic'));f.fault.listedSizes=new Map([['large-unknown-legacy',1_850_000_000]]);
+  f.objects.set('large-unknown-legacy',Buffer.from('synthetic'));f.fault.listedSizes=new Map([['large-unknown-legacy',1_550_000_000]]);
   await assert.rejects(async()=>call(f,await host(t),'initialize-retention',retentionConfirm),{code:'RETENTION_CAPACITY_HELD'});
   assert.equal(f.count('PUT'),puts,'all pending legacy and transient capacity are checked before first upload');
   f.objects.delete('large-unknown-legacy');f.fault.listedSizes=null;

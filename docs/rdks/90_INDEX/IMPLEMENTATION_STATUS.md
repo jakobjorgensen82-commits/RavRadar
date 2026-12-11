@@ -1,3 +1,9 @@
+## 11. december – forslag til omfordeling i det private R2-lager
+
+Den lokale kandidat flytter 300 MB fra administrationsarkivets lagerloft til det private vejrarkiv. Lofterne bliver 2,8 GB til vejr, 1,7 GB til administrationshistorik og 2 GB til databasebackup. De tre lofter summerer fortsat til 6,5 GB. Grundlaget er det ordinære forløb #497, hvor bevaring af checkpoint #429 krævede 2.688.234.925 bytes inklusive forudgående pladsreservationer. Ved det foreslåede loft er der 111.765.075 bytes tilbage ud over den beregnede reservation.
+
+Kandidaten beholder reservationen på 350 MB til næste vejrpakke og den faste sikkerhedsreserve på 100 MB. Administrationsarkivets datalæse- og udpakningsgrænser bevares, mens selve pladsreservationen og jobbets kvittering bruger det foreslåede lagerloft. Forslaget afventer ejerens godkendelse, officiel kildekontrol og ordinær drift. [Vejrkørsel #497](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48744020024)
+
 ## 11. december – ventetid før ny pladsmåling af DMI-råkopi
 
 GitHub opdaterer normalt sit samlede cacheforbrug omtrent hvert femte minut, og ændringer kan være længere om at slå igennem. Ved den eksisterende afvisning før upload venter den ordinære kørsel derfor seks minutter før sit ene nye opslag. Trinnet har otte minutter i alt. En ordinær kørsel uden afvisning venter som før nul minutter. Pladsreserven på 1 GB, de to beskyttede råkopier og kravet om en afsluttet råkopi før videre behandling gælder fortsat. Efter #492 var den bekræftede sletning stadig medregnet over 24 minutter senere, så en længere forsinkelse kan fortsat afvise upload. Faktisk genforsøg i drift afventer. [GitHubs cacheoversigt](https://docs.github.com/en/rest/actions/cache?apiVersion=2022-11-28#get-github-actions-cache-usage-for-a-repository) · [Oprydning efter #492](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48545407907/job/149285107512)

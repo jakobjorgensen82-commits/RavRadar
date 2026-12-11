@@ -499,7 +499,7 @@ jobs:
                 && (result?.unresolvedPreparationPointerBytes ?? 0) < 1024
                 && (result?.unresolvedPreparationReservedBytes ?? 0) <= 4000000
                 && (result?.preparedReservationBytes ?? 0) <= 8000000
-                && (result?.retentionReservedBytes ?? 0) <= 2000000000,
+                && (result?.retentionReservedBytes ?? 0) <= 1700000000,
                 'DOCUMENT_HISTORY_RECEIPT');
               need(result && result.mode === mode && result.status === expected[mode]
                 && result.currentDocumentsWritten === false && result.protectedOtherKeysWritten === false

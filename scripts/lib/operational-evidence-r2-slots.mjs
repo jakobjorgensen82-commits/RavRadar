@@ -113,7 +113,7 @@ function fixedR2ConditionalObject({
 
 // DEC-0255: internal, weather-only transport budget. No environment/CLI override.
 export const PRIVATE_WEATHER_PUBLICATION_POLICY = Object.freeze({
-  bucketCeilingBytes: 2_500_000_000,
+  bucketCeilingBytes: 2_800_000_000,
   reserveBytes: 100_000_000,
 });
 export const PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES = 16_384;
