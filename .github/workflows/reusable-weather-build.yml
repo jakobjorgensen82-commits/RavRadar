@@ -2929,7 +2929,7 @@ jobs:
           github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' &&
           steps.dmi-raw-save.outcome == 'success' && steps.dmi-raw-save.outputs.archive_capacity_skipped == 'true' &&
           steps.dmi-raw-upload-admission.outputs.raw_retry_pair != ''
-        timeout-minutes: 4
+        timeout-minutes: 8
         continue-on-error: true
         shell: bash
         env:
@@ -2940,7 +2940,8 @@ jobs:
           RAVRADAR_PREVIOUS_RAW_UPLOAD_BUDGET: ${{ steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes }}
         run: |
           set -euo pipefail
-          sleep 120
+          # GitHub refreshes repository cache usage about once every five minutes.
+          sleep 360
           git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
