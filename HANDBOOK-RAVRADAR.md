@@ -1,3 +1,7 @@
+## 89.363 — Navne på kystdele i zoneprognosen
+
+Når en kystdel har zonekoden som gemt navn, viser zonepanelet det kendte områdenavn. Ved Nibe Bredning vest står områdenavnet også ud for den lokale kystdel. Kystdele med egne navne vises fortsat med deres egne navne.
+
 ## 89.362 — Strøm fra Copernicus i Østersøen
 
 Når DMI mangler et brugbart strømsvar for en kystdel og time, kan RavRadar hente strøm fra Copernicus’ Østersømodel. Nye opslag bruger modeludgaven 202611.
@@ -359,9 +363,9 @@ Dette er en forberedt kildeændring. Kodekvalifikation, faktisk fjernelse, maila
 Den nye V4-kandidat vælger normale mål fra PR'ens faktiske merge-base til dens præcise head. Før tidligere godkendte områder kan genbruges, kvalificerer den den mergede bases faktiske producent, job, hele typede kvittering, træ og afsluttende upload samt senere negativ evidens. Den normale forbruger udføres på basens rigtige Git-checkout; kandidaten gendannes og kontrolleres bagefter. En verificeret direkte sammenfatning hindrer rekursiv genåbning af hele forfaderkæden. V3 beholder sin oprindelige kumulative betydning. Manglende eller udløbet basekvittering vælger kendte kumulative mål; konkret FAIL, modstrid eller ukendt kvalifikation stopper. PostgreSQL og C/I/T kvalificeres fortsat selvstændigt mod deres autentiske, uændrede input; ingen ny databaseprøve påstås.
 
 <!-- ravradar-derived-source-bindings-v1:begin -->
-## Afledt kildeidentitet — RavScore 4.0.605
+## Afledt kildeidentitet — RavScore 4.0.606
 
-4.0.605 er låst med `modelContractSha256=a226e7d10f5c9fa94e122c0e4e3dc1367f1d5e44e763593e4568ac8a3ed1b14b` og `modelBundleSha256=9526f95fdd939130743a299ff0c3b67be3ee0de2395825bf5fd52e67c36d0962` over 92 kanonisk normaliserede transitive implementeringsfiler og de deklarerede forbrugere.
+4.0.606 er låst med `modelContractSha256=a226e7d10f5c9fa94e122c0e4e3dc1367f1d5e44e763593e4568ac8a3ed1b14b` og `modelBundleSha256=9526f95fdd939130743a299ff0c3b67be3ee0de2395825bf5fd52e67c36d0962` over 92 kanonisk normaliserede transitive implementeringsfiler og de deklarerede forbrugere.
 
 Inaktiv Candidate G: `modelContractSha256=c73dac1b4376005e792580791d84eb79c9370e905a2a7fd0bdee857506a20cf8` og `modelBundleSha256=098fcdd38da8351da5a978d622ca15bf2ec169eb4382825b3f7e6330e6c8b93a` over 93 transitive filer.
 
@@ -2718,7 +2722,7 @@ En særskilt, dokumenteret Storage-formatkant rettes samtidig: immutable upload 
 
 # RavRadar Håndbog
 
-**Håndbogsversion:** 4.0.605
+**Håndbogsversion:** 4.0.606
 
 **Lokal kildebinding — 29. oktober 2026, RavScore 4.0.591, ikke installeret:** Den integrerede model er offentlig som modeltype under den særskilt leverede 4.0.590. Den nye assistentefterfølger er lokalt udstedt og er endnu ikke samlet kvalificeret, installeret eller offentliggjort.
 

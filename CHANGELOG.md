@@ -1,3 +1,7 @@
+## 4.0.606 — læselige navne i zoneprognosen
+
+Zonepanelet viser områdenavnet, når en kystdels gemte navn kun er zonekoden. Kystdele med egne navne vises fortsat med deres egne navne.
+
 ## 10. december – præcist sammenligningsgrundlag for fuld kildekontrol
 
 - Genbrug den verificerede main-forælder fra den aktuelle GitHub-kørsel ved valg af de berørte kildeprøver.

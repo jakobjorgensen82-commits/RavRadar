@@ -1,10 +1,10 @@
 {
-  "version": "4.0.605",
-  "releasedAt": "2026-12-07T02:02:37.888Z",
-  "minimumSupportedVersion": "4.0.605",
+  "version": "4.0.606",
+  "releasedAt": "2026-12-12T14:36:58.504Z",
+  "minimumSupportedVersion": "4.0.606",
   "releaseContract": {
     "schemaVersion": "ravradar-release-contract-v1",
-    "releaseVersion": "4.0.605",
+    "releaseVersion": "4.0.606",
     "modelBindings": {
       "integrated": {
         "modelId": "RRS-COASTAL-PROCESS-INTEGRATED-1.1.0",

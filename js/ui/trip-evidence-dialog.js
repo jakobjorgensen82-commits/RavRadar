@@ -1,4 +1,4 @@
-import { getLanguage, t } from "../i18n.js?v=4.0.605";
+import { getLanguage, t } from "../i18n.js?v=4.0.606";
 
 const STYLE_ID = 'ravradar-trip-evidence-dialog-style';
 const testTripLabels = {

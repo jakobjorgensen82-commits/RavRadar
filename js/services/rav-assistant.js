@@ -1,16 +1,16 @@
-import { PUBLIC_CONFIG } from "../../config.js?v=4.0.605";
-import { LOCAL_RAV_KNOWLEDGE_EXAMPLES, localRavKnowledgeAnswer, matchLocalRavKnowledge, localRavQuestionRequiresWholeAnswer, isWindChangeOnshoreCurrentQuestion } from "../../knowledge/rav-assistant-local-v2.js?v=4.0.605&method=raman-compare-20261127";
-import { buildLocalZoneScore, selectLocalBestForDay } from "../core/local-zone-score.js?v=4.0.605";
-import { addNationalRanking, compareNationalRankingRows } from "../core/zone-ranking.js?v=4.0.605";
-import { forecastDateKeyForDayOffset, forecastDateKeyInTimeZone, visibleForecastDays } from "../core/forecast-calendar.js?v=4.0.605";
+import { PUBLIC_CONFIG } from "../../config.js?v=4.0.606";
+import { LOCAL_RAV_KNOWLEDGE_EXAMPLES, localRavKnowledgeAnswer, matchLocalRavKnowledge, localRavQuestionRequiresWholeAnswer, isWindChangeOnshoreCurrentQuestion } from "../../knowledge/rav-assistant-local-v2.js?v=4.0.606&method=raman-compare-20261127";
+import { buildLocalZoneScore, selectLocalBestForDay } from "../core/local-zone-score.js?v=4.0.606";
+import { addNationalRanking, compareNationalRankingRows } from "../core/zone-ranking.js?v=4.0.606";
+import { forecastDateKeyForDayOffset, forecastDateKeyInTimeZone, visibleForecastDays } from "../core/forecast-calendar.js?v=4.0.606";
 import {
   RAVSCORE_CALIBRATION_ELIGIBLE,
   ravScoreModelBinding,
-} from "../core/ravscore-model-contract.js?v=4.0.605";
-import { sameRavScoreModelBinding, ravScorePublicHorizonValidUntil } from "../core/ravscore-public-runtime-contract.js?v=4.0.605";
-import { presentActiveRavScoreExplanation } from "../core/ravscore-integrated-explanation-presenter.js?v=4.0.605";
-import { bestTimeSelectionReasonI18nKey } from "../core/best-time-policy.js?v=4.0.605";
-import { formatDateTime, formatNumber, getLanguage, normaliseLanguage, t } from "../i18n.js?v=4.0.605";
+} from "../core/ravscore-model-contract.js?v=4.0.606";
+import { sameRavScoreModelBinding, ravScorePublicHorizonValidUntil } from "../core/ravscore-public-runtime-contract.js?v=4.0.606";
+import { presentActiveRavScoreExplanation } from "../core/ravscore-integrated-explanation-presenter.js?v=4.0.606";
+import { bestTimeSelectionReasonI18nKey } from "../core/best-time-policy.js?v=4.0.606";
+import { formatDateTime, formatNumber, getLanguage, normaliseLanguage, t } from "../i18n.js?v=4.0.606";
 
 // Compatibility name for existing source-contract tests. The implementation
 // now selects the only adapter matching the artifact's exact active binding.
