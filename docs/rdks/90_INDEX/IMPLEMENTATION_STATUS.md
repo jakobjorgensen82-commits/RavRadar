@@ -12,6 +12,10 @@ Kandidaten beholder reservationen på 350 MB til næste vejrpakke og den faste s
 
 GitHub opdaterer normalt sit samlede cacheforbrug omtrent hvert femte minut, og ændringer kan være længere om at slå igennem. Ved den eksisterende afvisning før upload venter den ordinære kørsel derfor seks minutter før sit ene nye opslag. Trinnet har otte minutter i alt. En ordinær kørsel uden afvisning venter som før nul minutter. Pladsreserven på 1 GB, de to beskyttede råkopier og kravet om en afsluttet råkopi før videre behandling gælder fortsat. Efter #492 var den bekræftede sletning stadig medregnet over 24 minutter senere, så en længere forsinkelse kan fortsat afvise upload. Faktisk genforsøg i drift afventer. [GitHubs cacheoversigt](https://docs.github.com/en/rest/actions/cache?apiVersion=2022-11-28#get-github-actions-cache-usage-for-a-repository) · [Oprydning efter #492](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48545407907/job/149285107512)
 
+## 12. december – håndbogskontrol tidligt i kildekørslen
+
+Når en ændring udvælger håndbogens læsehjælp og installationskopi til kontrol, kører begge eksisterende prøver i starten af kildekontrollen. En håndbogsfejl stopper den dyre del med det samme. Begge prøver køres én gang, og ændringer uden håndbogsafhængigheder udvælger dem som før. Kandidaten afventer GitHubs kildevalidering. [Kildekontrol #2094](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48990905438)
+
 ## 10. december – fuld kildekontrol planlægger fra GitHubs verificerede merge
 
 Rettelsen genbruger den verificerede main-forælder i både planen og udførelsen af den fulde kildekontrol. Den almindelige driver er afprøvet med et rigtigt isoleret Git-træ. En leveret ændring vælges fra, en aktuel ændring tilbage til gamle bytes bliver prøvet, og et anker fra PR-grenen falder tilbage til det hidtidige grundlag. Den første GitHub-kørsel #2085 bestod planen og stoppede, da PostgreSQL afviste den nye indstilling i jobbets miljø. Sammenligningsgrundlaget overføres nu i en midlertidig runner-fil bundet til merge, PR-nummer og testet commit. Den korrigerede GitHub-kvalifikation afventer.

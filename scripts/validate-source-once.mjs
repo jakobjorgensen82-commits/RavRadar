@@ -5,11 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {currentSourceTargets} from './source-current-contract-plan.mjs';
 
-// Fail-fast binding checks make an invalid generated model obvious immediately.
-// The remaining critical checks still run to completion and report together.
+// Check release prerequisites before running the affected source contracts.
 export const SOURCE_BINDING_PREFLIGHT = Object.freeze([
   'node scripts/build-ravscore-model-bundle.mjs --check',
   'node scripts/sync-ravscore-model-binding.mjs --check',
+]);
+
+const SOURCE_HANDBOOK_PREFLIGHT = Object.freeze([
+  'node scripts/test-handbook-plain-language-4.0.70.mjs',
+  'node scripts/test-protected-handbook-merge-4.0.270.mjs',
 ]);
 
 // These isolated fixtures run their entire file when it changes in the normal
@@ -59,18 +63,18 @@ export function expandSourceCommands(scripts, name, parents = []) {
   });
 }
 
-export function buildSourceValidationPlan(scripts) {
+export function buildSourceValidationPlan(scripts, changedCommands = []) {
   assert.equal(scripts['validate:source'], 'node scripts/validate-source-once.mjs');
   assert.equal(scripts['source:critical-gate'], 'node scripts/source-critical-gate.mjs');
   const commands = expandSourceCommands(scripts, 'validate:source:checks');
   const gate = scripts['source:critical-gate'];
   assert.equal(commands.filter(command => command === gate).length, 1, 'Exactly one critical source gate is required');
   assert.equal(commands.at(-1), gate, 'The critical source gate must remain the terminal source check');
-  return {
-    preflight: [...SOURCE_BINDING_PREFLIGHT],
-    gate,
-    remaining: commands.filter(command => command !== gate && !SOURCE_BINDING_PREFLIGHT.includes(command)),
-  };
+  const preflight = [...SOURCE_BINDING_PREFLIGHT,
+    ...SOURCE_HANDBOOK_PREFLIGHT.filter(command => changedCommands.includes(command))];
+  const remaining = [...new Set([...commands, ...changedCommands])]
+    .filter(command => command !== gate && !preflight.includes(command));
+  return { preflight, gate, remaining };
 }
 
 export function sourceCommandsForChangedPaths(paths,{includeNativeEvidenceFixture=false}={}){
@@ -240,12 +244,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     assert.ok(process.argv.length===2 || (process.argv.length===3
       && ['--plan','--with-native-evidence-fixture'].includes(option)), 'Unsupported source option');
     const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
-    const plan = buildSourceValidationPlan(scripts);
     const diff=changedSourcePaths(),changed=sourceCommandsForChangedPaths(diff.paths,{
       includeNativeEvidenceFixture:option==='--with-native-evidence-fixture',
     });
-    plan.remaining=[...new Set([...plan.remaining,...changed])]
-      .filter(command=>command!==plan.gate&&!plan.preflight.includes(command));
+    const plan = buildSourceValidationPlan(scripts, changed);
     if (option === '--plan') {
       console.log(JSON.stringify({ criticalSourceGate: true, bindingPreflight: plan.preflight.length,
         criticalChecks: plan.remaining.length + 1, totalCommands: plan.preflight.length + plan.remaining.length + 1,
@@ -254,7 +256,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } else {
       console.log('SOURCE_SCOPE '+JSON.stringify({fixedCommands:SOURCE_BINDING_PREFLIGHT.length+6,
         changedOwnerPaths:diff.paths.length,versionOnlyPaths:diff.versionOnly.length,
-        selectedCommands:plan.remaining.length+1,historicalBlanketExecuted:false,
+        selectedCommands:plan.preflight.length-SOURCE_BINDING_PREFLIGHT.length+plan.remaining.length+1,
+        historicalBlanketExecuted:false,
         nativePostgresScope:'SEPARATE_WORKFLOW_PHASE'}));
       process.exitCode = runSourceValidation(plan);
     }
