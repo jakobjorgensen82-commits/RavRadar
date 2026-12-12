@@ -452,7 +452,8 @@ const readActivity = async (rows, respond, reportCensus) => readRawCacheReaderAc
       return respond?.(route) ?? {total_count: matches.length, workflow_runs: matches};
     }
     if (route.includes('/contents/')) return respond?.(route);
-    assert.equal(route, '/repos/' + repository + '/actions/runs/34613079069/attempts/1/jobs?per_page=1');
+    assert.ok([34613079069, 48973569991].some(id =>
+      route === '/repos/' + repository + '/actions/runs/' + id + '/attempts/1/jobs?per_page=1'));
     return respond?.(route) ?? {total_count: 0, jobs: []};
   },
 });
@@ -461,6 +462,31 @@ assert.deepEqual(await readActivity([ordinaryOwner, queuedAudit, inertLegacy]), 
   status: 'HOLD', reason: 'possible-raw-reader-active-or-queued',
 });
 const reviewRepository = {id: 2750, full_name: repository};
+const lockedWeather = {...ordinaryOwner, repository: reviewRepository};
+const accountWorkflow = '.github/workflows/process-due-account-erasures.yml';
+const waitingAccount = {
+  ...lockedWeather, id: 48973569991, workflow_id: 433625860, path: accountWorkflow,
+  status: 'pending', event: 'workflow_run', head_repository: reviewRepository,
+};
+const accountWorkflowBytes = await readFile(new URL('../' + accountWorkflow, import.meta.url));
+const accountLock = route => {
+  if (!route.includes('/contents/')) return;
+  assert.equal(route, '/repos/' + repository + '/contents/' + accountWorkflow + '?ref=' + headSha);
+  return {type: 'file', path: accountWorkflow, encoding: 'base64', content: accountWorkflowBytes.toString('base64')};
+};
+assert.deepEqual(await readActivity([lockedWeather, waitingAccount], accountLock),
+  {status: 'CLEAR', checkedRuns: 2, inertLegacy: 0});
+const holdsForCacheReader = {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'};
+for (const changed of [{status: 'in_progress'}, {head_sha: '0'.repeat(40)}, {workflow_id: 433625861}]) {
+  assert.deepEqual(await readActivity([lockedWeather, {...waitingAccount, ...changed}], accountLock), holdsForCacheReader);
+}
+assert.deepEqual(await readActivity([lockedWeather, waitingAccount], route => route.includes('/jobs?')
+  ? {total_count: 1, jobs: [{}]} : accountLock(route)), holdsForCacheReader);
+assert.deepEqual(await readActivity([lockedWeather, waitingAccount], route => {
+  const file = accountLock(route);
+  if (file) return {...file, content: Buffer.from(accountWorkflowBytes.toString().replace(
+    'group: ravradar-weather-production-v2', 'group: a-different-production-lock')).toString('base64')};
+}), holdsForCacheReader);
 const isolatedReview = {
   ...ordinaryOwner, id: 113, status: 'queued', event: 'pull_request',
   head_branch: 'fix/cache', head_sha: 'b'.repeat(40), path: PR_SOURCE_VALIDATION,
