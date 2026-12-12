@@ -43,6 +43,7 @@ CONTROLLER = Path('scripts/run-ordinary-provider-cgroup.py')
 CLAIM_MODULE = Path('scripts/lib/weather-acquisition-writer.mjs')
 CLAIM = Path('.cache/weather-acquisition-writer.claim')
 NODE24 = None
+NODE22 = None
 BODY_SECONDS = 8.0  # Own fixture observer, not a new product deadline.
 CLEANUP_SECONDS = 3.0
 TERMINAL_NEAR_EXPIRY_MS = 25_000
@@ -744,6 +745,66 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
     def test_official_sdk_staged_cipher_restores_in_normal_workspace(self):
         self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True, snapshot_version=3)
 
+    def controlled_terminal_chain_evidence(self):
+        self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True,
+                            controlled_terminal_chain=True)
+
+    def seal_after_fixture_provider_failure(self, root, restored, environment, source_base, restore_base):
+        progress = Path('scripts/weather-component-progress-cache.mjs')
+        shutil.copyfile(ROOT / progress, root / progress)
+        shutil.copyfile(ROOT / 'scripts/lib/weather_acquisition_writer.py',
+                        root / 'scripts/lib/weather_acquisition_writer.py')
+        for dependency in ('check-production-target-freshness.mjs', 'lib/dmi-bulk-storage.mjs',
+                           'lib/copernicus-offline-environment.mjs', 'lib/private-weather-component-pack.mjs',
+                           'lib/private-weather-component-inventory.mjs', 'lib/private-weather-progress-files.mjs',
+                           'lib/build-operational-weather-progress-pack.mjs', 'lib/compact-weather-progress-pack.mjs',
+                           'lib/verified-protected-progress-components.mjs'):
+            relative = Path('scripts') / dependency
+            (root / relative).symlink_to(ROOT / relative)
+
+        runner_temp = Path(environment['RUNNER_TEMP'])
+        commands = runner_temp / '_runner_file_commands'
+        commands.mkdir()
+        environment['PATH'] = str(NODE22.parent) + os.pathsep + environment['PATH']
+        environment.pop('WEATHER_PROGRESS_ENCRYPTION_KEY')
+        environment['WEATHER_PROGRESS_MASTER_SECRET'] = 'isolated-terminal-chain-fixture-secret-only'
+        for workspace, base in ((root, source_base), (restored, restore_base)):
+            conditions = workspace / 'data/live/conditions.json'
+            conditions.parent.mkdir(parents=True)
+            conditions.write_bytes(b'{"fixture":true}\n')
+            report = base.with_suffix('.capture.json')
+            subprocess.run([str(NODE22), str(root / progress), 'capture-base', '--root', str(workspace),
+                '--base', str(base), '--report', str(report), '--protected-bundle-sha256', 'a' * 64],
+                cwd=root, env=environment, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=5)
+            self.assertTrue(json.loads(report.read_bytes())['captured'])
+
+        provider = root / 'scripts/fill-open-meteo-current-fallback.py'
+        provider.write_text(
+            "from pathlib import Path\n"
+            "Path('.cache/weather-component-fallback-cursor.json').write_bytes(b'{\"staged\":true}')\n"
+            "raise SystemExit(2)\n", encoding='ascii')
+
+        def run_controller(operation, arguments):
+            output = commands / f'set_output_fixture_{operation}'
+            output.touch()
+            result = subprocess.run([sys.executable, '-B', str(root / CONTROLLER), operation, *arguments],
+                cwd=root, env={**environment, 'GITHUB_OUTPUT': str(output)},
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+            self.assertIn('WEATHER_PROVIDER_CGROUP_CLOSED', result.stdout)
+            self.assertFalse((root / CLAIM).exists())
+            line, = output.read_text('ascii').splitlines()
+            return result.returncode, line
+
+        failed, closure = run_controller('open-meteo', ['--', '--at', 'fixture',
+            '--dmi', '.cache/dmi-candidate-progress.json', '--timeout-seconds', '30',
+            '--runtime-seconds', '900', '--critical-only'])
+        self.assertEqual((failed, closure), (2, 'open_meteo_producer_closed=true'))
+        result, receipt = run_controller('terminal-progress-seal', ['240', '--'])
+        self.assertEqual(result, 0)
+        key, value = receipt.split('=', 1)
+        self.assertEqual(key, 'terminal_cipher_handoff')
+        return value
+
     def test_terminal_lease_wait_exits_before_or_after_claim_removal(self):
         for lease_wait in ('acquire', 'release', 'after-unlink'):
             with self.subTest(lease_wait=lease_wait):
@@ -773,7 +834,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
 
     def official_chain(self, *, finalize_ok, ciphertext=False, archive_limit=None,
                        archive_refusal=None, archive_capacity_skipped=False, staged_roundtrip=False,
-                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2):
+                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2,
+                       controlled_terminal_chain=False):
         import hashlib
         import random
         import resource
@@ -786,6 +848,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         self.assertIn(snapshot_version, (2, 3))
         self.assertTrue(snapshot_version == 2 or staged_roundtrip)
         self.assertFalse(staged_hold_cohort and (not staged_roundtrip or finalize_ok))
+        if controlled_terminal_chain:
+            self.assertTrue(staged_roundtrip and finalize_ok and snapshot_version == 2 and lease_wait is None)
         if lease_wait is not None:
             self.assertIn(lease_wait, ('acquire', 'release', 'after-unlink'))
             self.assertTrue(staged_roundtrip and finalize_ok and not staged_hold_cohort)
@@ -1203,7 +1267,10 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 self.reply(201)
 
         signal.signal(signal.SIGALRM, deadline)
-        signal.setitimer(signal.ITIMER_REAL, TERMINAL_SDK_OBSERVER_SECONDS if staged_roundtrip else BODY_SECONDS)
+        observer_seconds = TERMINAL_SDK_OBSERVER_SECONDS if staged_roundtrip else BODY_SECONDS
+        if controlled_terminal_chain:
+            observer_seconds += 30  # Also observe the isolated producer and the real seal.
+        signal.setitimer(signal.ITIMER_REAL, observer_seconds)
         try:
             sources = (ENTRY, COHORT, CLAIM_MODULE, ENTRY.parent / 'package.json',
                        ENTRY.parent / 'package-lock.json')
@@ -1271,7 +1338,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                     'GITHUB_REPOSITORY': 'owner/stage-fixture',
                     'WEATHER_PROGRESS_ENCRYPTION_KEY': 'Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M=',
                 })
-                seal_base = root / 'stage-source-base.json'
+                seal_base = (Path(seal_environment['RUNNER_TEMP']) / 'weather-progress-base.json'
+                             if controlled_terminal_chain else root / 'stage-source-base.json')
                 restore_base = root / 'stage-restore-base.json'
                 stage_program = r'''
 import assert from 'node:assert/strict';
@@ -1302,34 +1370,49 @@ assert.equal(result.saved, false);
 assert.equal(result.productionAuthority, false);
 console.log(result.sha256);
 '''
-                started = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
-                boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
-                sealed = subprocess.run([str(NODE24), '--input-type=module', '-e', stage_program,
-                    str(source_root), str(progress_script), str(restore_root), str(seal_base), str(restore_base),
-                    str(snapshot_version), key], cwd=root, env=seal_environment, stdin=subprocess.DEVNULL, capture_output=True,
-                    timeout=2.0, check=True)
+                if controlled_terminal_chain:
+                    seal_environment.update({name: environment[name] for name in ('RUNNER_ENVIRONMENT', 'ImageOS')})
+                    handoff_json = self.seal_after_fixture_provider_failure(root, restore_root, seal_environment,
+                                                                         seal_base, restore_base)
+                    environment['RAVRADAR_TERMINAL_CIPHER_HANDOFF'] = handoff_json
+                    actual_handoff = json.loads(handoff_json)
+                    started = actual_handoff['startedAt']
+                    terminal_deadline = actual_handoff['deadline']
+                    self.assertEqual(terminal_deadline - started, 240_000)
+                    self.assertNotIn('snapshotVersion', actual_handoff)
+                else:
+                    started = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
+                    boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
+                    sealed = subprocess.run([str(NODE24), '--input-type=module', '-e', stage_program,
+                        str(source_root), str(progress_script), str(restore_root), str(seal_base), str(restore_base),
+                        str(snapshot_version), key], cwd=root, env=seal_environment, stdin=subprocess.DEVNULL,
+                        capture_output=True, timeout=2.0, check=True)
                 staged_cipher = (stage_root / cipher_path).read_bytes()
                 digest = hashlib.sha256(staged_cipher).hexdigest()
-                self.assertEqual(sealed.stdout.decode('ascii').strip(), digest)
-                self.assertEqual(sealed.stderr, b'')
                 member_stat, root_stat, cache_stat = [(stage_root / leaf).lstat()
                     for leaf in (cipher_path, '.', '.cache')]
                 stage_identity = (member_stat.st_dev, member_stat.st_ino)
-                if not finalize_ok:
-                    # This fixture represents a seal following earlier elapsed
-                    # work. No clock or production deadline is substituted.
-                    started -= 240_000 - TERMINAL_NEAR_EXPIRY_MS
-                terminal_deadline = started + 240_000
-                environment['RAVRADAR_TERMINAL_CIPHER_HANDOFF'] = json.dumps({
-                    'schemaVersion': 1, 'runId': '17', 'runAttempt': '1', 'bootId': boot,
-                    'startedAt': started, 'deadline': terminal_deadline,
-                    'bytes': len(staged_cipher), 'sha256': digest,
-                    'device': str(member_stat.st_dev), 'inode': str(member_stat.st_ino),
-                    'mtimeNs': str(member_stat.st_mtime_ns), 'ctimeNs': str(member_stat.st_ctime_ns),
-                    'stageDevice': str(root_stat.st_dev), 'stageInode': str(root_stat.st_ino),
-                    'cacheDevice': str(cache_stat.st_dev), 'cacheInode': str(cache_stat.st_ino),
-                    **({'snapshotVersion': 3} if snapshot_version == 3 else {}),
-                })
+                if controlled_terminal_chain:
+                    self.assertEqual(actual_handoff['sha256'], digest)
+                    self.assertEqual(actual_handoff['bytes'], len(staged_cipher))
+                else:
+                    self.assertEqual(sealed.stdout.decode('ascii').strip(), digest)
+                    self.assertEqual(sealed.stderr, b'')
+                    if not finalize_ok:
+                        # The fixture represents a seal following elapsed work.
+                        # The real kernel clock and deadline still apply.
+                        started -= 240_000 - TERMINAL_NEAR_EXPIRY_MS
+                    terminal_deadline = started + 240_000
+                    environment['RAVRADAR_TERMINAL_CIPHER_HANDOFF'] = json.dumps({
+                        'schemaVersion': 1, 'runId': '17', 'runAttempt': '1', 'bootId': boot,
+                        'startedAt': started, 'deadline': terminal_deadline,
+                        'bytes': len(staged_cipher), 'sha256': digest,
+                        'device': str(member_stat.st_dev), 'inode': str(member_stat.st_ino),
+                        'mtimeNs': str(member_stat.st_mtime_ns), 'ctimeNs': str(member_stat.st_ctime_ns),
+                        'stageDevice': str(root_stat.st_dev), 'stageInode': str(root_stat.st_ino),
+                        'cacheDevice': str(cache_stat.st_dev), 'cacheInode': str(cache_stat.st_ino),
+                        **({'snapshotVersion': 3} if snapshot_version == 3 else {}),
+                    })
             action_command = [str(NODE24), str(root / ENTRY)]
             if lease_wait is not None:
                 lease_marker = root / 'lease-waiting'
@@ -1432,6 +1515,8 @@ console.log(result.sha256);
             if staged_roundtrip:
                 self.assertEqual(parent.wait(timeout=8.0), 0 if finalize_ok else 1,
                                  small(root / 'stderr').decode('utf-8'))
+                if controlled_terminal_chain:
+                    self.assertLess(time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000, terminal_deadline)
                 for role, fd in fds.items():
                     self.assertTrue(exited(fd), f'{role} actual exit required')
                 assert_managed_closed()
@@ -1478,14 +1563,20 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                 self.assertEqual((stage_root / cipher_path).read_bytes(), staged_cipher)
                 report = root / 'stage-restore-report.json'
                 restore_arguments = ['--snapshot-version', '3', '--snapshot-key', key] if snapshot_version == 3 else []
-                restored = subprocess.run([str(NODE24), str(progress_script), 'restore', '--root', str(restore_root),
+                restore_node = NODE22 if controlled_terminal_chain else NODE24
+                restored = subprocess.run([str(restore_node), str(progress_script), 'restore', '--root', str(restore_root),
                     '--base', str(restore_base), '--report', str(report), *restore_arguments],
                     cwd=root, env=seal_environment,
                     stdin=subprocess.DEVNULL, capture_output=True, timeout=2.0, check=True)
                 self.assertEqual(restored.stderr, b'')
-                self.assertTrue(json.loads(report.read_bytes())['restored'])
+                restore_proof = json.loads(report.read_bytes())
+                self.assertTrue(restore_proof['restored'])
                 self.assertEqual((restore_root / '.cache/weather-component-fallback-cursor.json').read_bytes(),
                                  b'{"staged":true}')
+                if controlled_terminal_chain:
+                    self.assertEqual(restore_proof['code'], 'ENCRYPTED_PROGRESS_RESTORED')
+                    self.assertFalse(restore_proof['productionAuthority'])
+                    self.assertEqual((restore_root / 'data/live/conditions.json').read_bytes(), b'{"fixture":true}\n')
                 if snapshot_version == 3:
                     candidate = '.cache/dmi-candidate-progress.json'
                     self.assertEqual((restore_root / candidate).read_bytes(), (source_root / candidate).read_bytes())
@@ -1883,9 +1974,15 @@ if __name__ == '__main__':
                         help='Only real npm prepare cases; requires the fixed warm offline cache')
     parser.add_argument('--terminal-deadline-only', action='store_true',
                         help='Only the held-Finalize deadline case on a genuinely aged Linux boot')
+    parser.add_argument('--controlled-terminal-chain-only', action='store_true',
+                        help='One synthetic failed provider, real terminal seal, SDK loopback and ordinary restore')
+    parser.add_argument('--node22-path', help='Actual Node22 executable for the controlled terminal chain only')
     args = parser.parse_args()
-    if sum((args.official_sdk_only, args.distribution_only, args.terminal_deadline_only)) > 1:
+    if sum((args.official_sdk_only, args.distribution_only, args.terminal_deadline_only,
+            args.controlled_terminal_chain_only)) > 1:
         parser.error('Select at most one native class')
+    if args.controlled_terminal_chain_only != bool(args.node22_path):
+        parser.error('The controlled terminal chain requires --node22-path')
     if sys.platform != 'linux':
         raise SystemExit('NATIVE_LINUX_REQUIRED; syntax-only on other platforms, never PASS')
     NODE24 = Path(args.node24_path).resolve(strict=True)
@@ -1895,7 +1992,17 @@ if __name__ == '__main__':
         stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
     if not version.stdout.startswith(b'v24.') or version.stderr:
         raise SystemExit('ACTUAL_NODE24_REQUIRED; PATH Node22 is not evidence')
-    selected = ['OwnedRawDistributionNative'] if args.distribution_only else (
-        ['OwnedRawSaveOfficialSdkNative'] if args.official_sdk_only else (
-            ['OwnedRawSaveOfficialSdkNative.terminal_deadline_evidence'] if args.terminal_deadline_only else []))
+    if args.controlled_terminal_chain_only:
+        NODE22 = Path(args.node22_path).resolve(strict=True)
+        if NODE22.name != 'node' or not NODE22.is_file():
+            raise SystemExit('EXPLICIT_NODE22_EXECUTABLE_REQUIRED')
+        version = subprocess.run([str(NODE22), '--version'], env=runtime_environment(),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+        if not version.stdout.startswith(b'v22.') or version.stderr:
+            raise SystemExit('ACTUAL_NODE22_REQUIRED')
+        selected = ['-v', 'OwnedRawSaveOfficialSdkNative.controlled_terminal_chain_evidence']
+    else:
+        selected = ['OwnedRawDistributionNative'] if args.distribution_only else (
+            ['OwnedRawSaveOfficialSdkNative'] if args.official_sdk_only else (
+                ['OwnedRawSaveOfficialSdkNative.terminal_deadline_evidence'] if args.terminal_deadline_only else []))
     unittest.main(argv=[sys.argv[0], *selected])
