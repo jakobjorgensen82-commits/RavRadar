@@ -572,6 +572,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
           SUPABASE_BACKUP_SOURCE_WEATHER_RUN_ID: ${{ needs.admin-document-history.outputs.backup_source_weather_run_id }}
           SUPABASE_BACKUP_AUTOMATION: ${{ vars.RAVRADAR_SUPABASE_BACKUP_AUTOMATION }}
+          SUPABASE_BACKUP_EARLY_CAPTURE_OF: ${{ vars.RAVRADAR_SUPABASE_BACKUP_EARLY_CAPTURE_OF }}
           GITHUB_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -594,6 +595,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
           SUPABASE_BACKUP_SOURCE_WEATHER_RUN_ID: ${{ needs.admin-document-history.outputs.backup_source_weather_run_id }}
           SUPABASE_BACKUP_AUTOMATION: ${{ vars.RAVRADAR_SUPABASE_BACKUP_AUTOMATION }}
+          SUPABASE_BACKUP_EARLY_CAPTURE_OF: ${{ vars.RAVRADAR_SUPABASE_BACKUP_EARLY_CAPTURE_OF }}
           GITHUB_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
