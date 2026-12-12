@@ -93,14 +93,21 @@ export function sourceCommandsForChangedPaths(paths,{includeNativeEvidenceFixtur
   return [...commands];
 }
 
-export function isOnlyReleaseVersionChange(before,after,oldVersion,newVersion){
+export function isOnlyReleaseVersionChange(before,after,oldVersion,newVersion,relative){
   if(typeof before!=='string'||typeof after!=='string'
     ||before.includes('\0')||after.includes('\0')||before.includes('\uFFFD')||after.includes('\uFFFD')
     ||!/^4\.0\.(?:0|[1-9][0-9]*)$/.test(oldVersion??'')
     ||!/^4\.0\.(?:0|[1-9][0-9]*)$/.test(newVersion??'')
     ||oldVersion===newVersion||before===after)return false;
-  // Only literal v= cache parameters in static imports and asset tags. A
-  // version comparison, metadata value or other semver literal is real code.
+  // This generated provider label is checked by the fixed release-version
+  // check. A difference anywhere else in the weather job keeps its owners.
+  if(relative==='.github/workflows/reusable-weather-build.yml'){
+    const userAgent=/^([ \t]+WEATHER_USER_AGENT: "RavRadar\/)(4\.0\.\d+)( \(\$\{\{ github\.server_url \}\}\/\$\{\{ github\.repository \}\}\)"\r?)$/gm;
+    return before.replace(userAgent,(line,prefix,version,suffix)=>
+      version===oldVersion?prefix+newVersion+suffix:line)===after;
+  }
+  // Literal v= cache parameters in static imports and asset tags. A version
+  // comparison, metadata value or other semver literal is real code.
   const version=oldVersion.replaceAll('.','\\.');
   const query=new RegExp('([?&]v=)'+version+'(?=&|#|$)','g');
   const cacheUrl=url=>url.replace(query,(_,prefix)=>prefix+newVersion);
@@ -145,22 +152,23 @@ function changedSourcePaths(){
     '--no-textconv',base,head,'--']).split('\0');
   assert.equal(raw.pop(),'','SOURCE_DIFF_NUL_REQUIRED');
   assert.equal(raw.length%2,0,'SOURCE_DIFF_RAW_REQUIRED');
-  const paths=[];
+  const paths=[],sameMode=new Set();
   for(let i=0;i<raw.length;i+=2){
     const entry=/^:([0-7]{6}) ([0-7]{6}) [a-f0-9]{40} [a-f0-9]{40} ([AMD])$/.exec(raw[i]);
     assert(entry&&[entry[1],entry[2]].every(mode=>['000000','100644','100755'].includes(mode)),
       'SOURCE_DIFF_REGULAR_FILES_REQUIRED');
     paths.push(raw[i+1]);
+    if(entry[1]===entry[2])sameMode.add(raw[i+1]);
   }
   let oldVersion=null;
   try{oldVersion=JSON.parse(git(['show',base+':package.json'])).version;}catch{/* No version-only exemption. */}
   const newVersion=JSON.parse(fs.readFileSync('package.json','utf8')).version;
   const versionOnly=[];
   const selected=paths.filter(relative=>{
-    if(!/^[A-Za-z0-9_.\/-]+$/.test(relative))return true;
+    if(!sameMode.has(relative)||!/^[A-Za-z0-9_.\/-]+$/.test(relative))return true;
     try{
       const before=git(['show',base+':'+relative]),after=git(['show',head+':'+relative]);
-      if(isOnlyReleaseVersionChange(before,after,oldVersion,newVersion)){versionOnly.push(relative);return false;}
+      if(isOnlyReleaseVersionChange(before,after,oldVersion,newVersion,relative)){versionOnly.push(relative);return false;}
     }catch{/* Added/deleted/non-text remains an actual changed owner. */}
     return true;
   });

@@ -1,3 +1,7 @@
+## 12. december – versionsetiketten i den fulde kildekontrol
+
+Når den genererede afsenderetiket i den fælles vejrworkflow alene skifter mellem de to releaseversioner, kontrollerer den faste versionsprøve etiketten. Ændringer af filens Git-mode, andre workflowlinjer og andre workflows udvælger fortsat deres egne prøver. På den faktiske 4.0.606-diff ændrede planen sig fra 39 til 31 kommandoer. De otte ekstra kommandoer brugte tilsammen 4 minutter og 28 sekunder i den oprindelige kørsel. Det er en sammenligning af plan og tidligere måling. Kildekvitteringernes rå input og de særskilte model-, PostgreSQL- og produktionsdatakontroller ændres ikke. [Kildekontrol for 4.0.606](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48992882262)
+
 ## 12. december – læselige navne i zoneprognosen
 
 Den lokale 4.0.606-kandidat viser områdenavnet i kystdelens tekst, når dens navn er identisk med zonekoden. Den målrettede UI-prøve dækker Nibe Bredning vest og en kystdel med eget navn. Prognose, score og gemte kystdelnavne bevares. Offentlig udgivelse og kontrol af den almindelige zonevisning afventer.
@@ -35,6 +39,10 @@ Ved verificeret fravær i de private R2-pladser kan en ny databasebackup læse d
 ## 10. december – ét afgrænset genforsøg på læsning af kildebevis
 
 Den almindelige driftskontrol kan gentage ét faktisk fejlet GitHub-opslag pr. gennemgang ved en midlertidig forbindelsesfejl, timeout før svar eller HTTP 502, 503 og 504. Den nævner typen af opslag og en fast fejlkategori uden svarindhold. Begge kildekontroller og den samlede grænse på 64 faktiske kald og 60 sekunder pr. gennemgang gælder. Manglende, afviste eller ugyldige beviser stopper fortsat handlingen, med de eksisterende muligheder for faktisk fornyelse. Rettelsen er lokalt afprøvet. GitHub-kvalifikation og første driftsbrug afventer.
+
+## 12. december – læs den offentlige prognose, når Pages har synkroniseret filer
+
+Efter en bekræftet udgivelsesbestilling kan statusordet `finished_file_sync` starte den eksisterende læsning af det forseglede offentlige manifest. Kun samme manifest kan føres videre til den fulde offentlige kontrol. Statusordet giver ingen ret til annullering eller et nyt udgivelsesforsøg. Hvis manifestet stadig tilhører den foregående prognose, fortsætter den afgrænsede ventetid. Forløbet er afprøvet lokalt. [Den observerede Pages-status i #275](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/42367934653/job/128393078700#step:29:1)
 
 ## 10. december – frisk kørselsstatus før en Pages-bestilling
 
