@@ -232,6 +232,8 @@ export function planRawDmiCacheRotation({
 const ACTIVE_ACTIONS_STATES = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
 const LEGACY_WEATHER = '.github/workflows/update-and-deploy.yml';
 const ORDINARY_WEATHER = '.github/workflows/run-current-weather-once.yml';
+const ACCOUNT_AUTOMATION = '.github/workflows/process-due-account-erasures.yml';
+const ACCOUNT_AUTOMATION_ID = 433625860;
 const PRODUCTION_REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const FIXED_RAW_CACHE_WORKFLOWS = [
   'audit-saved-weather-inputs.yml',
@@ -252,6 +254,32 @@ function sameQueuedSourceValidation(queued, active) {
   const identity = ({status, updated_at, run_started_at, ...run}) => run;
   return queued.status === 'queued' && active.status === 'in_progress'
     && queued.path === PR_SOURCE_VALIDATION && isDeepStrictEqual(identity(queued), identity(active));
+}
+
+function waitingAccountRun(run, owner, sourceHead) {
+  const repoId = owner?.repository?.id;
+  return Number.isSafeInteger(repoId) && repoId > 0
+    && run.repository.id === repoId && run.head_repository?.id === repoId
+    && run.path === ACCOUNT_AUTOMATION && run.workflow_id === ACCOUNT_AUTOMATION_ID
+    && run.status === 'pending' && run.event === 'workflow_run' && run.run_attempt === 1
+    && run.head_branch === 'main' && run.head_sha === sourceHead;
+}
+
+async function confirmsAccountQueue(runs, repository, sourceHead, getJson) {
+  try {
+    const repo = '/repos/' + repository;
+    const [file, ...jobs] = await Promise.all([
+      getJson(repo + '/contents/' + ACCOUNT_AUTOMATION + '?ref=' + sourceHead),
+      ...runs.map(run => getJson(repo + '/actions/runs/' + run.id + '/attempts/1/jobs?per_page=1')),
+    ]);
+    if (file?.path !== ACCOUNT_AUTOMATION || file.type !== 'file' || file.encoding !== 'base64'
+        || typeof file.content !== 'string' || file.content.length > 32_768) return false;
+    const workflow = Buffer.from(file.content, 'base64').toString('utf8');
+    return /^concurrency:\r?\n  group: ravradar-weather-production-v2\r?\n  queue: max\r?\n  cancel-in-progress: false\r?\n\r?\njobs:/m.test(workflow)
+      && jobs.every(reply => reply?.total_count === 0 && Array.isArray(reply.jobs) && reply.jobs.length === 0);
+  } catch {
+    return false;
+  }
 }
 
 async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, getJson, reportCensus}) {
@@ -308,6 +336,7 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
     return hold('rotation-owner-unconfirmed');
   }
   const potentialLegacy = [];
+  const waitingAccounts = [];
   const independentRuns = await readCacheIndependentValidationRuns({
     runs: [...runs.values()],
     repository,
@@ -320,8 +349,15 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
       continue;
     }
     if (independentRuns.has(run.id)) continue;
+    if (waitingAccountRun(run, owner, sourceHead)) {
+      waitingAccounts.push(run);
+      continue;
+    }
     // Until a caller is positively known to be independent of this stock,
     // new workflows on main are also a reason to keep the existing copies.
+    return hold('possible-raw-reader-active-or-queued');
+  }
+  if (waitingAccounts.length && !await confirmsAccountQueue(waitingAccounts, repository, sourceHead, getJson)) {
     return hold('possible-raw-reader-active-or-queued');
   }
   const legacyJobs = await Promise.all(potentialLegacy.map(run =>

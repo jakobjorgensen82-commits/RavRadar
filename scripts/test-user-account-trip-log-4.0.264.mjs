@@ -1332,6 +1332,7 @@ async function fixture(options,work){
  const h={row:initial(options.initial),calls:[],posts:[],reads:0,failures:options.failures||0,authFailures:0,providerFailures:0,usedAttempts:new Set()};
  const env={SUPABASE_URL:'https://notice-fixture.supabase.co',SUPABASE_ANON_KEY:'synthetic-publishable',
   SUPABASE_SERVICE_ROLE_KEY:scheduleKey,RAVRADAR_RESEND_NOTICE_SEND_KEY:'re_synthetic_existing_key',
+  SUPABASE_SECRET_KEYS:JSON.stringify({default:scheduleKey}),
   ...(options.webhook ? {RAVRADAR_RESEND_NOTICE_WEBHOOK_SECRET:'whsec_'+Buffer.alloc(32,7).toString('base64')} : {})};
  const body=inactivityNoticeBody('synthetic@example.invalid',false);
  globalThis.Deno={env:{get:name=>env[name]}};

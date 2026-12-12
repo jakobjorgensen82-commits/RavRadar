@@ -2,6 +2,10 @@
 
 Den lokale 4.0.606-kandidat viser områdenavnet i kystdelens tekst, når dens navn er identisk med zonekoden. Den målrettede UI-prøve dækker Nibe Bredning vest og en kystdel med eget navn. Prognose, score og gemte kystdelnavne bevares. Offentlig udgivelse og kontrol af den almindelige zonevisning afventer.
 
+## 12. december – adgang for planlagte kontokald
+
+Varsling og slettepolitik blev aktiveret efter den verificerede ejerprøve. I den første planlagte kørsel afviste Supabase begge kald med HTTP 403. Kandidaten sammenligner den moderne nøgle med Supabases indbyggede standardnøgle og den ældre nøgle med den ældre tjenestenøgle. Kald med en forkert nøgle, et browser-origin eller en body afvises fortsat. GitHub skelner adgangsafvisning fra et ukendt udfald. Der er intet automatisk genforsøg ved adgangsfejl. Lokal målrettet prøve er bestået. Installation og det næste ordinære kontoforløb afventer. [Første planlagte kontokørsel](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48951753661)
+
 ## 11. december – forslag til omfordeling i det private R2-lager
 
 Den lokale kandidat flytter 300 MB fra administrationsarkivets lagerloft til det private vejrarkiv. Lofterne bliver 2,8 GB til vejr, 1,7 GB til administrationshistorik og 2 GB til databasebackup. De tre lofter summerer fortsat til 6,5 GB. Grundlaget er det ordinære forløb #497, hvor bevaring af checkpoint #429 krævede 2.688.234.925 bytes inklusive forudgående pladsreservationer. Ved det foreslåede loft er der 111.765.075 bytes tilbage ud over den beregnede reservation.
