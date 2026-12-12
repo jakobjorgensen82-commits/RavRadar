@@ -21,6 +21,19 @@ const expected=[
 ];
 assert.deepEqual(plan.remaining,expected);
 assert.equal(plan.preflight.length+plan.remaining.length+1,8);
+const handbookCommands = [
+  'node scripts/test-handbook-plain-language-4.0.70.mjs',
+  'node scripts/test-protected-handbook-merge-4.0.270.mjs',
+];
+const handbookPlan = buildSourceValidationPlan(scripts, sourceCommandsForChangedPaths(['docs/handbook/content.json']));
+assert.deepEqual(handbookPlan.preflight, [...plan.preflight, ...handbookCommands]);
+assert.ok(handbookCommands.every(command => !handbookPlan.remaining.includes(command)));
+const handbookFailedCalls = [];
+assert.equal(runSourceValidation(handbookPlan, { execute(command) {
+  handbookFailedCalls.push(command);
+  return command === handbookCommands[0] ? 1 : 0;
+}, log() {} }), 1);
+assert.deepEqual(handbookFailedCalls, handbookPlan.preflight);
 const sourcePlannerFiles=[
   'scripts/source-current-contract-plan.mjs',
   'scripts/source-impact-domain-inputs.mjs',
