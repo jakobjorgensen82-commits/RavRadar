@@ -773,6 +773,39 @@ test('an independently visible exact target ends acknowledged alias waiting with
   assert.equal(held.kind, 'HOLD'); assert.equal(moved.posts.length, 1); assert.equal(moved.cancels.length, 0);
 });
 
+test('finished file sync hands a visible exact target to verification without terminal or retry evidence', async () => {
+  let observations = 0, finalPublicReads = 0, delivery;
+  const server = fakeService({ statusSequence: ['deployment_queued', 'finished_file_sync'],
+    readPublicTarget: async () => { observations++; return seal.targetPublicManifestSha256; } });
+  const result = await publishSealedPagesWithRecovery({ seal, predecessorSha256: old,
+    submit: async (_seal, ordinal) => delivery = await server.deploy(ordinal),
+    readPublic: async () => { finalPublicReads++; return seal.targetPublicManifestSha256; },
+    revalidateWriter: async () => true, timeRemainingMs: () => MINIMUM_RECOVERY_WINDOW_MS,
+    pause: async () => {} });
+  assert.equal(result.kind, 'VERIFY_PUBLIC');
+  assert.equal(delivery.outcome, 'UNKNOWN');
+  assert.equal(delivery.code, 'EXACT_PUBLIC_TARGET_OBSERVED');
+  assert.equal(observations, 1); assert.equal(finalPublicReads, 1);
+  assert.equal(hasSealedPagesTerminalEvidence(delivery), false);
+  assert.equal(hasSealedPagesRetryEvidence(delivery), false);
+  assert.equal(server.posts.length, 1); assert.equal(server.cancels.length, 0);
+});
+
+test('finished file sync with the prior manifest cannot complete, cancel or retry the deployment', async () => {
+  let delivery;
+  const server = fakeService({ statusSequence: ['deployment_queued', 'finished_file_sync'],
+    statusReplyExtra: { status: 'finished_file_sync' }, cancellation: 'readback',
+    readPublicTarget: async () => old });
+  const result = await publishSealedPagesWithRecovery({ seal, predecessorSha256: old,
+    submit: async (_seal, ordinal) => delivery = await server.deploy(ordinal), readPublic: async () => old,
+    revalidateWriter: async () => true, timeRemainingMs: () => MINIMUM_RECOVERY_WINDOW_MS, pause: async () => {} });
+  assert.equal(result.kind, 'HOLD');
+  assert.equal(delivery.outcome, 'UNKNOWN'); assert.equal(delivery.code, 'STATUS_VALUE_UNPROVED');
+  assert.equal(hasSealedPagesTerminalEvidence(delivery), false);
+  assert.equal(hasSealedPagesRetryEvidence(delivery), false);
+  assert.equal(server.posts.length, 1); assert.equal(server.cancels.length, 0);
+});
+
 test('older same-SHA public artifacts and unavailable observations preserve bounded alias HOLD', async () => {
   const newerSeal = { ...seal, artifactId: seal.artifactId + 1, targetPublicManifestSha256: '9'.repeat(64) };
   for (const observation of [seal.targetPublicManifestSha256, true, null, 'throws']) {
