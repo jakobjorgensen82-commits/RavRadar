@@ -9,7 +9,7 @@
       "chapter": "89.363",
       "title": "Navne på kystdele i zoneprognosen",
       "summary": "Zonepanelet viser områdenavnet, når en kystdels gemte navn er zonekoden.",
-      "body": "<p>Når en kystdel har zonekoden som gemt navn, viser zonepanelet det kendte områdenavn. Ved Nibe Bredning vest står områdenavnet også ud for den lokale kystdel. Kystdele med egne navne vises fortsat med deres egne navne.</p>"
+      "body": "<div class=\"reader-guide\"><p>Se navnet på den lokale kystdel i zoneprognosen.</p></div><p>Når en kystdel har zonekoden som gemt navn, viser zonepanelet det kendte områdenavn. Ved Nibe Bredning vest står områdenavnet også ud for den lokale kystdel. Kystdele med egne navne vises fortsat med deres egne navne.</p>"
     },
     {
       "id": "baltic-current-605",
