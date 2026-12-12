@@ -792,7 +792,9 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
             self.assertIn('WEATHER_PROVIDER_CGROUP_CLOSED', result.stdout)
             self.assertFalse((root / CLAIM).exists())
-            line, = output.read_text('ascii').splitlines()
+            lines = output.read_text('ascii').splitlines()
+            self.assertEqual(len(lines), 1, result.stdout)
+            line, = lines
             return result.returncode, line
 
         failed, closure = run_controller('open-meteo', ['--', '--at', 'fixture',
@@ -868,7 +870,11 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         self.assertEqual(libc.prctl(37, ctypes.addressof(previous), 0, 0, 0), 0)
         self.assertEqual(libc.prctl(36, 1, 0, 0, 0), 0)
         temp_parent = Path(tempfile.gettempdir()).resolve()
-        root = Path(tempfile.mkdtemp(prefix='rr-owned-sdk-save-', dir=temp_parent)).resolve()
+        fixture_root = Path(tempfile.mkdtemp(prefix='rr-owned-sdk-save-', dir=temp_parent)).resolve()
+        root = fixture_root / 'workspace' if controlled_terminal_chain else fixture_root
+        if controlled_terminal_chain:
+            root.mkdir()
+        sdk_temp = fixture_root / 'sdk-temp'
         parent = server = downloader = None
         fds, observed, logs, calls = {}, {}, [], []
         fixture_unit = None
@@ -890,7 +896,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         # authenticated SAVE, GCM result or proof of the upstream seal caller.
         own_cipher = b'own opaque synthetic encrypted-progress transport bytes\\n'
         staged_cipher = None
-        stage_root = root / 'sdk-temp' / 'ravradar-terminal-weather-progress-17-1'
+        stage_root = sdk_temp / 'ravradar-terminal-weather-progress-17-1'
         restore_root = root / 'normal-restore-workspace'
         cipher_identity = None
         stage_identity = None
@@ -935,7 +941,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                      if arg.startswith(b'--unit='))
             case.assertRegex(unit, r'^rr-weather-provider-[a-z0-9_]{8}\.service$')
             if lease_wait is None:
-                scope = root / 'sdk-temp' / unit.removesuffix('.service')
+                scope = sdk_temp / unit.removesuffix('.service')
                 case.assertEqual(scope.resolve(strict=True), scope)
                 case.assertEqual(stat.S_IMODE(scope.stat().st_mode), 0o700)
             else:
@@ -1304,7 +1310,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 (root / cipher_path).write_bytes(own_cipher)
                 value = (root / cipher_path).lstat()
                 cipher_identity = (value.st_dev, value.st_ino)
-            (root / 'sdk-temp').mkdir()
+            sdk_temp.mkdir()
             output = root / 'action-output'
             output.write_bytes(b'')
             server = Transport(('127.0.0.1', 0), Handler)
@@ -1316,7 +1322,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 'GITHUB_REF': 'refs/heads/main', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
                 'GITHUB_RUN_ID': '17', 'GITHUB_RUN_ATTEMPT': '1', 'RUNNER_OS': 'Linux',
                 'GITHUB_SERVER_URL': 'https://github.com', 'ACTIONS_CACHE_SERVICE_V2': '1',
-                'GITHUB_WORKSPACE': str(root), 'RUNNER_TEMP': str(root / 'sdk-temp'),
+                'GITHUB_WORKSPACE': str(root), 'RUNNER_TEMP': str(sdk_temp),
                 'ACTIONS_RESULTS_URL': f'http://127.0.0.1:{server.server_port}',
                 'ACTIONS_RUNTIME_TOKEN': 'own-synthetic-token', 'GITHUB_OUTPUT': str(output)})
             for name in ('stdout', 'stderr'):
@@ -1472,7 +1478,7 @@ console.log(result.sha256);
                 self.assertEqual(diagnostics, b'' if archive_capacity_skipped else (
                     b'DMI_RAW_SAVE_REFUSED\nDMI_RAW_SAVE_DIAGNOSTIC ' + archive_refusal))
                 self.assertFalse((root / CLAIM).exists())
-                self.assertFalse(any((root / 'sdk-temp').glob('rr-dmi-raw-archive-*')))
+                self.assertFalse(any(sdk_temp.glob('rr-dmi-raw-archive-*')))
                 self.assertEqual(raw.read_bytes(), own_raw)
                 no_children()
                 return
@@ -1606,8 +1612,8 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                 b'DMI_RAW_SAVE_DIAGNOSTIC stage=API reason=DMI_RAW_SAVE_API_FAILED\n'))
             self.assertEqual(raw.read_bytes(), own_raw)
             self.assertFalse(any(p.name in {'cache.tgz', 'cache.tzst'}
-                                 for p in (root / 'sdk-temp').rglob('*')), 'SDK archive still present')
-            self.assertFalse(any((root / 'sdk-temp').glob('rr-dmi-raw-archive-*')))
+                                 for p in sdk_temp.rglob('*')), 'SDK archive still present')
+            self.assertFalse(any(sdk_temp.glob('rr-dmi-raw-archive-*')))
         finally:
             primary = sys.exc_info()[1]
             signal.setitimer(signal.ITIMER_REAL, CLEANUP_SECONDS)
@@ -1644,10 +1650,10 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                 self.assertEqual(libc.prctl(36, previous.value, 0, 0, 0), 0)
                 if staged_roundtrip and parent is not None:
                     assert_managed_closed()
-                self.assertEqual(root.parent, temp_parent)
-                self.assertTrue(root.name.startswith('rr-owned-sdk-save-'))
-                shutil.rmtree(root)
-                self.assertFalse(root.exists())
+                self.assertEqual(fixture_root.parent, temp_parent)
+                self.assertTrue(fixture_root.name.startswith('rr-owned-sdk-save-'))
+                shutil.rmtree(fixture_root)
+                self.assertFalse(fixture_root.exists())
             except BaseException as cleanup_error:
                 if primary is None:
                     raise
