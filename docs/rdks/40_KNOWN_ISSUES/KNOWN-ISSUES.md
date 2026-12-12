@@ -1,3 +1,7 @@
+## 12. december – zonekoden vises som kystdelens navn ved Nibe
+
+I den offentlige 4.0.605 står DK-B05-20 i den lokale prognosetekst. Zonen har én kystdel, hvis gemte navn er zonekoden. 4.0.606-kandidaten bruger områdenavnet, når det viste navn er identisk med zonekoden. Den offentlige kontrol af rettelsen afventer.
+
 ## 12. december – første planlagte kontokald blev afvist
 
 GitHub #39 nåede Supabase med begge planlagte kald kl. 12.27 dansk tid. Begge fik HTTP 403. Aktivitetsregistreringen bestod i samme kørsel. Den efterfølgende vagt sprang dagens kontokald over efter den eksisterende kontrol mod gentaget skrivning. Rettelsen er først verificeret, når begge kontokald gennemføres ved næste ordinære, kvalificerede planstart. [Kontokørsel #39](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48951753661)
