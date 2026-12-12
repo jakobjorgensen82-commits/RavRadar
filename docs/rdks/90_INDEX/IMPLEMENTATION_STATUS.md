@@ -40,6 +40,10 @@ Ved verificeret fravær i de private R2-pladser kan en ny databasebackup læse d
 
 Den almindelige driftskontrol kan gentage ét faktisk fejlet GitHub-opslag pr. gennemgang ved en midlertidig forbindelsesfejl, timeout før svar eller HTTP 502, 503 og 504. Den nævner typen af opslag og en fast fejlkategori uden svarindhold. Begge kildekontroller og den samlede grænse på 64 faktiske kald og 60 sekunder pr. gennemgang gælder. Manglende, afviste eller ugyldige beviser stopper fortsat handlingen, med de eksisterende muligheder for faktisk fornyelse. Rettelsen er lokalt afprøvet. GitHub-kvalifikation og første driftsbrug afventer.
 
+## 12. december – læs den offentlige prognose, når Pages har synkroniseret filer
+
+Efter en bekræftet udgivelsesbestilling kan statusordet `finished_file_sync` starte den eksisterende læsning af det forseglede offentlige manifest. Kun samme manifest kan føres videre til den fulde offentlige kontrol. Statusordet giver ingen ret til annullering eller et nyt udgivelsesforsøg. Hvis manifestet stadig tilhører den foregående prognose, fortsætter den afgrænsede ventetid. Forløbet er afprøvet lokalt. [Den observerede Pages-status i #275](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/42367934653/job/128393078700#step:29:1)
+
 ## 10. december – frisk kørselsstatus før en Pages-bestilling
 
 Hvis GitHub viser en midlertidig ventestatus for den præcise, godkendte kørsel, læser RavRadar status igen efter ét og ved behov yderligere to sekunder. Kun et friskt svar med aktiv status kan føre videre til den eksisterende reservation og udgivelseskontrol. Forkert kørsel, gren, commit, forsøg eller workflow afvises straks. Loggen viser ved et nyt stop, om felterne afveg, om kørslen var afsluttet, eller om ventestatus fortsatte. En målrettet prøve af den normale kaldesti består lokalt. Samlet kildekontrol og almindelig produktionsverifikation afventer.

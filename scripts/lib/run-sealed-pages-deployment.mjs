@@ -294,7 +294,11 @@ async function executeSealedPagesDeployment({
       if (decision.outcome === 'UNKNOWN' && decision.code !== 'STATUS_SHARED_ALIAS_UNPROVED'
         && !awaitingKnownStatus)
         return unknown(decision.code);
-      if (decision.code === 'STATUS_SHARED_ALIAS_UNPROVED' && readPublicTarget
+      // GitHub has reported file sync complete while the deployment status
+      // was still inconclusive. Observe the public bytes without upgrading
+      // that status to PENDING or granting cancellation or retry authority.
+      const filesSynced = awaitingKnownStatus && response.data.status === 'finished_file_sync';
+      if ((decision.code === 'STATUS_SHARED_ALIAS_UNPROVED' || filesSynced) && readPublicTarget
         && clock() >= nextPublicObservationMs && clock() + requestTimeoutMs <= deadline) {
         nextPublicObservationMs = clock() + publicObservationIntervalMs;
         try {
