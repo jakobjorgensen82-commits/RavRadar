@@ -190,4 +190,15 @@ for(const before of [
   'import x from "a?v=4.0.600";\nconst minimumVersion="4.0.600";',
   'import x from "a?v=4.0.600-extra";',
 ])assert.equal(isOnlyReleaseVersionChange(before,before.replaceAll('4.0.600','4.0.601'),'4.0.600','4.0.601'),false);
+const weatherWorkflow = '.github/workflows/reusable-weather-build.yml';
+const weatherUserAgent = '          WEATHER_USER_AGENT: "RavRadar/4.0.600 (${{ github.server_url }}/${{ github.repository }})"';
+const beforeWeatherRelease = weatherUserAgent + '\r\n        timeout-minutes: 80\r\n' + weatherUserAgent;
+const afterWeatherRelease = beforeWeatherRelease.replaceAll('4.0.600', '4.0.601');
+assert.equal(isOnlyReleaseVersionChange(beforeWeatherRelease,afterWeatherRelease,'4.0.600','4.0.601',weatherWorkflow),true);
+assert.equal(isOnlyReleaseVersionChange(beforeWeatherRelease,afterWeatherRelease,'4.0.600','4.0.601','.github/workflows/validate-copernicus-current-pilot.yml'),false);
+for(const changedWeatherWorkflow of [
+  afterWeatherRelease.replace('timeout-minutes: 80', 'timeout-minutes: 90'),
+  afterWeatherRelease.replace('github.repository', 'github.repository_owner'),
+  afterWeatherRelease.replace('4.0.601', '4.0.600'),
+])assert.equal(isOnlyReleaseVersionChange(beforeWeatherRelease,changedWeatherWorkflow,'4.0.600','4.0.601',weatherWorkflow),false);
 console.log('Current source driver: eight fixed commands, actual changed natural owners, unique execution, red preconditions and failures preserved; historical and SQL proof not claimed.');

@@ -1,3 +1,7 @@
+## 12. december – versionsetiketten i den fulde kildekontrol
+
+Når den genererede afsenderetiket i den fælles vejrworkflow alene skifter mellem de to releaseversioner, kontrollerer den faste versionsprøve etiketten. Ændringer af filens Git-mode, andre workflowlinjer og andre workflows udvælger fortsat deres egne prøver. På den faktiske 4.0.606-diff ændrede planen sig fra 39 til 31 kommandoer. De otte ekstra kommandoer brugte tilsammen 4 minutter og 28 sekunder i den oprindelige kørsel. Det er en sammenligning af plan og tidligere måling. Kildekvitteringernes rå input og de særskilte model-, PostgreSQL- og produktionsdatakontroller ændres ikke. [Kildekontrol for 4.0.606](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48992882262)
+
 ## 12. december – læselige navne i zoneprognosen
 
 Den lokale 4.0.606-kandidat viser områdenavnet i kystdelens tekst, når dens navn er identisk med zonekoden. Den målrettede UI-prøve dækker Nibe Bredning vest og en kystdel med eget navn. Prognose, score og gemte kystdelnavne bevares. Offentlig udgivelse og kontrol af den almindelige zonevisning afventer.
