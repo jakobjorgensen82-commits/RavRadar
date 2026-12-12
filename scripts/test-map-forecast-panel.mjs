@@ -12,6 +12,24 @@ const result={available:true,score:72,level:'fair',time,
 const zone={id:'synthetic-only',name:'Syntetisk område',region:'Lokal prøve'};
 const weather={time,windSpeedMps:6,windDirectionDeg:90,waterLevelCm:47,waterLevelTrendCm3h:-16};
 const forecast={hourly:[weather]};
+test('zone panels display the existing zone name for an id-only coastal part',()=>{
+  const nibe={id:'DK-B05-20',name:'Nibe Bredning vest',region:'Limfjorden'};
+  const panel={innerHTML:''};
+  const preview={innerHTML:''};
+  const localResult={...result,localPartName:nibe.id,localCoverageSummary:{
+    kind:'single-part',parts:[{name:nibe.id,score:result.score}],
+  }};
+  const displayContext={scope:'local',partName:nibe.id,time};
+  showZoneInfo(panel,nibe,localResult,weather,'waders',{displayContext});
+  showZoneMapPreview(preview,nibe,localResult,weather,'waders',{displayContext});
+  for(const view of [panel,preview]){
+    assert.match(view.innerHTML,/<b>[^<]+<\/b> Nibe Bredning vest · /);
+    assert.doesNotMatch(view.innerHTML,/DK-B05-20/);
+  }
+  showZoneMapPreview(preview,nibe,localResult,weather,'waders',{displayContext:{...displayContext,partName:'Nørholm'}});
+  assert.match(preview.innerHTML,/<b>[^<]+<\/b> Nørholm · /);
+});
+
 test('selected-hour panel retains the same full forecast and water-level panels as Now',t=>{
   // The synthetic forecast must belong to the test's date, not the CI host's
   // moving Danish day. Keep the normal renderer's real expiry rule unchanged.

@@ -1,3 +1,7 @@
+## 12. december 2026 — læselige kystdelnavne klargjort til 4.0.606
+
+I Nibe Bredning vest bruger den gemte kystdel zonekoden som navn. Den lokale visningsrettelse bruger det eksisterende områdenavn i kystdelteksten. Kystdele med egne navne beholder deres navne. Geodata følger releaseversionen via topfeltet. Den ordinære kvalifikation og offentlig udgivelse afventer.
+
 ## 7. december 2026 — strømserien for Østersøen klargjort til 4.0.605
 
 RavRadar kan fortsætte fra det gemte 4.0.604-checkpoint ved skift til nye strømsvar fra Copernicus. Versionssynkronisering, genlæsning af ældre tilstand og den afgrænsede installationsplan er gennemført i en isoleret prøve. GitHub-kvalifikation og faktisk offentlig virkning afventer. De aftalte stop for arbejdet med ydertimer og assistentudvidelser gælder fortsat.

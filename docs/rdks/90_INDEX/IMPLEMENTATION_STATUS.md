@@ -1,3 +1,7 @@
+## 12. december – læselige navne i zoneprognosen
+
+Den lokale 4.0.606-kandidat viser områdenavnet i kystdelens tekst, når dens navn er identisk med zonekoden. Den målrettede UI-prøve dækker Nibe Bredning vest og en kystdel med eget navn. Prognose, score og gemte kystdelnavne bevares. Offentlig udgivelse og kontrol af den almindelige zonevisning afventer.
+
 ## 12. december – adgang for planlagte kontokald
 
 Varsling og slettepolitik blev aktiveret efter den verificerede ejerprøve. I den første planlagte kørsel afviste Supabase begge kald med HTTP 403. Kandidaten sammenligner den moderne nøgle med Supabases indbyggede standardnøgle og den ældre nøgle med den ældre tjenestenøgle. Kald med en forkert nøgle, et browser-origin eller en body afvises fortsat. GitHub skelner adgangsafvisning fra et ukendt udfald. Der er intet automatisk genforsøg ved adgangsfejl. Lokal målrettet prøve er bestået. Installation og det næste ordinære kontoforløb afventer. [Første planlagte kontokørsel](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48951753661)
