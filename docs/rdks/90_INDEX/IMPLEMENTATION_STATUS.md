@@ -1,3 +1,7 @@
+## 12. december – tidlig prøve af automatisk databasebackup
+
+En afgrænset ejeranmodning kan fremrykke én backup via den almindelige automatiske vedligeholdelse. Den gælder kun den navngivne eksisterende backup og det præcise godkendte vindue efter en verificeret vejrudgivelse. Gendannelse og afklaret oprydning har stadig forrang, og plads, kilde, adgang og tid til næste vejrstart kontrolleres før optagelse. Den nuværende kopi bevares. En ny kopis identitet eller skift til det næste vindue udløber anmodningen. Den daglige kontrol og det almindelige syvdøgnsinterval består. Lokal prøve først, derefter GitHub-kvalifikation og faktisk optagelse i drift.
+
 ## 12. december – versionsetiketten i den fulde kildekontrol
 
 Når den genererede afsenderetiket i den fælles vejrworkflow alene skifter mellem de to releaseversioner, kontrollerer den faste versionsprøve etiketten. Ændringer af filens Git-mode, andre workflowlinjer og andre workflows udvælger fortsat deres egne prøver. På den faktiske 4.0.606-diff ændrede planen sig fra 39 til 31 kommandoer. De otte ekstra kommandoer brugte tilsammen 4 minutter og 28 sekunder i den oprindelige kørsel. Det er en sammenligning af plan og tidligere måling. Kildekvitteringernes rå input og de særskilte model-, PostgreSQL- og produktionsdatakontroller ændres ikke. [Kildekontrol for 4.0.606](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48992882262)

@@ -364,6 +364,51 @@ test('normal coordinator is disabled before IO, restores before rotation and cap
   await assert.rejects(()=>runAutonomousDatabaseBackup({phase:'execute'},{...dependencies,rotate:async()=>({status:'DATABASE_BACKUP_ROTATION_RETAINS_ALL_NO_VERIFIED_RESERVE'})}),
     {code:'DATABASE_BACKUP_RETENTION_NOT_SETTLED'});assert.equal(captures,1);
 });
+test('the normal automatic caller can capture early only for one archive and one qualified weather window', async () => {
+  const clock=Date.parse('2026-12-13T03:40:00Z'), nextWeatherSlot='2026-12-13T04:19:00.000Z';
+  const current={indexSha256:index,remoteIndexAuthenticated:true,completedAt:new Date(clock-48*60*60_000).toISOString(),
+    context:{runId:'90'},restoreVerified:true,rotationPending:false,rotationHeld:false,usedBytes:78_000_000};
+  const calls=[];
+  const dependencies={env:{...env,SUPABASE_BACKUP_EARLY_CAPTURE_OF:'90@'+nextWeatherSlot},now:()=>clock,
+    verifyTrigger:()=>({proceed:true,nextWeatherSlot}),requireSettled:()=>{},inspectCurrent:async()=>current,
+    runHosted:options=>{calls.push(options);return {archiveWrittenThisOperation:true,centralLocatorVerified:true};}};
+  const workflow=readWorkflow('maintain-admin-document-history.yml');
+  assert.equal((workflow.match(/SUPABASE_BACKUP_EARLY_CAPTURE_OF: \$\{\{ vars\.RAVRADAR_SUPABASE_BACKUP_EARLY_CAPTURE_OF \}\}/g)??[]).length,2);
+  for (const requested of ['', '91@'+nextWeatherSlot, '90@2026-12-13T08:19:00.000Z']) {
+    const result=await runAutonomousDatabaseBackup({phase:'execute'},{
+      ...dependencies,env:{...dependencies.env,SUPABASE_BACKUP_EARLY_CAPTURE_OF:requested},
+    });
+    assert.equal(result.status,'DATABASE_BACKUP_SKIPPED_NOT_DUE');
+  }
+  for(const [archive,expected] of [
+    [{...current,restoreVerified:false},'restore'], [{...current,rotationPending:true},'rotate'],
+  ]) {
+    const plan=await runAutonomousDatabaseBackup({phase:'plan'},{...dependencies,inspectCurrent:async()=>archive});
+    assert.equal(plan.action,expected);
+    assert.equal(plan.earlyCapture,undefined);
+  }
+  const missed=await runAutonomousDatabaseBackup({phase:'execute'},{
+    ...dependencies,verifyTrigger:()=>({proceed:false,nextWeatherSlot}),
+  });
+  assert.equal(missed.privateAccessStarted,false);
+  await assert.rejects(()=>runAutonomousDatabaseBackup({phase:'execute'},{
+    ...dependencies,inspectCurrent:async()=>({...current,usedBytes:1_900_000_000}),
+  }),{code:'R2_CAPTURE_HEADROOM'});
+  assert.equal(calls.filter(item=>item.phase==='execute').length,0);
+  const plan=await runAutonomousDatabaseBackup({phase:'plan'},dependencies);
+  assert.equal(plan.action,'capture');
+  assert.equal(plan.earlyCapture,true);
+  const actual=await runAutonomousDatabaseBackup({phase:'execute'},dependencies);
+  assert.equal(actual.earlyCapture,true);
+  assert.equal(actual.archiveWrittenThisOperation,true);
+  assert.equal(actual.centralLocatorVerified,true);
+  assert.equal(actual.fullDatabaseBackupVerified,false);
+  assert.deepEqual(calls.filter(item=>item.phase==='execute'),[{phase:'execute',automatic:true}]);
+  current.context.runId='91';
+  const completed=await runAutonomousDatabaseBackup({phase:'plan'},dependencies);
+  assert.equal(completed.status,'DATABASE_BACKUP_SKIPPED_NOT_DUE');
+});
+
 test('fixed normal restore child uses the original CLI and excludes unrelated credentials from its environment',()=>{
   const at={...env,RESTORE_ARCHIVE_INDEX_COMMITMENT:'rr-supabase-restore-v1:'+databaseRestoreCommitment(index),
     SUPABASE_SERVICE_ROLE_KEY:'synthetic-master',RAVRADAR_R2_SECRET_ACCESS_KEY:'synthetic-r2',

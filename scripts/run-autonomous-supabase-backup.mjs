@@ -82,15 +82,20 @@ export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies
     : {};
   if(current.rotationHeld)return {status:'DATABASE_BACKUP_RETENTION_HELD',proceed:false,
     privateAccessStarted:true,retentionReady:false,freeReady:false,...measuredPlanStock};
+  // An owner-requested early capture applies to one existing archive in one
+  // verified weather gap. A new archive or a later window makes it inapplicable.
+  const earlyCapture = age < DATABASE_BACKUP_INTERVAL_MS && current.context?.runId && trigger.nextWeatherSlot
+    && env.SUPABASE_BACKUP_EARLY_CAPTURE_OF === current.context.runId + '@' + trigger.nextWeatherSlot;
   // Do not create another generation while restore or retirement is unsettled.
   // Capture, restore and rotation each use a separate normal weather gap.
   const action=current.restoreVerified===false?'restore':current.rotationPending?'rotate'
-    :age>=DATABASE_BACKUP_INTERVAL_MS?'capture':null;
+    :age>=DATABASE_BACKUP_INTERVAL_MS||earlyCapture?'capture':null;
+  const qualification = action === 'capture' && earlyCapture ? { earlyCapture: true } : {};
   if(!action)return {status:'DATABASE_BACKUP_SKIPPED_NOT_DUE',proceed:false,privateAccessStarted:true,...measuredPlanStock};
   if(action==='capture')need(Number.isSafeInteger(current.usedBytes)&&current.usedBytes>=0
     &&current.usedBytes+DB_BACKUP_CAPTURE_RESERVATION_BYTES<=DB_REMOTE_BACKUP_POLICY.maximumBucketBytes,
     'R2_CAPTURE_HEADROOM');
-  if(phase==='plan')return {status:'DATABASE_BACKUP_MAINTENANCE_DUE',action,proceed:true,privateAccessStarted:true,...measuredPlanStock};
+  if(phase==='plan')return {status:'DATABASE_BACKUP_MAINTENANCE_DUE',action,proceed:true,privateAccessStarted:true,...measuredPlanStock,...qualification};
   if(action==='restore'){
     const restoreEnv={...env,RESTORE_ARCHIVE_INDEX_COMMITMENT:'rr-supabase-restore-v1:'+databaseRestoreCommitment(current.indexSha256),
       RESTORE_ARCHIVE_CONFIRMATION:'RESTORE-PRIVATE-ARCHIVE-IN-ISOLATED-LOCAL-POSTGRES'};
@@ -123,7 +128,7 @@ export async function runAutonomousDatabaseBackup({phase='plan'}={},dependencies
   const captured=(dependencies.runHosted??runHostedSupabaseBackup)({phase:'execute',automatic:true},own);
   return {status:'DATABASE_BACKUP_WEEKLY_CAPTURE_CREATED_RESTORE_PENDING',action,proceed:true,
     archiveWrittenThisOperation:captured.archiveWrittenThisOperation,centralLocatorVerified:captured.centralLocatorVerified,
-    fullDatabaseBackupVerified:false,freeReady:false,automaticRetry:false};
+    fullDatabaseBackupVerified:false,freeReady:false,automaticRetry:false,...qualification};
 }
 const backupPlanOutcomes = Object.freeze({
   DATABASE_BACKUP_AUTOMATION_DISABLED: 'disabled',
