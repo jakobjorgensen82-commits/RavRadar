@@ -14,10 +14,10 @@ export const ADMIN_HISTORY_POLICY=Object.freeze({
   preparedKey:'admin-document-history-prepared-generation',
   unresolvedKey:'admin-document-history-unresolved-preparation',
   bucket:'ravradar-admin-history-archive',weatherBucket:'ravradar-private-production-runtime',
-  maximumBucketBytes:2_000_000_000,maximumObjectBytes:50_000_000,
+  maximumBucketBytes:1_700_000_000,maximumObjectBytes:50_000_000,
   maximumRowBytes:32_000_000,maximumChunkRawBytes:16_000_000,
   maximumRowsPerKey:1_000,maximumPruneRows:600,maximumOperationMs:20*60_000,
-  maximumAdminDecodedBytes:2_000_000_000,maximumArchiveRawBytes:2_000_000_000,
+  maximumAdminDecodedBytes:2_000_000_000,maximumArchiveRawBytes:2_000_000_000,maximumR2ReadBytes:2_000_000_000,
 });
 // Only an explicit, qualified transition enables this rule. Existing V2
 // originals are legacy; ten NEW versions per exact key may subsequently expire.
@@ -155,13 +155,13 @@ function clients({env,fetchImpl,resolveUnknownWrites=false}){
       if(anonymousRange)return response; // Typed adapter owns the error bound and non-400 cancellation.
       if(state.inventory&&r2&&method==='GET'&&u.pathname==='/'+P.bucket&&u.searchParams.get('list-type')==='2'){
         const parts=[];let bytes=0;for await(const b of response.body||[]){bytes+=b.length;state.r2ReadBytes+=b.length;
-          need(bytes<=2_000_000&&state.r2ReadBytes<=P.maximumBucketBytes,'R2_READ_OPERATION_BOUND');parts.push(b);}
+          need(bytes<=2_000_000&&state.r2ReadBytes<=P.maximumR2ReadBytes,'R2_READ_OPERATION_BOUND');parts.push(b);}
         const body=Buffer.concat(parts);state.inventory.listBytes+=body.length;
         need(state.inventory.listBytes<=RETENTION.maximumInventoryBytes,'RETENTION_LIST_BYTES');
         if(response.status===200)collectRetentionListing(state.inventory,body);
         return new Response(body,{status:response.status,headers:response.headers});
       }
-      if(method==='GET'&&response.body){const body=response.body.pipeThrough(new TransformStream({transform(chunk,controller){state.r2ReadBytes+=chunk.length;if(state.r2ReadBytes>P.maximumBucketBytes){state.guardFailure='R2_READ_OPERATION_BOUND';fail(state.guardFailure);}controller.enqueue(chunk);}}));return new Response(body,{status:response.status,headers:response.headers});}
+      if(method==='GET'&&response.body){const body=response.body.pipeThrough(new TransformStream({transform(chunk,controller){state.r2ReadBytes+=chunk.length;if(state.r2ReadBytes>P.maximumR2ReadBytes){state.guardFailure='R2_READ_OPERATION_BOUND';fail(state.guardFailure);}controller.enqueue(chunk);}}));return new Response(body,{status:response.status,headers:response.headers});}
       return response;
     }catch(error){if(mutation)state.unknownWrite=true;
       if(['ADMIN_RESPONSE_BOUND','ADMIN_CONTENT_LENGTH','ADMIN_OPERATION_BYTE_BUDGET'].includes(error.code))state.guardFailure=error.code;throw error;}

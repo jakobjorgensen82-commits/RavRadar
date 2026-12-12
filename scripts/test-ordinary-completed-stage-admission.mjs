@@ -141,7 +141,7 @@ export async function assertNormalStagePublication(t) {
     await fs.readFile(path.join(rebuilt, 'manifest.json')), 'Whole rebuilt B, not a subset.');
   assert.deepEqual(await fs.readFile(cipher), originalCipher, 'Original GCM/AAD remains unchanged.');
   const parentReceipt = { parentPin: pin.pin, parentDescriptor: pin.descriptor };
-  let virtualUsed = 2_050_000_001;
+  let virtualUsed = 2_350_000_001;
   const r2Calls = [];
   const reservations = new WeakMap();
   const reservationPath = 'operational-evidence/weather-archive-upload/v1.json';
@@ -359,7 +359,7 @@ export async function assertNormalStagePublication(t) {
   const other = await create(target, 'unrelated-archive');
   const different = { ...normalPublication, bundlePath: other };
   const stock = virtualUsed;
-  virtualUsed = 2_500_000_000 - 100_000_000 - 350_000_000 - 16_384 - 16_384;
+  virtualUsed = 2_800_000_000 - 100_000_000 - 350_000_000 - 16_384 - 16_384;
   const tooFull = [];
   await assert.rejects(publishOn(lateArchive, tooFull, {}, different),
     error => error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
@@ -456,7 +456,7 @@ export async function assertNormalStagePublication(t) {
   reservations.set(alternateWinner, reservations.get(late));
   alternateWinner.objects.set(knownArchive.path, Buffer.from(late.objects.get(knownArchive.path)));
   const priorStock = virtualUsed;
-  virtualUsed = 2_500_000_000 - 100_000_000 - 350_000_000 - 16_384 - 16_384;
+  virtualUsed = 2_800_000_000 - 100_000_000 - 350_000_000 - 16_384 - 16_384;
   const alternate = await publishOn(alternateWinner, [], {}, different);
   virtualUsed = priorStock;
   assert.equal(alternate.published, true,

@@ -185,13 +185,13 @@ for(const headers of [{'content-type':'text/plain'},{'content-type':'application
 console.log('Private EU R2 object, immutability, typed bounded read denial, legacy status and quota ceiling: passed.');
 
 test('weather publication has one internal weather-only budget and no override route', () => {
-  assert.deepEqual(PRIVATE_WEATHER_PUBLICATION_POLICY, { bucketCeilingBytes: 2_500_000_000, reserveBytes: 100_000_000 });
+  assert.deepEqual(PRIVATE_WEATHER_PUBLICATION_POLICY, { bucketCeilingBytes: 2_800_000_000, reserveBytes: 100_000_000 });
   assert(Object.isFrozen(PRIVATE_WEATHER_PUBLICATION_POLICY));
   for (const policy of [null, {}, { bucketCeilingBytes: null, reserveBytes: 100_000_000 },
-    { bucketCeilingBytes: 2_500_000_000.5, reserveBytes: 100_000_000 },
+    { bucketCeilingBytes: 2_800_000_000.5, reserveBytes: 100_000_000 },
     { bucketCeilingBytes: 3_000_000_001, reserveBytes: 100_000_000 },
     { bucketCeilingBytes: 400_000_000, reserveBytes: 100_000_000 },
-    { bucketCeilingBytes: 2_500_000_000, reserveBytes: -1 },
+    { bucketCeilingBytes: 2_800_000_000, reserveBytes: -1 },
     { ...PRIVATE_WEATHER_PUBLICATION_POLICY, extra: true }]) {
     assert.throws(() => assertPrivateWeatherPublicationPolicy(policy), { code: 'PRIVATE_WEATHER_PUBLICATION_POLICY_INVALID' });
   }
@@ -254,7 +254,7 @@ test('weather publication admits the whole generation before first PUT and keeps
       secretAccessKey: 'synthetic-secret', fetchImpl, now: () => new Date('2026-11-14T00:00:00Z'), delayImpl: async () => {} });
     return { storage, observed, puts: () => puts };
   };
-  for (const used of [1_734_856_529, 2_050_000_000]) {
+  for (const used of [1_734_856_529, 2_350_000_000]) {
     const probe = make({ used });
     assert.deepEqual(await probe.storage.uploadImmutable(objectPath, object), { created: true });
     assert.equal(probe.puts(), 1);
@@ -266,23 +266,23 @@ test('weather publication admits the whole generation before first PUT and keeps
     assert.deepEqual(await probe.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });
     assert.equal(probe.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, lists);
   }
-  const held = make({ used: 2_050_000_001 });
+  const held = make({ used: 2_350_000_001 });
   await assert.rejects(held.storage.uploadImmutable(objectPath, object), error =>
     error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
   assert.equal(held.puts(), 0);
   assert.equal(held.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, 2,
     'Rejected admission is latched across the frozen adapter retry; no extra scan or PUT.');
-  const unseenLegacy = make({ used: 2_050_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES + 1, legacyUnavailable: true });
+  const unseenLegacy = make({ used: 2_350_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES + 1, legacyUnavailable: true });
   await assert.rejects(unseenLegacy.storage.uploadImmutable(objectPath, object), error =>
     error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
   assert.equal(unseenLegacy.puts(), 0);
-  const roomForUnseenLegacy = make({ used: 2_050_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, legacyUnavailable: true });
+  const roomForUnseenLegacy = make({ used: 2_350_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, legacyUnavailable: true });
   assert.deepEqual(await roomForUnseenLegacy.storage.uploadImmutable(objectPath, object), { created: true });
-  const unseen429 = make({ used: 2_050_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes + 1, compact429Unavailable: true });
+  const unseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes + 1, compact429Unavailable: true });
   await assert.rejects(unseen429.storage.uploadImmutable(objectPath, object), error =>
     error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
   assert.equal(unseen429.puts(), 0);
-  const roomForUnseen429 = make({ used: 2_050_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes, compact429Unavailable: true });
+  const roomForUnseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes, compact429Unavailable: true });
   assert.deepEqual(await roomForUnseen429.storage.uploadImmutable(objectPath, object), { created: true });
   const reused = make({ used: 2_490_000_000, existing: true });
   assert.deepEqual(await reused.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });

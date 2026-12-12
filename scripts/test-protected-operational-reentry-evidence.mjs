@@ -1525,7 +1525,7 @@ test('operational replica reserves the exact ordinary next-archive admission thr
   try{
     const threshold=PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes-PRIVATE_WEATHER_PUBLICATION_POLICY.reserveBytes
       -PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes-RETIREMENT_MARKER_BYTES-PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES;
-    assert.equal(threshold,2_049_967_232,'leave the normal archive, marker, reserve and fixed journal within the bucket ceiling');
+    assert.equal(threshold,2_349_967_232,'leave the normal archive, marker, reserve and fixed journal within the bucket ceiling');
     const reserve=6*(policy.maximumArchiveBytes+16_384),probe=slotTransportFixture();
     await slotPublication(work,probe,9001);const exactWireBytes=probe.slots.get(1).length;
     const at=slotTransportFixture();at.setForeignBytes(threshold-reserve-exactWireBytes);
