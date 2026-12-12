@@ -166,7 +166,7 @@ test('Only the one bound terminal recovery watchdog can replace its producer in 
   assert.equal(evaluate({ runs: [owner, next] }).reason, 'weather-run-already-started-in-slot');
 });
 
-const workflow = await fs.readFile('.github/workflows/watch-missed-weather-schedule.yml', 'utf8');
+const workflow = (await fs.readFile('.github/workflows/watch-missed-weather-schedule.yml', 'utf8')).replace(/\r\n/g, '\n');
 assert.doesNotMatch(workflow, /\bschedule:\s*\n/);
 assert.match(workflow, /needs\.inspect\.outputs\.dispatch == 'true' && steps\.recheck\.outputs\.dispatch == 'true'/);
 assert.match(workflow, /inputs\.external_watchdog == true/);
@@ -180,7 +180,7 @@ assert.match(workflow, /group: .*recovery_source_run_id != '' && 'ravradar-weath
 assert.equal((workflow.match(/RAVRADAR_WEATHER_RECOVERY_RUN_ID:/g) || []).length, 2);
 assert.equal((workflow.match(/RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID:/g) || []).length, 2);
 assert.match(workflow, /^run-name:.*'Owner weather request'/m);
-const ordinaryWeather = await fs.readFile('.github/workflows/run-current-weather-once.yml', 'utf8');
+const ordinaryWeather = (await fs.readFile('.github/workflows/run-current-weather-once.yml', 'utf8')).replace(/\r\n/g, '\n');
 const recoveryHandoffJob = ordinaryWeather.split('\n  handoff-recovered-weather:\n')[1]?.split('\n  handoff-raw-reader-retry:\n')[0];
 assert.match(recoveryHandoffJob, /closure_deferred == 'true'[\s\S]*terminal-outcome.result == 'skipped'/);
 assert.match(recoveryHandoffJob, /Bind weather recovery recipient .*recipient_run_id/);
@@ -760,10 +760,10 @@ const alertRun = {
 };
 function alertApi({ candidate = alertRun, renewed = candidate, rows = [],
   mainHeads = [alertHead, alertHead], createError = false, createdFields = {},
-  verifiedFields = {} } = {}) {
+  verifiedFields = {}, allowScheduledWatchdog = false, cadenceJobs } = {}) {
   const calls = [];
   let reads = 0, heads = 0;
-  const issue = weatherFailureIssue(alertRun);
+  const issue = weatherFailureIssue(allowScheduledWatchdog ? candidate : alertRun, { allowScheduledWatchdog });
   const saved = { ...issue, number: 7, user: { login: 'github-actions[bot]' },
     assignees: [{ login: WEATHER_FAILURE_OWNER }] };
   const get = async route => {
@@ -772,6 +772,7 @@ function alertApi({ candidate = alertRun, renewed = candidate, rows = [],
       default_branch: 'main', has_issues: true };
     if (route === `${alertBase}/git/ref/heads/main`) return { object: { sha: mainHeads[heads++] } };
     if (route === `${alertBase}/actions/runs/123`) return structuredClone(reads++ ? renewed : candidate);
+    if (route === `${alertBase}/actions/runs/123/attempts/1/jobs?per_page=100`) return structuredClone(cadenceJobs);
     if (route.startsWith(`${alertBase}/issues?`)) return structuredClone(rows);
     if (route === `${alertBase}/assignees/${WEATHER_FAILURE_OWNER}`) return null;
     if (route === `${alertBase}/issues/7`) return { ...saved, ...verifiedFields };
@@ -785,7 +786,7 @@ function alertApi({ candidate = alertRun, renewed = candidate, rows = [],
     return { ...saved, ...createdFields };
   };
   return { calls, get, post, invoke: () => notifyWeatherFailure({ runId: 123,
-    eventAttempt: 1, sourceHead: alertHead, get, post }) };
+    eventAttempt: 1, sourceHead: alertHead, get, post, allowScheduledWatchdog }) };
 }
 const alertCode = code => error => error?.alertCode === code && error.message === code;
 const writes = api => api.calls.filter(call => call.method === 'POST');
@@ -828,6 +829,60 @@ test('Owner alert makes one metadata-only write and verifies persisted assignmen
   assert.equal(api.calls.some(call => /logs|artifacts|caches|dispatches|contents/.test(call.route)), false);
 });
 
+test('A scheduled watchdog alert requires proof that this exact attempt skipped ordinary dispatch', async () => {
+  const candidate = { ...alertRun, path: '.github/workflows/watch-missed-weather-schedule.yml',
+    workflow_id: 368678463, display_title: 'Guard external RavRadar weather cadence',
+    created_at: '2026-12-12T20:19:09Z', actor: { id: 307218967 }, triggering_actor: { id: 307218967 } };
+  const skippedDispatch = { id: 77, name: 'dispatch', run_id: 123, run_attempt: 1,
+    head_sha: candidate.head_sha, head_branch: 'main', status: 'completed', conclusion: 'skipped', steps: [] };
+  const inspect = { ...skippedDispatch, id: 78, name: 'Inspect scheduled weather start', conclusion: 'failure' };
+  const jobs = (...items) => ({ total_count: items.length, jobs: items });
+  const runAlert = (fields, cadenceJobs) => alertApi({
+    candidate: { ...candidate, ...fields }, allowScheduledWatchdog: true, cadenceJobs,
+  });
+  const schedule = await fs.readFile('.github/workflows/watch-missed-weather-schedule.yml', 'utf8');
+  assert.match(schedule, /run-name: .*\|\| 'Guard external RavRadar weather cadence'/);
+  assert.match(schedule, /name: \$\{\{ inputs\.external_watchdog == true && inputs\.recovery_source_run_id == '' && inputs\.owner_retry_after_failed_run_id == '' && inputs\.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' \|\| 'inspect' \}\}/);
+  const accepted = runAlert({}, jobs(inspect, skippedDispatch));
+  assert.equal((await accepted.invoke()).status, 'CREATED');
+  assert.deepEqual(writes(accepted)[0].body, {
+    title: 'RavRadar vejrvagt 123: fejl',
+    body: `Vejrvagt: ${alertRun.html_url}\n\nStatus: failure\n\n<!-- ravradar-weather-failure:123 -->`,
+    assignees: [WEATHER_FAILURE_OWNER],
+  });
+  const skippedStep = { name: 'Dispatch one ordinary current-weather run', status: 'completed', conclusion: 'skipped' };
+  const beforeDispatch = runAlert({}, jobs({ ...inspect, conclusion: 'success' },
+    { ...skippedDispatch, conclusion: 'failure', steps: [skippedStep] }));
+  assert.equal((await beforeDispatch.invoke()).status, 'CREATED');
+  for (const fields of [
+    { display_title: 'Owner weather request' }, { display_title: 'Retry weather after an exact pre-DMI RAW reader hold' },
+    { workflow_id: 1 }, { actor: { id: 1 } }, { triggering_actor: { id: 1 } },
+    { created_at: '2026-12-12T20:26:09Z' }, { run_attempt: 2 },
+  ]) {
+    const ignored = runAlert(fields, jobs(inspect, skippedDispatch));
+    assert.equal((await ignored.invoke()).status, 'SKIPPED');
+    assert.equal(writes(ignored).length, 0);
+    assert.equal(ignored.calls.some(call => call.route.includes('/jobs?')), false);
+  }
+  for (const view of [
+    jobs(),
+    jobs(skippedDispatch),
+    jobs({ ...inspect, name: 'inspect' }, skippedDispatch),
+    jobs(inspect, inspect, skippedDispatch),
+    jobs(inspect, skippedDispatch, skippedDispatch),
+    { total_count: 3, jobs: [inspect, skippedDispatch] },
+    jobs(inspect, { ...skippedDispatch, run_attempt: 2 }),
+    jobs(inspect, { ...skippedDispatch, conclusion: 'failure', steps: [] }),
+    ...['success', 'failure', 'timed_out', 'cancelled'].map(conclusion =>
+      jobs(inspect, { ...skippedDispatch, conclusion: 'failure', steps: [{ ...skippedStep, conclusion }] })),
+  ]) {
+    const ignored = runAlert({}, view);
+    assert.deepEqual(await ignored.invoke(), { status: 'SKIPPED', reason: 'WATCHDOG_NO_DISPATCH_NOT_PROVED' });
+    assert.equal(writes(ignored).length, 0);
+  }
+  assert.throws(() => weatherFailureIssue(candidate), alertCode('RUN_SCOPE_REJECTED'));
+});
+
 test('Closed assigned owner alert is deduplicated; old attempt and success never write', async () => {
   const issue = weatherFailureIssue(alertRun);
   const api = alertApi({ rows: [{ ...issue, number: 9, state: 'closed',
@@ -847,6 +902,7 @@ test('Changed live run/main and bounded incomplete issue inventory fail before c
   for (const [settings, code] of [
     [{ renewed: { ...alertRun, run_attempt: 2 } }, 'RUN_CHANGED_BEFORE_CREATE'],
     [{ renewed: { ...alertRun, conclusion: 'success' } }, 'RUN_CHANGED_BEFORE_CREATE'],
+    [{ renewed: { ...alertRun, head_sha: 'd'.repeat(40) } }, 'RUN_CHANGED_BEFORE_CREATE'],
     [{ mainHeads: [alertHead, 'c'.repeat(40)] }, 'SOURCE_HEAD_CHANGED'],
     [{ rows: Array.from({ length: 100 }, (_, index) => ({ number: index + 1, title: 'other' })) },
       'ISSUE_LIST_BOUND_NO_CREATE'],
@@ -879,7 +935,7 @@ test('Unknown create outcome or failed readback never retries or echoes the prim
 
 test('Owner alarm workflow uses default-branch code without production writes or website messages', async () => {
   const alarm = await fs.readFile('.github/workflows/notify-weather-failure.yml', 'utf8');
-  assert.match(alarm, /workflows: \[Run current RavRadar weather once\]/);
+  assert.match(alarm, /workflows: \[Run current RavRadar weather once, Guard external RavRadar weather cadence\]/);
   assert.match(alarm, /types: \[completed\]/);
   assert.match(alarm, /contents: read\s+actions: read\s+issues: write/);
   assert.match(alarm, /group: ravradar-weather-failure-owner-alert\s+queue: max\s+cancel-in-progress: false/);
@@ -889,7 +945,7 @@ test('Owner alarm workflow uses default-branch code without production writes or
 });
 
 test('Bot-started ordinary failure explicitly dispatches the existing alert, without a weather retry', async () => {
-  const caller = await fs.readFile('.github/workflows/run-current-weather-once.yml', 'utf8');
+  const caller = ordinaryWeather;
   const alarm = await fs.readFile('.github/workflows/notify-weather-failure.yml', 'utf8');
   const tail = caller.slice(caller.indexOf('\n  notify-owner-failure:'));
   assert.ok(caller.includes('\n  notify-owner-failure:'), 'A workflow_run event alone is not a bot-started failure handoff.');

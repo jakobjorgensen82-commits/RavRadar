@@ -8,32 +8,66 @@ export const WEATHER_FAILURE_REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 export const WEATHER_FAILURE_OWNER = 'jakobjorgensen82-commits';
 const repositoryId = 1306858343;
 const entry = '.github/workflows/run-current-weather-once.yml';
+const scheduledWatchdogPath = '.github/workflows/watch-missed-weather-schedule.yml';
+const scheduledWatchdogWorkflowId = 368678463;
+const scheduledWatchdogTitle = 'Guard external RavRadar weather cadence';
+const scheduledWatchdogOwnerId = 307218967;
+const externalStartTime = /^\d{4}-\d{2}-\d{2}T(?:00|04|08|12|16|20):(?:19|20):[0-5]\dZ$/;
+const scheduledInspectionJob = 'Inspect scheduled weather start';
+const ordinaryDispatchStep = 'Dispatch one ordinary current-weather run';
 const failures = new Set(['failure', 'timed_out', 'startup_failure']);
 const pendingStates = new Set(['queued', 'requested', 'pending', 'waiting', 'in_progress']);
 const integer = value => Number.isSafeInteger(value) && value > 0;
 const fail = code => { throw Object.assign(new Error(code), { alertCode: code }); };
 
-export function weatherFailureIssue(run) {
+function isScheduledWatchdogRun(run) {
+  return run.path === scheduledWatchdogPath && run.workflow_id === scheduledWatchdogWorkflowId
+    && run.display_title === scheduledWatchdogTitle && run.run_attempt === 1
+    && run.actor?.id === scheduledWatchdogOwnerId && run.triggering_actor?.id === scheduledWatchdogOwnerId
+    && externalStartTime.test(run.created_at ?? '');
+}
+
+export function weatherFailureIssue(run, { allowScheduledWatchdog = false } = {}) {
+  const watchdog = allowScheduledWatchdog && run?.path === scheduledWatchdogPath;
   if (!integer(run?.id) || !integer(run.run_attempt)
     || run.repository?.full_name !== WEATHER_FAILURE_REPOSITORY || run.repository.id !== repositoryId
     || run.head_repository?.full_name !== WEATHER_FAILURE_REPOSITORY || run.head_repository.id !== repositoryId
-    || run.head_branch !== 'main' || run.path !== entry || run.event !== 'workflow_dispatch'
+    || run.head_branch !== 'main' || (!watchdog && run.path !== entry) || run.event !== 'workflow_dispatch'
     || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')) fail('RUN_SCOPE_REJECTED');
   // Never interpolate an API title, actor, branch, URL, exception or payload.
   const url = `https://github.com/${WEATHER_FAILURE_REPOSITORY}/actions/runs/${run.id}`;
   if (run.html_url !== url) fail('RUN_URL_REJECTED');
-  if (run.status !== 'completed' || !failures.has(run.conclusion)) return null;
+  if (run.status !== 'completed' || !failures.has(run.conclusion) || (watchdog && !isScheduledWatchdogRun(run))) return null;
+  const label = watchdog ? 'Vejrvagt' : 'Vejrhentning';
   return {
-    title: `RavRadar vejrhentning ${run.id}: fejl`,
-    body: `Vejrhentning: ${url}\n\nStatus: ${run.conclusion}\n\n<!-- ravradar-weather-failure:${run.id} -->`,
+    title: `RavRadar ${label.toLowerCase()} ${run.id}: fejl`,
+    body: `${label}: ${url}\n\nStatus: ${run.conclusion}\n\n<!-- ravradar-weather-failure:${run.id} -->`,
     assignees: [WEATHER_FAILURE_OWNER],
   };
 }
 
+async function scheduledDispatchDefinitelySkipped(base, run, get) {
+  const view = await get(`${base}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
+  if (!Array.isArray(view?.jobs) || view.total_count !== view.jobs.length || view.jobs.length > 100
+    || view.jobs.some(job => !integer(job?.id) || job.run_id !== run.id || job.run_attempt !== run.run_attempt
+      || job.head_sha !== run.head_sha || job.head_branch !== run.head_branch
+      || job.status !== 'completed')
+    || new Set(view.jobs.map(job => job.id)).size !== view.jobs.length) return false;
+  // GitHub does not expose dispatch inputs on the run. The trusted workflow
+  // names this job only for the ordinary scheduled input, never for a retry.
+  if (view.jobs.filter(job => job.name === scheduledInspectionJob).length !== 1) return false;
+  const matching = view.jobs.filter(job => job.name === 'dispatch');
+  if (matching.length !== 1 || !Array.isArray(matching[0].steps)) return false;
+  const steps = matching[0].steps.filter(step => step.name === ordinaryDispatchStep);
+  return matching[0].conclusion === 'skipped' && matching[0].steps.length === 0
+    || steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'skipped';
+}
+
 export async function notifyWeatherFailure({ runId, eventAttempt = null, sourceHead, get, post,
-  waitForCompletion = false, wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) } = {}) {
+  allowScheduledWatchdog = false, waitForCompletion = false, wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) } = {}) {
   if (!integer(runId) || (eventAttempt !== null && !integer(eventAttempt))
     || !/^[a-f0-9]{40}$/.test(sourceHead ?? '') || typeof get !== 'function' || typeof post !== 'function'
+    || typeof allowScheduledWatchdog !== 'boolean' || (allowScheduledWatchdog && !integer(eventAttempt))
     || typeof waitForCompletion !== 'boolean'
     || (waitForCompletion && (!integer(eventAttempt) || typeof wait !== 'function'))) fail('ARGUMENT_REJECTED');
   const base = `/repos/${WEATHER_FAILURE_REPOSITORY}`;
@@ -51,13 +85,16 @@ export async function notifyWeatherFailure({ runId, eventAttempt = null, sourceH
     if (run?.id !== runId) fail('RUN_ID_REJECTED');
     // A delayed notification from an older attempt must not report a newer one.
     if (eventAttempt !== null && run.run_attempt !== eventAttempt) return { status: 'SKIPPED', reason: 'ATTEMPT_SUPERSEDED' };
-    issue = weatherFailureIssue(run);
+    issue = weatherFailureIssue(run, { allowScheduledWatchdog });
     if (!waitForCompletion || run.status === 'completed') break;
     if (!pendingStates.has(run.status)) fail('RUN_WAIT_STATUS_REJECTED');
     if (observation === 11) fail('RUN_COMPLETION_NOT_OBSERVED');
     await wait(5000);
   }
   if (!issue) return { status: 'SKIPPED', reason: 'NOT_COMPLETED_FAILURE' };
+  if (run.path === scheduledWatchdogPath && !await scheduledDispatchDefinitelySkipped(base, run, get)) {
+    return { status: 'SKIPPED', reason: 'WATCHDOG_NO_DISPATCH_NOT_PROVED' };
+  }
   const marker = `<!-- ravradar-weather-failure:${runId} -->`;
   // List all states, not eventually-consistent search. No edit/close/comment.
   // The workflow serializes alerts; reaching the bound never authorizes create.
@@ -74,8 +111,8 @@ export async function notifyWeatherFailure({ runId, eventAttempt = null, sourceH
     await get(`${base}/assignees/${WEATHER_FAILURE_OWNER}`);
     // Re-read the live run/main immediately before the single write boundary.
     const renewed = await get(`${base}/actions/runs/${runId}`);
-    if (renewed?.id !== runId || renewed.run_attempt !== run.run_attempt
-      || JSON.stringify(weatherFailureIssue(renewed)) !== JSON.stringify(issue)) fail('RUN_CHANGED_BEFORE_CREATE');
+    if (renewed?.id !== runId || renewed.run_attempt !== run.run_attempt || renewed.head_sha !== run.head_sha
+      || JSON.stringify(weatherFailureIssue(renewed, { allowScheduledWatchdog })) !== JSON.stringify(issue)) fail('RUN_CHANGED_BEFORE_CREATE');
     if ((await get(`${base}/git/ref/heads/main`))?.object?.sha !== sourceHead) fail('SOURCE_HEAD_CHANGED');
     let created;
     try { created = await post(`${base}/issues`, issue); }
@@ -123,7 +160,7 @@ async function main() {
   };
   const result = await notifyWeatherFailure({ runId: Number(rawId),
     eventAttempt: automated ? event.workflow_run?.run_attempt : (attemptRaw === '' ? null : Number(attemptRaw)),
-    waitForCompletion, sourceHead: process.env.GITHUB_SHA,
+    allowScheduledWatchdog: automated, waitForCompletion, sourceHead: process.env.GITHUB_SHA,
     get: route => api(route), post: (route, body) => api(route, body) });
   console.log(JSON.stringify(result));
 }

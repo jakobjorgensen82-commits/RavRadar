@@ -35,6 +35,7 @@ concurrency:
 
 jobs:
   inspect:
+    name: ${{ inputs.external_watchdog == true && inputs.recovery_source_run_id == '' && inputs.owner_retry_after_failed_run_id == '' && inputs.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' || 'inspect' }}
     # The producer ends after acknowledging dispatch. This reader waits in its
     # production queue so the producer is terminal before any recovery proof.
     concurrency:
