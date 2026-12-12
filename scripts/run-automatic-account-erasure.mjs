@@ -194,6 +194,10 @@ export async function runAutomaticAccountErasureSchedule(env, fetchImpl = fetch,
   } catch {
     refuse('ACCOUNT_ERASURE_OUTCOME_UNKNOWN');
   }
+  if ([401,403].includes(response.status)) {
+    await response.body?.cancel().catch(() => {});
+    refuse('ACCOUNT_ERASURE_ACCESS_REJECTED');
+  }
   if (!response.body || ![200,503].includes(response.status)) refuse('ACCOUNT_ERASURE_OUTCOME_UNKNOWN');
   const reader = response.body.getReader();
   const buffer = Buffer.alloc(512);

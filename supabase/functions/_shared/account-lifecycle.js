@@ -170,9 +170,20 @@ export async function requireAccountAutomationRequest(request, kind) {
     || !['schedule-v1', 'notice-v1'].includes(kind) || request.headers.get(AUTOMATIC_ACCOUNT_ERASURE_HEADER) !== kind) {
     fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
   }
-  const key = configured('SUPABASE_SERVICE_ROLE_KEY');
-  const expectedAuthorization = key.startsWith('sb_secret_') ? key : 'Bearer ' + key;
-  const authorization = request.headers.get(key.startsWith('sb_secret_') ? 'apikey' : 'authorization');
+  const apiKey = request.headers.get('apikey');
+  const modern = apiKey?.startsWith('sb_secret_');
+  let key;
+  if (modern) {
+    try { key = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}')?.default; }
+    catch { fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403); }
+    if (typeof key !== 'string' || !key.startsWith('sb_secret_'))
+      fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
+  } else {
+    key = configured('SUPABASE_SERVICE_ROLE_KEY');
+    if (key.startsWith('sb_secret_')) fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
+  }
+  const expectedAuthorization = modern ? key : 'Bearer ' + key;
+  const authorization = modern ? apiKey : request.headers.get('authorization');
   if (key.length < 32 || !authorization || authorization.length !== expectedAuthorization.length)
     fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
   const [expected, actual] = await Promise.all([sha256Hex(expectedAuthorization), sha256Hex(authorization)]);

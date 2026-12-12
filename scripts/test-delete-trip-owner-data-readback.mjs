@@ -8,7 +8,7 @@ import { deleteCloudflareTrips, externalOwnerSubject, listCloudflareTrips, sha25
 import { inactivityNoticeBody } from '../supabase/functions/_shared/inactivity-notice-mail.mjs';
 import { accountErasureCadenceDue, assertAutomaticAccountActivityHook, runAutomaticAccountErasureSchedule }
   from './run-automatic-account-erasure.mjs';
-import { AUTOMATIC_ACCOUNT_ERASURE_HEADER, runScheduledAccountErasure, runManualAccountErasure,
+import { AUTOMATIC_ACCOUNT_ERASURE_HEADER, requireAccountAutomationRequest, runScheduledAccountErasure, runManualAccountErasure,
   MANUAL_ACCOUNT_ERASURE_CONFIRMATION, validateManualAccountErasurePayload }
   from '../supabase/functions/_shared/account-lifecycle.js';
 
@@ -344,6 +344,7 @@ async function lifecycleFixture(options={}) {
     return response(options.false404?{error:'missing-route'}:{code:404,error_code:'user_not_found',msg:'User not found'},404);
   };
   const env={SUPABASE_URL:supabase,SUPABASE_ANON_KEY:'fixture-anon',SUPABASE_SERVICE_ROLE_KEY:erasureServiceKey,
+    SUPABASE_SECRET_KEYS:JSON.stringify({default:erasureServiceKey}),
     TRIP_STORAGE_MODE:options.mode??'d1',TRIP_PSEUDONYM_SECRET_V1:secret,CLOUDFLARE_TRIP_GATEWAY_URL:gateway,TRIP_GATEWAY_SHARED_SECRET:secret};
   if(options.listOnly)for(const key of Object.keys(env))if(!['SUPABASE_URL','SUPABASE_ANON_KEY'].includes(key))delete env[key];
   async function invoke(payload={operation:'account-erasure-resume',operationId:lifecycleOperation,attemptId:lifecycleAttempt,
@@ -561,7 +562,36 @@ test('only the scheduled runner sends one fixed request and checks the private r
   let queries=0;
   await assert.rejects(runAutomaticAccountErasureSchedule(env,async()=>{queries++;throw new Error('synthetic transport loss');}),/OUTCOME_UNKNOWN/);
   assert.equal(queries,1);
+  await assert.rejects(runAutomaticAccountErasureSchedule(env,async()=>Response.json({}, {status:403})),
+    /ACCOUNT_ERASURE_ACCESS_REJECTED/);
   await assert.rejects(runAutomaticAccountErasureSchedule(env,async()=>Response.json({...reply,extra:1})),/RESPONSE_INVALID/);
+});
+
+test('scheduled account requests match the reserved modern or legacy credential exactly', async () => {
+  const previousDeno = globalThis.Deno;
+  const legacy = 'synthetic-legacy-service-role-test-key-only';
+  const secondary = 'sb_secret_synthetic_secondary_key_for_test_only';
+  const env = {
+    SUPABASE_SERVICE_ROLE_KEY: legacy,
+    SUPABASE_SECRET_KEYS: JSON.stringify({default: erasureServiceKey, secondary}),
+  };
+  globalThis.Deno = {env: {get: name => env[name]}};
+  const request = (kind, headers, body) => new Request(supabase + '/functions/v1/trip-log', {
+    method: 'POST', headers: {[AUTOMATIC_ACCOUNT_ERASURE_HEADER]: kind, ...headers}, body,
+  });
+  try {
+    for (const kind of ['notice-v1', 'schedule-v1']) {
+      await requireAccountAutomationRequest(request(kind, {apikey: erasureServiceKey}), kind);
+      await requireAccountAutomationRequest(request(kind, {authorization: 'Bearer ' + legacy}), kind);
+      await assert.rejects(requireAccountAutomationRequest(request(kind, {apikey: secondary}), kind),
+        /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
+      await assert.rejects(requireAccountAutomationRequest(request(kind, {apikey: erasureServiceKey}, '{}'), kind),
+        /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
+    }
+    env.SUPABASE_SECRET_KEYS = '{invalid';
+    await assert.rejects(requireAccountAutomationRequest(request('notice-v1', {apikey: erasureServiceKey}), 'notice-v1'),
+      /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
+  } finally { globalThis.Deno = previousDeno; }
 });
 
 test('the scheduled login check reads only the expected Auth configuration and refuses changes', async () => {

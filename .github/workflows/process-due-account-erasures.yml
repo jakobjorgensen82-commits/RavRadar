@@ -11,22 +11,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: >-
-    ${{ (vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled') &&
-      github.repository == 'jakobjorgensen82-commits/RavRadar' &&
-      github.ref == 'refs/heads/main' && github.event_name == 'workflow_run' && github.run_attempt == 1 &&
-      github.event.workflow_run.workflow_id == 368678463 &&
-      github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.run_attempt == 1 &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha &&
-      github.event.workflow_run.actor.id == 307218967 &&
-      github.event.workflow_run.display_title == 'Guard external RavRadar weather cadence' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      (contains(github.event.workflow_run.created_at, 'T08:19:') || contains(github.event.workflow_run.created_at, 'T08:20:') ||
-       contains(github.event.workflow_run.created_at, 'T12:19:') || contains(github.event.workflow_run.created_at, 'T12:20:') ||
-       contains(github.event.workflow_run.created_at, 'T16:19:') || contains(github.event.workflow_run.created_at, 'T16:20:') ||
-       contains(github.event.workflow_run.created_at, 'T20:19:') || contains(github.event.workflow_run.created_at, 'T20:20:')) &&
-      'ravradar-weather-production-v2' || format('ravradar-account-erasure-inactive-{0}', github.run_id) }}
+  group: ravradar-weather-production-v2
   queue: max
   cancel-in-progress: false
 
