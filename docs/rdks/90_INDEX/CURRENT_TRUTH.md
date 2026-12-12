@@ -1,3 +1,7 @@
+## 12. december — kontojobbet og rotation af vejrkopier
+
+Vejrkørsel #504 stoppede før DMI, mens et kontojob ventede på den samme skrivelås. Det automatiske genforsøg #505 kom forbi kontrollen, efter at kontojobbet var færdigt. Kandidaten gør den fælles lås fast for kontoworkflowet. Rotation kan kun se bort fra et ventende kontojob, når GitHubs metadata viser samme hovedcommit, den fælles lås og ingen startede job. Kontojobbets adgangskrav består. Faktisk genopretning efter installation skal verificeres gennem den almindelige plan. [Vejrkørsel #504](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48973558450) · [Automatisk genforsøg #505](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48974722532)
+
 ## 7. december — strømreserven i Østersøen
 
 Den forberedte 4.0.605 bruger Copernicus `202611` til nye strømsvar. Tidligere strømprøver beholder deres registrerede kilde. Første ordinære 4.0.604-kørsel #470 stoppede ved genbrug af den gemte 4.0.603-prognose. 4.0.605 forbinder den korrekte læser og bruger den ægte 4.0.603-prognose med den allerede installerede SQL fra 4.0.604. Drift og dækning måles ved en ordinær vejrlevering. Se håndbog 89.362.
