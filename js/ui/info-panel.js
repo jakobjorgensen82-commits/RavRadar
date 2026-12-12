@@ -70,11 +70,16 @@ function componentDetails(name, key, result, definition) {
   return `<details class="component-detail"><summary><span>${name}</span><strong class="component-score ${componentLevel}">${componentScore ?? "–"}/100</strong></summary><div class="component-explanation"><p><b>${t('score.meaning')}</b> ${definition}</p>${calculation}<p><b>${t('score.why')}</b></p><ul>${reasons.map(reason => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>${technicalReasons}</div></details>`;
 }
 
-function localCoveragePanel(result, {showMapButton=true} = {}) {
+function localPartDisplayName(zone, partName) {
+  return partName === zone.id && zone.name ? zone.name : partName;
+}
+
+function localCoveragePanel(zone, result, {showMapButton=true} = {}) {
   const summary=result?.localCoverageSummary;
   if(!summary)return '';
-  const rows=(summary.parts||[]).map(part=>`<li><b>${escapeHtml(part.name)}</b>: ${secondaryScoreMarkup(part)}</li>`).join('');
-  const parts=(summary.parts||[]).map(part=>`${part.name} (${secondaryScoreText(part)})`).join(', ');
+  const rows=(summary.parts||[]).map(part=>`<li><b>${escapeHtml(localPartDisplayName(zone,part.name))}</b>: ${secondaryScoreMarkup(part)}</li>`).join('');
+  const parts=(summary.parts||[]).map(part=>`${localPartDisplayName(zone,part.name)} (${secondaryScoreText(part)})`).join(', ');
+  const winningPart=localPartDisplayName(zone,result.localCoverage?.winningPartName||result.localPartName||'');
   const translated=summary.kind==='single-part'
     ? {title:t('score.local.single.title'),text:t('score.local.single.text')}
     : summary.kind==='partial-zone'
@@ -85,15 +90,18 @@ function localCoveragePanel(result, {showMapButton=true} = {}) {
     : summary.kind==='whole-zone'
       ? {title:t('score.local.whole.title'),text:t('score.local.whole.text',{spread:result.localCoverage?.scoreSpread??0})}
       : summary.kind==='only-part'
-        ? {title:t('score.local.only.title',{part:result.localCoverage?.winningPartName||result.localPartName||''}),text:t('score.local.only.text',{part:result.localCoverage?.winningPartName||result.localPartName||'',score:secondaryScoreText(result)})}
+        ? {title:t('score.local.only.title',{part:winningPart}),text:t('score.local.only.text',{part:winningPart,score:secondaryScoreText(result)})}
         : {title:t('score.local.several.title'),text:t('score.local.several.text',{parts})};
   const uncertain=result?.winningPartUncertain===true
     ? `<p class="history-quality-coverage"><b>${escapeHtml(t('score.historyIncomplete.short'))}:</b> ${escapeHtml(t('assistant.local.winnerUncertain'))}</p>`:'';
   return `<section class="local-coverage-panel ${escapeHtml(summary.kind)}"><p class="eyebrow dark">${t('score.local.question')}</p><h3>${escapeHtml(translated.title)}</h3><p>${escapeHtml(translated.text)}</p>${uncertain}${rows?`<ul>${rows}</ul>`:''}${showMapButton?`<button type="button" class="show-local-parts" data-show-local-parts>${t('score.local.showMap')}</button>`:''}</section>`;
 }
 
-function displayContextPanel(result, context = {}) {
-  if(context.scope === 'local')return `<section class="display-context local"><p><b>${t('score.context.local')}</b> ${escapeHtml(context.partName||result.localPartName||t('common.unknown'))} · ${hourLabel(context.time||result.time)}</p></section>`;
+function displayContextPanel(zone, result, context = {}) {
+  if(context.scope === 'local'){
+    const name=localPartDisplayName(zone,context.partName||result.localPartName)||t('common.unknown');
+    return `<section class="display-context local"><p><b>${t('score.context.local')}</b> ${escapeHtml(name)} · ${hourLabel(context.time||result.time)}</p></section>`;
+  }
   if(context.scope === 'local-weather-missing')return `<section class="display-context warning"><p><b>${t('score.context.weatherMissing')}</b> ${t('score.context.weatherMissingBody')}</p></section>`;
   if(context.scope === 'local-unavailable')return `<section class="display-context warning"><p><b>${t('score.unavailable')}:</b> ${getLanguage()==='da'?escapeHtml(result?.reasons?.[0]||t('score.noCandidateData')):t('score.noCandidateData')}</p><p>${t('score.context.unavailableBody')}</p></section>`;
   return '';
@@ -337,10 +345,10 @@ export function bindZoneInfoInteractions(element, zone, mode, history, options =
       };
       forecastSection.querySelectorAll(".forecast-score-day").forEach((button,i) => { button.classList.toggle("active",i===index); button.setAttribute("aria-selected",String(i===index)); });
       detail.innerHTML = `<div class="forecast-selected"><div><h4>${capitalize(dayLabel(`${day.date}T12:00:00`))} ${dateLabel(`${day.date}T12:00:00`)}</h4>${best.recommended?`<p>${t('score.bestTime')} <b>${best.isNow?t('common.now'):hourLabel(h.time)}</b></p><p class="muted" data-best-time-selection-reason="${escapeHtml(best.selectionReason?.code || 'UNKNOWN')}">${bestTimeReasonText(best)}</p>${best.candidates?.length>1?`<details class="best-time-comparison"><summary>${t('score.compare')}</summary><ol>${best.candidates.slice(0,5).map(candidate=>`<li><span>${candidate.isNow?t('common.now'):hourLabel(candidate.time)}</span>${secondaryScoreMarkup(candidate)}</li>`).join("")}</ol></details>`:""}`:`<p>${t('score.noBestTime')}</p>`}</div><div class="score-badge ${r.level}"><strong>${r.available?r.score:"–"}</strong><span>RavScore</span></div></div>
-        ${displayContextPanel(r,{scope:best.displayScope,partName:r.localPartName,time:h.time})}
+        ${displayContextPanel(zone,r,{scope:best.displayScope,partName:r.localPartName,time:h.time})}
         ${historyQualityWarning(r)}
         ${waveInputWarning(selectedHourWeather)}
-        ${localCoveragePanel(r,{showMapButton:false})}
+        ${localCoveragePanel(zone,r,{showMapButton:false})}
         <div class="component-list compact metric-sized">${componentDetails(t('score.huntability'),"huntability",r,t('score.huntabilityDefinition'))}${componentDetails(t('score.transport'),"transport",r,t('score.transportDefinition'))}${componentDetails(t('score.mobilisation'),"release",r,mobilisationDefinition())}</div>${r.available ? integratedExplanationPanel(r) : ""}
         <div class="metric-grid weather-grid"><div class="metric"><span>${t('weather.wind')}</span><strong>${directionMetric("wind",h.windSpeedMps,"m/s",h.windDirectionDeg)}</strong></div><div class="metric"><span>${t('weather.waves')}</span><strong>${formatMetric(h.waveHeightM,"m")}</strong></div><div class="metric"><span>${t('weather.waterLevel')}</span><strong>${formatMetric(h.waterLevelCm,"cm",0)}</strong></div><div class="metric"><span>${t('weather.current')}</span><strong>${directionMetric("current",h.currentSpeedMps,"m/s",h.currentDirectionDeg,2)}</strong></div><div class="metric"><span>${t('weather.waterTemperature')}</span><strong>${formatMetric(h.waterTemperatureC,"°C")}</strong></div></div>`;
     };
@@ -380,7 +388,7 @@ export function showZoneMapPreview(element, zone, result, condition, mode, { dis
     en: "Zone details could not be loaded. The selected map hour is still shown.",
   })[getLanguage()] : t("forecast.loading");
   element.innerHTML = `${zonePanelHeader(zone, result, mode)}
-    ${displayContextPanel(result, displayContext)}
+    ${displayContextPanel(zone, result, displayContext)}
     ${historyQualityWarning(result)}
     ${waveInputWarning(condition)}
     ${zonePanelMetrics(result, condition)}
@@ -391,8 +399,8 @@ export function showZoneInfo(element, zone, result, condition, mode, options = {
   const days = groupForecastHours(options.forecast);
   const componentHtml = result.available ? `<div class="component-list metric-sized">${componentDetails(t('score.huntability'),"huntability",result,t('score.huntabilityDefinition'))}${componentDetails(t('score.transport'),"transport",result,t('score.transportDefinition'))}${componentDetails(t('score.mobilisation'),"release",result,mobilisationDefinition())}</div>` : `<div class="metric-grid"><div class="metric"><span>${t('score.huntability')}</span><strong>–/100</strong></div><div class="metric"><span>${t('score.transport')}</span><strong>–/100</strong></div><div class="metric"><span>${t('score.mobilisation')}</span><strong>–/100</strong></div></div>`;
   element.innerHTML = `${zonePanelHeader(zone, result, mode)}
-    ${localCoveragePanel(result)}
-    ${displayContextPanel(result,options.displayContext)}
+    ${localCoveragePanel(zone,result)}
+    ${displayContextPanel(zone,result,options.displayContext)}
     ${historyQualityWarning(result)}
     ${waveInputWarning(condition)}
     ${componentHtml}
