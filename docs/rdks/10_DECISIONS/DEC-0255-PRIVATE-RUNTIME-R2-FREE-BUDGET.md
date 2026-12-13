@@ -262,3 +262,9 @@ deres grænser med reserve. Første nulstilling ved Pro-opgraderingen
 er ikke et sådant bevis. Hvis målingen ikke består, beholdes Pro eller
 findes den resterende kilde, før downgrade. Beslutningen ændrer ikke
 de fem feltvise vejrgates, DMI-prioritet, score eller offentlig kontrakt.
+
+## 13. december — mål genstartskopien mod samme vejrkørsels beskyttede resultat
+
+Den afgrænsede kandidat genbruger den autentificerede læser til at sammenligne den ordinære kørsels egen krypterede genstartskopi med dens præcise, verificerede B og S. Målingen kører, når to eksakte genstartskopier allerede optager pladserne. Den kan bruge den kopi, den ordinære kørsel har dannet i sin egen arbejdsmappe. Opgørelsen viser byteidentiske, forskellige og manglende medlemmer, samlet krypteret størrelse og de berørte roller.
+
+Opgørelsen bruges til at afgøre, om de normale skrivninger bevarer de data, der er nødvendige for fremtidig automatisk rotation. Samme kørsels verificerede B og S er det eneste sammenligningsgrundlag. Den almindelige genstartskopi gemmes før det senere forløb, så en runnerafbrydelse fortsat kan genoptages. Eksisterende arkivregler, lagergrænser og autorisationer til oprydning består. Den nye måling giver ingen godkendelse af sletning.

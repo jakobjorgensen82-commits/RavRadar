@@ -5376,3 +5376,29 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/prove-post-publish-saved-raw.mjs --compare-compact-progress
+
+      - name: Compare this weather checkpoint with its own published private generation
+        id: own-compact-progress-readback
+        if: >-
+          success() && steps.handoff-upload.outcome == 'success' &&
+          steps.compact-retirement-plan.outputs.compact_readback_key != '' &&
+          steps.private-runtime-publish.outcome == 'success' && steps.checkpoint-publish.outcome == 'success' &&
+          steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.saved == 'true' &&
+          steps.component-progress-seal.outputs.snapshot_version == '3' &&
+          steps.operational-action.outputs.action == 'integrated' &&
+          steps.dmi-part-continuity-donor.outputs.continuity_schema == '2' &&
+          steps.checkpoint-publish.outputs.raw_s_central_version != '' &&
+          inputs.enforce_raw_cache_rotation == true && inputs.completed_private_runtime != true &&
+          github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+          github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RAW_POWERED_BY_ORDINARY_PUBLICATION: 'true'
+          RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
+          RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}
+          OPERATIONAL_ACTION: ${{ steps.operational-action.outputs.action }}
+          RAW_PRIOR_CONTINUITY_SCHEMA: ${{ steps.dmi-part-continuity-donor.outputs.continuity_schema }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/prove-post-publish-saved-raw.mjs --compare-own-compact-progress

@@ -175,10 +175,30 @@ async function compareCompactProgress(env) {
   }
 }
 
+// When the rotation is held, measure the checkpoint from this runner while
+// its exact B/S still exists. This observation cannot authorize a deletion.
+async function compareOwnCompactProgress(env) {
+  requireProof(RUN.test(env.GITHUB_RUN_ID ?? '') && env.GITHUB_RUN_ATTEMPT === '1'
+    && path.isAbsolute(env.GITHUB_WORKSPACE ?? ''));
+  const snapshotKey = ['weather-private-progress-encrypted-v3-Linux-main', env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT].join('-');
+  const view = await readPublishedProgressPreservationInputs({ comparePredecessor: false });
+  let roles;
+  const comparison = await compareAuthenticatedCompactProgress({
+    archiveRoot: env.GITHUB_WORKSPACE, snapshotKey, masterSecret: env.SUPABASE_SERVICE_ROLE_KEY,
+  }, members => view.compareProgressMembers(members, summary => { roles = summary.unprovedRoles; }));
+  requireProof(roles !== undefined);
+  console.log('COMPACT_PROGRESS_SAME_RUN_PROTECTED_COVERAGE ' + JSON.stringify({
+    members: comparison.members, identical: comparison.identical, different: comparison.different,
+    absent: comparison.absent, cipherBytes: comparison.cipherBytes, unprovedRoles: roles,
+  }));
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.argv.length === 3 && process.argv[2] === '--compare-compact-progress') {
       await compareCompactProgress(process.env);
+    } else if (process.argv.length === 3 && process.argv[2] === '--compare-own-compact-progress') {
+      await compareOwnCompactProgress(process.env);
     } else {
       requireProof(process.argv.length === 2);
       await main(process.env);

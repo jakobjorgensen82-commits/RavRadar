@@ -440,7 +440,7 @@ export async function readPublishedRawRotationInputs() {
 // The compact copy comparison requires the authenticated B/S, its two
 // retained inventories and their byte identities. It does not need a new
 // RAW capture plan, public map read or decode of the current DMI banks.
-export async function readPublishedProgressPreservationInputs() {
+export async function readPublishedProgressPreservationInputs({ comparePredecessor = true } = {}) {
   const { verified, conditionsPath, boundary, published, verify } = await readPublishedRawRotationRuntime();
   const conditions = await readBoundJson(conditionsPath,
     verified.files.find(file => file.relativePath === 'data/live/conditions.json'), PRIVATE_CONDITIONS_MAX_BYTES);
@@ -456,7 +456,7 @@ export async function readPublishedProgressPreservationInputs() {
       const compare = previous => compareProtectedProgressMembers(members, topLevel, packed, previous,
         (summary, paths) => { routes = summary; unprovedPaths = paths; });
       const counts = compare();
-      const result = counts.identical === counts.total ? counts : compare(
+      const result = !comparePredecessor || counts.identical === counts.total ? counts : compare(
         await readRetainedPredecessor(boundary.productionReferenceAt, published.bVersion));
       await verify();
       observe?.(routes, unprovedPaths);
