@@ -56,3 +56,7 @@ scripts/lib/archived-weather-restart-workflow-review.json text eol=lf
 scripts/lib/account-statistics-assistant-package-review.json text eol=lf
 scripts/lib/account-statistics-assistant-workflow-review.json text eol=lf
 scripts/lib/frozen584-normal-source-target-inventory.json text eol=lf
+
+# The handbook generator verifies these exact LF copies on Windows and Linux.
+/HANDBOOK-RAVRADAR.md text eol=lf
+/docs/handbook/content.json text eol=lf
