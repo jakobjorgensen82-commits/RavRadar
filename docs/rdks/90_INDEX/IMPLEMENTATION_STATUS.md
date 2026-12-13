@@ -1,3 +1,17 @@
+<!-- RAVRADAR_ACTIVE_ENTRY_START -->
+
+# Opfølgning på leveret arbejde
+
+Kontrollér hvert aktivt krav på den relevante normale vej. Notér, om arbejdet er klargjort, kildekvalificeret, installeret eller faktisk efterprøvet. Brug de konkrete trin og datakvitteringer fra den normale kalder. Genbrug et tidligere bevis, når de relevante dele af kode, data og drift fortsat svarer til det.
+
+For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. For backup kontrolleres skrivning, genlæsning, isoleret gendannelse og senere automatisk rotation. Deres aktuelle kørsler og resterende arbejde findes i det private checkpoint. Ved en brugerrettet ændring kontrolleres den konkrete funktion på den faktisk udgivne version. [Aktuel sandhed](CURRENT_TRUTH.md) · [Kendte fejl](../40_KNOWN_ISSUES/KNOWN-ISSUES.md)
+
+<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+
+## Tidligere statusnotater og indgange
+
+Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
+
 ## 13. december – gendannelsesprøve for aktiv loginbeskyttelse
 
 Den automatiske backup #201 blev gemt og genlæst. Den efterfølgende automatiske gendannelsesprøve #202 stoppede i den isolerede database, fordi prøven krævede, at beskyttelsen mod sletning efter login var slået fra. Prøven bekræftede, at den stoppede før kvittering, og den tidligere afprøvede reserve er bevaret. Kandidaten bevarer den gendannede politik, kvalificerer den kendte Supabase-loginfunktion og efterprøver med en ny testbruger, at både login og fornyelse af sessionen registrerer aktivitet i den isolerede database. Den isolerede prøve #95 afdækkede, at Supabase gemmer den faste kommentar sammen med migrationskommandoen. Gendannelsesprøven kontrollerer nu den tekst, Supabase faktisk gemmer. En ny isoleret gendannelse og den næste ordinære vedligeholdelse skal afprøve den samme backup, før rotation kan gennemføres. [Isoleret prøve #95](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49080886285) [Automatisk gendannelsesprøve #202](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49077710146)
@@ -1000,7 +1014,7 @@ En afgrænset kildekandidat lader den eksisterende cadencecontroller kræve en n
 
 De konkrete controller-/kildeejere får naturligt sourceControls-ansvar med begge eksisterende hele prøver og den almindelige scopeprøve. Workflowets Actions-versioner har deres eksisterende særskilte kontrol. Præcis kilde-CI, uafhængigt kontrolreview og faktisk hosted fornyelse er fortsat særskilte krav. Der påstås ingen ny PostgreSQL-eksekvering, installation eller fuldt selvstændig drift alene fra private syntetiske prøver. Version, model, migrations-SQL, kvoter, vejr- og produktionsgates bevares. Se DEC-0045, DEC-0302 og håndbog 89.342.
 
-<!-- RAVRADAR_ACTIVE_ENTRY_START -->
+<!-- RAVRADAR_PREVIOUS_ENTRY_START -->
 
 ## 4. december — kildekategori i de syv kystzoners historikrapport
 
@@ -1120,7 +1134,7 @@ Den manuelle kontosletning er nu forberedt som én samlet app600-kandidat med fa
 
 Den forberedte kodevej for den installerede modelfamilie bruger det eksisterende rebound-Edge-trin efter succes for både privat runtime og checkpoint. Den navngivne appmigration installeres og genlæses først; normal ren kodelevering kræver en tom SQL-plan. Worker/D1-opgradering, numerisk model og automatisk sletteautoritet bevares.
 
-<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+<!-- RAVRADAR_PREVIOUS_ENTRY_END -->
 
 ## 14. november — erstattet aktivstatus før denne konsolidering
 

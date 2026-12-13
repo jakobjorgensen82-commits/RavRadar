@@ -1,5 +1,21 @@
 <!-- RAVRADAR_ACTIVE_ENTRY_START -->
 
+# Start her
+
+1. Læs [RDKS' læsevej](../rdks/00_READ_FIRST.md), [arbejdsreglerne](../rdks/01_AI_OPERATING_RULES.md), [aktuel sandhed](../rdks/90_INDEX/CURRENT_TRUTH.md) og [implementeringsstatus](../rdks/90_INDEX/IMPLEMENTATION_STATUS.md).
+2. Brug det gældende ejermål, det seneste private checkpoint og den faktiske drift til at vælge næste handling. Følg en eksisterende kørsel frem til kvittering, når dens udfald stadig er åbent.
+3. Læs de aktive krav, beslutninger, kendte fejl og håndbogsafsnit, som berører handlingen. Efterprøv dem mod den normale kalder på den aktuelle kode.
+
+GitHubs kildekontrol vælger prøver efter ændringens faktiske påvirkning. En lille app- eller dokumentationsændring kræver kun de relevante mål og den faste sikkerhedskerne. Genbrug de uændrede database- og modelbeviser gennem den almindelige kvalifikation. Brug de normale kontroller af virkelige data, databevarelse og offentlig levering, når en ny prognose går i drift. [Ændringsbaseret levering](../rdks/10_DECISIONS/DEC-0302-CHANGE-BASED-VALIDATION-AND-CONTROL-CLEANUP.md)
+
+<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+
+## Tidligere statusnotater og indgange
+
+Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
+
+<!-- RAVRADAR_PREVIOUS_ENTRY_START -->
+
 ## Drift frem for brede historiske kontrolkrav
 
 Standardkildekontrollen består nu af otte faste kommandoer og de relevante hele prøver for de faktisk ændrede funktioner. Den eksisterende CURRENT-fortegnelse vælger disse fra den faktiske Git-diff; kun bytebeviste rene versionsskift fritages for en særskilt funktionsprøve. Et ukendt testansvar bliver tydeligt afvist frem for automatisk at starte 82 historiske kommandoer. Den store samlede601-ændring kan derfor stadig vælge væsentligt flere end otte mål; en lille delingsændring vælger tre relevante ekstra mål. Der påstås ingen historisk blanketudførelse eller SQL-kvalifikation fra denne kerne. Eksisterende native- og nationalfaser bevarer deres eget faktiske bevis. Den aktuelle pakkelæser kræver relevante entrypoints og bindinger, mens historiske whole-map-prøver bruger deres eget autentiske gamle input.
@@ -88,7 +104,7 @@ Den afgrænsede DMI-cadencerettelse og arkivlæserrettelse leveres uden LF7-obse
 
 Den manuelle kontosletning er nu forberedt som én samlet app600-kandidat med fast modelfamilie599: holdbar UUID-outbox og slettebarrierer, normal Auth/D1-controller, ejerens genoptagelsesflade og serverbundet pendingliste. Den ene appmigration skal kvalificeres gennem faktisk normal PostgreSQL og installeres/genlæses før server/UI. Lokale prøver og den særskilte Auth-UUID-prøve er ikke accept af hele appen, låseracer, D1 eller faktisk sletning. Automatisk inaktivitet/varsel, statistik/privacy og backup-/restorebarrierer forbliver åbne. Se håndbog89.351.
 
-<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+<!-- RAVRADAR_PREVIOUS_ENTRY_END -->
 
 ## Daterede notater og tidligere indgange — uændret historik
 

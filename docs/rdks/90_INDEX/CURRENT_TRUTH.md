@@ -1,3 +1,17 @@
+<!-- RAVRADAR_ACTIVE_ENTRY_START -->
+
+# Aktuel sandhed for drift og levering
+
+Læs versionsnummeret nederst på [RavRadar](https://ravradar.dk/). Brug den [offentlige prognosefil](https://ravradar.dk/data/live/manifest.json) til at se datasæt og referencetime. Sammenhold den med den [ordinære vejrkørsel](https://github.com/jakobjorgensen82-commits/RavRadar/actions/workflows/run-current-weather-once.yml) og dens afsluttende offentlige kontrol. Vejrvagten, selve beregningen, offentlig udgivelse og efterfølgende oprydning har hver sit udfald.
+
+Ejermålet angiver de aktive krav og seneste beslutninger. Det private checkpoint angiver den senest verificerede drift og uløste fejl. For en konkret funktion bruges dens normale kalder og den tilhørende kvittering. Daterede statusnotater nedenfor beskriver tidligere kandidater, beslutninger eller målinger på deres eget tidspunkt. [Aktive krav](../20_REQUIREMENTS/ACTIVE-REQUIREMENTS.md) · [Kendte fejl](../40_KNOWN_ISSUES/KNOWN-ISSUES.md)
+
+<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+
+## Tidligere statusnotater og indgange
+
+Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
+
 ## 12. december — kontojobbet og rotation af vejrkopier
 
 Vejrkørsel #504 stoppede før DMI, mens et kontojob ventede på den samme skrivelås. Det automatiske genforsøg #505 kom forbi kontrollen, efter at kontojobbet var færdigt. Kandidaten gør den fælles lås fast for kontoworkflowet. Rotation kan kun se bort fra et ventende kontojob, når GitHubs metadata viser samme hovedcommit, den fælles lås og ingen startede job. Kontojobbets adgangskrav består. Faktisk genopretning efter installation skal verificeres gennem den almindelige plan. [Vejrkørsel #504](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48973558450) · [Automatisk genforsøg #505](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48974722532)
@@ -324,7 +338,7 @@ En afgrænset kildekandidat lader den eksisterende cadencecontroller kræve en n
 
 De konkrete controller-/kildeejere får naturligt sourceControls-ansvar med begge eksisterende hele prøver og den almindelige scopeprøve. Workflowets Actions-versioner har deres eksisterende særskilte kontrol. Præcis kilde-CI, uafhængigt kontrolreview og faktisk hosted fornyelse er fortsat særskilte krav. Der påstås ingen ny PostgreSQL-eksekvering, installation eller fuldt selvstændig drift alene fra private syntetiske prøver. Version, model, migrations-SQL, kvoter, vejr- og produktionsgates bevares. Se DEC-0045, DEC-0302 og håndbog 89.342.
 
-<!-- RAVRADAR_ACTIVE_ENTRY_START -->
+<!-- RAVRADAR_PREVIOUS_ENTRY_START -->
 
 ## Drift frem for brede historiske kontrolkrav
 
@@ -440,7 +454,7 @@ Versionsværktøjets afgrænsede årsagsrettelse bevarer de udstedte engangs-/ka
 
 Den manuelle kontosletning er nu forberedt som én samlet app600-kandidat med fast modelfamilie599: holdbar UUID-outbox og slettebarrierer, normal Auth/D1-controller, ejerens genoptagelsesflade og serverbundet pendingliste. Den ene appmigration skal kvalificeres gennem faktisk normal PostgreSQL og installeres/genlæses før server/UI. Lokale prøver og den særskilte Auth-UUID-prøve er ikke accept af hele appen, låseracer, D1 eller faktisk sletning. Automatisk inaktivitet/varsel, statistik/privacy og backup-/restorebarrierer forbliver åbne. Se håndbog89.351.
 
-<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+<!-- RAVRADAR_PREVIOUS_ENTRY_END -->
 
 ## Daterede notater og tidligere indgange — uændret historik
 
