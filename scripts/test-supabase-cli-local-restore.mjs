@@ -992,11 +992,21 @@ async function startProject(c,p,{nativeActivity=false}={}){
   if(nativeActivity)await verifyArchiveVendorBootstrap(c,p,true);
   else if(c.archive===true)await verifyArchiveVendorBootstrap(c,p);
   else await syntheticAuthVersionPin(c,p,false);
+  await readStartedProject(c,p);
+}
+async function readStartedProject(c,p,{archiveHook=false}={}){
   const actual={};
   for(const service of ['db','kong','auth']){
     const info=(await jsonCommand(c,'INSPECT_'+p.side+'_'+service,['inspect','supabase_'+service+'_'+p.id]))[0];
     p[service]=ownedContainer(info,p,service,c.archive);const image=(await jsonCommand(c,'IMAGE_'+service,['image','inspect',info.Image]))[0];
     actual[service]=serviceImageMetadata(c,p,service,info,image);
+    if(archiveHook&&service==='auth'){
+      need(c.archive===true&&Array.isArray(info.Config.Env),'ARCHIVE_MANAGED_AUTH_HOOK_ENV');
+      const hook=info.Config.Env.filter(value=>value.startsWith('GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_')).sort();
+      need(hook.length===3&&hook[0]==='GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_ENABLED=true'
+        &&hook[1]==='GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_SECRETS='
+        &&hook[2]==='GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_URI='+archiveNativeHookUri,'ARCHIVE_MANAGED_AUTH_HOOK_ENV');
+    }
   }
   const found=(await command(c,'EXACT_SERVICE_SET','docker',['ps','--no-trunc','-aq','--filter','label=com.supabase.cli.project='+p.id])).toString().trim().split(/\s+/).filter(Boolean);
   assert.deepEqual(found.sort(),[p.db,p.kong,p.auth].sort());
@@ -1082,7 +1092,11 @@ function authRequestShape(c,p,route,body,method,status){
   const archiveReplay=c.archive===true&&p.side==='B'&&permit?.project===p&&adminUser!==null
     &&adminUser[1]===permit.targetUserId&&actualMethod===permit.method
     &&(actualMethod==='GET'?readback:status===200);
-  need(original||archiveReplay||c.archive===false&&p.side==='B'&&(refresh||logout||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
+  const refreshProbe=c.archiveProbeRefresh;
+  const archiveRefresh=c.archive===true&&p.side==='B'&&refresh&&refreshProbe?.project===p
+    &&actualMethod==='POST'&&status===200&&body&&Object.keys(body).join(',')==='refresh_token'
+    &&body.refresh_token===refreshProbe.token;
+  need(original||archiveReplay||archiveRefresh||c.archive===false&&p.side==='B'&&(refresh||logout||adminUser&&uuid(adminUser[1])),'AUTH_ROUTE');
   need(!logout||actualMethod==='POST'&&body===null&&status===204,'AUTH_LOGOUT_SHAPE');
   need(adminUser?actualMethod==='GET'&&body===null||actualMethod==='DELETE'
       &&body?.should_soft_delete===false&&Object.keys(body).length===1
@@ -1140,12 +1154,58 @@ async function verifyArchiveAuthFunction(c,p,managedAuthTriggers){
       `select to_jsonb(not exists(select from public.app_user_roles where user_id='${created.id}'::uuid));`)===true,
     'ARCHIVE_PROBE_PROFILE_LEGACY_ROLES');
   }
+  const active=managedAuthTriggers.sessionGuardEnabled===true;
+  const before=active?await readArchiveProbeActivity(c,p,created.id,null):null;
   const login=await auth(c,p,'/token?grant_type=password',{body:{email,password}});
   need(login.user?.id===created.id&&typeof login.access_token==='string','ARCHIVE_PROBE_AUTH_LOGIN');
+  if(active)await verifyArchiveNativeActivity(c,p,created.id,before,login);
   const user=await auth(c,p,'/user',{token:login.access_token});need(user.id===created.id,'ARCHIVE_PROBE_AUTH_USER');
   need(user.user_metadata?.scope===metadata.scope,'ARCHIVE_PROBE_AUTH_METADATA');
   await auth(c,p,'/token?grant_type=password',{body:{email,password:password+'wrong'},status:400});
-  return role!==null;
+  return {legacySignupProfileVerified:role!==null,activeSessionGuardVerified:active};
+}
+
+function archiveProbeActivitySql(userId,sessionId){
+  need(uuid(userId)&&(sessionId===null||uuid(sessionId)),'ARCHIVE_PROBE_ACTIVITY_SCOPE');
+  const session=sessionId===null?'null':sqlString(sessionId)+'::uuid';
+  return `select jsonb_build_object(
+    'guard',(select session_guard_enabled from public.account_inactivity_policy where singleton),
+    'coverage',(select coverage_status from public.account_inactivity_policy where singleton),
+    'epoch',(select coverage_epoch::text from public.account_inactivity_policy where singleton),
+    'revision',(select revision::text from public.account_lifecycle_activity where user_id='${userId}'::uuid),
+    'issueXact',(select last_native_issue_xact::text from public.account_lifecycle_activity where user_id='${userId}'::uuid),
+    'activityMatches',exists(select from public.account_lifecycle_activity a join public.account_activity_journal j using(user_id)
+      join public.account_inactivity_policy p on p.singleton and p.coverage_epoch=a.coverage_epoch
+      where a.user_id='${userId}'::uuid and j.last_activity_at=a.last_activity_at),
+    'session',exists(select from auth.sessions where user_id='${userId}'::uuid and id=${session}));`;
+}
+async function readArchiveProbeActivity(c,p,userId,sessionId){
+  need(c.archive===true&&p.side==='B','ARCHIVE_PROBE_ACTIVITY_SCOPE');
+  return query(c,p,'ARCHIVE_PROBE_NATIVE_ACTIVITY',archiveProbeActivitySql(userId,sessionId));
+}
+
+function requireArchiveActivityAdvance(before,after){
+  need(before?.guard===true&&after?.guard===true&&before.coverage==='CAPTURING'
+    &&after.coverage===before.coverage&&uuid(before.epoch)&&after.epoch===before.epoch
+    &&after.activityMatches===true&&after.session===true
+    &&typeof after.issueXact==='string'&&after.issueXact.length>0&&after.issueXact!==before.issueXact
+    &&/^[1-9][0-9]*$/.test(after.revision??'')&&(before.revision===null||/^[1-9][0-9]*$/.test(before.revision??''))
+    &&BigInt(after.revision)===BigInt(before.revision??'0')+1n,'ARCHIVE_PROBE_NATIVE_ACTIVITY_NOT_COMMITTED');
+}
+
+async function verifyArchiveNativeActivity(c,p,userId,before,login){
+  const sessionId=syntheticIssuedJwtClaims(login.access_token,userId).sessionId;
+  const afterLogin=await readArchiveProbeActivity(c,p,userId,sessionId);
+  requireArchiveActivityAdvance(before,afterLogin);
+  const token=login.refresh_token;
+  need(typeof token==='string'&&token.length>0&&token.length<=4096&&!c.archiveProbeRefresh,'ARCHIVE_PROBE_REFRESH_TOKEN');
+  let refreshed;
+  try{
+    c.archiveProbeRefresh={project:p,token};
+    refreshed=await auth(c,p,'/token?grant_type=refresh_token',{body:{refresh_token:token}});
+  }finally{delete c.archiveProbeRefresh;}
+  need(syntheticIssuedJwtClaims(refreshed.access_token,userId).sessionId===sessionId,'ARCHIVE_PROBE_REFRESH_SESSION');
+  requireArchiveActivityAdvance(afterLogin,await readArchiveProbeActivity(c,p,userId,sessionId));
 }
 // This probe creates and deletes only its dedicated user in synthetic B.
 // Original archive Auth verification and every original restore SQL byte stay separate.
@@ -3194,6 +3254,40 @@ async function restoreArchiveManagedAuthTriggers(c,b,parity,{compareJournal=fals
   return readArchiveManagedAuthTriggerReport(output);
 }
 
+const archiveNativeHookUri='pg-functions://postgres/public/account_native_activity_token_hook';
+
+async function restartOwnedArchiveWithHook(c,b,archive,parity){
+  await requireOwnedArchiveAuthStopped(c,b);
+  const file=path.join(b.dir,'supabase/config.toml'),stat=await fs.lstat(file);
+  const original=config(b.id,true,true);
+  need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1,'ARCHIVE_MANAGED_AUTH_HOOK_CONFIG');
+  assert.equal(await fs.readFile(file,'utf8'),original);
+  const dbVolumes=async()=>{
+    const [info,...others]=await jsonCommand(c,'ARCHIVE_HOOK_DB_MOUNTS',['inspect',b.db]);
+    need(others.length===0&&ownedContainer(info,b,'db',true)===b.db,'ARCHIVE_MANAGED_AUTH_HOOK_DB');
+    const mounts=(info.Mounts??[]).filter(mount=>mount.Type==='volume')
+      .map(mount=>[mount.Name,mount.Destination]).sort();
+    need(mounts.length>0&&mounts.every(mount=>mount.every(value=>typeof value==='string'&&value.length>0)),
+      'ARCHIVE_MANAGED_AUTH_HOOK_DB_VOLUME');
+    return mounts;
+  };
+  const volumes=await dbVolumes();
+  // This is the disposable B project. Preserve its owned volumes for the restart.
+  await command(c,'ARCHIVE_HOOK_STOP_B','supabase',['stop','--project-id',b.id],{cwd:b.dir,maxMs:60_000});
+  isolatedArchiveNetwork((await jsonCommand(c,'ARCHIVE_HOOK_INTERNAL_NETWORK',['network','inspect',b.network]))[0],c,b);
+  await verifyArchiveVendorBootstrap(c,b);
+  await fs.writeFile(file,original+'\n[auth.hook.custom_access_token]\nenabled = true\n'
+    +'uri = "'+archiveNativeHookUri+'"\n',{mode:0o600});
+  const relay=await openArchiveDbRelay(c,b);
+  try{
+    await command(c,'ARCHIVE_HOOK_START_B','supabase',['--network-id',b.network,'start','--exclude',EXCLUDE],{cwd:b.dir});
+  }finally{await relay.close();}
+  await verifyArchiveVendorBootstrap(c,b);
+  await readStartedProject(c,b,{archiveHook:true});
+  assert.deepEqual(await dbVolumes(),volumes);
+  assert.deepEqual(await verifyArchiveDataParity(c,b,archive),parity);
+}
+
 async function startOwnedArchiveAuth(c,b,stage){
   await command(c,stage,'docker',['start',b.auth],{maxMs:30_000});
   const end=Math.min(c.deadline,Date.now()+60_000);
@@ -3334,20 +3428,22 @@ async function restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment=
     // The usual archive comparison keeps Auth stopped. Replay requires the
     // additional commitment to the single complete record in the later journal.
     if(replayCommitment===null)return readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true});
+    need(managedAuthTriggers.sessionGuardEnabled!==true,'ARCHIVE_ACTIVE_AUTH_REPLAY_INADMISSIBLE');
     return replayOneArchivedErasure(c,b,{restored:archive,journal,commitment:replayCommitment,verifiedCopy,
       comparison:readArchiveErasureComparison(report,{withOlderCapture:true,withReplayPreflight:true})});
   }
   const archivedPublicationFiles=verifyPublicationFiles||archive.publicationBackup
     ?await verifyRestoredPublicationFiles(c,b,archive.publicationBackup):null;
-  await startOwnedArchiveAuth(c,b,'RESTART_B_AUTH');
-  const legacySignupProfileVerified=await verifyArchiveAuthFunction(c,b,managedAuthTriggers);
+  if(managedAuthTriggers.sessionGuardEnabled===true)await restartOwnedArchiveWithHook(c,b,archive,parity);
+  else await startOwnedArchiveAuth(c,b,'RESTART_B_AUTH');
+  const authProbe=await verifyArchiveAuthFunction(c,b,managedAuthTriggers);
   return {status:'PASS',scope:'authenticated-archive-isolated-sql-restore',sourceHead:process.env.EXPECTED_HEAD_SHA,cliVersion:P.cli,
     archiveIndexCommitmentSha256:indexCommitmentSha256,
     authenticatedFiveFileSqlExecuted:true,exactSqlBytesStreamed:true,isolatedAuthServiceHealthy:true,containerNetworkExternalEgressDisabled:true,
     localRestoredCatalogVerified:true,productionDatabaseRestoreExecuted:false,productionBackupVerified:false,
     productionAuthRestoreVerified:false,authRestoreVerified:true,fullDatabaseBackupVerified:false,
     sourceDataParityVerified:true,archiveDataParity:parity,
-    managedAuthTriggers:{...managedAuthTriggers,legacySignupProfileVerified},atomicDatabaseSnapshot:false,
+    managedAuthTriggers:{...managedAuthTriggers,...authProbe},atomicDatabaseSnapshot:false,
     ...(archivedPublicationFiles?{archivedPublicationFiles}:{}),storageObjectBytesRestored:false,erasureBarriersVerified:false,freeReady:false};
 }
 async function auditArchiveSystemRoles(c,b,indexCommitmentSha256,{env=process.env,audit=null,readTarget=query}={}){
@@ -3636,12 +3732,21 @@ async function selfTest(){
     }
     assert.match(sql,/execute \$rr_legacy_trigger\$create trigger on_auth_user_created_ravradar\n/);
     assert.doesNotMatch((await archiveManagedAuthTriggerSql({compareJournal:true})).toString('utf8'),/execute \$rr_legacy_trigger\$/);
-    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V3',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',
+    assert.doesNotMatch(sql,/not p\.session_guard_enabled/);
+    assert.match(sql,/select p\.session_guard_enabled into guard_enabled/);
+    assert.match(sql,/account_native_activity_token_hook\(jsonb\)/);
+    assert.match(sql,/has_function_privilege\('supabase_auth_admin',hook_oid,'EXECUTE'\)/);
+    const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V4',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',sessionGuardEnabled:null,
       legacySignup:'REATTACHED',legacySignupRole:'expert',defaultExecuteRemoved:{erasureUuid:true,sessionActivity:false}};
     assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(report))),report);
+    for(const enabled of [false,true]){
+      const applicable={...report,sessionActivity:'REATTACHED',sessionGuardEnabled:enabled};
+      assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(applicable))),applicable);
+    }
     const unqualified={...report,legacySignup:'UNQUALIFIED',legacySignupRole:null};
     assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(unqualified))),unqualified);
-    for(const invalid of [{...report,legacySignupRole:'owner'},
+    for(const invalid of [{...report,legacySignupRole:'owner'},{...report,sessionGuardEnabled:true},
+      {...report,sessionActivity:'REATTACHED'},
       {...report,legacySignup:'UNQUALIFIED'},
       {...report,defaultExecuteRemoved:{erasureUuid:true,sessionActivity:true}},
       {...report,defaultExecuteRemoved:{erasureUuid:true,sessionActivity:'false'}}])
@@ -3649,6 +3754,31 @@ async function selfTest(){
         /ARCHIVE_MANAGED_AUTH_TRIGGER_REPORT/);
   });
 
+
+  test('active archive login requires committed capture and allows only its issued refresh',()=>{
+    const user='10000000-0000-4000-8000-000000000001',session='20000000-0000-4000-8000-000000000002';
+    const probeSql=archiveProbeActivitySql(user,session);
+    assert(probeSql.includes("id='"+session+"'::uuid"));
+    assert(archiveProbeActivitySql(user,null).includes('id=null'));
+    assert.throws(()=>archiveProbeActivitySql(user,"'invalid"),{code:'ARCHIVE_PROBE_ACTIVITY_SCOPE'});
+    const policy={guard:true,coverage:'CAPTURING',epoch:user};
+    const before={...policy,revision:null,issueXact:null,session:false};
+    const login={...policy,revision:'1',issueXact:'200',session:true,activityMatches:true};
+    const refresh={...login,revision:'2',issueXact:'201'};
+    requireArchiveActivityAdvance(before,login);
+    requireArchiveActivityAdvance(login,refresh);
+    for(const bad of [{...refresh,coverage:'INVALID'},{...refresh,guard:false},{...refresh,epoch:session},
+      {...refresh,issueXact:login.issueXact},{...refresh,activityMatches:false},{...refresh,session:false}])
+      assert.throws(()=>requireArchiveActivityAdvance(login,bad),{code:'ARCHIVE_PROBE_NATIVE_ACTIVITY_NOT_COMMITTED'});
+
+    const archive={archive:true},project={side:'B'},route='/token?grant_type=refresh_token';
+    const exact={refresh_token:'disposable-issued-token'};
+    assert.throws(()=>authRequestShape(archive,project,route,exact,'POST',200),{code:'AUTH_ROUTE'});
+    archive.archiveProbeRefresh={project,token:exact.refresh_token};
+    assert.equal(authRequestShape(archive,project,route,exact,'POST',200).kind,'REFRESH');
+    assert.throws(()=>authRequestShape(archive,{side:'B'},route,exact,'POST',200),{code:'AUTH_ROUTE'});
+    assert.throws(()=>authRequestShape(archive,project,route,{refresh_token:'other'},'POST',200),{code:'AUTH_ROUTE'});
+  });
 
   test('synthetic native app diagnostic maps physical fixed parts without changing one SQL input',async()=>{
     const source=await syntheticNativeActivitySource(),manual=readAccountErasureSource(),actor='10000000-0000-4000-8000-000000000001';

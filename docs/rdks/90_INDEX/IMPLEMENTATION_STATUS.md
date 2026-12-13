@@ -1,3 +1,7 @@
+## 13. december – gendannelsesprøve for aktiv loginbeskyttelse
+
+Den automatiske backup #201 blev gemt og genlæst. Den efterfølgende automatiske gendannelsesprøve #202 stoppede i den isolerede database, fordi prøven krævede, at beskyttelsen mod sletning efter login var slået fra. Prøven bekræftede, at den stoppede før kvittering, og den tidligere afprøvede reserve er bevaret. Kandidaten bevarer den gendannede politik, kvalificerer den kendte Supabase-loginfunktion og efterprøver med en ny testbruger, at både login og fornyelse af sessionen registrerer aktivitet i den isolerede database. Den næste ordinære vedligeholdelse skal verificere den samme backup, før rotation kan gennemføres. [Automatisk gendannelsesprøve #202](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49077710146)
+
 ## 12. december – ejerbesked ved stop før vejrhentning
 
 Den forberedte alarm bruger det eksisterende GitHub-job til ejerbeskeder. Den kræver en planlagt vagt, GitHubs afsluttede oplysninger for det første forsøg og bekræftelse på, at trinnet til vejropstart blev sprunget over. Den offentlige fejlsag gælder det konkrete vagtkald. Indholdet er en fast tekst med kørselslink og status. Vagtens kørselsnavn er bevaret, så de planlagte kontokald og den almindelige vejrhentning fortsætter gennem deres egne kontroller. Den målrettede lokale prøve er bestået. GitHubs kildeprøve og faktisk drift afventer.
