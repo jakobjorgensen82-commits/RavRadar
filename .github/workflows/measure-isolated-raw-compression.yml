@@ -27,7 +27,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$RAW_KEY&ref=refs/heads/main&per_page=5" |
             jq -e --arg key "$RAW_KEY" '.total_count == 1 and (.actions_caches | length == 1) and
               (.actions_caches[0] | .id == 12045512038 and .key == $key and .ref == "refs/heads/main"
-                and .size_in_bytes == 2847152503)' >/dev/null
+                and .size_in_bytes == 2847152503
+                and .version == "9d434ae81d3120176028232ea936fc3f9dc0ed030022ff6d98bec91aa9cf117a")' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150993640786" |
             jq -e '.run_id == 49086570150 and
               ([.steps[] | select((.number == 125 or .number == 130) and .conclusion == "success")] | length == 2)' >/dev/null
@@ -58,19 +59,21 @@ jobs:
           printf '.cache/dmi-grib' > "$work/manifest.txt"
           expected_members="$(find .cache/dmi-grib -printf '.\n' | wc -l)"
           cd "$work"
-          for variant in sdk-default sdk-sorted sdk-sorted-9; do
+          for variant in sdk-default sdk-sorted-9 sdk-sorted-12 sdk-sorted-15; do
             case "$variant" in
               sdk-default) sort_flag=; level=3 ;;
-              sdk-sorted) sort_flag=--sort=name; level=3 ;;
               sdk-sorted-9) sort_flag=--sort=name; level=9 ;;
+              sdk-sorted-12) sort_flag=--sort=name; level=12 ;;
+              sdk-sorted-15) sort_flag=--sort=name; level=15 ;;
             esac
             started="$(date +%s%3N)"
-            TAR_OPTIONS="$sort_flag" ZSTD_CLEVEL="$level" tar --posix -cf cache.tzst --exclude cache.tzst -P -C "$GITHUB_WORKSPACE" --files-from manifest.txt --use-compress-program 'zstdmt --long=30' > "$work/create.log" 2>&1 || { echo "Archive creation failed for $variant"; exit 1; }
+            /usr/bin/time -f '%M' -o "$work/rss-$variant" env TAR_OPTIONS="$sort_flag" ZSTD_CLEVEL="$level" tar --posix -cf cache.tzst --exclude cache.tzst -P -C "$GITHUB_WORKSPACE" --files-from manifest.txt --use-compress-program zstdmt > "$work/create.log" 2>&1 || { echo "Archive creation failed for $variant"; exit 1; }
             elapsed="$(( $(date +%s%3N) - started ))"
             bytes="$(stat -c '%s' cache.tzst)"
-            members="$(tar --list -f cache.tzst --use-compress-program 'unzstd --long=30' | wc -l)"
+            memory="$(cat "$work/rss-$variant")"
+            members="$(tar --list -f cache.tzst --use-compress-program unzstd | wc -l)"
             test "$members" -eq "$expected_members"
-            (cd "$GITHUB_WORKSPACE" && tar --compare -f "$work/cache.tzst" --use-compress-program 'unzstd --long=30') > "$work/compare.log" 2>&1 || { echo "Archive comparison failed for $variant"; exit 1; }
-            printf 'RAVRADAR_RAW_SDK_COMPRESSION variant=%s bytes=%s elapsedMs=%s members=%s byteIdentical=true cacheId=12045512038\n' "$variant" "$bytes" "$elapsed" "$members"
+            (cd "$GITHUB_WORKSPACE" && tar --compare -f "$work/cache.tzst" --use-compress-program unzstd) > "$work/compare.log" 2>&1 || { echo "Archive comparison failed for $variant"; exit 1; }
+            printf 'RAVRADAR_RAW_SDK_NO_LONG variant=%s bytes=%s elapsedMs=%s peakKiB=%s members=%s byteIdentical=true cacheId=12045512038\n' "$variant" "$bytes" "$elapsed" "$memory" "$members"
             rm -- cache.tzst
           done
