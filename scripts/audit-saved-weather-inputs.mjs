@@ -21,7 +21,8 @@ import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-arch
 import { sharedWeatherEpochPartPath } from './weather-state-epoch.mjs';
 import { createLegacyCompactProgressR2, privateWeatherArchivePartGroup, privateWeatherArchivePartSha,
   PRIVATE_WEATHER_PUBLICATION_POLICY } from './lib/operational-evidence-r2-slots.mjs';
-import { COMPACT_429_ARCHIVE, COMPACT_429_SOURCE, LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
+import { COMPACT_429_SOURCE, COMPACT_PROGRESS_ARCHIVES, LEGACY_COMPACT_PROGRESS_ARCHIVE,
+  LEGACY_COMPACT_PROGRESS_KEY, readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
 import { PRIVATE_RUNTIME_BASE_FILES, PRIVATE_WEATHER_COMPONENT_FILES,
@@ -2835,14 +2836,18 @@ export function auditHistoricalKeeperLifecycle(options) {
   return auditWeatherArchiveLifecycle(options, prefix);
 }
 
-export function auditCompact429Lifecycle({ accountId, token, fetchImpl }) {
-  // The archive writer separately demands signed object responses without an expiry header.
+export function auditCompactArchiveLifecycle({ snapshotKey, accountId, token, fetchImpl }) {
+  const profile = COMPACT_PROGRESS_ARCHIVES.find(archive => archive.snapshotKey === snapshotKey);
+  if (!profile || profile === LEGACY_COMPACT_PROGRESS_ARCHIVE) fail('COMPACT_ARCHIVE_LIFECYCLE_SCOPE');
+  // The archive writer separately requires signed object responses without an expiry header.
   return auditWeatherArchiveLifecycle({ accountId, token, fetchImpl, expirationHeaderPresent: false },
-    COMPACT_429_ARCHIVE.prefix + '/', true);
+    profile.prefix + '/', profile.diagnosticPrefix + '_STORAGE_CLASS_TRANSITION_PRESENT');
 }
 
+
 async function auditWeatherArchiveLifecycle({ accountId, token, expirationHeaderPresent,
-  fetchImpl = globalThis.fetch }, groupPrefix, requireStandard = false) {
+  fetchImpl = globalThis.fetch }, groupPrefix, storageTransitionStatus = null) {
+  const requireStandard = storageTransitionStatus !== null;
   if (typeof expirationHeaderPresent !== 'boolean') fail('HISTORICAL_EPOCH_KEEPER_READBACK');
   if (!/^[a-f0-9]{32}$/.test(accountId ?? '') || typeof token !== 'string' || !token || /[\r\n]/.test(token)) {
     fail('HISTORICAL_EPOCH_LIFECYCLE_ACCESS');
@@ -2899,7 +2904,7 @@ async function auditWeatherArchiveLifecycle({ accountId, token, expirationHeader
   };
   if (requireStandard && rules.some(rule => applies(rule)
     && rule.storageClassTransitions?.some(transition => transition.storageClass === 'InfrequentAccess'))) {
-    return { status: 'COMPACT_429_STORAGE_CLASS_TRANSITION_PRESENT' };
+    return { status: storageTransitionStatus };
   }
   const couldExpireKeeper = rules.some(rule => applies(rule) && Object.hasOwn(rule, 'deleteObjectsTransition'));
   const status = couldExpireKeeper || expirationHeaderPresent ? 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT'

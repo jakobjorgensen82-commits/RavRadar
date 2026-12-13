@@ -17,20 +17,37 @@ export const COMPACT_429_SOURCE = Object.freeze({
 });
 const prefix = 'operational-evidence/compact-progress-preservation/v1';
 export const LEGACY_COMPACT_PROGRESS_ARCHIVE = Object.freeze({
-  snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, prefix,
+  snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, prefix, diagnosticPrefix: 'LEGACY_COMPACT_PROGRESS',
   maxCipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, members: 7_111,
 });
 export const COMPACT_429_ARCHIVE = Object.freeze({
-  snapshotKey: COMPACT_429_SOURCE.key, prefix: prefix + '/checkpoint-429',
+  snapshotKey: COMPACT_429_SOURCE.key, prefix: prefix + '/checkpoint-429', diagnosticPrefix: 'COMPACT_429',
   // This is an admission bound. The authenticated file supplies its actual length.
   maxCipherBytes: 200_000_000, members: 7_125,
 });
-export const COMPACT_PROGRESS_ARCHIVES = Object.freeze([LEGACY_COMPACT_PROGRESS_ARCHIVE, COMPACT_429_ARCHIVE]);
+const COMPACT_462_SOURCE = Object.freeze({
+  cacheId: 11627782199, archiveBytes: 193_482_305, createdAt: '2026-12-05T14:54:46.385722Z',
+  key: 'weather-private-progress-encrypted-v3-Linux-main-47519124918-1',
+});
+export const COMPACT_462_ARCHIVE = Object.freeze({
+  snapshotKey: COMPACT_462_SOURCE.key, prefix: prefix + '/checkpoint-462', diagnosticPrefix: 'COMPACT_462',
+  maxCipherBytes: 195_000_000, members: 7_132,
+});
+const STANDARD_PROGRESS_ARCHIVES = [
+  { source: COMPACT_429_SOURCE, profile: COMPACT_429_ARCHIVE },
+  { source: COMPACT_462_SOURCE, profile: COMPACT_462_ARCHIVE },
+];
+export const COMPACT_PROGRESS_ARCHIVES = Object.freeze([
+  LEGACY_COMPACT_PROGRESS_ARCHIVE, ...STANDARD_PROGRESS_ARCHIVES.map(({ profile }) => profile),
+]);
 
-export function isExactCompact429Copy(copy) {
-  return copy?.id === COMPACT_429_SOURCE.cacheId && copy.key === COMPACT_429_SOURCE.key
-    && copy.ref === 'refs/heads/main' && copy.archiveBytes === COMPACT_429_SOURCE.archiveBytes
-    && copy.createdAt === COMPACT_429_SOURCE.createdAt;
+export function compactProgressArchiveForCopy(copy) {
+  if (copy?.ref !== 'refs/heads/main') return null;
+  if (copy.id === LEGACY_COMPACT_PROGRESS_CACHE_ID && copy.key === LEGACY_COMPACT_PROGRESS_KEY) {
+    return LEGACY_COMPACT_PROGRESS_ARCHIVE;
+  }
+  return STANDARD_PROGRESS_ARCHIVES.find(({ source }) => copy.id === source.cacheId && copy.key === source.key
+    && copy.archiveBytes === source.archiveBytes && copy.createdAt === source.createdAt)?.profile ?? null;
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -45,7 +62,7 @@ function parseCatalog(bytes, profile) {
     || Object.keys(record).sort().join(',') !== 'cipherBytes,cipherSha256,confirmedParts,kind,members,originalBaselineBundle,parts,schemaVersion,sealed,snapshotKey'
     || record.snapshotKey !== profile.snapshotKey || !sha(record.originalBaselineBundle)
     || !sha(record.cipherSha256) || !positive(record.members, 65_536)
-    || (profile === COMPACT_429_ARCHIVE && record.members !== profile.members)
+    || (profile !== LEGACY_COMPACT_PROGRESS_ARCHIVE && record.members !== profile.members)
     || !positive(record.cipherBytes, profile.maxCipherBytes)
     || !Array.isArray(record.parts) || record.parts.length !== Math.ceil(record.cipherBytes / PART_BYTES)
     || !Number.isSafeInteger(record.confirmedParts) || record.confirmedParts < 0
@@ -106,7 +123,7 @@ function describe(cipher, comparison, profile) {
     || comparison?.snapshotKey !== profile.snapshotKey || comparison.cipherBytes !== cipher.length
     || comparison.cipherSha256 !== digest(cipher) || !sha(comparison.originalBaselineBundle)
     || !positive(comparison.members, 65_536)
-    || (profile === COMPACT_429_ARCHIVE && comparison.members !== profile.members)) refuse();
+    || (profile !== LEGACY_COMPACT_PROGRESS_ARCHIVE && comparison.members !== profile.members)) refuse();
   const parts = [];
   for (let offset = 0; offset < cipher.length; offset += PART_BYTES) {
     const bytes = cipher.subarray(offset, offset + PART_BYTES);

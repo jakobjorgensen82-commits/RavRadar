@@ -5,7 +5,7 @@ import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs'
 import { classifyR2AnonymousReadDenial } from './r2-private-read-denial-storage.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
 import { RETIREMENT_MARKER_BYTES } from './private-weather-runtime-retirement.mjs';
-import { COMPACT_429_ARCHIVE, COMPACT_PROGRESS_ARCHIVES, LEGACY_COMPACT_PROGRESS_ARCHIVE, legacyCompactProgressReservedBytes } from './legacy-compact-weather-progress.mjs';
+import { COMPACT_PROGRESS_ARCHIVES, LEGACY_COMPACT_PROGRESS_ARCHIVE, legacyCompactProgressReservedBytes } from './legacy-compact-weather-progress.mjs';
 
 export const OPERATIONAL_EVIDENCE_SLOT_LIMIT = 6;
 export const OPERATIONAL_EVIDENCE_SLOT_BYTES = 10 * 1024 * 1024 + 16 * 1024;
@@ -231,7 +231,7 @@ export function createLegacyCompactProgressR2({
     return `${prefix}/part-${index}.bin`;
   };
   const options = { accountId, accessKeyId, secretAccessKey, now, fetchImpl: scopedFetch, typedAbsence: true,
-    requireStandardRetention: profile === COMPACT_429_ARCHIVE };
+    requireStandardRetention: profile !== LEGACY_COMPACT_PROGRESS_ARCHIVE };
   const catalog = fixedR2ConditionalObject({ ...options, objectPath: () => `${prefix}/catalog.json`,
     fetchImpl: (url, request) => fetchImpl(url, { ...request, cache: 'no-store', signal: AbortSignal.timeout(8_000) }),
     maximumBytes: PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES });
