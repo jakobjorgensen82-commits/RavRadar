@@ -59,6 +59,9 @@ def install_archive_observer(scope, environment, codec):
     shim.chmod(0o700)
     environment['RUNNER_TEMP'] = str(scope)
     environment[ARCHIVE_OBSERVER] = '1'
+    # Keep the existing zstd format with a stable tar order and smaller output.
+    environment['TAR_OPTIONS'] = '--sort=name'
+    environment['ZSTD_CLEVEL'] = '12'
     environment['PATH'] = str(scope) + os.pathsep + environment['PATH']
 
 
