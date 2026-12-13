@@ -1,0 +1,75 @@
+name: Measure lossless compression of one saved DMI RAW cache
+
+on:
+  push:
+    branches: [codex/maal-tabsfri-raakopi-dec13]
+
+permissions:
+  actions: read
+  contents: read
+
+cache-mode: read
+
+jobs:
+  measure:
+    if: github.repository == 'jakobjorgensen82-commits/RavRadar' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      RAW_KEY: dmi-grib-v4-Linux-2026-W50-49086570150-1
+    steps:
+      - name: Confirm the exact saved cache from the normal writer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$RAW_KEY&ref=refs/heads/main&per_page=5" |
+            jq -e --arg key "$RAW_KEY" '.total_count == 1 and (.actions_caches | length == 1) and
+              (.actions_caches[0] | .id == 12045512038 and .key == $key and .ref == "refs/heads/main"
+                and .size_in_bytes == 2847152503)' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150993640786" |
+            jq -e '.run_id == 49086570150 and
+              ([.steps[] | select((.number == 125 or .number == 130) and .conclusion == "success")] | length == 2)' >/dev/null
+      - name: Read the one identified cache into the isolated runner
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/dmi-grib
+          key: ${{ env.RAW_KEY }}
+          fail-on-cache-miss: true
+      - name: Compare sizes and verify lossless reconstruction
+        env:
+          MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+          CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CACHE_HIT" = true
+          test "$MATCHED_KEY" = "$RAW_KEY"
+          test -d .cache/dmi-grib
+          test ! -L .cache/dmi-grib
+          test -z "$(find .cache/dmi-grib ! -type d ! -type f -print -quit)"
+          raw_bytes="$(du -sb .cache/dmi-grib | cut -f 1)"
+          test "$raw_bytes" -ge 1000000000 && test "$raw_bytes" -le 4300000000
+          free_bytes="$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1 | tr -d ' ')"
+          test "$free_bytes" -ge "$((raw_bytes + 1000000000))"
+          work="$(mktemp -d "$RUNNER_TEMP/raw-compression.XXXXXXXX")"
+          tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime -cf "$work/source.tar" .cache/dmi-grib
+          original_digest="$(sha256sum "$work/source.tar" | cut -d ' ' -f 1)"
+          for level in 3 6 9; do
+            pipe="$work/count-$level"
+            mkfifo "$pipe"
+            wc -c < "$pipe" > "$work/bytes-$level" &
+            counter_pid=$!
+            started="$(date +%s%3N)"
+            restored_digest="$(
+              zstdmt --long=30 "-$level" -q -c < "$work/source.tar" |
+                tee "$pipe" | zstd --long=30 -q -d -c | sha256sum | cut -d ' ' -f 1
+            )"
+            wait "$counter_pid"
+            elapsed="$(( $(date +%s%3N) - started ))"
+            test "$restored_digest" = "$original_digest"
+            bytes="$(tr -d '[:space:]' < "$work/bytes-$level")"
+            printf 'RAVRADAR_RAW_COMPRESSION level=%s bytes=%s elapsedMs=%s byteIdentical=true cacheId=12045512038\n' "$level" "$bytes" "$elapsed"
+          done
