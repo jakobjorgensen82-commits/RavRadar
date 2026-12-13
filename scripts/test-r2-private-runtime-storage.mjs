@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
 import { createLegacyCompactProgressR2, readCompactProgressArchiveReservationBytes } from './lib/operational-evidence-r2-slots.mjs';
-import { COMPACT_429_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+import { COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress,
   legacyCompactProgressNeedsCompletion, legacyCompactProgressReservedBytes, preserveLegacyCompactProgress }
   from './lib/legacy-compact-weather-progress.mjs';
@@ -216,7 +216,8 @@ test('weather publication has one internal weather-only budget and no override r
 });
 
 test('weather publication admits the whole generation before first PUT and keeps idempotent HEAD/readback', async () => {
-  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false, compact429Unavailable = false }) => {
+  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false, compact429Unavailable = false,
+    compact462Unavailable = false }) => {
     const store = new Map(existing ? [[objectPath, object]] : []), observed = [];
     let puts = 0;
     const fetchImpl = async (url, request) => {
@@ -234,6 +235,9 @@ test('weather publication admits the whole generation before first PUT and keeps
       }
       if (request.method === 'GET' && key === COMPACT_429_ARCHIVE.prefix + '/catalog.json') {
         return compact429Unavailable ? new Response(null, { status: 404 }) : missingObject();
+      }
+      if (request.method === 'GET' && key === COMPACT_462_ARCHIVE.prefix + '/catalog.json') {
+        return compact462Unavailable ? new Response(null, { status: 404 }) : missingObject();
       }
       if (request.method === 'HEAD') return new Response(null, { status: store.has(key) ? 200 : 404 });
       if (request.method === 'PUT') {
@@ -284,6 +288,12 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.equal(unseen429.puts(), 0);
   const roomForUnseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes, compact429Unavailable: true });
   assert.deepEqual(await roomForUnseen429.storage.uploadImmutable(objectPath, object), { created: true });
+  const unseen462 = make({ used: 2_350_000_000 - COMPACT_462_ARCHIVE.maxCipherBytes + 1, compact462Unavailable: true });
+  await assert.rejects(unseen462.storage.uploadImmutable(objectPath, object), error =>
+    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
+  assert.equal(unseen462.puts(), 0);
+  const roomForUnseen462 = make({ used: 2_350_000_000 - COMPACT_462_ARCHIVE.maxCipherBytes, compact462Unavailable: true });
+  assert.deepEqual(await roomForUnseen462.storage.uploadImmutable(objectPath, object), { created: true });
   const reused = make({ used: 2_490_000_000, existing: true });
   assert.deepEqual(await reused.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });
   assert.deepEqual(await reused.storage.download(objectPath), object);
@@ -307,7 +317,7 @@ test('exact 429 has a separate durable journal and resumes after lost PUT acknow
   let puts = 0, expires = false, storageClass;
   const options = { accountId, accessKeyId: 'synthetic-id', secretAccessKey: 'synthetic-secret', async fetchImpl(url, request) {
     const key = new URL(url).pathname, headers = new Headers(request.headers);
-    if (key === oldObject) {
+    if (key === oldObject || key === '/' + bucketId + '/' + COMPACT_462_ARCHIVE.prefix + '/catalog.json') {
       assert.equal(request.method, 'GET');
       return missingObject();
     }

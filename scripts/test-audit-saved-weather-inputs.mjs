@@ -14,11 +14,11 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
   verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs,
-  auditCompact429Lifecycle, auditHistoricalKeeperLifecycle, readHistoricalCatalogLocatorReceipt } from './audit-saved-weather-inputs.mjs';
+  auditCompactArchiveLifecycle, auditHistoricalKeeperLifecycle, readHistoricalCatalogLocatorReceipt } from './audit-saved-weather-inputs.mjs';
 import { WEATHER_STATE_EPOCH_PUBLIC_FILES } from './lib/weather-state-epoch-archive.mjs';
 import { createHistoricalEpochVerificationStorage } from './lib/historical-paired-weather-epoch-restore.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
-import { COMPACT_429_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
+import { COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress } from './lib/legacy-compact-weather-progress.mjs';
 import { cachedCoherentOriginalFailureCode } from './lib/prove-cached-coherent-current-originals.mjs';
 import {VOERSAA_WATER_TRACE_TARGETS,VOERSAA_WATER_TRACE_CONTRACTS,VOERSAA_WATER_TRACE_TIMES,openVoersaaWaterTrace,sealVoersaaWaterTrace,validateVoersaaWaterTraceReport,sealVoersaaWaterTraceForRecipient,openVoersaaWaterTraceForRecipient,VOERSAA_WATER_TRACE_RECIPIENT_SPKI_SHA256} from './lib/voersaa-water-level-trace.mjs';
@@ -154,7 +154,8 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
       return Response.json({ success: true, errors: [], result: { rules } }, { status });
     },
   });
-  const compact = rules => auditCompact429Lifecycle({ accountId, token, fetchImpl: async (url, request) => {
+  const compact = (rules, snapshotKey = COMPACT_429_ARCHIVE.snapshotKey) => auditCompactArchiveLifecycle({ snapshotKey,
+    accountId, token, fetchImpl: async (url, request) => {
     assert.equal(new URL(url).pathname, '/client/v4/accounts/' + accountId + '/r2/buckets/ravradar-private-production-runtime/lifecycle');
     assert.equal(request.method, 'GET');
     assert.equal(request.body, undefined);
@@ -168,9 +169,16 @@ test('weather archive lifecycle reads only fixed EU metadata and handles matchin
   const transition = prefix => ({ enabled: true, conditions: { prefix },
     storageClassTransitions: [{ condition: { type: 'Age', maxAge: 86400 }, storageClass: 'InfrequentAccess' }] });
   assert.equal((await compact([transition('operational-evidence/')])).status, 'COMPACT_429_STORAGE_CLASS_TRANSITION_PRESENT');
+  assert.equal((await compact([transition('operational-evidence/')], COMPACT_462_ARCHIVE.snapshotKey)).status,
+    'COMPACT_462_STORAGE_CLASS_TRANSITION_PRESENT');
   assert.equal((await compact([transition('bundles/')])).status, 'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR');
   assert.equal((await compact([{ ...transition(''), storageClassTransitions: { unknown: true } }])).status,
     'HISTORICAL_EPOCH_LIFECYCLE_UNVERIFIED');
+  assert.equal((await compact([expire(COMPACT_462_ARCHIVE.prefix + '/part-2.bin')], COMPACT_462_ARCHIVE.snapshotKey)).status,
+    'HISTORICAL_EPOCH_KEEPER_EXPIRATION_PRESENT');
+  assert.equal((await compact([expire(COMPACT_429_ARCHIVE.prefix + '/')], COMPACT_462_ARCHIVE.snapshotKey)).status,
+    'HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR');
+  assert.throws(() => compact([], 'weather-private-progress-encrypted-v3-Linux-main-89-1'), /COMPACT_ARCHIVE_LIFECYCLE_SCOPE/);
   const stable = await inspect([expire('unrelated/'), { ...expire(''), enabled: false },
     { enabled: true, conditions: {}, abortMultipartUploadsTransition: {
       condition: { type: 'Age', maxAge: 604800 },
@@ -2776,8 +2784,14 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   const largerPart = Buffer.alloc(policy.maximumArchivePartBytes, 37);
   const largerDigest = crypto.createHash('sha256').update(largerPart).digest('hex');
   const largerBytes = largerPart.length;
-  const stockWithLimitedRoom = 1_979_389_847;
-  const headroom = 1_999_950_848 - stockWithLimitedRoom;
+  const { PRIVATE_WEATHER_PUBLICATION_POLICY, PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES } =
+    await import('./lib/operational-evidence-r2-slots.mjs');
+  const { RETIREMENT_MARKER_BYTES } = await import('./lib/private-weather-runtime-retirement.mjs');
+  const keeperCeiling = PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes
+    - PRIVATE_WEATHER_PUBLICATION_POLICY.reserveBytes - policy.maximumArchiveAggregateBytes
+    - policy.maximumArchivePartBytes - RETIREMENT_MARKER_BYTES - 2 * PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES;
+  const headroom = 20_561_001;
+  const stockWithLimitedRoom = keeperCeiling - headroom;
   assert.ok(part.length <= headroom && largerBytes > headroom);
   const archives = ['c'.repeat(64), 'd'.repeat(64)].map(archiveId => ({ pin: { archiveId }, parts: [
     { path: `bundles/sha256/${archiveId}/part-000-${largerDigest}.json.gz.part`, sha256: largerDigest, bytes: largerBytes },
@@ -2786,7 +2800,7 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   const root = '/' + policy.bucketId;
   const missing = () => new Response('<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>',
     { status: 404, headers: { 'content-type': 'application/xml' } });
-  function session({ initial = null, stock = 1_929_389_847, badSource = false, publicKeeper = false,
+  function session({ initial = null, stock = stockWithLimitedRoom - 50_000_000, badSource = false, publicKeeper = false,
     losePutResponse = false, journal = null, keeperSlot = 'smallest' } = {}) {
     const index = keeperSlot === 'smallest' ? 1 : 0;
     const expectedPart = index === 1 ? part : largerPart;
@@ -2826,7 +2840,8 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
         }
         if (object === 'operational-evidence/weather-archive-upload/v1.json'
           || object === 'operational-evidence/compact-progress-preservation/v1/catalog.json'
-          || object === COMPACT_429_ARCHIVE.prefix + '/catalog.json') {
+          || object === COMPACT_429_ARCHIVE.prefix + '/catalog.json'
+          || object === COMPACT_462_ARCHIVE.prefix + '/catalog.json') {
           assert.ok(signed);
           return journal && object.includes('weather-archive-upload')
             ? new Response(JSON.stringify(journal), { headers: { etag: '"fixture"' } }) : missing();
@@ -2867,7 +2882,7 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   await assert.rejects(noLargeRoom.store(), /safety ceiling/);
   assert.ok(!noLargeRoom.calls.some(([method]) => method === 'PUT'));
 
-  const full = session({ stock: 1_999_950_848 });
+  const full = session({ stock: keeperCeiling });
   await assert.rejects(full.store(), /safety ceiling/);
   assert.ok(!full.calls.some(([method]) => method === 'PUT'));
   const reserved = session({ journal: { kind: 'RAVRADAR_PRIVATE_WEATHER_ARCHIVE_UPLOAD_V1',

@@ -5,7 +5,7 @@ import {calculateRawCacheUploadBudget, planRawCacheUpload, planRawCacheReadmissi
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
 import {projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
 import {closeWeatherCacheCopies} from './retire-verified-raw-caches.mjs';
-import {COMPACT_429_SOURCE, LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY}
+import {COMPACT_429_SOURCE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY}
   from './lib/legacy-compact-weather-progress.mjs';
 
 const repo = 'example/RavRadar';
@@ -245,7 +245,8 @@ test('compact retirement needs preserved bytes and one verified deletion while R
 });
 
 test('a verified private legacy archive can authorize only the pinned compact cache', () => {
-  const plan = {status: 'READ_EXACT', older: {id: LEGACY_COMPACT_PROGRESS_CACHE_ID, key: LEGACY_COMPACT_PROGRESS_KEY}, keeper: {id: 2}};
+  const plan = {status: 'READ_EXACT', older: {id: LEGACY_COMPACT_PROGRESS_CACHE_ID, key: LEGACY_COMPACT_PROGRESS_KEY,
+    ref: 'refs/heads/main'}, keeper: {id: 2}};
   const scope = {runId: '4', runAttempt: '1', sourceHead: 'b'.repeat(40), targetReferenceAt: '2026-12-05T04:00:00Z'};
   const archived = {snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, cipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES,
     cipherSha256: 'c'.repeat(64), originalBaselineBundle: 'd'.repeat(64), members: 7111};
@@ -270,13 +271,31 @@ test('the exact 429 cache needs current expiry clearance and byte-identical arch
   const input = { scope, plan, comparison: { ...archived, identical: 6941, different: 32, absent: 152 },
     pairSha256: 'e'.repeat(64) };
   assert.equal(projectCompactProgressPreservation({ ...input, archived }), null);
-  const clear = { ...input, compact429RetentionClear: true };
+  const clear = { ...input, compactArchiveRetentionClear: true };
   assert.equal(projectCompactProgressPreservation(clear), null);
   assert.equal(projectCompactProgressPreservation({ ...clear, archived }).older.id, older.id);
   for (const change of [{ id: 8 }, { archiveBytes: archived.cipherBytes }, { createdAt: '2026-12-09T04:00:00Z' }]) {
     assert.equal(projectCompactProgressPreservation({ ...clear, archived, plan: { ...plan, older: { ...older, ...change } } }), null);
   }
   assert.equal(projectCompactProgressPreservation({ ...clear, archived: { ...archived, cipherBytes: older.archiveBytes } }), null);
+});
+
+test('the 462 cache can retire only after the cleared profile has preserved its exact ciphertext', () => {
+  const older = { id: 11627782199, key: COMPACT_462_ARCHIVE.snapshotKey, ref: 'refs/heads/main',
+    archiveBytes: 193_482_305, createdAt: '2026-12-05T14:54:46.385722Z' };
+  const archived = { snapshotKey: older.key, cipherBytes: 193_000_000, cipherSha256: 'c'.repeat(64),
+    originalBaselineBundle: 'd'.repeat(64), members: 7_132 };
+  const input = {
+    scope: { runId: '4', runAttempt: '1', sourceHead: 'b'.repeat(40), targetReferenceAt: '2026-12-13T16:00:00Z' },
+    plan: { status: 'READ_EXACT', older, keeper: { id: 2 } },
+    comparison: { ...archived, identical: 6999, different: 25, absent: 108 },
+    pairSha256: 'e'.repeat(64), archived,
+  };
+  assert.equal(projectCompactProgressPreservation(input), null);
+  const clear = { ...input, compactArchiveRetentionClear: true };
+  assert.equal(projectCompactProgressPreservation(clear).older.id, older.id);
+  assert.equal(projectCompactProgressPreservation({ ...clear, archived: { ...archived, snapshotKey: COMPACT_429_SOURCE.key } }), null);
+  assert.equal(projectCompactProgressPreservation({ ...clear, plan: { ...input.plan, older: { ...older, id: 11 } } }), null);
 });
 
 test('older compact readback only admits a bounded cache made by an exact successful upload step', async () => {

@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { LEGACY_COMPACT_PROGRESS_KEY } from './lib/legacy-compact-weather-progress.mjs';
+import { COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_KEY } from './lib/legacy-compact-weather-progress.mjs';
 import { createOperationalEvidenceR2Slots, PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES } from './lib/operational-evidence-r2-slots.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from './protected-private-production-runtime.mjs';
 import { PRIVATE_WEATHER_PUBLICATION_POLICY } from './publish-private-weather-runtime.mjs';
@@ -1141,7 +1141,8 @@ function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRo
         : new Response('<Error><Code>'+archiveReservationError+'</Code></Error>',
           {status:404,headers:{'content-type':'application/xml'}});
     }
-    if(u.pathname==='/' + bucket + '/operational-evidence/compact-progress-preservation/v1/checkpoint-429/catalog.json' && method==='GET'){
+    if (method === 'GET' && [COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE]
+      .some(({ prefix }) => u.pathname === '/' + bucket + '/' + prefix + '/catalog.json')) {
       assert.equal(options.cache,'no-store');
       return new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
     }

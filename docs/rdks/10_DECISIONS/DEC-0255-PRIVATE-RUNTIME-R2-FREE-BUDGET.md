@@ -1,3 +1,9 @@
+## 13. december — bevaring af den ældre genstartskopi fra #462
+
+Kørsel #512 klargjorde et nyt krypteret mellemcheckpoint. GitHubs lagerkontrol holdt uploaden tilbage, fordi begge pladser fortsat var optaget. Sammenligningen fandt 6.999 af de 7.132 filer fra den ældste kopi identiske med de beskyttede generationer. For 133 filer var bevaringen endnu uafklaret. Den almindelige vejrprognose blev udgivet.
+
+Kandidaten giver kun den autentificerede #462-kopi sin egen faste plads i den eksisterende private R2-vejrspand. Den bruger samme kontrollerede upload og signeret genlæsning som #429. Kontrollen af udløb og lagerklasse knyttes til den eksakte cachenøgle. De eksisterende GB-lofter, vægtningen af uafklarede reservationer, privatrettigheder og kravet om en ledig skriver forbliver gældende. Før GitHub-kilden kan fjernes, skal R2-bekræftelsen dække hele filen, og den almindelige oprydning skal genlæse ejer, kopier og læsere. Historikken i #428 og #429 bevares. Lokal og driftsevidens føres adskilt.
+
 ## 8. december — adgang til udløbsregler for checkpoint #429
 
 Vejrkørsel #478 udgav prognosen. Kontrollen af udløbsreglerne stoppede før Cloudflare-kaldet, fordi den almindelige kørsel ikke sendte den eksisterende nøgle til det genbrugelige job. Nøglen overføres nu udtrykkeligt, når den almindelige kørsel håndhæver råcacheoprydning. Det genbrugelige job giver kun nøglen videre til læsekontrollen for den eksakte #429-kopi. Friske regler, signeret genlæsning og pladsreserven er fortsat påkrævet før automatisk fjernelse af den ældre cache. [Vejrkørsel #478](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/47985816752)
