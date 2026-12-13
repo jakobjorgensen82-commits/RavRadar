@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {ACCOUNT_ERASURE_APP_MIGRATION, readAccountErasureSource,
   readAccountSessionActivityGuardSource} from '../verify-account-erasure-schema.mjs';
+import {fixedNativeActivityReceiptMigration,readFixedNativeActivityReceiptSource} from './account-native-activity-receipt-source.mjs';
 import {ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION,
   readAccountSessionActivityGuardSql} from './account-session-activity-guard-source.mjs';
 
@@ -42,8 +43,85 @@ function triggerCatalog(family,trigger) {
       and t.tgconstrrelid=0 and t.tgconstrindid=0 and t.tgattr::text=${attribute} and ${timing})`;
 }
 
+const statementEvidence=statement=>String.raw`and 1=(select count(*) from pg_catalog.unnest(m.statements) s
+      where pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+        pg_catalog.btrim(pg_catalog.replace(s,E'\r\n',E'\n'),E'; \n\r\t'),'UTF8')),'hex')
+        ='${hash(statement.replace(/;$/,''))}')`;
+
+function qualifyNativeTokenHook() {
+  const {sql,hookBodySha256}=readFixedNativeActivityReceiptSource();
+  const version=fixedNativeActivityReceiptMigration.slice(0,14);
+  const name=fixedNativeActivityReceiptMigration.slice(15,-4);
+  const revoke='revoke all on function public.account_native_activity_token_hook(jsonb) from public,anon,authenticated,service_role,supabase_auth_admin;';
+  const grant='grant execute on function public.account_native_activity_token_hook(jsonb) to supabase_auth_admin;';
+  if(![revoke,grant].every(statement=>sql.split('\n').includes(statement)))
+    throw new Error('ARCHIVE_MANAGED_AUTH_HOOK_SOURCE');
+  return String.raw`
+do $rr_native_hook$
+declare
+  hook_oid oid:=pg_catalog.to_regprocedure('public.account_native_activity_token_hook(jsonb)');
+begin
+  if not exists(select from pg_temp.rr_managed_auth_restore where family='sessionActivity' and session_guard_enabled) then
+    return;
+  end if;
+  if 1<>(select count(*) from supabase_migrations.schema_migrations m where m.version='${version}' or m.name='${name}')
+    or not exists(select from supabase_migrations.schema_migrations m where m.version='${version}' and m.name='${name}'
+      ${statementEvidence(revoke)}
+      ${statementEvidence(grant)})
+    or 1<>(select count(*) from pg_catalog.pg_proc p where p.pronamespace='public'::regnamespace
+      and p.proname='account_native_activity_token_hook')
+    or not exists(select from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid=p.prolang
+      join pg_catalog.pg_roles owner on owner.oid=p.proowner
+      where p.oid=hook_oid and p.prokind='f' and p.prorettype='pg_catalog.jsonb'::regtype
+      and p.prosecdef and not p.proretset and not p.proisstrict and p.provolatile='v' and l.lanname='plpgsql'
+      and p.proargnames=array['event'] and p.proargmodes is null and p.pronargdefaults=0
+      and p.proconfig=array['search_path=""','lock_timeout=250ms']
+      and owner.rolname='postgres' and (owner.rolsuper or owner.rolbypassrls)
+      and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+        pg_catalog.btrim(pg_catalog.replace(p.prosrc,E'\r\n',E'\n'),E' \n\r\t'),'UTF8')),'hex')='${hookBodySha256}') then
+    raise exception 'ARCHIVE_MANAGED_AUTH_HOOK_FUNCTION' using errcode='P01AA';
+  end if;
+  if exists(select from pg_catalog.pg_proc p
+    cross join lateral pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+    where p.oid=hook_oid and a.grantee<>p.proowner and (
+      a.grantor<>p.proowner or a.privilege_type<>'EXECUTE' or a.is_grantable
+      or (a.grantee<>0 and a.grantee<>'supabase_auth_admin'::regrole and not exists(
+        select from pg_catalog.pg_default_acl d join pg_catalog.pg_roles creator on creator.oid=d.defaclrole
+          cross join lateral pg_catalog.aclexplode(d.defaclacl) da
+          join pg_catalog.pg_roles grantee on grantee.oid=da.grantee
+          where creator.rolname='supabase_admin' and d.defaclobjtype='f'
+            and d.defaclnamespace in (0,'public'::regnamespace)
+            and da.grantee=a.grantee and da.privilege_type='EXECUTE' and not da.is_grantable
+            and grantee.rolname in ('anon','authenticated','service_role'))))) then
+    raise exception 'ARCHIVE_MANAGED_AUTH_HOOK_ACCESS' using errcode='P01AB';
+  end if;
+  if not exists(select from pg_catalog.pg_proc p cross join lateral pg_catalog.aclexplode(p.proacl) a
+    where p.oid=hook_oid and a.grantee='supabase_auth_admin'::regrole)
+    or not pg_catalog.has_function_privilege('supabase_auth_admin',hook_oid,'EXECUTE')
+    or not pg_catalog.has_schema_privilege('supabase_auth_admin','public','USAGE') then
+    raise exception 'ARCHIVE_MANAGED_AUTH_HOOK_ACCESS' using errcode='P01AB';
+  end if;
+  -- Remove only qualified restore defaults, restoring the captured hook's fixed ACL.
+  if exists(select from pg_catalog.pg_proc p
+    cross join lateral pg_catalog.aclexplode(p.proacl) a
+    where p.oid=hook_oid and a.grantee not in (p.proowner,'supabase_auth_admin'::regrole)) then
+    execute $rr_hook_revoke$${revoke}$rr_hook_revoke$;
+    execute $rr_hook_grant$${grant}$rr_hook_grant$;
+  end if;
+  if not pg_catalog.has_function_privilege('supabase_auth_admin',hook_oid,'EXECUTE') or
+    exists(select from pg_catalog.pg_proc p cross join lateral pg_catalog.aclexplode(p.proacl) a
+      where p.oid=hook_oid and a.grantee not in (p.proowner,'supabase_auth_admin'::regrole)) or
+    exists(select from (values ('anon'),('authenticated'),('service_role')) r(name)
+      where pg_catalog.has_function_privilege(r.name,hook_oid,'EXECUTE')) then
+    raise exception 'ARCHIVE_MANAGED_AUTH_HOOK_ACCESS' using errcode='P01AB';
+  end if;
+end;
+$rr_native_hook$;`;
+}
+
 function restoreFamily(family,{version,name,sql,bodySha256}) {
   const session=family.table==='sessions';
+  const extraFunctionConfig=session? ",'lock_timeout=250ms'":'';
   const statements=family.triggers.map(trigger=>triggerStatement(sql,trigger));
   const names=family.triggers.map(trigger=>`'${trigger.name}'`).join(', ');
   const knownTriggers=family.triggers.map(trigger=>triggerCatalog(family,trigger)).join(' and ');
@@ -52,18 +130,13 @@ function restoreFamily(family,{version,name,sql,bodySha256}) {
   const revokes=[...sql.matchAll(new RegExp(`^revoke all on function ${quotedFunction}\\s+from ${revokedRoles};$`,'gm'))];
   if(revokes.length!==1)throw new Error('ARCHIVE_MANAGED_AUTH_TRIGGER_SOURCE');
   const revoke=revokes[0][0];
-  const statementEvidence=statement=>String.raw`and 1=(select count(*) from pg_catalog.unnest(m.statements) s
-      where pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
-        pg_catalog.btrim(pg_catalog.replace(s,E'\r\n',E'\n'),E'; \n\r\t'),'UTF8')),'hex')
-        ='${hash(statement.replace(/;$/,''))}')`;
-  const extraFunctionConfig=session? ",'lock_timeout=250ms'":'';
   const restartPolicy=session?String.raw`
-    -- The provider-managed token hook is not part of this archive. Probe
-    -- GoTrue only under the captured OFF configuration.
-    if not coalesce((select count(*)=1 and bool_and(p.singleton and not p.session_guard_enabled)
+    -- Preserve the captured policy. The caller configures owned Auth to match it.
+    if not coalesce((select count(*)=1 and bool_and(p.singleton and p.session_guard_enabled is not null)
       from public.account_inactivity_policy p),false) then
       raise exception 'ARCHIVE_MANAGED_AUTH_SESSION_CONFIG' using errcode='P01A4';
-    end if;`:'';
+    end if;
+    select p.session_guard_enabled into guard_enabled from public.account_inactivity_policy p where p.singleton;`:'';
   return String.raw`
 do $rr_auth_restore$
 declare
@@ -72,6 +145,7 @@ declare
   trigger_rows integer;
   restored_state text;
   default_execute_removed boolean:=false;
+  guard_enabled boolean;
 begin
   select count(*) into ledger_rows from supabase_migrations.schema_migrations m
     where m.version='${version}' or m.name='${name}';
@@ -147,8 +221,8 @@ begin
       raise exception 'ARCHIVE_MANAGED_AUTH_TRIGGER_BINDING' using errcode='P01A3';
     end if;
   end if;
-  insert into pg_temp.rr_managed_auth_restore(family,state,default_execute_removed)
-    values ('${family.key}',restored_state,default_execute_removed);
+  insert into pg_temp.rr_managed_auth_restore(family,state,default_execute_removed,session_guard_enabled)
+    values ('${family.key}',restored_state,default_execute_removed,guard_enabled);
 end;
 $rr_auth_restore$;
 `;
@@ -228,16 +302,19 @@ set local statement_timeout='30s';
 set local session_replication_role='origin';
 lock table auth.users, auth.sessions in share row exclusive mode;
 create temporary table rr_managed_auth_restore(
-  family text primary key, state text not null, default_execute_removed boolean not null, profile_role_default text
+  family text primary key, state text not null, default_execute_removed boolean not null,
+  profile_role_default text, session_guard_enabled boolean
 ) on commit drop;
 ${restoreFamily(families[0],{version:ACCOUNT_ERASURE_APP_MIGRATION.version,
     name:'account_erasure_outbox_off',sql:erasure.sql,bodySha256:erasure.bodies.account_erasure_auth_uuid_guard})}
 ${restoreFamily(families[1],{version:ACCOUNT_SESSION_ACTIVITY_GUARD_MIGRATION.version,
     name:'account_session_activity_guard_off',sql,bodySha256:session.guardBodySha256})}
+${qualifyNativeTokenHook()}
 ${compareJournal?'':await restoreLegacySignup()}
-select pg_catalog.jsonb_build_object('kind','ARCHIVE_MANAGED_AUTH_TRIGGERS_V3',
+select pg_catalog.jsonb_build_object('kind','ARCHIVE_MANAGED_AUTH_TRIGGERS_V4',
   'erasureUuid',(select state from pg_temp.rr_managed_auth_restore where family='erasureUuid'),
   'sessionActivity',(select state from pg_temp.rr_managed_auth_restore where family='sessionActivity'),
+  'sessionGuardEnabled',(select session_guard_enabled from pg_temp.rr_managed_auth_restore where family='sessionActivity'),
   'defaultExecuteRemoved',(select pg_catalog.jsonb_object_agg(family,default_execute_removed) from pg_temp.rr_managed_auth_restore where family<>'legacySignup'),
   'legacySignup',coalesce((select state from pg_temp.rr_managed_auth_restore where family='legacySignup'),'UNQUALIFIED'),
   'legacySignupRole',(select profile_role_default from pg_temp.rr_managed_auth_restore where family='legacySignup'));
@@ -248,8 +325,9 @@ export function readArchiveManagedAuthTriggerReport(bytes) {
   if(!Buffer.isBuffer(bytes)||bytes.length>1024)throw new Error('ARCHIVE_MANAGED_AUTH_TRIGGER_REPORT');
   const report=JSON.parse(bytes.toString('utf8').trim());
   const states=['NOT_APPLICABLE','ORIGINAL','REATTACHED'];
-  if(Object.keys(report??{}).sort().join(',')!=='defaultExecuteRemoved,erasureUuid,kind,legacySignup,legacySignupRole,sessionActivity'
-    ||report.kind!=='ARCHIVE_MANAGED_AUTH_TRIGGERS_V3'
+  if(Object.keys(report??{}).sort().join(',')!=='defaultExecuteRemoved,erasureUuid,kind,legacySignup,legacySignupRole,sessionActivity,sessionGuardEnabled'
+    ||report.kind!=='ARCHIVE_MANAGED_AUTH_TRIGGERS_V4'
+    ||(report.sessionActivity==='NOT_APPLICABLE'?report.sessionGuardEnabled!==null:typeof report.sessionGuardEnabled!=='boolean')
     ||(report.legacySignup==='UNQUALIFIED'?report.legacySignupRole!==null
       : !['ORIGINAL','REATTACHED'].includes(report.legacySignup)||!['expert','user'].includes(report.legacySignupRole))
     ||Object.keys(report.defaultExecuteRemoved??{}).sort().join(',')!=='erasureUuid,sessionActivity'
