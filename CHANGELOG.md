@@ -1,3 +1,7 @@
+## 14. december – tydelig indgang til grundbogen
+
+Forsiden viser nu »Lær ravjagt fra havbund til fund« i en selvstændig boks lige over »Sådan læses RavScore«.
+
 ## 4.0.606 — læselige navne i zoneprognosen
 
 Zonepanelet viser områdenavnet, når en kystdels gemte navn kun er zonekoden. Kystdele med egne navne vises fortsat med deres egne navne.

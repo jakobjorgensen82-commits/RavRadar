@@ -9807,6 +9807,8 @@ Candidate G var den daværende aktive model med **20 % søgeforhold, 50 % transp
 
 ## Grundbog i ravjagt og almindeligt brugersprog – 4.0.268
 
+På forsiden ligger indgangen »Lær ravjagt fra havbund til fund« i sin egen boks lige over »Sådan læses RavScore«.
+
 I den nuværende danske Grundbog kaldes redskabet til at samle rav i vandet en ravkese.
 
 > **Historisk revisionsspor:** Dette afsnit bevarer 4.0.268's daværende Candidate G-forklaring. Grundbogens aktive modeltekst følger nu den integrerede kontrakt i kapitel 54 og har ingen 13-timers helscore-gate.
