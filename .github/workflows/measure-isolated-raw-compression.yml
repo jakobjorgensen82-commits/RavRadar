@@ -38,7 +38,7 @@ jobs:
           path: .cache/dmi-grib
           key: ${{ env.RAW_KEY }}
           fail-on-cache-miss: true
-      - name: Compare sizes and verify lossless reconstruction
+      - name: Measure the locked SDK archive shape and compare every file
         env:
           MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
           CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
@@ -53,23 +53,24 @@ jobs:
           raw_bytes="$(du -sb .cache/dmi-grib | cut -f 1)"
           test "$raw_bytes" -ge 1000000000 && test "$raw_bytes" -le 4300000000
           free_bytes="$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1 | tr -d ' ')"
-          test "$free_bytes" -ge "$((raw_bytes + 1000000000))"
+          test "$free_bytes" -ge 4000000000
           work="$(mktemp -d "$RUNNER_TEMP/raw-compression.XXXXXXXX")"
-          tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime -cf "$work/source.tar" .cache/dmi-grib
-          original_digest="$(sha256sum "$work/source.tar" | cut -d ' ' -f 1)"
-          for level in 3 6 9; do
-            pipe="$work/count-$level"
-            mkfifo "$pipe"
-            wc -c < "$pipe" > "$work/bytes-$level" &
-            counter_pid=$!
+          printf '.cache/dmi-grib' > "$work/manifest.txt"
+          expected_members="$(find .cache/dmi-grib -printf '.\n' | wc -l)"
+          cd "$work"
+          for variant in sdk-default sdk-sorted sdk-sorted-9; do
+            case "$variant" in
+              sdk-default) sort_flag=; level=3 ;;
+              sdk-sorted) sort_flag=--sort=name; level=3 ;;
+              sdk-sorted-9) sort_flag=--sort=name; level=9 ;;
+            esac
             started="$(date +%s%3N)"
-            restored_digest="$(
-              zstdmt --long=30 "-$level" -q -c < "$work/source.tar" |
-                tee "$pipe" | zstd --long=30 -q -d -c | sha256sum | cut -d ' ' -f 1
-            )"
-            wait "$counter_pid"
+            TAR_OPTIONS="$sort_flag" ZSTD_CLEVEL="$level" tar --posix -cf cache.tzst --exclude cache.tzst -P -C "$GITHUB_WORKSPACE" --files-from manifest.txt --use-compress-program 'zstdmt --long=30' > "$work/create.log" 2>&1 || { echo "Archive creation failed for $variant"; exit 1; }
             elapsed="$(( $(date +%s%3N) - started ))"
-            test "$restored_digest" = "$original_digest"
-            bytes="$(tr -d '[:space:]' < "$work/bytes-$level")"
-            printf 'RAVRADAR_RAW_COMPRESSION level=%s bytes=%s elapsedMs=%s byteIdentical=true cacheId=12045512038\n' "$level" "$bytes" "$elapsed"
+            bytes="$(stat -c '%s' cache.tzst)"
+            members="$(tar --list -f cache.tzst --use-compress-program 'unzstd --long=30' | wc -l)"
+            test "$members" -eq "$expected_members"
+            (cd "$GITHUB_WORKSPACE" && tar --compare -f "$work/cache.tzst" --use-compress-program 'unzstd --long=30') > "$work/compare.log" 2>&1 || { echo "Archive comparison failed for $variant"; exit 1; }
+            printf 'RAVRADAR_RAW_SDK_COMPRESSION variant=%s bytes=%s elapsedMs=%s members=%s byteIdentical=true cacheId=12045512038\n' "$variant" "$bytes" "$elapsed" "$members"
+            rm -- cache.tzst
           done
