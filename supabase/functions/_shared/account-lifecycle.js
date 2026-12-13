@@ -166,7 +166,7 @@ const AUTOMATIC_BATCH_LIMIT = 2;
 export const AUTOMATIC_ACCOUNT_ERASURE_HEADER = 'X-RavRadar-Automatic-Account-Erasure';
 
 export async function requireAccountAutomationRequest(request, kind) {
-  if (request.method !== 'POST' || request.headers.has('origin') || request.body !== null
+  if (request.method !== 'POST' || request.headers.has('origin') || request.bodyUsed
     || !['schedule-v1', 'notice-v1'].includes(kind) || request.headers.get(AUTOMATIC_ACCOUNT_ERASURE_HEADER) !== kind) {
     fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
   }
@@ -190,6 +190,23 @@ export async function requireAccountAutomationRequest(request, kind) {
   let mismatch = 0;
   for (let index = 0; index < expected.length; index += 1) mismatch |= expected.charCodeAt(index) ^ actual.charCodeAt(index);
   if (mismatch) fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
+
+  // Supabase's Edge runtime exposes even an empty POST as a readable stream.
+  if (!request.body) return;
+  let reader, timer;
+  try {
+    reader = request.body.getReader();
+    const result = await Promise.race([
+      reader.read(),
+      new Promise(resolve => { timer = setTimeout(resolve, 2_000); }),
+    ]);
+    if (result?.done !== true) fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
+  } catch {
+    fail('ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN', 403);
+  } finally {
+    clearTimeout(timer);
+    if (reader) { void reader.cancel().catch(() => {}); reader.releaseLock(); }
+  }
 }
 
 export async function runScheduledAccountErasure(request) {
