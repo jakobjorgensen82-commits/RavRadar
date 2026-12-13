@@ -2,7 +2,7 @@ name: Notify owner of a failed ordinary weather run
 
 on:
   workflow_run:
-    workflows: [Run current RavRadar weather once]
+    workflows: [Run current RavRadar weather once, Guard external RavRadar weather cadence]
     types: [completed]
     branches: [main]
   workflow_dispatch:

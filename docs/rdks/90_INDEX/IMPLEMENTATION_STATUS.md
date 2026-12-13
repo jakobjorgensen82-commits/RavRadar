@@ -1,3 +1,7 @@
+## 12. december – ejerbesked ved stop før vejrhentning
+
+Den forberedte alarm bruger det eksisterende GitHub-job til ejerbeskeder. Den kræver en planlagt vagt, GitHubs afsluttede oplysninger for det første forsøg og bekræftelse på, at trinnet til vejropstart blev sprunget over. Den offentlige fejlsag gælder det konkrete vagtkald. Indholdet er en fast tekst med kørselslink og status. Vagtens kørselsnavn er bevaret, så de planlagte kontokald og den almindelige vejrhentning fortsætter gennem deres egne kontroller. Den målrettede lokale prøve er bestået. GitHubs kildeprøve og faktisk drift afventer.
+
 ## 12. december – tidlig prøve af automatisk databasebackup
 
 En afgrænset ejeranmodning kan fremrykke én backup via den almindelige automatiske vedligeholdelse. Den gælder kun den navngivne eksisterende backup og det præcise godkendte vindue efter en verificeret vejrudgivelse. Gendannelse og afklaret oprydning har stadig forrang, og plads, kilde, adgang og tid til næste vejrstart kontrolleres før optagelse. Den nuværende kopi bevares. En ny kopis identitet eller skift til det næste vindue udløber anmodningen. Den daglige kontrol og det almindelige syvdøgnsinterval består. Lokal prøve først, derefter GitHub-kvalifikation og faktisk optagelse i drift.

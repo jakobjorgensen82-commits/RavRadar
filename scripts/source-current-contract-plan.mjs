@@ -509,8 +509,9 @@ const PATH_AREAS=freeze({
     'scripts/native-postgres-evidence.mjs','scripts/test-native-postgres-evidence.mjs',
     'scripts/source-impact-full-baseline.mjs','scripts/test-source-impact-full-baseline.mjs',
     'scripts/test-source-targeted-domain-integration.mjs','scripts/weather-source-gate.mjs',
-    '.github/workflows/watch-missed-weather-schedule.yml',
+    '.github/workflows/watch-missed-weather-schedule.yml','.github/workflows/notify-weather-failure.yml',
     'scripts/check-weather-cadence-watchdog.mjs','scripts/read-weather-cadence-github.mjs',
+    'scripts/notify-weather-failure.mjs',
     'scripts/lib/weather-source-gate.mjs',
     'scripts/test-weather-source-gate.mjs','scripts/test-weather-cadence-watchdog.mjs',
     'scripts/validate-release-version.mjs','scripts/test-module-version-closure-4.0.87.mjs',
@@ -1055,8 +1056,8 @@ const SOURCE_CONTROL_PLANNER='scripts/source-current-contract-plan.mjs';
 const SOURCE_CONTROL_PLANNER_INPUTS=new Set([SOURCE_CONTROL_PLANNER,
   'scripts/test-source-current-contracts.mjs']);
 const SOURCE_CONTROL_CADENCE_INPUTS=new Set(['scripts/check-weather-cadence-watchdog.mjs',
-  'scripts/read-weather-cadence-github.mjs',
-  'scripts/test-weather-cadence-watchdog.mjs']);
+  'scripts/read-weather-cadence-github.mjs','scripts/notify-weather-failure.mjs',
+  '.github/workflows/notify-weather-failure.yml','scripts/test-weather-cadence-watchdog.mjs']);
 const SOURCE_CONTROL_HANDOFF_OWNERS=[
   {owner:'scripts/source-targeted-producer.mjs',tests:new Set([
     'scripts/test-source-targeted-producer.mjs','scripts/test-source-impact-workflow.mjs',
