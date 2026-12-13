@@ -577,17 +577,29 @@ test('scheduled account requests match the reserved modern or legacy credential 
   };
   globalThis.Deno = {env: {get: name => env[name]}};
   const request = (kind, headers, body) => new Request(supabase + '/functions/v1/trip-log', {
-    method: 'POST', headers: {[AUTOMATIC_ACCOUNT_ERASURE_HEADER]: kind, ...headers}, body,
+    method: 'POST', headers: {[AUTOMATIC_ACCOUNT_ERASURE_HEADER]: kind, ...headers}, body, duplex: 'half',
   });
   try {
     for (const kind of ['notice-v1', 'schedule-v1']) {
       await requireAccountAutomationRequest(request(kind, {apikey: erasureServiceKey}), kind);
       await requireAccountAutomationRequest(request(kind, {authorization: 'Bearer ' + legacy}), kind);
+      const emptyStream = new ReadableStream({ start(controller) { controller.close(); } });
+      const edgeRequest = request(kind, {apikey: erasureServiceKey}, emptyStream);
+      assert.notEqual(edgeRequest.body, null);
+      await requireAccountAutomationRequest(edgeRequest, kind);
+      await assert.rejects(requireAccountAutomationRequest(edgeRequest, kind), /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
       await assert.rejects(requireAccountAutomationRequest(request(kind, {apikey: secondary}), kind),
         /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
       await assert.rejects(requireAccountAutomationRequest(request(kind, {apikey: erasureServiceKey}, '{}'), kind),
         /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
     }
+    let streamCancelled = false;
+    const stalledStream = new ReadableStream({ cancel() { streamCancelled = true; } });
+    await assert.rejects(
+      requireAccountAutomationRequest(request('notice-v1', {apikey: erasureServiceKey}, stalledStream), 'notice-v1'),
+      /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/,
+    );
+    assert.equal(streamCancelled, true);
     env.SUPABASE_SECRET_KEYS = '{invalid';
     await assert.rejects(requireAccountAutomationRequest(request('notice-v1', {apikey: erasureServiceKey}), 'notice-v1'),
       /ACCOUNT_ERASURE_SCHEDULE_FORBIDDEN/);
