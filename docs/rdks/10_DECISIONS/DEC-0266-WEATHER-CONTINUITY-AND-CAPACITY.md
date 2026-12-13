@@ -1,3 +1,7 @@
+## 13. december – mindre DMI-råkopier
+
+Den afgrænsede kandidat sorterer filerne i tar-pakken og bruger Zstd-niveau 12 ved den almindelige RAW-gemning. Den bruger den eksisterende cacheversion og de eksisterende lagergrænser. I den isolerede måling af #510 faldt pakkens størrelse fra 2.847.153.519 til 2.696.390.784 byte. Alle 211 arkivposter bestod den tabsfri genlæsning. Pakningen tog 55 sekunder mod 10 sekunder. En ordinær kørsel skal bekræfte gemning, senere genlæsning og rotation. [Målingen på #510's råkopi](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49095467873)
+
 ## 24. november – størrelsesmåling på gemte DMI-cachefiler
 
 Den eksisterende skrivefri komponentdiagnose måler antallet af bytes i to
