@@ -54,8 +54,13 @@ function qualifyNativeTokenHook() {
   const name=fixedNativeActivityReceiptMigration.slice(15,-4);
   const revoke='revoke all on function public.account_native_activity_token_hook(jsonb) from public,anon,authenticated,service_role,supabase_auth_admin;';
   const grant='grant execute on function public.account_native_activity_token_hook(jsonb) to supabase_auth_admin;';
-  if(![revoke,grant].every(statement=>sql.split('\n').includes(statement)))
+  const lines=sql.split('\n');
+  const revokeAt=lines.indexOf(revoke);
+  // Supabase keeps the leading line comment in this migration's ledger entry.
+  const revokeComment='-- CREATE OR REPLACE keeps the previous owner/ACL, restated to close public/default grants.';
+  if(lines[revokeAt-1]!==revokeComment||!lines.includes(grant))
     throw new Error('ARCHIVE_MANAGED_AUTH_HOOK_SOURCE');
+  const recordedRevoke=[revokeComment,revoke].join('\n');
   return String.raw`
 do $rr_native_hook$
 declare
@@ -66,9 +71,11 @@ begin
   end if;
   if 1<>(select count(*) from supabase_migrations.schema_migrations m where m.version='${version}' or m.name='${name}')
     or not exists(select from supabase_migrations.schema_migrations m where m.version='${version}' and m.name='${name}'
-      ${statementEvidence(revoke)}
-      ${statementEvidence(grant)})
-    or 1<>(select count(*) from pg_catalog.pg_proc p where p.pronamespace='public'::regnamespace
+      ${statementEvidence(recordedRevoke)}
+      ${statementEvidence(grant)}) then
+    raise exception 'ARCHIVE_MANAGED_AUTH_HOOK_LEDGER' using errcode='P01AC';
+  end if;
+  if 1<>(select count(*) from pg_catalog.pg_proc p where p.pronamespace='public'::regnamespace
       and p.proname='account_native_activity_token_hook')
     or not exists(select from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid=p.prolang
       join pg_catalog.pg_roles owner on owner.oid=p.proowner

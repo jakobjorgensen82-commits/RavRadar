@@ -3736,6 +3736,14 @@ async function selfTest(){
     assert.match(sql,/select p\.session_guard_enabled into guard_enabled/);
     assert.match(sql,/account_native_activity_token_hook\(jsonb\)/);
     assert.match(sql,/has_function_privilege\('supabase_auth_admin',hook_oid,'EXECUTE'\)/);
+    const {readFixedNativeActivityReceiptSource}=await import('./lib/account-native-activity-receipt-source.mjs');
+    const {sql:append}=readFixedNativeActivityReceiptSource();
+    const revokeWithComment=/-- [^\r\n]+\nrevoke all on function public\.account_native_activity_token_hook\([^\n]+(?=;\n)/.exec(append);
+    assert(revokeWithComment);
+    const bareRevoke=revokeWithComment[0].split('\n')[1];
+    assert(sql.includes(sha(Buffer.from(revokeWithComment[0]))));
+    assert(!sql.includes(sha(Buffer.from(bareRevoke))));
+    assert.match(sql,/HOOK_LEDGER' using errcode='P01AC'/);
     const report={kind:'ARCHIVE_MANAGED_AUTH_TRIGGERS_V4',erasureUuid:'REATTACHED',sessionActivity:'NOT_APPLICABLE',sessionGuardEnabled:null,
       legacySignup:'REATTACHED',legacySignupRole:'expert',defaultExecuteRemoved:{erasureUuid:true,sessionActivity:false}};
     assert.deepEqual(readArchiveManagedAuthTriggerReport(Buffer.from(JSON.stringify(report))),report);
