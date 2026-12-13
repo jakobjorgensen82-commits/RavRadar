@@ -11,7 +11,7 @@
   <title>RavRadar – dansk ravprognose</title>
   <link rel="canonical" itemprop="url" href="https://ravradar.dk/">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/ravradar-192.png">
-  <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png"><link rel="preconnect" href="https://unpkg.com"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""><link rel="stylesheet" href="style.css?v=4.0.606&ui=forecast-share-20261024&header=facebook-20261101-v4">
+  <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png"><link rel="preconnect" href="https://unpkg.com"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""><link rel="stylesheet" href="style.css?v=4.0.606&ui=forecast-share-20261024&header=facebook-20261101-v4&learn=20261214">
 </head>
 <body>
   <header class="app-header app-header--community">
@@ -40,7 +40,13 @@
       <aside class="ranking-panel" aria-labelledby="rankingTitle"><div class="section-heading"><p class="eyebrow dark" data-i18n="ranking.eyebrow">Aktuelt</p><h2 id="rankingTitle" data-i18n="ranking.title">Bedste områder</h2><p class="ranking-note" data-i18n="ranking.note">Et område kan have ét rigtig godt sted, selvom resten er mindre godt. Kortet viser det bedste sted. Denne liste vurderer hele området. Derfor kan tallene være forskellige.</p></div><div id="ranking" class="ranking"><p class="ranking-empty" data-i18n="ranking.loading">Indlæser rangliste…</p></div></aside></section>
     <section id="nationalForecast" class="national-forecast" aria-labelledby="nationalForecastTitle"><div class="section-heading"><p id="nationalForecastEyebrow" class="eyebrow dark">Top 20 zoner dag for dag</p><h2 id="nationalForecastTitle" data-i18n="forecast.title">5-dages RavRadar</h2><p class="ranking-note" data-i18n="forecast.rankingNote">Et område kan have ét rigtig godt sted, selvom resten er mindre godt. Det store tal vurderer hele området. Det lille tal viser dagens bedste sted. Derfor kan tallene være forskellige.</p></div><div id="nationalForecastContent"><p class="ranking-empty" data-i18n="forecast.loading">Indlæser prognose…</p></div></section>
     <section id="infoPanel" class="info-panel" aria-live="polite" hidden></section>
-    <section class="about-panel"><div><h2 data-i18n="score.readTitle">Sådan læses RavScore</h2><p data-i18n="score.readBody">RavScore hjælper dig med at vælge tid og sted. Den ser på strømmen gennem de seneste timer, bølgernes mulighed for at sætte rav i bevægelse og hvor let det er at lede. Den fortæller ikke, om der faktisk ligger rav på stedet, eller hvor stor chancen er for at finde det.</p></div><a class="learn-link" href="./learn.html"><span data-i18n="score.learn">Lær ravjagt fra havbund til fund</span> <span aria-hidden="true">→</span></a></section>
+    <div class="learning-panel">
+      <a class="learn-link" href="./learn.html"><span data-i18n="score.learn">Lær ravjagt fra havbund til fund</span> <span aria-hidden="true">→</span></a>
+    </div>
+    <section class="about-panel">
+      <h2 data-i18n="score.readTitle">Sådan læses RavScore</h2>
+      <p data-i18n="score.readBody">RavScore hjælper dig med at vælge tid og sted. Den ser på strømmen gennem de seneste timer, bølgernes mulighed for at sætte rav i bevægelse og hvor let det er at lede. Den fortæller ikke, om der faktisk ligger rav på stedet, eller hvor stor chancen er for at finde det.</p>
+    </section>
   </main>
   <footer>
     <p data-i18n="footer.disclaimer">RavRadar viser en beregnet vurdering. Forholdene på stedet kan være anderledes.</p>

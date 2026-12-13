@@ -12,6 +12,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
 
+## 14. december – særskilt indgang til grundbogen
+
+Linket til grundbogen er placeret i en selvstændig boks lige over »Sådan læses RavScore« på kystforsiden. Den nye placering leveres med en særskilt cacheadresse for forsidesidens typografi. Udgivelse og offentlig kontrol afventer.
+
 ## 13. december – gendannelsesprøve for aktiv loginbeskyttelse
 
 Den automatiske backup #201 blev gemt og genlæst. Den efterfølgende automatiske gendannelsesprøve #202 stoppede i den isolerede database, fordi prøven krævede, at beskyttelsen mod sletning efter login var slået fra. Prøven bekræftede, at den stoppede før kvittering, og den tidligere afprøvede reserve er bevaret. Kandidaten bevarer den gendannede politik, kvalificerer den kendte Supabase-loginfunktion og efterprøver med en ny testbruger, at både login og fornyelse af sessionen registrerer aktivitet i den isolerede database. Den isolerede prøve #95 afdækkede, at Supabase gemmer den faste kommentar sammen med migrationskommandoen. Gendannelsesprøven kontrollerer nu den tekst, Supabase faktisk gemmer. En ny isoleret gendannelse og den næste ordinære vedligeholdelse skal afprøve den samme backup, før rotation kan gennemføres. [Isoleret prøve #95](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49080886285) [Automatisk gendannelsesprøve #202](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49077710146)
