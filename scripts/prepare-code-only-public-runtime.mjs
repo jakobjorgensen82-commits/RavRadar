@@ -20,6 +20,7 @@ import { privatePublicHourDeliveryMarker } from './lib/public-hour-delivery-pack
 import { hydratePrivateConditionsHourly } from './lib/private-conditions-hourly.mjs';
 import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
 import { gzipPublicationMtimeBytes } from './lib/public-cold-hour-transport.mjs';
+import { assertRepackedPublicDelivery } from './lib/code-only-public-transport.mjs';
 
 export const CODE_ONLY_SNAPSHOT_FILES = Object.freeze({
   manifest: 'manifest.json',
@@ -367,32 +368,6 @@ export function assertSealedPublicAcquisition(receipt, manifestText) {
   };
 }
 
-async function assertRepackedPublicDelivery(source, target) {
-  const { publicBulkArchiveEntry } = await import('./lib/public-bulk-details-archive.mjs');
-  const { publicDeliveryTransportEntries } = await import('../js/services/public-delivery-transport-binding.js');
-  const sourceBulk = publicBulkArchiveEntry(source);
-  const targetBulk = publicBulkArchiveEntry(target);
-  if (!sourceBulk || !targetBulk || sourceBulk.sha256 === targetBulk.sha256
-      || source.detailDelivery.coldHoursSchema !== 1 || target.detailDelivery.coldHoursSchema !== 1) {
-    throw new Error('PUBLIC_GZIP_MTIME_PHYSICAL_IDENTITY');
-  }
-  for (const key of ['publicConditionsSha256', 'publicConditionsBytes',
-    'publicConditionDetailsSha256', 'publicConditionDetailsBytes']) {
-    assertSame(source[key], target[key], 'Public transport recovery ' + key);
-  }
-  assertSame(source.detailDelivery.mapHours, target.detailDelivery.mapHours, 'Public transport recovery compact files');
-  const targetEntries = new Map(publicDeliveryTransportEntries(target).map(entry => [entry.kind + ':' + entry.key, entry]));
-  for (const original of publicDeliveryTransportEntries(source)) {
-    const repacked = targetEntries.get(original.kind + ':' + original.key);
-    if (original.rawSha256 === undefined) {
-      assertSame(original, repacked, 'Public transport recovery plain files');
-    } else if (!repacked || repacked.rawSha256 !== original.rawSha256
-        || repacked.rawBytes !== original.rawBytes || repacked.sha256 === original.sha256) {
-      throw new Error('PUBLIC_GZIP_MTIME_HOUR_IDENTITY');
-    }
-  }
-}
-
 export async function prepareCodeOnlyPublicRuntime({
   repositoryRoot,
   snapshotRoot,
@@ -564,7 +539,7 @@ export async function prepareCodeOnlyPublicRuntime({
       manifestPath: path.join(repository, 'data/live/manifest.json'), manifest: generated.manifest, publicationGzipMtime,
     });
   }
-  if (repackPublicTransport) await assertRepackedPublicDelivery(manifest, generated.manifest);
+  if (repackPublicTransport) assertRepackedPublicDelivery(manifest, generated.manifest);
   await writeForecastShareProjection({ repository, producerResult: generated });
   assertPublicRuntimePrivacy(generated.publicDocument, 'startup');
   assertPublicRuntimePrivacy(generated.detailsDocument, 'details');

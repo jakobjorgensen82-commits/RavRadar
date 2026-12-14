@@ -347,6 +347,7 @@ const PATH_AREAS=freeze({
     'scripts/write-support-run-metadata.mjs',
   ],
   publicDelivery:[
+    'scripts/lib/code-only-public-transport.mjs',
     'scripts/lib/public-bulk-details-archive.mjs',
     'scripts/lib/public-cold-hour-transport.mjs',
     'scripts/lib/public-map-hour-projection.mjs',

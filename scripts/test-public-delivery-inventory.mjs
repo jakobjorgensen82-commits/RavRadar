@@ -13,6 +13,7 @@ import { assertSealedPublicAcquisition, prepareCodeOnlyPublicRuntime, RUNTIME_RE
 import { readVerifiedPublicBulkArchive, writePublicBulkArchive } from './lib/public-bulk-details-archive.mjs';
 import { gzipPublicationMtimeBytes, writeColdPublicHour } from './lib/public-cold-hour-transport.mjs';
 import { readPublicDeliveryJsonBytes } from './lib/public-delivery-json-transport.mjs';
+import { assertRepackedPublicDelivery } from './lib/code-only-public-transport.mjs';
 
 await assert.rejects(prepareCodeOnlyPublicRuntime({ publicationGzipMtime: 0 }), /PUBLIC_GZIP_MTIME_INVALID/);
 await assert.rejects(prepareCodeOnlyPublicRuntime({
@@ -169,6 +170,41 @@ try {
   assert.deepEqual(decoded.logicalPayload, raw);
   assert.deepEqual(await writeColdPublicHour({ liveDirectory: source, entry, raw, publicationGzipMtime }), repackedCold);
   assert.ok(!(await fs.readdir(path.join(source, 'forecast'))).some(file => file.endsWith('.stage')));
+  const oldTransportManifest = structuredClone(manifest);
+  oldTransportManifest.detailDelivery.mapHoursLandingSchema = 1;
+  oldTransportManifest.detailDelivery.mapHours = {};
+  oldTransportManifest.detailDelivery.coldHoursSchema = 1;
+  oldTransportManifest.publicConditionDetailsArchive = archive;
+  const newTransportManifest = structuredClone(oldTransportManifest);
+  newTransportManifest.publicConditionDetailsArchive = repackedArchive;
+  for (const key of times.slice(12)) {
+    const logical = Buffer.from(JSON.stringify({ time: key, fixture: 'synthetic cold-hour bytes '.repeat(400) }) + '\n');
+    const original = {
+      kind: 'hour', key, bytes: logical.length, sha256: crypto.createHash('sha256').update(logical).digest('hex'),
+    };
+    oldTransportManifest.detailDelivery.hours[key] = await writeColdPublicHour({ liveDirectory: source, entry: original, raw: logical });
+    newTransportManifest.detailDelivery.hours[key] = await writeColdPublicHour({
+      liveDirectory: source, entry: original, raw: logical, publicationGzipMtime,
+    });
+  }
+  assert.doesNotThrow(() => assertRepackedPublicDelivery(oldTransportManifest, newTransportManifest));
+
+  let changed = structuredClone(newTransportManifest);
+  changed.detailDelivery.hours[times[12]].rawSha256 = 'f'.repeat(64);
+  assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
+  changed = structuredClone(newTransportManifest);
+  changed.generatedAt = times[1];
+  assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
+  changed = structuredClone(newTransportManifest);
+  changed.detailDelivery.mapHours.changed = true;
+  assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
+  changed = structuredClone(newTransportManifest);
+  changed.detailDelivery.hours[times[12]] = oldTransportManifest.detailDelivery.hours[times[12]];
+  assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_REUSED_PUBLIC_ADDRESS/);
+  changed = structuredClone(newTransportManifest);
+  changed.publicConditionDetailsArchive = archive;
+  assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_REUSED_PUBLIC_ADDRESS/);
+
   manifest.detailDelivery.mapHoursLandingSchema = 1;
   manifest.publicConditionDetailsArchive = archive;
   await fs.writeFile(path.join(source, 'manifest.json'), JSON.stringify(manifest));
