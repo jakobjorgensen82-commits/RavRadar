@@ -42,7 +42,8 @@ function updateHost({ readyState = 'complete', serviceWorker = true, registratio
   const button = events({ disabled: false, textContent: '' });
   const banner = { hidden: true };
   const version = { textContent: '4.0.594' };
-  const nodes = { '#updateBanner': banner, '#updateAppButton': button, '#appVersion': version };
+  const dataStatus = { textContent: 'Indlæser…', setAttribute() {} };
+  const nodes = { '#updateBanner': banner, '#updateAppButton': button, '#appVersion': version, '#dataStatus': dataStatus };
   const document = events({ readyState, visibilityState: 'visible', querySelector: key => nodes[key] });
   const intervals = new Map();
   const timeouts = new Map();
@@ -65,7 +66,7 @@ function updateHost({ readyState = 'complete', serviceWorker = true, registratio
     fetch: async () => { counts.fetch++; return { ok: true, json: async () => ({ version: remoteVersion }) }; },
     setInterval(callback, delay) { const id = intervals.size + 1; intervals.set(id, { callback, delay }); return id; },
     clearInterval(id) { intervals.delete(id); } });
-  return { host, document, button, banner, version, workers, registration, intervals, timeouts, session, counts };
+  return { host, document, button, banner, version, dataStatus, workers, registration, intervals, timeouts, session, counts };
 }
 function envelope(value) {
   const bytes = Buffer.from(JSON.stringify(value));
@@ -410,7 +411,7 @@ export async function checkPublicReaderBridge() {
       assert.equal(h.counts.reload, 0);
       assert.equal(h.timeouts.size, 1);
       const workerUrl = new URL(h.host.registrationRequest.url, h.host.location.href).href;
-      assert.match(workerUrl, /startup=module-repair-20261214$/);
+      assert.match(workerUrl, /startup=module-transport-20261214$/);
       h.workers.controller = { scriptURL: workerUrl };
       h.workers.emit('controllerchange');
       assert.equal(await recovering, true);
@@ -527,30 +528,82 @@ export async function checkPublicReaderBridge() {
       cases++;
     }
 
-    // Execute the actual bootstrap body with only the dynamic app-import seam
-    // replaced under an exact guard. The updater must run while app I/O waits.
-    for (const readyState of ['complete', 'interactive']) {
-      const bootstrap = read('bootstrap.js');
-      const appImport = bootstrap.match(/await import\("([^"]*app\.js\?[^"]+)"\);/)?.[0];
-      assert.ok(appImport);
-      const body = bootstrap.slice(bootstrap.indexOf('let appImported = false;'), bootstrap.indexOf('if (appImported) void import('));
-      const guarded = exactOnce(body, appImport, 'await waitForAppImport();');
-      const storage = deferred(), app = deferred(), h = updateHost({ readyState });
-      const marks = [], launched = [];
-      const context = { document: h.document, location: h.host.location,
-        addEventListener: h.host.addEventListener.bind(h.host), performance: { mark: name => marks.push(name) },
-        initialiseI18n() {}, t: key => key, initializeUserDataSafety: () => storage.promise,
-        installPublicAppUpdateFlow: options => {
-          const result = installPublicAppUpdateFlow({ ...options, host: h.host });
-          launched.push(result); cleanups.push(() => result.stop()); return result;
+    // Run the actual bootstrap with controlled responses for its literal module imports.
+    const bootstrapSource = read('bootstrap.js');
+    assert.doesNotMatch(bootstrapSource, /^import\s/m, 'The entry can recover without a successfully linked static import');
+    const body = bootstrapSource.slice(bootstrapSource.indexOf('let appImported = false;'), bootstrapSource.indexOf('if (appImported) void import('));
+    const importPattern = /\bimport\(("[^"]+")\)/g;
+    assert.equal([...body.matchAll(importPattern)].length, 9);
+    const guarded = body.replace(importPattern, 'loadStartupModule($1)');
+    function runBootstrap(h, { storage, app, emptyFile } = {}) {
+      const imports = [], marks = [], launched = [];
+      const context = {
+        document: h.document, location: h.host.location, navigator: h.host.navigator,
+        sessionStorage: h.host.sessionStorage, URL, AbortController,
+        setTimeout: h.host.setTimeout, clearTimeout: h.host.clearTimeout,
+        console: { error() {} },
+        addEventListener: h.host.addEventListener.bind(h.host),
+        performance: { mark: name => marks.push(name) },
+        loadStartupModule: async specifier => {
+          imports.push(specifier);
+          const file = specifier.split('?')[0].split('/').at(-1);
+          if (file === emptyFile) return {};
+          if (file === 'storage-safety.js') return { initializeUserDataSafety: () => storage?.promise };
+          if (file === 'i18n.js') return {
+            initialiseI18n() {}, t: key => key,
+            hasTranslation: key => emptyFile !== 'map-tab-copy.js' || key !== 'jordrav.navigation',
+          };
+          if (file === 'app-update-flow.js') return {
+            installPublicAppUpdateFlow: options => {
+              const result = installPublicAppUpdateFlow({ ...options, host: h.host });
+              launched.push(result);
+              cleanups.push(() => result.stop());
+              return result;
+            },
+          };
+          if (file === 'app.js') return app?.promise;
+          return {};
         },
-        waitForAppImport: () => app.promise };
-      const running = vm.runInNewContext('(async()=>{' + guarded + '})()', context);
+      };
+      return { running: vm.runInNewContext('(async()=>{' + guarded + '})()', context), imports, marks, launched };
+    }
+    for (const readyState of ['complete', 'interactive']) {
+      const storage = deferred(), app = deferred(), h = updateHost({ readyState });
+      const { running, imports, marks, launched } = runBootstrap(h, { storage, app });
+      assert.equal(imports.length, 8, 'The initial modules start together');
       await tick(); assert.equal(h.counts.register, 0);
       storage.resolve(); await tick(); assert.equal(h.counts.register, 1);
       assert.equal(marks.includes('ravradar:app-imported'), false);
       await launched[0].ready; assert.equal(h.counts.fetch, 1);
-      app.resolve(); await running; assert.equal(marks.includes('ravradar:app-imported'), true); cases++;
+      app.resolve(); await running; assert.equal(marks.includes('ravradar:app-imported'), true);
+      assert.equal(h.counts.reload, 0);
+      cases++;
+    }
+    for (const emptyFile of ['storage-safety.js', 'map-tab-copy.js', 'app-update-flow.js']) {
+      const h = updateHost({ controlled: false });
+      const { running, imports, launched } = runBootstrap(h, { emptyFile });
+      await tick();
+      assert.equal(imports.length, 8);
+      assert.equal(launched.length, 0, 'Recovery can register without the updater graph');
+      assert.equal(h.counts.register, 1);
+      assert.equal(h.counts.reload, 0);
+      const workerUrl = new URL(h.host.registrationRequest.url, h.host.location.href).href;
+      assert.match(workerUrl, /startup=module-transport-20261214$/);
+      h.workers.controller = { scriptURL: workerUrl };
+      h.workers.emit('controllerchange');
+      await running;
+      assert.equal(h.counts.reload, 1);
+      assert.equal(h.session.size, 1);
+      cases++;
+    }
+    {
+      const h = updateHost({ serviceWorker: false });
+      const { running, imports } = runBootstrap(h, { emptyFile: 'i18n.js' });
+      await running;
+      assert.equal(imports.length, 8);
+      assert.match(h.dataStatus.textContent, /RavRadar kunne ikke indlæses/);
+      assert.equal(h.counts.reload, 0);
+      cases++;
     }
 
     // Keep the pre-existing UI arguments, and force new full-URL cache keys at
@@ -564,7 +617,7 @@ export async function checkPublicReaderBridge() {
         bootstrap.match(/import\("([^"]*app\.js\?[^"]+)"\)/)?.[1],
         app.match(/from "([^"]*services\/data-service\.js\?[^"]+)"/)?.[1],
         data.match(/from '([^']*public-json-transport\.js\?[^']+)'/)?.[1],
-        bootstrap.match(/from "([^"]*app-update-flow\.js\?[^"]+)"/)?.[1],
+        bootstrap.match(/import\("([^"]*app-update-flow\.js\?[^"]+)"\)/)?.[1],
       ];
       assert.ok(paths.every(Boolean));
       const version = JSON.parse(read('package.json')).version;

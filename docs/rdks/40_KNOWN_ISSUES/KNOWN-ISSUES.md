@@ -1,3 +1,7 @@
+## 14. december — kortets første programfiler kan genoprettes
+
+Det nye browserbevis omfatter nul-byte-svar før det almindelige program og før opdateringsmodulet kunne starte. Den tidligere fire-filers reserve kunne derfor ikke genoptage denne opstart. I en offentlig måling gav en procentkodet udgave af kortfanernes fil gyldige bytes, mens begge tilsvarende udgaver af lagerbeskyttelsens fil var tomme. Kandidaten lader en tidlig importfejl nå en genopretning direkte fra bootstrap og udvider den kontrolsumbundne reserve med netop de to observerede filer. Offentlig verifikation udestår.
+
 ## 14. december — nye vejrdata ventede på offentlig genlæsning af en kodeudgivelse
 
 Den automatiske kørsel #518 stoppede, før den hentede nyt vejr. Den foregående kodeudgivelse #238 havde afsluttet selve Pages-skrivningen med den samme prognose, men offentlig genlæsning fik tomme HTTP 200-svar. Både en direkte offentlig gennemgang og en kontrol fra en anden standardrunner fandt stadig enkelte tomme filer efter genlæsningerne.

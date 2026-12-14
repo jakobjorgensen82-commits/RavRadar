@@ -1,3 +1,7 @@
+## 14. december — kortets første programfiler kan genoprettes
+
+Hvis de første programfiler svarer tomt, kan RavRadar nu genoptage opstarten, også før opdateringsmodulet er klar. Seks kendte programfiler har en kontrolsumbundet reserve. Andre JavaScript-filer i kortets offentlige mappe kan genlæses under en tilsvarende adresse. Ved fortsat fejl erstattes indlæsningsteksten af en fejlbesked.
+
 ## 14. december – ny vejrhentning ved en tom fil fra en tidligere kodeudgivelse
 
 Den planlagte vejrhentning kan fortsætte efter et tomt fildownload fra en tidligere kodeudgivelse, når dens afsluttede Pages-skrivning, uændrede prognose og gemte checkpoint er bekræftet. Den nye prognose følger de sædvanlige kontroller før og efter offentlig udgivelse.

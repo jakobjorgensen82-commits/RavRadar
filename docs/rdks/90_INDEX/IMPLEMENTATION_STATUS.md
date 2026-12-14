@@ -12,6 +12,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
 
+## 14. december — kortets første programfiler kan genoprettes
+
+En frisk offentlig Chromium på mobil størrelse stod stadig på indlæsning efter 24 sekunder. Både lagerbeskyttelse og kortfanernes tekster gav HTTP 200 med nul bytes. Kandidaten starter de samme otte modulopslag sideløbende fra bootstrap og kan registrere den forventede service worker direkte, hvis et tidligt opslag svigter. Seks kendte offentlige filer genlæses fra den samme SHA-256-bundne reserve. Efter et tomt svar kan service workeren også prøve to tilsvarende adresser til andre afgrænsede JavaScript-filer på samme origin, med samme filsti efter afkodning og samme query. De oprindelige programadresser, modelbinding, data og CSP bevares. Offentlig udgivelse og fysisk mobilkontrol udestår.
+
 ## 14. december — lokal genopretning efter tomme programfiler
 
 4.0.606-kandidaten bruger en ny cacheadresse fra forsiden til bootstrap og service worker. En almindelig opstart downloader ingen reservefil. Faktisk Chromium mod en lokal testserver viste én automatisk genindlæsning efter et tomt modulsvar og én hentning af den verificerede kopi. De afgrænsede prøver kontrollerer også forkert SHA-256, ufuldstændig kopi, præcis workeridentitet og stop efter det ene forsøg. Kildekvalifikation, offentlig udgivelse og offentlig kontrol af kortstart og prognose udestår. Se tillægget til DEC-0099.
