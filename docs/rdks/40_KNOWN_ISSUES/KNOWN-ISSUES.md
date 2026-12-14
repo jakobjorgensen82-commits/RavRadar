@@ -1,3 +1,7 @@
+## 14. december — sidste manifestlæsning i den automatiske Pages-udgivelse
+
+Ejerens #522 offentliggjorde det gemte vejr og kontrollerede den offentlige prognose. Den planlagte vejrkørsel har sin egen sidste læsning af det offentlige manifest før anmodningen til Pages. Viser GitHub et tomt svar her, kan læsningen bruge de afprøvede adresser for samme manifest inden for de eksisterende 12 sekunder. Den skal stadig se den forventede kontrolsum, før Pages får anmodningen. Verifikation på næste automatiske udgivelse afventer. [Kørsel #522](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49306615320)
+
 ## 14. december — gemt backendbevis og den tidligere Pages-udgivelse
 
 #521 stoppede før vejrhentning og Pages. Kontrollen havde brugt den gamle udgivelses kontrolsum for de offentlige programfiler til at genberegne et nyt backendbevis fra #520. De to versioner har forskellig forsidekode. Den tidligere udgivelse kontrolleres mod sin forseglede udgave. Det nyere backendbevis genberegnes fra de versionsstyrede programfiler på sin egen verificerede Git-commit. Offentlig genudgivelse afventer. [Kørsel #521](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49301842329)

@@ -1,3 +1,7 @@
+## 14. december — genlæsning i den automatiske Pages-udgivelse
+
+Den planlagte vejrkørsel kan genlæse det offentlige manifest ved et tomt svar, også ved den sidste kontrol før udgivelse. Alle opslag deler den hidtidige tidsgrænse. Kontrollen kræver fortsat den forventede prognose.
+
 ## 14. december — verificér gamle og nye udgivelsesbeviser på deres egen version
 
 Når en vejrkørsel har gemt sin nye prognose før et Pages-stop, kan dens nyere backendbevis høre til en anden udgave af forsiden. Genoptagelsen kontrollerer hvert bevis med den kode og kontrolsum, som faktisk hører til.

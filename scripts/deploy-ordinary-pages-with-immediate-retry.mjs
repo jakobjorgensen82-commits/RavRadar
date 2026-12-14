@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
+import { fetchBoundedPublicManifest, readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
 import { runSealedPagesDeployment, MINIMUM_ADAPTIVE_FIRST_PAGES_POLL_MS,
   hasSealedPagesRetryEvidence, hasSealedPagesTerminalEvidence, hasSealedPagesCreateRejectionEvidence, hasSealedPagesNoPostEvidence } from './lib/run-sealed-pages-deployment.mjs';
 import { classifyPagesStatus } from './lib/pages-per-artifact-identity.mjs';
@@ -76,8 +76,12 @@ async function main(env) {
   const readPublic = async () => {
     const url = new URL('data/live/manifest.json', publicBase);
     url.searchParams.set('pages-retry', env.GITHUB_RUN_ID + '-' + (++observations));
-    const document = await readJson(url.href, { headers: { 'Cache-Control': 'no-cache' }, maximumBytes: 512 * 1024 });
-    return sha256CanonicalJson(document);
+    const timeoutMs = Math.min(12_000, timeRemainingMs());
+    assert(timeoutMs > 0, 'PAGES_RETRY_READ_FAILED');
+    const text = await fetchBoundedPublicManifest(url, {
+      maxBytes: 512 * 1024, observationKey: 'pages-retry', signal: AbortSignal.timeout(timeoutMs),
+    });
+    return sha256CanonicalJson(JSON.parse(text));
   };
   const revalidateWriter = async () => {
     const [main, currentRun] = await Promise.all([github('/git/ref/heads/main'), github('/actions/runs/' + runId)]);
