@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip, createInflateRaw, crc32 } from 'node:zlib';
+import { gzipPublicationMtimeBytes } from './public-cold-hour-transport.mjs';
 
 const logicalMaximum = 512 * 1024 * 1024;
 const storedMaximum = 32 * 1024 * 1024;
@@ -36,13 +37,18 @@ export function publicBulkArchiveEntry(manifest) {
   return descriptor;
 }
 
-function measureOutput({ maximum, exact = null, withCrc = false }) {
+function measureOutput({ maximum, exact = null, withCrc = false, gzipMtime = null }) {
   const digest = createHash('sha256');
   let bytes = 0;
   let crc = 0;
   let sha256 = null;
   const stream = new Transform({
     transform(chunk, _encoding, done) {
+      if (gzipMtime && bytes < 8 && bytes + chunk.length > 4) {
+        const first = Math.max(bytes, 4);
+        const end = Math.min(bytes + chunk.length, 8);
+        gzipMtime.copy(chunk, first - bytes, first - 4, end - 4);
+      }
       bytes += chunk.length;
       if (bytes > maximum) return done(new Error('PUBLIC_BULK_SIZE_BOUND'));
       digest.update(chunk);
@@ -86,7 +92,8 @@ export async function verifyPublicBulkArchive({ manifest, archiveBytes, destinat
 // The raw original is the existing public artifact on an exclusively owned
 // build runner. This adds an immutable derivative and returns the descriptor;
 // the caller may extend its manifest only after the enclosing release checks.
-export async function writePublicBulkArchive({ liveDirectory, manifest }) {
+export async function writePublicBulkArchive({ liveDirectory, manifest, publicationGzipMtime }) {
+  const gzipMtime = gzipPublicationMtimeBytes(publicationGzipMtime);
   requireValue(manifest.publicConditionDetailsArchive === undefined && manifest.detailDelivery?.schemaVersion === 1, 'SOURCE_MODE');
   const logical = logicalIdentity(manifest);
   const rawPath = path.join(liveDirectory, 'public-condition-details.json');
@@ -94,7 +101,7 @@ export async function writePublicBulkArchive({ liveDirectory, manifest }) {
   requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.size === logical.bytes, 'SOURCE_FILE');
   const temporary = path.join(liveDirectory, '.bulk-details-' + randomUUID() + '.stage');
   const input = measureOutput({ maximum: logical.bytes, exact: logical });
-  const stored = measureOutput({ maximum: storedMaximum });
+  const stored = measureOutput({ maximum: storedMaximum, gzipMtime });
   const handle = await fs.open(temporary, 'wx');
   try {
     await handle.close();
@@ -164,13 +171,13 @@ export async function readVerifiedPublicBulkArchive({ manifest, archiveBytes }) 
   return bytes;
 }
 
-export async function appendPublicBulkArchive({ manifestPath, manifest }) {
+export async function appendPublicBulkArchive({ manifestPath, manifest, publicationGzipMtime }) {
   requireValue(manifest.detailDelivery?.mapHoursLandingSchema === 1, 'REQUIRES_COMPACT_DISPLAY');
   const expected = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
   const stat = await fs.lstat(manifestPath);
   requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.size === expected.length
     && (await fs.readFile(manifestPath)).equals(expected), 'MANIFEST_SOURCE');
-  const descriptor = await writePublicBulkArchive({ liveDirectory: path.dirname(manifestPath), manifest });
+  const descriptor = await writePublicBulkArchive({ liveDirectory: path.dirname(manifestPath), manifest, publicationGzipMtime });
   const next = Buffer.from(JSON.stringify({ ...manifest, publicConditionDetailsArchive: descriptor }, null, 2) + '\n');
   const staged = manifestPath + '.bulk-archive-' + randomUUID();
   await fs.writeFile(staged, next, { flag: 'wx' });

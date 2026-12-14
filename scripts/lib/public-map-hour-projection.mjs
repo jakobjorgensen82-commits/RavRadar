@@ -216,12 +216,13 @@ export function createMapHourWriter({ manifest, coastalParts, zoneIds, liveDirec
 
 // Called after the ordinary unmodified model producer has written its manifest,
 // and before the public sharing index and release seal bind the final bytes.
-export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistryPath = null, encodeColdHours = false }) {
+export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistryPath = null, encodeColdHours = false, publicationGzipMtime }) {
   const liveDirectory = path.dirname(manifestPath);
   const registryPath = path.join(liveDirectory, 'coastal-parts-v2.json');
   ensure(manifest.detailDelivery?.mapHours === undefined
     && manifest.detailDelivery?.coldHoursSchema === undefined, 'MANIFEST_ALREADY_EXTENDED');
   ensure(!encodeColdHours || zoneRegistryPath, 'COLD_HOURS_REQUIRES_LANDING');
+  ensure(publicationGzipMtime === undefined || encodeColdHours, 'PUBLICATION_MTIME_REQUIRES_COLD_HOURS');
   const priorManifest = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
   const manifestStat = await fs.lstat(manifestPath);
   ensure(manifestStat.isFile() && !manifestStat.isSymbolicLink() && manifestStat.size === priorManifest.length
@@ -248,13 +249,14 @@ export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistr
   const hours = { ...workingManifest.detailDelivery.hours };
   let index = 0;
   const transport = encodeColdHours ? await import('./public-cold-hour-transport.mjs') : null;
+  if (publicationGzipMtime !== undefined) transport.gzipPublicationMtimeBytes(publicationGzipMtime);
   const { RAW_PUBLIC_HOUR_COUNT, publicDeliveryTransportEntries } =
     await import('../../js/services/public-delivery-transport-binding.js');
   for (const entry of fullEntries) {
     if (entry.kind !== 'hour') continue;
     const raw = await writer.writeRestored(entry);
     if (index++ >= RAW_PUBLIC_HOUR_COUNT && transport) {
-      hours[entry.key] = await transport.writeColdPublicHour({ liveDirectory, entry, raw });
+      hours[entry.key] = await transport.writeColdPublicHour({ liveDirectory, entry, raw, publicationGzipMtime });
     }
   }
   const detailDelivery = { ...workingManifest.detailDelivery, hours, mapHours: writer.descriptors,

@@ -3,12 +3,21 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { PRIVATE_RUNTIME_CONTRACT_FILES } from './private-production-runtime-workflow.mjs';
 import { computeRavScorePublicBrowserClosure } from './lib/ravscore-public-browser-closure.mjs';
 import { computeRavScoreModelBundle } from './build-ravscore-model-bundle.mjs';
 import { copyPublicDeliveryShards } from './copy-public-delivery-shards.mjs';
 import { copyPagesPublicDelivery } from './copy-pages-public-delivery.mjs';
-import { writePublicBulkArchive } from './lib/public-bulk-details-archive.mjs';
+import { prepareCodeOnlyPublicRuntime, RUNTIME_REUSE_MODES } from './prepare-code-only-public-runtime.mjs';
+import { readVerifiedPublicBulkArchive, writePublicBulkArchive } from './lib/public-bulk-details-archive.mjs';
+import { gzipPublicationMtimeBytes, writeColdPublicHour } from './lib/public-cold-hour-transport.mjs';
+import { readPublicDeliveryJsonBytes } from './lib/public-delivery-json-transport.mjs';
+
+await assert.rejects(prepareCodeOnlyPublicRuntime({ publicationGzipMtime: 0 }), /PUBLIC_GZIP_MTIME_INVALID/);
+await assert.rejects(prepareCodeOnlyPublicRuntime({
+  mode: RUNTIME_REUSE_MODES.SAVED_WEATHER, publicationGzipMtime: Date.parse('2026-12-14T12:19:00Z') / 1000,
+}), /PUBLIC_GZIP_MTIME_REQUIRES_CODE_ONLY_TRANSPORT_REUSE/);
 
 const deliveryModule = 'js/core/public-delivery-contract.js';
 const copyHelper = 'scripts/copy-public-delivery-shards.mjs';
@@ -80,6 +89,44 @@ try {
   assert.deepEqual(await fs.readdir(path.join(pages, 'forecast')), await fs.readdir(path.join(target, 'forecast')));
   await fs.writeFile(path.join(source, detailsName), details);
   const archive = await writePublicBulkArchive({ liveDirectory: source, manifest });
+  const publicationGzipMtime = Date.parse('2026-12-14T12:19:00Z') / 1000;
+  const normalArchiveBytes = await fs.readFile(path.join(source, archive.path));
+  assert.deepEqual(normalArchiveBytes, gzipSync(details, { level: 6 }), 'The ordinary bulk writer matches unmodified gzip');
+  function publishedGzip(bytes) {
+    const expected = Buffer.from(bytes);
+    expected.writeUInt32LE(publicationGzipMtime, 4);
+    return expected;
+  }
+  for (const invalid of [0, -1, 0x100000000, 1.5, '1', null]) {
+    assert.throws(() => gzipPublicationMtimeBytes(invalid), /PUBLIC_GZIP_MTIME_INVALID/);
+  }
+  assert.equal(gzipPublicationMtimeBytes(0xffffffff).readUInt32LE(0), 0xffffffff);
+  const repackedArchive = await writePublicBulkArchive({ liveDirectory: source, manifest, publicationGzipMtime });
+  const repackedArchiveBytes = await fs.readFile(path.join(source, repackedArchive.path));
+  assert.notEqual(repackedArchive.path, archive.path);
+  assert.notEqual(repackedArchive.sha256, archive.sha256);
+  assert.deepEqual(repackedArchiveBytes, publishedGzip(normalArchiveBytes));
+  assert.deepEqual(await readVerifiedPublicBulkArchive({
+    manifest: { ...manifest, publicConditionDetailsArchive: repackedArchive }, archiveBytes: repackedArchiveBytes,
+  }), details);
+
+  const raw = Buffer.from(JSON.stringify({ fixture: 'synthetic cold-hour bytes '.repeat(400) }) + '\n');
+  const entry = { kind: 'hour', key: times[12], bytes: raw.length, sha256: crypto.createHash('sha256').update(raw).digest('hex') };
+  const cold = await writeColdPublicHour({ liveDirectory: source, entry, raw });
+  const normalColdBytes = await fs.readFile(path.join(source, cold.path));
+  const compressed = Buffer.from(JSON.parse(normalColdBytes).dataBase64, 'base64');
+  assert.deepEqual(compressed, gzipSync(raw, { level: 6 }), 'The ordinary cold writer matches unmodified gzip');
+  const repackedCold = await writeColdPublicHour({ liveDirectory: source, entry, raw, publicationGzipMtime });
+  const repackedColdBytes = await fs.readFile(path.join(source, repackedCold.path));
+  assert.notEqual(repackedCold.path, cold.path);
+  assert.notEqual(repackedCold.sha256, cold.sha256);
+  assert.equal(repackedCold.rawSha256, cold.rawSha256);
+  assert.equal(repackedCold.rawBytes, cold.rawBytes);
+  assert.deepEqual(Buffer.from(JSON.parse(repackedColdBytes).dataBase64, 'base64'), publishedGzip(compressed));
+  const decoded = await readPublicDeliveryJsonBytes(repackedColdBytes, repackedCold, true, { includeLogicalPayload: true });
+  assert.deepEqual(decoded.logicalPayload, raw);
+  assert.deepEqual(await writeColdPublicHour({ liveDirectory: source, entry, raw, publicationGzipMtime }), repackedCold);
+  assert.ok(!(await fs.readdir(path.join(source, 'forecast'))).some(file => file.endsWith('.stage')));
   manifest.detailDelivery.mapHoursLandingSchema = 1;
   manifest.publicConditionDetailsArchive = archive;
   await fs.writeFile(path.join(source, 'manifest.json'), JSON.stringify(manifest));

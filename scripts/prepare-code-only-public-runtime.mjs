@@ -19,6 +19,7 @@ import { PRIVATE_PUBLIC_HOUR_DELIVERY_PACK_FILE } from './lib/private-weather-co
 import { privatePublicHourDeliveryMarker } from './lib/public-hour-delivery-pack.mjs';
 import { hydratePrivateConditionsHourly } from './lib/private-conditions-hourly.mjs';
 import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
+import { gzipPublicationMtimeBytes } from './lib/public-cold-hour-transport.mjs';
 
 export const CODE_ONLY_SNAPSHOT_FILES = Object.freeze({
   manifest: 'manifest.json',
@@ -347,12 +348,39 @@ export async function stageCodeOnlyPublicCoastalRegistry({ repositoryRoot, snaps
     providerRequestsPerformed: false, privatePayloadIncluded: false });
 }
 
+async function assertRepackedPublicDelivery(source, target) {
+  const { publicBulkArchiveEntry } = await import('./lib/public-bulk-details-archive.mjs');
+  const { publicDeliveryTransportEntries } = await import('../js/services/public-delivery-transport-binding.js');
+  const sourceBulk = publicBulkArchiveEntry(source);
+  const targetBulk = publicBulkArchiveEntry(target);
+  if (!sourceBulk || !targetBulk || sourceBulk.sha256 === targetBulk.sha256
+      || source.detailDelivery.coldHoursSchema !== 1 || target.detailDelivery.coldHoursSchema !== 1) {
+    throw new Error('PUBLIC_GZIP_MTIME_PHYSICAL_IDENTITY');
+  }
+  for (const key of ['publicConditionsSha256', 'publicConditionsBytes',
+    'publicConditionDetailsSha256', 'publicConditionDetailsBytes']) {
+    assertSame(source[key], target[key], 'Public transport recovery ' + key);
+  }
+  assertSame(source.detailDelivery.mapHours, target.detailDelivery.mapHours, 'Public transport recovery compact files');
+  const targetEntries = new Map(publicDeliveryTransportEntries(target).map(entry => [entry.kind + ':' + entry.key, entry]));
+  for (const original of publicDeliveryTransportEntries(source)) {
+    const repacked = targetEntries.get(original.kind + ':' + original.key);
+    if (original.rawSha256 === undefined) {
+      assertSame(original, repacked, 'Public transport recovery plain files');
+    } else if (!repacked || repacked.rawSha256 !== original.rawSha256
+        || repacked.rawBytes !== original.rawBytes || repacked.sha256 === original.sha256) {
+      throw new Error('PUBLIC_GZIP_MTIME_HOUR_IDENTITY');
+    }
+  }
+}
+
 export async function prepareCodeOnlyPublicRuntime({
   repositoryRoot,
   snapshotRoot,
   reportPath,
   mode: requestedMode,
   allowEqualSavedWeatherReference = false,
+  publicationGzipMtime,
 } = {}) {
   const semantics = runtimeReuseSemantics(requestedMode);
   const {
@@ -360,6 +388,17 @@ export async function prepareCodeOnlyPublicRuntime({
     savedWeatherContinuation,
     postCutoverRepair,
   } = semantics;
+  const emitMapHours = process.env.RAVRADAR_PLAIN_MAP_HOURS === 'true';
+  const encodeColdHours = process.env.RAVRADAR_PUBLIC_COLD_HOURS === 'true';
+  const emitBulkArchive = process.env.RAVRADAR_PUBLIC_BULK_ARCHIVE === 'true';
+  if (encodeColdHours && !emitMapHours) throw new Error('PUBLIC_COLD_HOURS_REQUIRES_LANDING');
+  if (publicationGzipMtime !== undefined) {
+    gzipPublicationMtimeBytes(publicationGzipMtime);
+    if (mode !== RUNTIME_REUSE_MODES.CODE_ONLY || allowEqualSavedWeatherReference
+        || !emitMapHours || !encodeColdHours || !emitBulkArchive) {
+      throw new Error('PUBLIC_GZIP_MTIME_REQUIRES_CODE_ONLY_TRANSPORT_REUSE');
+    }
+  }
   const { repository, snapshot } = await assertSeparateRegularDirectory(repositoryRoot, snapshotRoot);
   const paths = Object.fromEntries(Object.entries(CODE_ONLY_SNAPSHOT_FILES)
     .map(([key, filename]) => [key, path.join(snapshot, filename)]));
@@ -405,7 +444,9 @@ export async function prepareCodeOnlyPublicRuntime({
 
   const liveBinding = manifest.ravScoreModelBinding;
   const currentBinding = ravScoreModelBinding();
-  if (semantics.contractOnlyRebind) {
+  if (publicationGzipMtime !== undefined) {
+    assertSame(liveBinding, currentBinding, 'Public transport recovery model binding');
+  } else if (semantics.contractOnlyRebind) {
     assertContractOnlyModelBinding(liveBinding, currentBinding);
   } else {
     assertCodeOnlyModelBinding(liveBinding, currentBinding);
@@ -466,9 +507,6 @@ export async function prepareCodeOnlyPublicRuntime({
     atomicWrite(path.join(repository, 'data/water-level-station-routing.json'), routingSource.text),
   ]);
 
-  const emitMapHours = process.env.RAVRADAR_PLAIN_MAP_HOURS === 'true';
-  const encodeColdHours = process.env.RAVRADAR_PUBLIC_COLD_HOURS === 'true';
-  if (encodeColdHours && !emitMapHours) throw new Error('PUBLIC_COLD_HOURS_REQUIRES_LANDING');
   const generated = await writePublicRuntimeFromFull(hydratePrivateConditionsHourly(fullSource.value), {
     publicPath: path.join(repository, 'data/live/public-conditions.json'),
     detailsPath: path.join(repository, 'data/live/public-condition-details.json'),
@@ -483,15 +521,16 @@ export async function prepareCodeOnlyPublicRuntime({
     const { appendPublicMapHours } = await import('./lib/public-map-hour-projection.mjs');
     await appendPublicMapHours({
       manifestPath: path.join(repository, 'data/live/manifest.json'), manifest: generated.manifest,
-      zoneRegistryPath: path.join(repository, 'data/zones.geojson'), encodeColdHours,
+      zoneRegistryPath: path.join(repository, 'data/zones.geojson'), encodeColdHours, publicationGzipMtime,
     });
   }
-  if (process.env.RAVRADAR_PUBLIC_BULK_ARCHIVE === 'true') {
+  if (emitBulkArchive) {
     const { appendPublicBulkArchive } = await import('./lib/public-bulk-details-archive.mjs');
     await appendPublicBulkArchive({
-      manifestPath: path.join(repository, 'data/live/manifest.json'), manifest: generated.manifest,
+      manifestPath: path.join(repository, 'data/live/manifest.json'), manifest: generated.manifest, publicationGzipMtime,
     });
   }
+  if (publicationGzipMtime !== undefined) await assertRepackedPublicDelivery(manifest, generated.manifest);
   await writeForecastShareProjection({ repository, producerResult: generated });
   assertPublicRuntimePrivacy(generated.publicDocument, 'startup');
   assertPublicRuntimePrivacy(generated.detailsDocument, 'details');
@@ -587,12 +626,18 @@ async function main() {
     console.log(JSON.stringify(result));
     return;
   }
+  const publicationTime = optionalArgument(argv, '--publication-gzip-mtime');
+  if (publicationTime !== undefined && (!/^[1-9]\d{0,9}$/.test(publicationTime)
+      || argv.filter(value => value === '--publication-gzip-mtime').length !== 1)) {
+    throw new Error('PUBLIC_GZIP_MTIME_INVALID');
+  }
   const report = await prepareCodeOnlyPublicRuntime({
     repositoryRoot: argument(argv, '--repository-root'),
     snapshotRoot: argument(argv, '--snapshot-root'),
     reportPath: argument(argv, '--report'),
     mode: optionalArgument(argv, '--mode'),
     allowEqualSavedWeatherReference: hasFlag(argv, '--allow-equal-saved-weather-reference'),
+    publicationGzipMtime: publicationTime === undefined ? undefined : Number(publicationTime),
   });
   const status = {
     [RUNTIME_REUSE_MODES.CODE_ONLY]: 'code-only-runtime-reused',
