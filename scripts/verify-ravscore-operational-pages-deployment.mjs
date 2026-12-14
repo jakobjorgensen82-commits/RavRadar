@@ -714,13 +714,13 @@ async function verifyOnce({
     }
     const { readExactMapResponse } = await import('./lib/public-map-hour-pages.mjs');
     const readShareFile = (name, size) => fetchBytes(fetchImpl, withCacheBuster(baseUrl, name, sourceHead, observationNonce),
-      name, httpRetryBudget, size === undefined ? null : response => readExactMapResponse(response, size), size);
+      name, httpRetryBudget, response => readExactMapResponse(response, size), size);
     const payloads = [];
     for (const entry of descriptor.zones) {
       const relative = 'data/live/' + entry.path.slice(2);
-      const bytes = await readShareFile(relative);
+      const bytes = await readShareFile(relative, entry.bytes);
       if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) {
-        throw new Error('Deployed forecast sharing projection digest mismatch');
+        throw new Error(`Deployed forecast sharing projection digest mismatch: ${relative}`);
       }
       const projectionText = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
       payloads.push(JSON.parse(projectionText));
