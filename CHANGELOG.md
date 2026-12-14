@@ -1,3 +1,7 @@
+## 14. december — ejeren kan starte vejrhentning ved ledig drift
+
+Vejrvagten kan starte en ordinær vejrkørsel på ejerens anmodning, også uden for cronens automatiske startvindue. Den kontrollerer kilden og igangværende kørsler igen før bestillingen. Usikkert udfald af en tidligere bestilling i samme tidsinterval stopper et nyt forsøg.
+
 ## 14. december — kortets første programfiler kan genoprettes
 
 Hvis de første programfiler svarer tomt, kan RavRadar nu genoptage opstarten, også før opdateringsmodulet er klar. Seks kendte programfiler har en kontrolsumbundet reserve. Andre JavaScript-filer i kortets offentlige mappe kan genlæses under en tilsvarende adresse. Ved fortsat fejl erstattes indlæsningsteksten af en fejlbesked.
