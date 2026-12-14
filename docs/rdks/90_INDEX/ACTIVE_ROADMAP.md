@@ -1,3 +1,21 @@
+<!-- RAVRADAR_ACTIVE_ENTRY_START -->
+
+# Aktiv leveringsrækkefølge
+
+Følg det gældende ejermål for de fem arbejdsområder. Brug [Aktuel sandhed](CURRENT_TRUTH.md) til at finde den udgivne generation og [Implementeringsstatus](IMPLEMENTATION_STATUS.md) til at finde de relevante kontrolforløb. Seneste private checkpoint har de aktuelle kørsler, uløste fejl og næste leverance.
+
+Prioritér den ordinære vejrhentning, bevarelse af gyldige data og en verificeret offentlig prognose. Mål dækningen over alle 118 forventede timer, begge søgemåder og alle aktive zoner. Kontrollér kystdelene og strømhistorikken særskilt. Lever aktuelle restrettelser i ledige driftsvinduer med de kontroller, der svarer til ændringen. Verificér hver rettelse i dens normale bruger- eller driftsforløb.
+
+Bedøm de tidligere revisionsforslag ud fra den nuværende kode, produktion og ejerbeslutning, før du genoptager et punkt. Når status er ændret, bruges den aktuelle kørselskvittering og det private checkpoint.
+
+<!-- RAVRADAR_ACTIVE_ENTRY_END -->
+
+## Daterede planer og tidligere kandidater
+
+Nedenstående afsnit beskriver revisioner og planer på deres oprindelige tidspunkt. De er bevaret som kilder til de enkelte beslutninger og leverancer.
+
+<!-- RAVRADAR_DATED_HISTORY_UNCHANGED -->
+
 ## Statistikpræference og login under kontoaktivitet
 
 Den additive kandidat giver den eksisterende statistik-RPC en delt profillås og låser selve præferencerækken før revisionskontrol. Den isolerede GoTrue-prøve har bekræftet login og fornyelse under et åbent første valg samt den fortsatte eksklusive lås ved normal sletteforberedelse.
