@@ -38,7 +38,7 @@ function events(initial = {}) {
   });
 }
 function updateHost({ readyState = 'complete', serviceWorker = true, registrationFails = false,
-  controlled = true, remoteVersion = '4.0.594' } = {}) {
+  controlled = true, remoteVersion = '4.0.594', registrationReady } = {}) {
   const button = events({ disabled: false, textContent: '' });
   const banner = { hidden: true };
   const version = { textContent: '4.0.594' };
@@ -53,6 +53,7 @@ function updateHost({ readyState = 'complete', serviceWorker = true, registratio
   const workers = events({ controller: controlled ? {} : null, register: async (url, options) => {
     counts.register++; host.registrationRequest = { url, options };
     if (registrationFails) throw new Error('SYNTHETIC_REGISTRATION_FAILURE');
+    await registrationReady;
     return registration;
   } });
   const host = events({ document, navigator: serviceWorker ? { serviceWorker: workers } : {},
@@ -439,6 +440,88 @@ export async function checkPublicReaderBridge() {
       assert.equal(h.timeouts.size, 1);
       [...h.timeouts.values()][0]();
       assert.equal(await recovering, false);
+      assert.equal(h.counts.reload, 0);
+      assert.equal(h.timeouts.size, 0);
+      cases++;
+    }
+
+    {
+      const h = updateHost();
+      const state = installPublicAppUpdateFlow({ version: '4.0.594', translate: key => key, host: h.host });
+      cleanups.push(() => state.stop()); await state.ready;
+      h.workers.controller = { scriptURL: new URL('./service-worker.js?v=4.0.594', h.host.location.href).href };
+      const messages = [];
+      const next = {
+        scriptURL: new URL(h.host.registrationRequest.url, h.host.location.href).href,
+        postMessage: message => messages.push(message),
+      };
+      h.registration.waiting = next;
+      assert.deepEqual(messages, [], 'A healthy startup does not ask a waiting worker to activate for recovery');
+      const recovering = state.recoverStartup();
+      assert.deepEqual(messages, [{ type: 'SKIP_WAITING' }], 'A failed startup can activate the exact update');
+      assert.equal(h.counts.reload, 0, 'Wait for the new worker to control the page');
+      h.workers.controller = next;
+      h.workers.emit('controllerchange');
+      assert.equal(await recovering, true);
+      assert.equal(h.session.size, 1, 'A previous controller does not bypass the reload guard');
+      assert.equal(h.counts.reload, 1);
+      assert.deepEqual(messages, [{ type: 'SKIP_WAITING' }]);
+      cases++;
+    }
+    {
+      const registrationReady = deferred();
+      const h = updateHost({ registrationReady: registrationReady.promise });
+      const state = installPublicAppUpdateFlow({ version: '4.0.594', translate: key => key, host: h.host });
+      cleanups.push(() => state.stop());
+      const older = {
+        scriptURL: new URL('./service-worker.js?v=4.0.594', h.host.location.href).href,
+        postMessage: () => assert.fail('Startup recovery must not activate a different worker'),
+      };
+      h.workers.controller = older;
+      h.registration.waiting = older;
+      const messages = [];
+      const next = events({
+        scriptURL: new URL(h.host.registrationRequest.url, h.host.location.href).href,
+        state: 'installing',
+        postMessage: message => messages.push(message),
+      });
+      h.registration.installing = next;
+      const recovering = state.recoverStartup();
+      registrationReady.resolve();
+      await state.ready;
+      assert.deepEqual(messages, [], 'An installing worker is not the waiting worker');
+      h.workers.emit('controllerchange');
+      assert.equal(h.counts.reload, 0, 'A wrong controller cannot end recovery or reload the browser');
+      h.registration.waiting = next;
+      h.registration.installing = null;
+      next.state = 'installed';
+      next.emit('statechange');
+      next.emit('statechange');
+      assert.deepEqual(messages, [{ type: 'SKIP_WAITING' }], 'Recheck the already-installing worker once it waits');
+      h.workers.controller = next;
+      h.workers.emit('controllerchange');
+      assert.equal(await recovering, true);
+      assert.equal(h.counts.reload, 1);
+      assert.equal(h.session.size, 1);
+      cases++;
+    }
+    {
+      const registrationReady = deferred();
+      const h = updateHost({ registrationReady: registrationReady.promise });
+      const state = installPublicAppUpdateFlow({ version: '4.0.594', translate: key => key, host: h.host });
+      cleanups.push(() => state.stop());
+      const next = events({
+        scriptURL: new URL(h.host.registrationRequest.url, h.host.location.href).href,
+        state: 'installing',
+        postMessage: () => assert.fail('Healthy startup must retain the usual worker lifecycle'),
+      });
+      h.registration.installing = next;
+      registrationReady.resolve();
+      await state.ready;
+      h.registration.waiting = next;
+      h.registration.installing = null;
+      next.state = 'installed';
+      next.emit('statechange');
       assert.equal(h.counts.reload, 0);
       assert.equal(h.timeouts.size, 0);
       cases++;

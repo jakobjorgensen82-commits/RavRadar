@@ -25,6 +25,8 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
   let activeCheck = null;
   let activeUpdate = null;
   let reloadRequested = false;
+  let startupRecoveryPending = false;
+  let recoveryActivationRequested = false;
   let interval = null;
   let stopped = false;
   const reloadOnce = () => {
@@ -32,10 +34,18 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
     reloadRequested = true;
     host.location.reload();
   };
+  const activateRecoveryWorker = () => {
+    const waiting = registration?.waiting;
+    if (stopped || !startupRecoveryPending || recoveryActivationRequested
+      || hasRecoveryController() || waiting?.scriptURL !== workerUrl) return;
+    recoveryActivationRequested = true;
+    try { waiting.postMessage({ type: 'SKIP_WAITING' }); } catch { /* Wait for the controller until the existing deadline. */ }
+  };
   const recoverStartup = async () => {
     if (!workers || stopped || recoveryControllerAtStart) return false;
     if (reloadRequested) return true;
     if (!hasRecoveryController()) {
+      startupRecoveryPending = true;
       const claimed = await new Promise(resolve => {
         const finish = value => {
           host.clearTimeout(timer);
@@ -48,7 +58,8 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
         const timer = host.setTimeout(() => finish(false), 5000);
         workers.addEventListener('controllerchange', onChange);
         onChange();
-      });
+        activateRecoveryWorker();
+      }).finally(() => { startupRecoveryPending = false; });
       if (!claimed || stopped) return false;
     }
     if (reloadRequested) return true;
@@ -69,6 +80,7 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
   };
   const showUpdate = worker => {
     if (stopped) return;
+    if (startupRecoveryPending) { activateRecoveryWorker(); return; }
     waitingWorker = worker || waitingWorker;
     if (waitingWorker) { waitingWorker.postMessage({ type: 'SKIP_WAITING' }); return; }
     if (banner && button) {
@@ -85,10 +97,13 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
     else reloadOnce();
   };
   button?.addEventListener('click', activate);
-  const controllerChanged = workers ? createServiceWorkerControllerChangeHandler({
+  const handleAppUpdate = workers ? createServiceWorkerControllerChangeHandler({
     isControlled: () => Boolean(workers.controller), reload: reloadOnce,
   }) : null;
-  if (controllerChanged) workers.addEventListener('controllerchange', controllerChanged);
+  const controllerChanged = () => {
+    if (!startupRecoveryPending) handleAppUpdate?.();
+  };
+  workers?.addEventListener('controllerchange', controllerChanged);
   const checkVersion = () => {
     if (stopped) return Promise.resolve();
     if (activeCheck) return activeCheck;
@@ -122,14 +137,17 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
         try {
           registration = await workers.register(workerPath, { updateViaCache: 'none' });
           if (stopped) return;
-          if (registration.waiting && workers.controller) showUpdate(registration.waiting);
+          if (startupRecoveryPending || (registration.waiting && workers.controller)) showUpdate(registration.waiting);
+          // A worker can already be installing when register resolves.
+          registration.installing?.addEventListener('statechange', activateRecoveryWorker);
           registration.addEventListener('updatefound', () => {
             const worker = registration.installing;
             worker?.addEventListener('statechange', () => {
-              if (!stopped && worker.state === 'installed' && workers.controller) showUpdate(worker);
+              if (worker.state === 'installed' && (startupRecoveryPending || workers.controller)) showUpdate(worker);
             });
           });
           await updateRegistration();
+          activateRecoveryWorker();
         } catch { host.console?.warn?.('Service worker kunne ikke registreres.'); }
       }
       await firstCheck;
@@ -147,7 +165,7 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
       doc.removeEventListener('DOMContentLoaded', onDomReady);
       doc.removeEventListener('visibilitychange', becameVisible);
       button?.removeEventListener('click', activate);
-      if (controllerChanged) workers.removeEventListener('controllerchange', controllerChanged);
+      workers?.removeEventListener('controllerchange', controllerChanged);
     },
   };
   installed.set(host, state);
