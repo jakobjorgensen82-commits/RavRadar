@@ -1,3 +1,7 @@
+## 14. december – luk HTTP-forbindelsen ved genlæsning af tomme Pages-svar
+
+De afgrænsede genlæsninger beder Pages om at lukke forbindelsen efter svaret, så næste genforsøg kan komme videre fra en forbindelse, der lige har leveret en tom fil. Det ændrer ingen valideringskrav eller antallet af genforsøg.
+
 ## 14. december – kortet kan starte efter et tomt svar på en programfil
 
 Forsiden bruger en kontrolleret kopi, hvis GitHub Pages returnerer en tom fil for et af fire nødvendige RavScore-moduler. Kun et mislykket første forsøg kan udløse én automatisk genindlæsning, efter at den nye service worker har fået kontrol over siden. Den almindelige opstart henter ingen reservefil.
