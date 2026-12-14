@@ -1,3 +1,7 @@
+## 15. december — bevar plads til et afbrudt vejrforløb
+
+Når den ældre krypterede mellemfil skal bevares, kan oprydningen frigøre den anden plads efter offentlig udgivelse. Den fjerner kun den nyere kopi, hvis alle dens filer allerede er verificeret i de beskyttede vejrpakker. Tidligere fejlcheckpoint og kopier med ubekræftede filer bevares.
+
 ## 14. december — kortets første start og genindlæsning
 
 Forsiden begynder at læse det aktuelle prognosemanifest, mens kortets programfiler indlæses. Når browseren allerede har et zoneregister til præcis samme generation og kontrolsum, må den genbruge det. Fejler læsningen, henter browseren den samme fil frisk én gang og kontrollerer den igen.

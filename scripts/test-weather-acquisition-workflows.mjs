@@ -68,6 +68,20 @@ test('fixed archive retention reads only management metadata and gates the exact
   assert.ok(actualNormalWorkflow.indexOf(retention) < actualNormalWorkflow.indexOf(readback));
 });
 
+test('newer compact retirement uses the existing receipt after the older proof yields no deletion', () => {
+  const mainReadback = step(actualNormalWorkflow, 'Confirm every older compact original in the protected checkpoint');
+  const restore = step(actualNormalWorkflow, 'Read the newer compact checkpoint if the older copy must stay');
+  const compare = step(actualNormalWorkflow, 'Prove the newer compact checkpoint is already protected');
+  assert.match(restore, /compact-retirement-readback\.outcome == 'success'.*\.outputs\.compact_retire_proof == ''/);
+  assert.match(restore, /operation: restore-redundant-encrypted-progress\s+key: .*\.outputs\.newer_compact_readback_key/);
+  assert.match(compare, /redundant-compact-archive\.outcome == 'success'.*\.outputs\.compact_readback == 'true'/);
+  assert.match(compare, /--compare-redundant-compact-progress/);
+  assert.doesNotMatch(compare, /RAVRADAR_R2|CLOUDFLARE_API_TOKEN/);
+  assert.ok(actualNormalWorkflow.indexOf(mainReadback) < actualNormalWorkflow.indexOf(restore));
+  assert.ok(actualNormalWorkflow.indexOf(restore) < actualNormalWorkflow.indexOf(compare));
+  assert.match(actualNormalWorkflow, /compact_retire_proof: .*compact-retirement-readback\.outputs\.compact_retire_proof \|\| steps\.redundant-compact-readback\.outputs\.compact_retire_proof/);
+});
+
 test('verified RAW handoffs use the exact ID and digest without listing artifacts again', () => {
   const current = read('.github/workflows/run-current-weather-once.yml');
   for (const [workflow, name, finder, kind] of [
