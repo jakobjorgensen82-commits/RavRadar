@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 14. december — kortets første start og genindlæsning
+
+Kandidaten giver det indledende appkald den allerede startede, friske manifestlæsning. Den bevarer den eksisterende rækkefølge fra manifestvalidering til store prognosefiler. Zoneregistret med datasæt og SHA kan ved genindlæsning genbruges fra browsercachen uden en ekstra workerkopi. Kold og varm offentlig effekt afventer levering. [Opstartsbeslutningen](../10_DECISIONS/DEC-0099-FIRST-INSTALL-AND-MOBILE-STARTUP.md)
+
 ## Tidligere statusnotater og indgange
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.

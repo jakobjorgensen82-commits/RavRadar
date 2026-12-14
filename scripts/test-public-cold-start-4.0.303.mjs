@@ -48,7 +48,7 @@ const [app, worker] = await Promise.all([
 assertPublicAppForecastLoading(app);
 
 assert.doesNotMatch(app, /const manifestPromise=loadDataManifest\(\)/, 'Den afviste parallelle startgren må ikke være tilbage.');
-const startMarker='  const manifest=await loadDataManifest();activeManifest=manifest;';
+const startMarker='  const manifest=await loadInitialDataManifest();activeManifest=manifest;';
 const endMarker='  conditionDetailsReady=conditions.detailsAvailable';
 const startAt=app.indexOf(startMarker),endAt=app.indexOf(endMarker,startAt);
 assert(startAt>=0&&endAt>startAt);
@@ -57,7 +57,7 @@ for(const test of ['marked-valid','marked-invalid','legacy']){
   const calls=[];
   const startup=vm.createContext({
     state:{},activeManifest:null,activeLandingView:null,
-    loadDataManifest:async()=>{calls.push('manifest');return {detailDelivery:test==='legacy'?{}:{mapHoursLandingSchema:1}};},
+    loadInitialDataManifest:async()=>{calls.push('manifest');return {detailDelivery:test==='legacy'?{}:{mapHoursLandingSchema:1}};},
     loadPublicLandingView:async()=>{
       calls.push('compact');
       if(test==='marked-invalid')throw new Error('exact compact hour absent');
@@ -136,7 +136,9 @@ const landingTag = '&landing=parallel-20261214';
 assert.equal(startupCacheParams.get('landing'), 'parallel-20261214');
 assert.equal(startupCacheParams.get('startup'), 'module-transport-20261214');
 const landingDataAsset = app.match(/from "(\.\/js\/services\/data-service\.js\?[^\"]+)"/)?.[1];
-assert.ok(landingDataAsset?.endsWith(landingTag));
+assert.equal(startupCacheParams.get('first-read'), '20261214');
+assert.ok(landingDataAsset?.endsWith(landingTag + '&first-read=20261214'));
+assert.ok(bootstrap.includes(`import("${landingDataAsset}")`));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
@@ -288,7 +290,7 @@ const previousDeliveredAssets = [
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
 }
-const fetched = [], precached = [];
+const fetched = [], precached = [], fetchModes = new Map();
 const scope = origin + '/RavRadar/';
 const startupFiles = [
   'js/core/ravscore-public-profile-contract.js',
@@ -355,6 +357,7 @@ const pinnedStartupModules = vm.runInNewContext(worker + '\nSTARTUP_MODULES;', {
       return startupReplies.get(request)?.(options) ?? new Response('Not JavaScript', { status: 404 });
     }
     fetched.push(request.url);
+    fetchModes.set(request.url, options?.cache);
     return startupReplies.has(request.url)
       ? startupReplies.get(request.url)(options)
       : new Response(`new:${request.url}`);
@@ -695,5 +698,21 @@ assert.equal(fetched.filter(url=>url===maskRequest.url).length,1,
   'The immutable pinned coast mask must be reused without background refetch on every page.');
 assert.ok(!worker.slice(worker.indexOf('const STATIC'),worker.indexOf("self.addEventListener('install'")).includes('current-arrow-land-mask.json'),
   'The large mask must not be added to service-worker installation prefetch.');
+
+const boundRegistry = `/data/zones.geojson?dataset=rr-20261214183454-210&sha=${maskSha}`;
+for (const [pathname, mode] of [
+  [boundRegistry, 'force-cache'],
+  ['/data/zones.geojson?dataset=rr-20261214183454-210&sha=invalid', 'no-store'],
+  ['/data/zones.geojson?sha=' + maskSha, 'no-store'],
+  ['/data/zones.geojson', 'no-store'],
+  ['/data/live/manifest.json', 'no-store'],
+]) {
+  const url = origin + pathname;
+  let response;
+  handlers.get('fetch')({request:{method:'GET',mode:'cors',url},respondWith:value=>{response=value;}});
+  assert.equal(await (await response).text(), `new:${url}`);
+  assert.equal(fetchModes.get(url),mode);
+  if (mode === 'force-cache') assert.equal(cached.has(url),false,'The checked registry uses the browser cache without adding a worker cache copy.');
+}
 
 console.log('Public cold start 4.0.303: sekventiel start, én første visning og let service-worker-installation består.');

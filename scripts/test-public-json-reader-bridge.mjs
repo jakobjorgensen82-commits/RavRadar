@@ -533,10 +533,10 @@ export async function checkPublicReaderBridge() {
     assert.doesNotMatch(bootstrapSource, /^import\s/m, 'The entry can recover without a successfully linked static import');
     const body = bootstrapSource.slice(bootstrapSource.indexOf('let appImported = false;'), bootstrapSource.indexOf('if (appImported) void import('));
     const importPattern = /\bimport\(("[^"]+")\)/g;
-    assert.equal([...body.matchAll(importPattern)].length, 9);
+    assert.equal([...body.matchAll(importPattern)].length, 10);
     const guarded = body.replace(importPattern, 'loadStartupModule($1)');
     function runBootstrap(h, { storage, app, emptyFile } = {}) {
-      const imports = [], marks = [], launched = [];
+      const imports = [], marks = [], launched = [], manifestReads = [];
       const context = {
         document: h.document, location: h.host.location, navigator: h.host.navigator,
         sessionStorage: h.host.sessionStorage, URL, AbortController,
@@ -561,18 +561,20 @@ export async function checkPublicReaderBridge() {
               return result;
             },
           };
+          if (file === 'data-service.js') return { prepareInitialDataManifest: () => manifestReads.push(specifier) };
           if (file === 'app.js') return app?.promise;
           return {};
         },
       };
-      return { running: vm.runInNewContext('(async()=>{' + guarded + '})()', context), imports, marks, launched };
+      return { running: vm.runInNewContext('(async()=>{' + guarded + '})()', context), imports, marks, launched, manifestReads };
     }
     for (const readyState of ['complete', 'interactive']) {
       const storage = deferred(), app = deferred(), h = updateHost({ readyState });
-      const { running, imports, marks, launched } = runBootstrap(h, { storage, app });
+      const { running, imports, marks, launched, manifestReads } = runBootstrap(h, { storage, app });
       assert.equal(imports.length, 8, 'The initial modules start together');
       await tick(); assert.equal(h.counts.register, 0);
       storage.resolve(); await tick(); assert.equal(h.counts.register, 1);
+      assert.equal(manifestReads.length, 1, 'Fetch the initial public manifest while app import is still pending.');
       assert.equal(marks.includes('ravradar:app-imported'), false);
       await launched[0].ready; assert.equal(h.counts.fetch, 1);
       app.resolve(); await running; assert.equal(marks.includes('ravradar:app-imported'), true);
@@ -603,6 +605,33 @@ export async function checkPublicReaderBridge() {
       assert.equal(imports.length, 8);
       assert.match(h.dataStatus.textContent, /RavRadar kunne ikke indlæses/);
       assert.equal(h.counts.reload, 0);
+      cases++;
+    }
+
+    {
+      const data = read('js/services/data-service.js');
+      const start = data.indexOf('export function prepareInitialDataManifest()');
+      const end = data.indexOf('export async function loadConditions(', start);
+      assert.ok(start >= 0 && end > start);
+      const firstRead = deferred();
+      const prepared = { datasetId: "prepared" }, fresh = { datasetId: "fresh" };
+      const replies = [firstRead.promise, fresh, null, fresh];
+      let reads = 0;
+      const caller = vm.runInNewContext(
+        'let initialManifestRequest;\n' + data.slice(start, end).replaceAll('export ', '')
+        + '\n({prepareInitialDataManifest, loadInitialDataManifest})',
+        { loadDataManifest: async () => replies[reads++] },
+      );
+      caller.prepareInitialDataManifest();
+      caller.prepareInitialDataManifest();
+      const waiting = caller.loadInitialDataManifest();
+      assert.equal(reads, 1);
+      firstRead.resolve(prepared);
+      assert.equal(await waiting, prepared);
+      assert.equal(await caller.loadInitialDataManifest(), fresh);
+      caller.prepareInitialDataManifest();
+      assert.equal(await caller.loadInitialDataManifest(), fresh);
+      assert.equal(reads, 4);
       cases++;
     }
 

@@ -68,6 +68,7 @@ const SCORE_BOUND_FIELDS = Object.freeze([
 ]);
 const memory = createBoundedPublicMemory();
 const inFlight = new Map();
+let initialManifestRequest;
 
 const sha256Text = text => sha256Bytes(new TextEncoder().encode(text));
 async function sha256Bytes(bytes) {
@@ -1041,6 +1042,16 @@ export async function loadDataManifest() {
     console.warn('Datamanifest kunne ikke hentes eller valideres', error);
     return null;
   }
+}
+
+export function prepareInitialDataManifest() {
+  initialManifestRequest ??= loadDataManifest();
+}
+
+export async function loadInitialDataManifest() {
+  const prepared = await initialManifestRequest;
+  initialManifestRequest = undefined;
+  return prepared ?? loadDataManifest();
 }
 
 export async function loadConditions({ manifest = null, now = Date.now() } = {}) {
