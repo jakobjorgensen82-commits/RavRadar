@@ -9,15 +9,15 @@ const APP_ASSET = `./app.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels
 const AUTH_SESSION_ASSET = `./js/services/auth-service.js?v=${APP_VERSION}&auth-tabs=20261129`;
 const TRIP_OBSERVATION_ASSET = `./js/services/observation-service.js?v=${APP_VERSION}&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203`;
 const I18N_ASSET = `./js/i18n.js?v=${APP_VERSION}`;
-// Byte ranges in the SHA-addressed backup of these existing public files.
+// Byte ranges in the SHA-addressed backup and file hashes for equivalent-URL recovery.
 const STARTUP_MODULE_SHA256 = "c3c727484b4098ecd23ae5813fa5d3f76e49b02f71b0031f3cd61d2eecefe27b";
-const STARTUP_MODULE_RANGES = {
-  "js/core/ravscore-public-profile-contract.js": [1, 5566],
-  "js/core/ravscore-evidence-trust-contract.js": [5566, 9043],
-  "js/core/ravscore-public-weather-source-age.js": [9043, 16194],
-  "js/core/ravscore-regime-memory.js": [16194, 52431],
-  "js/services/storage-safety.js": [52431, 56061],
-  "js/ui/map-tab-copy.js": [56061, 56478],
+const STARTUP_MODULES = {
+  "js/core/ravscore-public-profile-contract.js": { start: 1, end: 5566, sha256: "ac011932b79b2ff5adf228e71882cdbea228b6fbc528887ccaa645d318dd86b4" },
+  "js/core/ravscore-evidence-trust-contract.js": { start: 5566, end: 9043, sha256: "81a8560d2c9e7b372a7e6608da80dab993b7249ca7ef1c573378e6e9303e9157" },
+  "js/core/ravscore-public-weather-source-age.js": { start: 9043, end: 16194, sha256: "e06902c660ad0337be478c5d9140c59cc0477164caa50efb5c9dc3b9f3faca26" },
+  "js/core/ravscore-regime-memory.js": { start: 16194, end: 52431, sha256: "fd361b0b0d5cbb6bf7d7af632aad070be7c3e49dd4870837476bc96fe3f1cb22" },
+  "js/services/storage-safety.js": { start: 52431, end: 56061, sha256: "44df9c7fdb8df977fc269dcd2fdb20df8a79773502465f7d155c92e9bbd12038" },
+  "js/ui/map-tab-copy.js": { start: 56061, end: 56478, sha256: "54dca5460b7361bba41500836022e0baefe186ce3d33f0d0f90a348d4bc04898" },
 };
 const STARTUP_MODULE_ARCHIVE_BYTES = 56478;
 let startupModuleArchive;
@@ -86,15 +86,17 @@ function isJavaScript(response) {
   const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   return type === 'text/javascript' || type === 'application/javascript';
 }
+async function scriptSha256(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
 async function loadStartupModuleArchive(signal) {
   const url = new URL(`js/services/ravscore-startup-${STARTUP_MODULE_SHA256}.bin`, self.registration.scope);
   const response = await fetch(url.href, { cache: 'no-store', redirect: 'error', signal });
   if (response.status !== 200) throw new Error('STARTUP_MODULE_ARCHIVE_UNAVAILABLE');
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== STARTUP_MODULE_ARCHIVE_BYTES) throw new Error('STARTUP_MODULE_ARCHIVE_SIZE');
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-  if (sha256 !== STARTUP_MODULE_SHA256) throw new Error('STARTUP_MODULE_ARCHIVE_INTEGRITY');
+  if (await scriptSha256(bytes) !== STARTUP_MODULE_SHA256) throw new Error('STARTUP_MODULE_ARCHIVE_INTEGRITY');
   return bytes;
 }
 async function hasScriptBody(response) {
@@ -110,7 +112,7 @@ async function hasScriptBody(response) {
     void reader.cancel().catch(() => {});
   }
 }
-async function recoverRavScoreScript(range, signal) {
+async function recoverArchivedScript(module, signal) {
   if (startupModuleRetryAfter && Date.now() >= startupModuleRetryAfter) {
     startupModuleArchive = undefined;
     startupModuleRetryAfter = 0;
@@ -120,11 +122,12 @@ async function recoverRavScoreScript(range, signal) {
     throw error;
   });
   const archive = await startupModuleArchive;
-  return new Response(archive.slice(...range), {
+  return new Response(archive.slice(module.start, module.end), {
     headers: { 'content-type': 'text/javascript; charset=utf-8' },
   });
 }
-async function readEquivalentScript(request, signal) {
+async function readEquivalentScript(request, signal, module) {
+  const sizeLimit = module ? module.end - module.start : 2 * 1024 * 1024;
   const path = new URL(request.url).pathname;
   for (const suffix of ['%2ejs', '.%6a%73']) {
     const url = new URL(request.url);
@@ -146,15 +149,17 @@ async function readEquivalentScript(request, signal) {
           const { value, done } = await reader.read();
           if (done) break;
           bytes += value.byteLength;
-          if (bytes > 2 * 1024 * 1024) throw new Error('Public script exceeds the retry size limit');
+          if (bytes > sizeLimit) throw new Error('Public script exceeds the retry size limit');
           chunks.push(value);
         }
       } finally {
         void reader.cancel().catch(() => {});
       }
       if (bytes) {
+        const body = new Blob(chunks);
+        if (module && (bytes !== sizeLimit || await scriptSha256(await body.arrayBuffer()) !== module.sha256)) continue;
         // Preserve the original module URL, including relative imports and import.meta.url.
-        return new Response(new Blob(chunks), {
+        return new Response(body, {
           headers: { 'content-type': 'text/javascript; charset=utf-8' },
         });
       }
@@ -164,7 +169,8 @@ async function readEquivalentScript(request, signal) {
   }
   return Response.error();
 }
-async function readStartupModule(request, range, versioned) {
+async function readStartupModule(event, module, versioned) {
+  const { request } = event;
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request);
   const usableCache = cached && isJavaScript(cached) && await hasScriptBody(cached);
@@ -175,14 +181,15 @@ async function readStartupModule(request, range, versioned) {
     if (response.status !== 200 || !isJavaScript(response)) return response;
     if (!await hasScriptBody(response)) {
       const signal = AbortSignal.timeout(5000);
-      response = range ? await recoverRavScoreScript(range, signal).catch(() => readEquivalentScript(request, signal))
+      response = module ? await recoverArchivedScript(module, signal).catch(() => readEquivalentScript(request, signal, module))
         : await readEquivalentScript(request, signal);
       if (!response.ok) return usableCache ? cached : Response.error();
     }
   } catch {
     return usableCache ? cached : Response.error();
   }
-  void cache.put(request, response.clone()).catch(() => {});
+  // respondWith keeps this event active until the response is ready. Extend it for the background write.
+  event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
   return response;
 }
 self.addEventListener('fetch',event=>{
@@ -198,8 +205,7 @@ self.addEventListener('fetch',event=>{
     const scope = new URL(self.registration.scope).pathname;
     const relative = url.pathname.startsWith(scope) ? url.pathname.slice(scope.length) : '';
     if (/^(?:(?:app|bootstrap|config)|(?:js|knowledge)\/(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\.js$/.test(relative)) {
-      const range = STARTUP_MODULE_RANGES[relative];
-      event.respondWith(readStartupModule(event.request, range, versioned));
+      event.respondWith(readStartupModule(event, STARTUP_MODULES[relative], versioned));
       return;
     }
   }

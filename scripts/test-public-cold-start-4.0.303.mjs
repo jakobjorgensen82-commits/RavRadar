@@ -320,16 +320,21 @@ let recoveryFetches = 0;
 let returnRecovery = () => new Response(recoveryBytes);
 const startupReplies = new Map();
 const equivalentScriptRequests = [];
+const scriptCacheWrites = [];
+let cacheWriteGate;
 let workerNow = Date.now();
 let failedPrecacheUrl = null;
-vm.runInNewContext(worker, {
+const pinnedStartupModules = vm.runInNewContext(worker + '\nSTARTUP_MODULES;', {
   URL, Response, Blob, AbortSignal, Date: { now: () => workerNow }, crypto: webcrypto, Request: class extends Request {
     constructor(url, options) { super(new URL(url, origin), options); }
   },
   self: { location: {origin}, registration: {scope}, addEventListener: (event, handler) => handlers.set(event, handler) },
   caches: { open: async () => ({
     match: async request => cached.get(request.url),
-    put: async (request, response) => cached.set(request.url, response),
+    put: async (request, response) => {
+      if (cacheWriteGate) await cacheWriteGate;
+      cached.set(request.url, response);
+    },
     add: async request => {
       precached.push(request);
       if (new URL(request.url ?? request, origin).href === failedPrecacheUrl) {
@@ -355,6 +360,15 @@ vm.runInNewContext(worker, {
       : new Response(`new:${request.url}`);
   },
 });
+assert.deepEqual(Object.keys(pinnedStartupModules), startupFiles);
+let nextOffset = 1;
+for (const [index, file] of startupFiles.entries()) {
+  const { start, end, sha256 } = pinnedStartupModules[file];
+  assert.equal(start, nextOffset);
+  assert.equal(end - start, startupSources[index].byteLength);
+  assert.equal(sha256, createHash('sha256').update(startupSources[index]).digest('hex'));
+  nextOffset = end;
+}
 const installWorker = () => {
   let installation;
   handlers.get('install')({waitUntil: promise => {installation=promise;}});
@@ -377,7 +391,11 @@ failedPrecacheUrl = null;
 
 const scriptFetch = request => {
   let response;
-  handlers.get('fetch')({ request, respondWith: value => { response = value; } });
+  handlers.get('fetch')({
+    request,
+    respondWith: value => { response = value; },
+    waitUntil: promise => scriptCacheWrites.push(promise),
+  });
   assert.ok(response);
   return response;
 };
@@ -393,7 +411,14 @@ startupReplies.set(healthyModule.url, options => {
   assert.equal(options.cache, 'default');
   return jsResponse(startupSources[0]);
 });
+let releaseCacheWrite;
+cacheWriteGate = new Promise(resolve => { releaseCacheWrite = resolve; });
 assert.deepEqual(Buffer.from(await (await scriptFetch(healthyModule)).arrayBuffer()), startupSources[0]);
+assert.equal(cached.has(healthyModule.url), false, 'The browser can receive the response while its cache write is pending');
+assert.equal(scriptCacheWrites.length, 1, 'The fetch event owns the asynchronous cache write');
+releaseCacheWrite();
+await scriptCacheWrites[0];
+cacheWriteGate = undefined;
 assert.deepEqual(Buffer.from(await (await scriptFetch(healthyModule)).arrayBuffer()), startupSources[0]);
 assert.equal(fetched.filter(url => url === healthyModule.url).length, 1);
 assert.equal(recoveryFetches, 0, 'Healthy startup must never download the backup archive');
@@ -401,8 +426,20 @@ assert.equal(recoveryFetches, 0, 'Healthy startup must never download the backup
 const damagedModule = moduleRequest(startupFiles[3], '?v=' + releaseVersion);
 startupReplies.set(damagedModule.url, () => jsResponse(''));
 returnRecovery = () => new Response(Buffer.from(recoveryBytes).fill(0));
+const wrongBytes = Buffer.alloc(startupSources[3].byteLength, ';');
+startupReplies.set(damagedModule.url.replace('.js?', '%2ejs?'), () => jsResponse(wrongBytes));
+startupReplies.set(damagedModule.url.replace('.js?', '.%6a%73?'), () => jsResponse(wrongBytes));
+const writesBeforeCorruption = scriptCacheWrites.length;
 assert.equal((await scriptFetch(damagedModule)).type, 'error');
-assert.equal(cached.has(damagedModule.url), false, 'A hash mismatch must not supply or cache code');
+assert.equal(cached.has(damagedModule.url), false, 'Corrupt reserve and same-size JavaScript aliases must not supply code');
+assert.equal(scriptCacheWrites.length, writesBeforeCorruption, 'Failed integrity must not schedule a cache write');
+
+const verifiedAlias = moduleRequest(startupFiles[3], '?v=' + releaseVersion + '&probe=verified-alias');
+startupReplies.set(verifiedAlias.url, () => jsResponse(''));
+startupReplies.set(verifiedAlias.url.replace('.js?', '%2ejs?'), () => jsResponse(wrongBytes));
+startupReplies.set(verifiedAlias.url.replace('.js?', '.%6a%73?'), () => jsResponse(startupSources[3]));
+assert.deepEqual(Buffer.from(await (await scriptFetch(verifiedAlias)).arrayBuffer()), startupSources[3]);
+assert.equal(recoveryFetches, 1, 'The verified alternate address can recover while the corrupt archive is rejected');
 returnRecovery = () => new Response(recoveryBytes.subarray(0, -1));
 assert.equal((await scriptFetch(damagedModule)).type, 'error');
 assert.equal(recoveryFetches, 1, 'A failed backup response is shared during the current startup');
