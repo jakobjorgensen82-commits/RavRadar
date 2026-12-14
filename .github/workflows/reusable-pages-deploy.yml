@@ -255,10 +255,10 @@ jobs:
         if: inputs.operational_action == 'candidate-execute' || inputs.operational_action == 'candidate-maintenance' || inputs.operational_action == 'candidate-historical-maintenance' || inputs.operational_action == 'candidate-legacy-maintenance' || inputs.operational_action == 'integrated-historical-maintenance' || inputs.operational_action == 'integrated' || inputs.operational_action == 'integrated-return' || inputs.operational_action == 'integrated-cutover'
         shell: bash
         run: |
-          curl --fail --silent --show-error --location --retry 3 \
-            --header 'Cache-Control: no-cache' \
-            "$RAVRADAR_PUBLIC_BASE_URL/data/live/manifest.json?ravscore-source=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RAVRADAR_OPERATIONAL_HANDOFF/source-manifest.json"
+          set -euo pipefail
+          node scripts/check-pages-generation-order.mjs \
+            --base-url "$RAVRADAR_PUBLIC_BASE_URL" \
+            --write-public-source "$RAVRADAR_OPERATIONAL_HANDOFF/source-manifest.json"
           expected_schema="4"
           if [ "${{ inputs.legacy_source_required }}" = "true" ]; then
             expected_schema="2"

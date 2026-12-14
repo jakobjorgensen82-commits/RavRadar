@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawnSync,execFileSync} from 'node:child_process';
 import {runInNewContext} from 'node:vm';
-import { assertMonotonicPagesGeneration, readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
+import { assertMonotonicPagesGeneration, fetchBoundedPublicManifest, readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
 import { exactPagesAttemptStep, readAuthenticPagesAttemptClosure, hasAuthenticPagesAttemptClosure, authenticPagesPublicCompletionObservation } from './github-pages-attempt-evidence.mjs';
 import { sha256CanonicalJson } from './ravscore-operational-pages-recovery.mjs';
 
@@ -19,6 +19,60 @@ await assert.rejects(readBoundedPublicManifest(new Response('12345'), 4), /admis
 await assert.rejects(readBoundedPublicManifest(new Response(new Uint8Array([0xff]))), /encoded data/);
 await assert.rejects(readBoundedPublicManifest(new Response(null)), /no readable body/);
 const previous = manifest('10'), next = manifest('11');
+{
+  const url = new URL('https://ravradar.dk/data/live/manifest.json?ravscore-observation=exact-read');
+  const body = JSON.stringify(previous, null, 2) + '\n';
+  const signal = AbortSignal.timeout(1000);
+  const calls = [];
+  const publicText = await fetchBoundedPublicManifest(url, { signal, fetchImpl: async (target, options) => {
+    calls.push({ target: new URL(target), options });
+    return new Response(calls.length < 4 ? '' : body);
+  } });
+  assert.equal(publicText, body);
+  assert.deepEqual(calls.map(call => call.target.pathname), [
+    '/data/live/manifest.json', '/data/live/manifest.json', '/data/live/manifest%2ejson', '/data/live/manifest.%6a%73%6f%6e',
+  ]);
+  assert.deepEqual(calls.map(call => call.target.searchParams.get('ravscore-observation')),
+    ['exact-read', 'exact-read', 'exact-read-empty', 'exact-read-empty-empty']);
+  assert.ok(calls.every(call => call.target.origin === url.origin && decodeURIComponent(call.target.pathname) === url.pathname
+    && call.options.signal === signal && call.options.redirect === 'error'));
+  assert.equal(calls[0].options.headers['accept-encoding'], undefined);
+  assert.ok(calls.slice(1).every(call => call.options.headers['accept-encoding'] === 'identity'));
+  assert.equal(assertMonotonicPagesGeneration({ targetText: text(next), publicText }), 'FORWARD_WEATHER_GENERATION');
+  assert.throws(() => assertMonotonicPagesGeneration({ targetText: text(manifest('09')), publicText }), /older/);
+  let observed = 0;
+  const malformed = await fetchBoundedPublicManifest(url, { fetchImpl: async () => {
+    observed += 1;
+    return new Response('{');
+  } });
+  assert.throws(() => assertMonotonicPagesGeneration({ targetText: text(next), publicText: malformed }), SyntaxError);
+  assert.equal(observed, 1);
+  const retryStatuses = [503, 200];
+  const retrySignal = AbortSignal.timeout(10_000);
+  const retried = await fetchBoundedPublicManifest(url, {
+    signal: retrySignal,
+    retryTransientStatus: true,
+    fetchImpl: async (target, options) => {
+      assert.equal(target, url.href);
+      assert.equal(options.signal, retrySignal);
+      const status = retryStatuses.shift();
+      return new Response(status === 200 ? body : null, { status });
+    },
+  });
+  assert.equal(retried, body);
+  assert.deepEqual(retryStatuses, []);
+  await assert.rejects(fetchBoundedPublicManifest(url, {
+    retryTransientStatus: true,
+    fetchImpl: async () => new Response(null, { status: 404 }),
+  }), /404/);
+  await assert.rejects(fetchBoundedPublicManifest(url, { fetchImpl: async () => {
+    observed += 1;
+    return new Response('');
+  } }), /remained empty/);
+  assert.equal(observed, 5);
+  await assert.rejects(fetchBoundedPublicManifest(url, { maxBytes: 2, fetchImpl: async () => new Response('{}\n') }), /bound/);
+  await assert.rejects(fetchBoundedPublicManifest(url, { fetchImpl: async () => new Response(null, { status: 302 }) }), /302/);
+}
 const input = { targetText: text(next), publicText: text(previous) };
 assert.equal(assertMonotonicPagesGeneration(input), 'FORWARD_WEATHER_GENERATION');
 assert.throws(() => assertMonotonicPagesGeneration({ ...input, publicText: text(manifest('12')) }), /older/);
@@ -483,7 +537,8 @@ for (const id of ['integrated-historical-maintenance-begin', 'code-only-integrat
   }
 }
 
-assert.equal(deploy.match(/check-pages-generation-order.mjs/g).length, 2);
+assert.equal(deploy.match(/check-pages-generation-order.mjs/g).length, 3);
+assert.match(deploy, /--write-public-source "\$RAVRADAR_OPERATIONAL_HANDOFF\/source-manifest\.json"/);
 assert.ok(deploy.indexOf('--reserve-pages-writer')<deploy.indexOf('- name: Deploy to GitHub Pages'));
 assert.match(deploy,/--deployment-id "\$\{\{ inputs\.pre_activation_recovery && format\('pages-recovery-\{0\}-\{1\}'/);
 assert.match(deploy, /exact_public_recovery/);

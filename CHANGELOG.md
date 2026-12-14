@@ -2,6 +2,8 @@
 
 Ved en dokumenteret tom komprimeret prognosefil kan ejeren bruge den forseglede udgivelsespakke igen. Kodeudgivelsen giver de komprimerede filer nye adresser og kontrollerer, at den udpakkede prognose er identisk. Den offentliggjorte pakke skal fortsat bestå sin egen kontrol, før den bliver registreret som gennemført.
 
+Pages kan også svare tomt på selve manifestet. Før udgivelsen genlæses den samme fil via op til tre kontrollerede forsøg med uændret krav til generation og kontrolsum. Ejerens normale genoptagelse kan bruge den senest gemte og verificerede prognose uden nye leverandørkald.
+
 ## 14. december — ejeren kan starte vejrhentning ved ledig drift
 
 Vejrvagten kan starte en ordinær vejrkørsel på ejerens anmodning, også uden for cronens automatiske startvindue. Den kontrollerer kilden og igangværende kørsler igen før bestillingen. Usikkert udfald af en tidligere bestilling i samme tidsinterval stopper et nyt forsøg.

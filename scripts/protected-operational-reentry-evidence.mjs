@@ -1243,12 +1243,14 @@ const DEFAULT_WEATHER_INPUTS = Object.freeze({ current_family_cold_start: false,
   weather_state_epoch_archive_key: '', weather_state_epoch_archive_catalog_sha256: '', weather_state_epoch_raw_cache_key: '',
   native_sampling_identity_original_recovery: false });
 const DEFAULT_WEATHER_PATH = '.github/workflows/run-current-weather-once.yml';
-function normalizedDefaultWeatherInputs(value) {
+function normalizedDefaultWeatherInputs(value, completed = false) {
   if (!isObject(value) || Object.keys(value).some(key => !Object.hasOwn(DEFAULT_WEATHER_INPUTS, key))) return null;
+  if (completed && ![true, 'true'].includes(value.completed_private_runtime)) return null;
   const result = {};
-  for (const [key, expected] of Object.entries(DEFAULT_WEATHER_INPUTS)) {
+  for (const [key, defaultValue] of Object.entries(DEFAULT_WEATHER_INPUTS)) {
+    const expected = completed && key === 'completed_private_runtime' ? true : defaultValue;
     const input = value[key] ?? expected;
-    if (expected === false ? ![false, 'false'].includes(input) : input !== '') return null;
+    if (input !== expected && (typeof expected !== 'boolean' || input !== String(expected))) return null;
     result[key] = expected;
   }
   return result;
@@ -1269,19 +1271,23 @@ function assertOrdinaryMaintenanceOrigin(origin, phase, seal) {
     throw new Error('Ordinary phase origin is not the exact unchanged maintenance');
   return origin;
 }
-async function readDefaultWeatherContext({ owner, fetchImpl = fetch, env = process.env } = {}) {
+async function readDefaultWeatherContext({ owner, fetchImpl = fetch, env = process.env, completed = false } = {}) {
   if (env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_WORKFLOW_REF !== owner.repository + '/' + DEFAULT_WEATHER_PATH + '@refs/heads/main'
     || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REPOSITORY !== owner.repository
     || Number(env.GITHUB_RUN_ID) !== owner.runId || Number(env.GITHUB_RUN_ATTEMPT) !== owner.runAttempt
     || env.GITHUB_SHA !== owner.headSha || !env.GITHUB_EVENT_PATH) return null;
   const event = JSON.parse(await fs.readFile(env.GITHUB_EVENT_PATH, 'utf8'));
-  const inputs = normalizedDefaultWeatherInputs(event.inputs ?? {});
+  const inputs = normalizedDefaultWeatherInputs(event.inputs ?? {}, completed);
   if (!inputs) return null;
   const run = await repairGithubJson(owner.repository + '/actions/runs/' + owner.runId, fetchImpl);
   if (run.id !== owner.runId || run.run_attempt !== owner.runAttempt || run.head_sha !== owner.headSha
     || run.head_branch !== 'main' || run.path !== DEFAULT_WEATHER_PATH || run.event !== 'workflow_dispatch'
     || run.repository?.full_name !== owner.repository || !['queued', 'in_progress', 'waiting'].includes(run.status))
     throw new Error('Ordinary phase caller is not the actual active default run');
+  if (completed) {
+    const account = owner.repository.split('/')[0];
+    if (owner.runAttempt !== 1 || run.actor?.login !== account || run.triggering_actor?.login !== account) return null;
+  }
   return inputs;
 }
 const DEFAULT_CODE_ONLY_PATH = '.github/workflows/deploy-code-only-repair.yml';
@@ -1652,25 +1658,22 @@ async function observeUnchangedSource({ baseUrl, expectedSha256, expectedBytes, 
   // alias redirects, so observe the fixed canonical origin without following
   // any response redirect or weakening the expected manifest hash.
   const canonicalBase = 'https://ravradar.dk';
-  const { readBoundedPublicManifest } = await import('./lib/pages-generation-order.mjs');
+  const { fetchBoundedPublicManifestBytes } = await import('./lib/pages-generation-order.mjs');
   const observations=[];
   for (let index = 0; index < 2; index++) {
     if(index>0)await new Promise(resolve=>setTimeout(resolve,1000));
-    const response = await fetchImpl(canonicalBase + '/data/live/manifest.json?pages-closure=' + crypto.randomBytes(12).toString('hex'),
-      { redirect: 'error', cache: 'no-store', headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error('Public source observation unavailable');
-    let manifest;
-    if (expectedRawSha256 === undefined) {
-      manifest = validateManifest(JSON.parse(await readBoundedPublicManifest(response)));
-    } else {
-      if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > PUBLIC_MANIFEST_MAX_BYTES) {
-        throw new Error('Public repacked source manifest has an invalid byte bound');
-      }
-      const { readExactMapResponse } = await import('./lib/public-map-hour-pages.mjs');
-      const raw = await readExactMapResponse(response, expectedBytes);
-      if (sha256(raw) !== expectedRawSha256) throw new Error('Public repacked source manifest bytes changed');
-      manifest = validateManifest(JSON.parse(raw.toString('utf8')));
+    if (expectedRawSha256 !== undefined
+      && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > PUBLIC_MANIFEST_MAX_BYTES)) {
+      throw new Error('Public repacked source manifest has an invalid byte bound');
     }
+    const raw = await fetchBoundedPublicManifestBytes(
+      canonicalBase + '/data/live/manifest.json?pages-closure=' + crypto.randomBytes(12).toString('hex'),
+      { fetchImpl, signal: AbortSignal.timeout(15_000), maxBytes: expectedBytes ?? PUBLIC_MANIFEST_MAX_BYTES,
+        observationKey: 'pages-closure' },
+    );
+    if (expectedRawSha256 !== undefined && (raw.length !== expectedBytes || sha256(raw) !== expectedRawSha256))
+      throw new Error('Public repacked source manifest bytes changed');
+    const manifest = validateManifest(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)));
     if (sha256CanonicalJson(manifest) !== expectedSha256) throw new Error('Public source changed before Pages disposition');
     observations.push({manifest,observationNonce:'closed-source-'+crypto.randomBytes(12).toString('hex'),observedAt:new Date().toISOString()});
   }
@@ -2253,7 +2256,8 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
       repository, runId: Number(env.GITHUB_RUN_ID), runAttempt: Number(env.GITHUB_RUN_ATTEMPT), headSha: sourceHead,
       attemptId: 'pages-' + env.GITHUB_RUN_ID + '-' + env.GITHUB_RUN_ATTEMPT,
     });
-    if (executor.runAttempt !== 1 || !await readDefaultWeatherContext({ owner: executor, fetchImpl, env })) {
+    if (executor.runAttempt !== 1 || (!await readDefaultWeatherContext({ owner: executor, fetchImpl, env })
+      && !await readDefaultWeatherContext({ owner: executor, fetchImpl, env, completed: true }))) {
       throw new Error('A closed repack predecessor requires the normal weather caller');
     }
     const proof = await readRepackedPublicPredecessor({
@@ -2294,11 +2298,13 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
     const executor=phaseOwner({repository,runId:Number(env.GITHUB_RUN_ID),runAttempt:Number(env.GITHUB_RUN_ATTEMPT),
       headSha:sourceHead,attemptId:'pages-'+env.GITHUB_RUN_ID+'-'+env.GITHUB_RUN_ATTEMPT});
     const freshWeather = await readDefaultWeatherContext({ owner: executor, fetchImpl, env });
+    const completedWeather = !freshWeather
+      && await readDefaultWeatherContext({ owner: executor, fetchImpl, env, completed: true });
     const publicManifest = phaseJson(files, 'manifest.json');
     const exactCodeOnly = sameManifest && packedDeliveryWasEmpty && publicManifest.detailDelivery?.coldHoursSchema === 1
       && publicManifest.publicConditionDetailsArchive !== undefined
       && await isDefaultCodeOnlyOwner(executorRun, repository, env);
-    if (!freshWeather && !exactCodeOnly) throw error;
+    if (!freshWeather && !completedWeather && !exactCodeOnly) throw error;
     const prior=await repairGithubJson(repository+'/actions/runs/'+d.runId+'/attempts/'+d.runAttempt,fetchImpl);
     if (prior.path!=='.github/workflows/deploy-code-only-repair.yml' || prior.event!=='workflow_dispatch'
       || prior.id!==d.runId || prior.run_attempt!==d.runAttempt || prior.head_sha!==d.sourceHead

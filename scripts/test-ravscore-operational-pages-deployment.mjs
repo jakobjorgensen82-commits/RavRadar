@@ -3307,8 +3307,9 @@ function legacySchemaOnePointer(value, {
         const checkpoint={document_key:'ravscore-continuation-checkpoint',version:19,datasetId:target.manifest.datasetId,
           reference:target.manifest.productionReferenceAt,modelBinding:implementation.binding,partCount:673,generation:'b'.repeat(64)};
         const eventPath=path.join(work,'ordinary-deferral-event.json');
-        await write(work,'ordinary-deferral-event.json',{inputs:{}});
-        for (const mode of ['empty','corrupt','advanced-checkpoint','wrong-caller','unverified-post']) {
+        for (const mode of ['empty','corrupt','advanced-checkpoint','wrong-caller','unverified-post','unauthorized-completed']) {
+          const completedReuse = ['advanced-checkpoint','unauthorized-completed'].includes(mode);
+          await write(work,'ordinary-deferral-event.json',{inputs:completedReuse ? {completed_private_runtime:'true'} : {}});
           row={...copy(saved.row),payload:{...copy(saved.row.payload),pagesWrite:{...copy(saved.row.payload.pagesWrite),target:codeTarget.descriptor}}};
           central=copy(saved.central);profileRow=copy(saved.profile);
           Object.assign(central.payload,{datasetId:target.manifest.datasetId,productionReferenceAt:target.manifest.productionReferenceAt,
@@ -3339,7 +3340,8 @@ function legacySchemaOnePointer(value, {
             if(parsed.pathname.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:executorHead}});
             if(/\/actions\/runs\/51004(?:\/|$)/.test(parsed.pathname))return Response.json({id:51004,run_attempt:1,
               head_sha:executorHead,head_branch:'main',path:'.github/workflows/'+pathName+'.yml',repository:{full_name:repository},
-              status:'in_progress',event:'workflow_dispatch'});
+              status:'in_progress',event:'workflow_dispatch',actor:{login:mode==='unauthorized-completed'?'github-actions[bot]':'ravradar'},
+              triggering_actor:{login:mode==='unauthorized-completed'?'github-actions[bot]':'ravradar'}});
             const prior={id:51003,run_attempt:1,head_sha:sourceHead,head_branch:'main',path:'.github/workflows/deploy-code-only-repair.yml',
               repository:{full_name:repository},status:'completed',event:'workflow_dispatch',conclusion:'failure',updated_at:'2026-08-29T12:08:00Z'};
             const jobs=['Deploy verified code-only artifact / Deploy prepared Pages artifact',
@@ -3361,6 +3363,7 @@ function legacySchemaOnePointer(value, {
             const reasons={
               corrupt:/Public delivery hash mismatch\./,
               'wrong-caller':/Empty HTTP 200 response for data\/live\/forecast\/[0-9a-f]{64}\.json/,
+              'unauthorized-completed':/Empty HTTP 200 response for data\/live\/forecast\/[0-9a-f]{64}\.json/,
               'unverified-post':/PAGES_OWNER_WRITE_CLOSURE_UNKNOWN/,
             };
             await assert.rejects(attempt,reasons[mode],mode);
@@ -3513,7 +3516,7 @@ function legacySchemaOnePointer(value, {
           });
           if (mode === 'owner-advanced-checkpoint') await assert.rejects(completion, /checkpoint metadata differs from the saved dataset/);
           else if (mode === 'changed-logical-data') await assert.rejects(completion, /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
-          else if (mode === 'changed-public-bytes') await assert.rejects(completion, /MAP_HOUR_PAGES_BODY_SIZE|manifest bytes changed/);
+          else if (mode === 'changed-public-bytes') await assert.rejects(completion, /manifest exceeds generation admission bound|manifest bytes changed/);
           else assert.equal((await completion).reason, 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED');
           assert.deepEqual({ row, central, writes: writes.length }, before);
 
