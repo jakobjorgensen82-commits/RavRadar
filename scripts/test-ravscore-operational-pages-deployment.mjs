@@ -1169,7 +1169,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     await mutate('later final browser seal still required',m=>m.set('/app.js',Buffer.from('/* changed genuine sealed browser bytes */')),/public browser implementation closure drifted/);
     let descriptorReads=0;await assert.rejects(()=>verifyRavScoreOperationalPagesDeployment({...common,
       expectedBinding:{...binding,modelBundleSha256:'0'.repeat(64)},fetchImpl:async(...args)=>{
-        if(new URL(args[0]).pathname==='/data/live/forecast-share.json')descriptorReads++;return mockFetch(files)(...args);
+        if(new URL(args[0]).pathname==='/data/live/forecast-share.json')descriptorReads++;return read(...args);
       }}),/not exact|incompatible|differs/);assert.equal(descriptorReads,0);
     console.log('Genuine594 sealed implementation + synthetic210/673 share fixture: complete current verifier,49,560 parity, strict default, coherent model/score tamper and final browser seal: passed.');
   } finally {
