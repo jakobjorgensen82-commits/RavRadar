@@ -1885,10 +1885,12 @@ export async function checkPublishedOrdinaryReadiness({request,files,sourceHead,
   const {buildIntegratedCutoverReadiness,checkSealedIntegratedCutoverReadiness}=
     await import('./integrated-cutover-readiness.mjs');
   const options={publicImplementationClosureSha256};
-  if(!same(target,await buildIntegratedCutoverReadiness(sourceHead,options))
-    ||!same(live,await buildIntegratedCutoverReadiness(live.sourceHead,options)))
+  const expectedLive=await buildIntegratedCutoverReadiness(live.sourceHead,options);
+  if(!same(target,await buildIntegratedCutoverReadiness(sourceHead,options))||!same(live,expectedLive))
     throw new Error('Published ordinary completion authentic readiness differs from its normal builder');
-  const checked=await checkSealedIntegratedCutoverReadiness({expected:live,
+  // The byte-equivalent builder output retains the in-memory migration ID types.
+  // Storage serializes the one unassigned migration ID to null.
+  const checked=await checkSealedIntegratedCutoverReadiness({expected:expectedLive,
     url:env.SUPABASE_URL,serviceRoleKey:env.SUPABASE_SERVICE_ROLE_KEY,
     publishableKey:env.SUPABASE_PUBLISHABLE_KEY||PUBLIC_CONFIG.supabasePublishableKey,fetchImpl});
   if(!same(checked,live)||!same(liveRow,await readPublishedOrdinaryLiveReadiness(request)))

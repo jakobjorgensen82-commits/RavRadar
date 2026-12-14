@@ -1176,10 +1176,6 @@ assert.equal(readiness.centralProfile.modelBundleSha256, readiness.modelBinding.
 assert.equal(readiness.centralProfile.sourceVersion,
   JSON.parse(await fs.readFile('data/admin/ravscore-profile-selection.json', 'utf8')).sourceVersion);
 assertSealedIntegratedCutoverReadiness(readiness);
-// Supabase and the recovery handoff share this persisted JSON representation.
-const storedReadiness = JSON.parse(JSON.stringify(readiness));
-assert.deepEqual(storedReadiness.migrationIds, readiness.migrationIds);
-assertSealedIntegratedCutoverReadiness(storedReadiness);
 assert.throws(() => assertSealedIntegratedCutoverReadiness({
   ...readiness,
   centralProfile: { ...readiness.centralProfile, hiddenFallback: true },

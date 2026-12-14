@@ -1,6 +1,6 @@
 ## 14. december – genoptag vejrhentning efter uafsluttet udgivelseskontrol
 
-Genoptagelse læser den gemte kontrolkvittering for 22. november i samme form som dens JSON. Det lader næste vejrhentning færdiggøre en allerede udgivet prognose gennem de normale kontroller.
+Genoptagelse bekræfter den gemte kontrolkvittering mod dens normale builder og bruger builderens identiske indhold til backendkontrollen. Det lader næste vejrhentning færdiggøre en allerede udgivet prognose gennem de normale kontroller.
 
 ## 14. december – genlæsning af tomme prognosefiler under udgivelseskontrollen
 

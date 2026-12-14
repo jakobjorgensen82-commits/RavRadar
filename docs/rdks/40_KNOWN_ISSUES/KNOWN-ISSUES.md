@@ -1,6 +1,6 @@
 ## 14. december – vejrhentning #514 stoppede på en gemt kontrolkvittering
 
-Den ordinære kørsel 14. december kl. 01.20 nåede aldrig leverandørhentningen. Den gemte migration 20261122200000 har ingen historisk overgangs-ID. Den forseglede JSON har derfor null på dens plads, mens genoptagelsen krævede den JavaScript-interne værdi undefined. Kandidaten gør null eksplicit i den ene descriptor og prøver den normale kvittering efter en JSON-rundtur. SQL, de eksisterende dokumenter og rækkefølgen af kontroller har samme byteindhold og krav. [Vejrkørsel #514](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49184356175/job/151304406093#step:5:1)
+Den ordinære kørsel 14. december kl. 01.20 nåede aldrig leverandørhentningen. Den gemte migration 20261122200000 har ingen historisk overgangs-ID. Den forseglede JSON har derfor null på dens plads, mens genoptagelsen krævede den JavaScript-interne værdi undefined. Kandidaten kræver samme gemte JSON-identitet som den normale builder og bruger først derefter builderens repræsentation til den uændrede backendkontrol. Den afgrænsede prøve genlæser den faktiske kvitteringsform og afviser en ændret ID-værdi. [Vejrkørsel #514](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49184356175/job/151304406093#step:5:1)
 
 ## 14. december – Pages returnerede tomme svar for fulde timefiler
 

@@ -19,6 +19,7 @@ import {
   PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY as policy,
   buildProtectedOperationalEvidenceArchive,
   createProtectedOperationalEvidenceClients,
+  checkPublishedOrdinaryReadiness,
   publishProtectedOperationalEvidence,
   readReentryMainHead,
   restoreProtectedOperationalEvidence,
@@ -32,6 +33,35 @@ import { readAuthenticPagesAttemptClosure, hasAuthenticPagesAttemptClosure } fro
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repository = 'ravradar/RavRadar';
 const clone = value => structuredClone(value);
+
+test('published ordinary readiness checks the persisted migration list before backend readback', async () => {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  assert.equal(head.status, 0);
+  const sourceHead = head.stdout.trim();
+  const publicImplementationClosureSha256 = 'a'.repeat(64);
+  const { buildIntegratedCutoverReadiness } = await import('./integrated-cutover-readiness.mjs');
+  const readiness = await buildIntegratedCutoverReadiness(sourceHead, { publicImplementationClosureSha256 });
+  const persisted = JSON.parse(JSON.stringify(readiness));
+  assert.equal(readiness.migrationIds.filter(id => id === undefined).length, 1);
+  assert.equal(persisted.migrationIds.filter(id => id === null).length, 1);
+  const backendReached = new Error('fixture reached verified backend readback');
+  const readinessKey = 'ravscore-integrated-cutover-readiness';
+  const options = {
+    sourceHead, executorHead: sourceHead, publicImplementationClosureSha256,
+    files: [{ path: 'integrated-readiness.json', contentBase64: Buffer.from(JSON.stringify(persisted)).toString('base64') }],
+    env: { SUPABASE_URL: 'https://readiness.example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'test-service-role' },
+    fetchImpl: async (url) => {
+      if (url.includes('/rest/v1/admin_documents')) return Response.json([{ payload: persisted }]);
+      assert.match(url, /\/rest\/v1\/rpc\/ravradar_integrated_cutover_contract$/);
+      throw backendReached;
+    },
+  };
+  const row = payload => [{ document_key: readinessKey, version: 1, payload }];
+  await assert.rejects(checkPublishedOrdinaryReadiness({ ...options, request: async () => row(persisted) }), backendReached);
+  const changed = clone(persisted);
+  changed.migrationIds[changed.migrationIds.indexOf(null)] = 'changed-receipt';
+  await assert.rejects(checkPublishedOrdinaryReadiness({ ...options, request: async () => row(changed) }), /authentic readiness differs/);
+});
 
 test('the exact main read recovers a transient connection and fails closed on invalid metadata or authentication', async () => {
   const token = 'fixture-token';
