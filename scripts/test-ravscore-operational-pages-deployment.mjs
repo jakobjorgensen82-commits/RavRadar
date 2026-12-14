@@ -1775,6 +1775,34 @@ async function verifyBoundedTransientHttpContract() {
   })).status, 'passed');
   for (const relative of legacyPaths) assert.equal(baseline.counts.get(relative), 1);
 
+  const emptyPaths = [manifestPath, ...legacyPaths, '/index.html'];
+  const emptyPublicFiles = makeFetch(({ pathname, count }) =>
+    emptyPaths.includes(pathname) && count === 1 ? new Response(new Uint8Array(0)) : undefined);
+  assert.equal((await verifyRavScoreOperationalPagesDeployment({
+    ...options, fetchImpl: emptyPublicFiles.fetch,
+  })).status, 'passed');
+  for (const [pathname, count] of baseline.counts) {
+    assert.equal(emptyPublicFiles.counts.get(pathname), count + Number(emptyPaths.includes(pathname)));
+  }
+  for (const pathname of emptyPaths) {
+    const [first, retry] = emptyPublicFiles.requests.get(pathname);
+    assert.equal(retry.url, first.url);
+    assert.equal(first.init.headers['accept-encoding'], undefined);
+    assert.equal(retry.init.headers['accept-encoding'], 'identity');
+  }
+  for (const [retryPayload, error] of [
+    ['', /Empty HTTP 200 response for manifest\.json/],
+    ['malformed content', /Deployed operational manifest is not JSON/],
+  ]) {
+    const failed = makeFetch(({ pathname, count }) => pathname === manifestPath
+      ? new Response(count === 1 ? '' : retryPayload) : undefined);
+    await assert.rejects(verifyRavScoreOperationalPagesDeployment({
+      ...options, fetchImpl: failed.fetch,
+    }), error);
+    assert.equal(failed.counts.get(manifestPath), 2);
+    assert.equal(failed.counts.size, 1, 'a rejected manifest must not read or verify a different package');
+  }
+
   for (const [status, failedPath] of [[502, detailsPath], [503, detailsPath], [504, '/index.html']]) {
     const transient = makeFetch(({ pathname, count, refused }) =>
       pathname === failedPath && count === 1 ? refused(status) : undefined);
