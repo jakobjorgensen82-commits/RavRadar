@@ -23,7 +23,13 @@ import * as accountErasureSchema from './verify-account-assistant-schema.mjs';
 export const ACCOUNT_ERASURE_APP_MIGRATION=accountErasureSchema.ACCOUNT_ERASURE_APP_MIGRATION;
 export const ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS=accountErasureSchema.ACCOUNT_INACTIVITY_OFF_APP_MIGRATIONS;
 import {fixedNativeActivityReceiptMigration,currentNativeActivityReceiptSourceContext,readFixedNativeActivityReceiptSource} from './lib/account-native-activity-receipt-source.mjs';
-export const ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION=Object.freeze({version:'20261122200000',filename:fixedNativeActivityReceiptMigration});
+// This versioned SQL receipt has no historic cutover ID. JSON seals its
+// position as null, so the in-memory builder must use that exact value too.
+export const ACCOUNT_NATIVE_RECEIPT_APP_MIGRATION = Object.freeze({
+  id: null,
+  version: '20261122200000',
+  filename: fixedNativeActivityReceiptMigration,
+});
 import { ACCOUNT_ASSISTANT_MIGRATION } from './lib/account-assistant-successor-source.mjs';
 import { CURRENT_GRID_MIGRATION } from './lib/current-grid-successor-source.mjs';
 import { nativeIdentityMigration, readNativeIdentityCanonicalSource }

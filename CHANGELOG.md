@@ -1,3 +1,7 @@
+## 14. december – genoptag vejrhentning efter uafsluttet udgivelseskontrol
+
+Genoptagelse læser den gemte kontrolkvittering for 22. november i samme form som dens JSON. Det lader næste vejrhentning færdiggøre en allerede udgivet prognose gennem de normale kontroller.
+
 ## 14. december – genlæsning af tomme prognosefiler under udgivelseskontrollen
 
 Hvis GitHub Pages svarer med HTTP 200 og en tom prognosefil, kan udgivelseskontrollen læse den samme fil én gang uden HTTP-komprimering og stadig kræve de forventede bytes og den samme kontrolsum.

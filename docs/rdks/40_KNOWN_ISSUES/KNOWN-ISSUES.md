@@ -1,3 +1,7 @@
+## 14. december – vejrhentning #514 stoppede på en gemt kontrolkvittering
+
+Den ordinære kørsel 14. december kl. 01.20 nåede aldrig leverandørhentningen. Den gemte migration 20261122200000 har ingen historisk overgangs-ID. Den forseglede JSON har derfor null på dens plads, mens genoptagelsen krævede den JavaScript-interne værdi undefined. Kandidaten gør null eksplicit i den ene descriptor og prøver den normale kvittering efter en JSON-rundtur. SQL, de eksisterende dokumenter og rækkefølgen af kontroller har samme byteindhold og krav. [Vejrkørsel #514](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49184356175/job/151304406093#step:5:1)
+
 ## 14. december – Pages returnerede tomme svar for fulde timefiler
 
 GitHub Pages accepterede pakke #238 den 14. december kl. 00.55 dansk tid. Den efterfølgende offentlige kontrol stoppede med `MAP_HOUR_PAGES_BODY_SIZE`, så central registrering manglede. En læsning af samme forseglede udgivelse genskabte fejlen på flere fulde timefiler med HTTP 200 og nul byte. For to af filerne gav samme URL med `Accept-Encoding: identity` henholdsvis 516.513 og 527.833 byte og de forventede SHA-256-værdier. Et nyt observationsnummer alene hjalp ikke på den anden fil.
