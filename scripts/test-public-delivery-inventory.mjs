@@ -9,7 +9,7 @@ import { computeRavScorePublicBrowserClosure } from './lib/ravscore-public-brows
 import { computeRavScoreModelBundle } from './build-ravscore-model-bundle.mjs';
 import { copyPublicDeliveryShards } from './copy-public-delivery-shards.mjs';
 import { copyPagesPublicDelivery } from './copy-pages-public-delivery.mjs';
-import { prepareCodeOnlyPublicRuntime, RUNTIME_REUSE_MODES } from './prepare-code-only-public-runtime.mjs';
+import { assertSealedPublicAcquisition, prepareCodeOnlyPublicRuntime, RUNTIME_REUSE_MODES } from './prepare-code-only-public-runtime.mjs';
 import { readVerifiedPublicBulkArchive, writePublicBulkArchive } from './lib/public-bulk-details-archive.mjs';
 import { gzipPublicationMtimeBytes, writeColdPublicHour } from './lib/public-cold-hour-transport.mjs';
 import { readPublicDeliveryJsonBytes } from './lib/public-delivery-json-transport.mjs';
@@ -18,6 +18,48 @@ await assert.rejects(prepareCodeOnlyPublicRuntime({ publicationGzipMtime: 0 }), 
 await assert.rejects(prepareCodeOnlyPublicRuntime({
   mode: RUNTIME_REUSE_MODES.SAVED_WEATHER, publicationGzipMtime: Date.parse('2026-12-14T12:19:00Z') / 1000,
 }), /PUBLIC_GZIP_MTIME_REQUIRES_CODE_ONLY_TRANSPORT_REUSE/);
+
+await assert.rejects(prepareCodeOnlyPublicRuntime({
+  publicAcquisitionReceiptPath: path.join(os.tmpdir(), 'public-acquisition.json'),
+}), /PUBLIC_SEALED_ACQUISITION_REQUIRES_GZIP_MTIME/);
+const transportFlags = ['RAVRADAR_PLAIN_MAP_HOURS', 'RAVRADAR_PUBLIC_COLD_HOURS', 'RAVRADAR_PUBLIC_BULK_ARCHIVE'];
+const originalTransportFlags = transportFlags.map(name => process.env[name]);
+try {
+  for (const name of transportFlags) process.env[name] = 'true';
+  await assert.rejects(prepareCodeOnlyPublicRuntime({
+    mode: RUNTIME_REUSE_MODES.CODE_ONLY, publicationGzipMtime: 1,
+  }), /PUBLIC_GZIP_MTIME_REQUIRES_SEALED_SOURCE/);
+} finally {
+  for (const [index, name] of transportFlags.entries()) {
+    if (originalTransportFlags[index] === undefined) delete process.env[name];
+    else process.env[name] = originalTransportFlags[index];
+  }
+}
+const manifestText = '{"synthetic":true}\n';
+const acquisition = {
+  schemaVersion: 'ravradar-code-only-public-acquisition-v1',
+  mode: 'sealed-active-artifact',
+  centralSha256: 'a'.repeat(64),
+  manifestSha256: crypto.createHash('sha256').update(manifestText).digest('hex'),
+  artifactId: 7,
+  artifactDigestSha256: 'b'.repeat(64),
+  artifactBytes: 123,
+  privatePayloadRead: false,
+};
+assert.deepEqual(assertSealedPublicAcquisition(acquisition, manifestText), {
+  sourceArtifactId: acquisition.artifactId,
+  sourceArtifactSha256: acquisition.artifactDigestSha256,
+  sourceArtifactBytes: acquisition.artifactBytes,
+});
+for (const malformed of [
+  { ...acquisition, mode: 'existing-public-route' },
+  { ...acquisition, artifactId: 0 },
+  { ...acquisition, artifactDigestSha256: null },
+  { ...acquisition, privatePayloadRead: true },
+]) {
+  assert.throws(() => assertSealedPublicAcquisition(malformed, manifestText), /PUBLIC_GZIP_MTIME_REQUIRES_SEALED_SOURCE/);
+}
+assert.throws(() => assertSealedPublicAcquisition(acquisition, manifestText.trim()), /Sealed public transport source manifest digest mismatch/);
 
 const deliveryModule = 'js/core/public-delivery-contract.js';
 const copyHelper = 'scripts/copy-public-delivery-shards.mjs';

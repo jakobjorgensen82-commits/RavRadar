@@ -110,6 +110,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   pagesArtifact:[
     'node --test scripts/test-pages-artifact-metadata.mjs',
   ],
+  publicDelivery:['node scripts/test-public-delivery-inventory.mjs'],
   assistantEdge:[
     'node scripts/test-rav-assistant-edge-cloudflare-4.0.290.mjs',
     'node scripts/test-rav-assistant-main-edge-roundtrip.mjs',
@@ -344,6 +345,13 @@ const PATH_AREAS=freeze({
   ],
   workflowSupport:[
     'scripts/write-support-run-metadata.mjs',
+  ],
+  publicDelivery:[
+    'scripts/lib/public-bulk-details-archive.mjs',
+    'scripts/lib/public-cold-hour-transport.mjs',
+    'scripts/lib/public-map-hour-projection.mjs',
+    'scripts/prepare-code-only-public-runtime.mjs',
+    'scripts/test-public-delivery-inventory.mjs',
   ],
   pagesArtifact:[
     '.github/workflows/reusable-weather-build.yml',
