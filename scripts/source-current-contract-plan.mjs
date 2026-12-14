@@ -110,6 +110,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   pagesArtifact:[
     'node --test scripts/test-pages-artifact-metadata.mjs',
   ],
+  publicDelivery:['node scripts/test-public-delivery-inventory.mjs'],
   assistantEdge:[
     'node scripts/test-rav-assistant-edge-cloudflare-4.0.290.mjs',
     'node scripts/test-rav-assistant-main-edge-roundtrip.mjs',
@@ -322,6 +323,7 @@ const PATH_AREAS=freeze({
     '.github/workflows/reusable-operational-reentry.yml',
     '.github/workflows/resume-operational-checkpoint.yml',
     '.github/workflows/reusable-weather-build.yml',
+    'scripts/check-pages-generation-order.mjs',
     'scripts/deploy-ordinary-pages-with-immediate-retry.mjs',
     'scripts/select-automatic-completed-private-runtime.mjs',
     'scripts/github-pages-attempt-evidence.mjs',
@@ -329,6 +331,7 @@ const PATH_AREAS=freeze({
     'scripts/ravscore-operational-pages-recovery.mjs',
     'scripts/verify-ravscore-operational-pages-deployment.mjs',
     'scripts/lib/operational-evidence-r2-slots.mjs',
+    'scripts/lib/pages-generation-order.mjs',
     'scripts/lib/pages-per-artifact-identity.mjs',
     'scripts/lib/pages-sealed-retry-decision.mjs',
     'scripts/lib/publish-sealed-pages-with-recovery.mjs',
@@ -344,6 +347,14 @@ const PATH_AREAS=freeze({
   ],
   workflowSupport:[
     'scripts/write-support-run-metadata.mjs',
+  ],
+  publicDelivery:[
+    'scripts/lib/code-only-public-transport.mjs',
+    'scripts/lib/public-bulk-details-archive.mjs',
+    'scripts/lib/public-cold-hour-transport.mjs',
+    'scripts/lib/public-map-hour-projection.mjs',
+    'scripts/prepare-code-only-public-runtime.mjs',
+    'scripts/test-public-delivery-inventory.mjs',
   ],
   pagesArtifact:[
     '.github/workflows/reusable-weather-build.yml',

@@ -3307,8 +3307,9 @@ function legacySchemaOnePointer(value, {
         const checkpoint={document_key:'ravscore-continuation-checkpoint',version:19,datasetId:target.manifest.datasetId,
           reference:target.manifest.productionReferenceAt,modelBinding:implementation.binding,partCount:673,generation:'b'.repeat(64)};
         const eventPath=path.join(work,'ordinary-deferral-event.json');
-        await write(work,'ordinary-deferral-event.json',{inputs:{}});
-        for (const mode of ['empty','corrupt','foreign-checkpoint','wrong-caller','unverified-post']) {
+        for (const mode of ['empty','corrupt','advanced-checkpoint','wrong-caller','unverified-post','unauthorized-completed']) {
+          const completedReuse = ['advanced-checkpoint','unauthorized-completed'].includes(mode);
+          await write(work,'ordinary-deferral-event.json',{inputs:completedReuse ? {completed_private_runtime:'true'} : {}});
           row={...copy(saved.row),payload:{...copy(saved.row.payload),pagesWrite:{...copy(saved.row.payload.pagesWrite),target:codeTarget.descriptor}}};
           central=copy(saved.central);profileRow=copy(saved.profile);
           Object.assign(central.payload,{datasetId:target.manifest.datasetId,productionReferenceAt:target.manifest.productionReferenceAt,
@@ -3320,8 +3321,8 @@ function legacySchemaOnePointer(value, {
           const testEnv={...env,GITHUB_EVENT_PATH:eventPath,GITHUB_WORKFLOW_REF:repository+'/.github/workflows/'+pathName+'.yml@refs/heads/main'};
           const readDocument=(suffix,options={})=>{
             assert.equal(options.method??'GET','GET','historical deferral may only read durable state');
-            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) return [mode==='foreign-checkpoint'
-              ?{...checkpoint,datasetId:'rr-foreign-210'}:copy(checkpoint)];
+            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) return [mode==='advanced-checkpoint'
+              ?{...checkpoint,datasetId:'rr-newer-protected-210',reference:new Date(Date.parse(checkpoint.reference)+3600000).toISOString()}:copy(checkpoint)];
             return request(suffix,options);
           };
           const readTransport=async(input,options={})=>{
@@ -3339,7 +3340,8 @@ function legacySchemaOnePointer(value, {
             if(parsed.pathname.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:executorHead}});
             if(/\/actions\/runs\/51004(?:\/|$)/.test(parsed.pathname))return Response.json({id:51004,run_attempt:1,
               head_sha:executorHead,head_branch:'main',path:'.github/workflows/'+pathName+'.yml',repository:{full_name:repository},
-              status:'in_progress',event:'workflow_dispatch'});
+              status:'in_progress',event:'workflow_dispatch',actor:{login:mode==='unauthorized-completed'?'github-actions[bot]':'ravradar'},
+              triggering_actor:{login:mode==='unauthorized-completed'?'github-actions[bot]':'ravradar'}});
             const prior={id:51003,run_attempt:1,head_sha:sourceHead,head_branch:'main',path:'.github/workflows/deploy-code-only-repair.yml',
               repository:{full_name:repository},status:'completed',event:'workflow_dispatch',conclusion:'failure',updated_at:'2026-08-29T12:08:00Z'};
             const jobs=['Deploy verified code-only artifact / Deploy prepared Pages artifact',
@@ -3356,12 +3358,12 @@ function legacySchemaOnePointer(value, {
               casAttempts++;
               assert.fail('deferred read must not attempt CAS');
             },checkSource:async()=>{}});
-          if(mode==='empty')assert.deepEqual(await attempt,{completed:false,reason:'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED',privatePayloadIncluded:false});
+          if(['empty','advanced-checkpoint'].includes(mode))assert.deepEqual(await attempt,{completed:false,reason:'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED',privatePayloadIncluded:false});
           else {
             const reasons={
               corrupt:/Public delivery hash mismatch\./,
-              'foreign-checkpoint':/checkpoint metadata differs from the saved dataset/,
               'wrong-caller':/Empty HTTP 200 response for data\/live\/forecast\/[0-9a-f]{64}\.json/,
+              'unauthorized-completed':/Empty HTTP 200 response for data\/live\/forecast\/[0-9a-f]{64}\.json/,
               'unverified-post':/PAGES_OWNER_WRITE_CLOSURE_UNKNOWN/,
             };
             await assert.rejects(attempt,reasons[mode],mode);
@@ -3371,9 +3373,240 @@ function legacySchemaOnePointer(value, {
         }
         console.log('Historic code-only empty forecast read: default fresh caller, exact prior writer, immutable handoff, unchanged checkpoint/readiness and zero CAS: passed.');
       }
+      async function verifyRepackedCodeOnlySource() {
+        const createdAt = '2026-08-29T12:05:00Z';
+        const physical = (hash, bytes) => ({ path: './forecast/' + hash + '.json', sha256: hash, bytes });
+        const packedManifest = (salt) => {
+          const manifest = copy(target.manifest);
+          const delivery = manifest.detailDelivery;
+          delivery.coldHoursSchema = 1;
+          delivery.mapHoursLandingSchema = 1;
+          delivery.mapHours = Object.fromEntries(Object.keys(delivery.hours).map(key =>
+            [key, physical(sha256('compact-' + key), 42)]));
+          for (const [key, original] of Object.entries(delivery.hours).slice(12)) {
+            delivery.hours[key] = { ...physical(sha256(salt + key), Math.min(42, original.bytes - 1)),
+              rawSha256: original.sha256, rawBytes: original.bytes };
+          }
+          const archiveHash = sha256(salt + '-bulk');
+          manifest.publicConditionDetailsArchive = {
+            kind: 'gzip-single-v1', path: './public-condition-details-' + archiveHash + '.json.gz',
+            bytes: 42, sha256: archiveHash,
+          };
+          return manifest;
+        };
+
+        const beforeManifest = packedManifest('source');
+        const sourceDirectory = await directoryFor('repack-proven-source', beforeManifest, sourceId);
+        const sourceArchive = await p.buildProtectedOperationalEvidenceArchive({
+          directory: sourceDirectory, deploymentId: sourceId, repository,
+        });
+        objects.set(sourceArchive.descriptor.objectPath, Buffer.from(sourceArchive.archive));
+        const activeSourceBytes = await fs.readFile(path.join(sourceDirectory, 'manifest.json'));
+        const archiveSeal = JSON.parse(await fs.readFile(path.join(sourceDirectory, 'pages-artifact-seal.json'), 'utf8'));
+        const transport = {
+          gzipMtime: Date.parse(createdAt) / 1000, sourceArtifactId: archiveSeal.artifactId,
+          sourceArtifactSha256: archiveSeal.artifactDigestSha256, sourceArtifactBytes: archiveSeal.artifactSizeBytes,
+        };
+        const beforeHash = canonicalSha(beforeManifest);
+        const checkpoint = {
+          document_key: 'ravscore-continuation-checkpoint', version: 19, datasetId: beforeManifest.datasetId,
+          reference: beforeManifest.productionReferenceAt, modelBinding: implementation.binding,
+          partCount: 673, generation: 'b'.repeat(64),
+        };
+        for (const mode of ['owner-code-only', 'owner-advanced-checkpoint', 'changed-logical-data', 'changed-public-bytes', 'repacked']) {
+          const sameManifest = ['owner-code-only', 'owner-advanced-checkpoint'].includes(mode);
+          const manifest = sameManifest ? beforeManifest : packedManifest('replacement');
+          if (mode === 'changed-logical-data') Object.values(manifest.detailDelivery.hours)[12].rawSha256 = 'f'.repeat(64);
+          const targetDirectory = await directoryFor('packed-target-' + mode, manifest, targetId, { measuredWarmup: mode !== 'repacked' });
+          const targetBytes = await fs.readFile(path.join(targetDirectory, 'manifest.json'));
+          const report = {
+            mode: 'code-only-reuse', sourcePublicManifestCanonicalSha256: beforeHash,
+            sourcePublicManifestSha256: sha256(activeSourceBytes), generatedPublicManifestSha256: sha256(targetBytes),
+            savedProtectedRuntimeReused: false, sourceDatasetId: manifest.datasetId, datasetId: manifest.datasetId,
+            productionReferenceAt: manifest.productionReferenceAt, zoneCount: 210, coastalPartCount: 673,
+            providerRequestsPerformed: false, weatherValuesChanged: false, scoresChanged: false, geometryChanged: false,
+            publicRuntimeAdvanced: false, privatePayloadIncluded: false,
+            ...(sameManifest ? {} : { publicationTransportRecovery: transport }),
+          };
+          await write(targetDirectory, 'code-only-reuse.json', report);
+          const handoff = JSON.parse(await fs.readFile(path.join(targetDirectory, 'handoff.json'), 'utf8'));
+          await write(targetDirectory, 'handoff.json', {
+            ...handoff, codeOnlyRepair: true, savedWeatherContinuation: false, sourceRepairId: null,
+            codeOnlyReuseReportSha256: sha256(JSON.stringify(report)),
+          });
+          const targetArchive = await p.buildProtectedOperationalEvidenceArchive({
+            directory: targetDirectory, deploymentId: targetId, repository,
+          });
+          objects.set(targetArchive.descriptor.objectPath, Buffer.from(targetArchive.archive));
+          row = { ...copy(saved.row), payload: { ...copy(saved.row.payload),
+            previous: sourceArchive.descriptor, current: targetArchive.descriptor,
+            pagesWrite: { ...copy(saved.row.payload.pagesWrite), target: targetArchive.descriptor } } };
+          central = copy(saved.central);
+          profileRow = copy(saved.profile);
+          Object.assign(central.payload, {
+            sourceHead, datasetId: beforeManifest.datasetId, productionReferenceAt: beforeManifest.productionReferenceAt,
+            publicManifestSha256: beforeHash, sourcePublicManifestSha256: beforeHash, requestedPublicManifestSha256: beforeHash,
+            sourceImplementationClosureSha256: identity.implementationClosureSha256,
+            requestedImplementationClosureSha256: identity.implementationClosureSha256,
+            deploymentId: sourceId, sourceDeploymentId: sourceId,
+          });
+          liveReadinessRow = { document_key: 'ravscore-integrated-cutover-readiness', version: 40, payload: copy(liveReadiness) };
+          const workflow = sameManifest ? 'deploy-code-only-repair' : 'run-current-weather-once';
+          const eventFile = path.join(work, 'repacked-event-' + mode + '.json');
+          await write(work, 'repacked-event-' + mode + '.json',
+            { inputs: sameManifest ? { confirmation: 'DEPLOY-CODE-ONLY-REPAIR' } : {} });
+          const testEnv = { ...env, GITHUB_EVENT_PATH: eventFile,
+            GITHUB_WORKFLOW_REF: repository + '/.github/workflows/' + workflow + '.yml@refs/heads/main' };
+          const prior = {
+            id: 51003, run_attempt: 1, head_sha: sourceHead, head_branch: 'main',
+            path: '.github/workflows/deploy-code-only-repair.yml', repository: { full_name: repository },
+            status: 'completed', event: 'workflow_dispatch', conclusion: 'failure', created_at: createdAt,
+            updated_at: '2026-08-29T12:08:00Z',
+          };
+          const jobs = ['Deploy verified code-only artifact / Deploy prepared Pages artifact',
+            'Finish an interrupted generation before new work / resume-pre-activation-pages',
+            'Redeploy only a helper-proven exact sealed Pages target'].map((name, index) => ({
+            id: 510030 + index, run_id: 51003, run_attempt: 1, head_sha: sourceHead,
+            name, status: 'completed', conclusion: 'skipped',
+          }));
+          Object.assign(jobs[0], { conclusion: 'failure', steps: [{ name: 'Deploy to GitHub Pages', number: 30,
+            status: 'completed', conclusion: 'success', completed_at: '2026-08-29T12:07:00Z' }] });
+          let protectedCheckpoint = copy(checkpoint);
+          if (mode === 'owner-advanced-checkpoint' || mode === 'repacked') {
+            protectedCheckpoint = { ...checkpoint, datasetId: 'rr-newer-protected-210',
+              reference: new Date(Date.parse(checkpoint.reference) + 3600000).toISOString() };
+          }
+          const readDocument = (suffix, options = {}) => {
+            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) {
+              assert.equal(options.method ?? 'GET', 'GET');
+              return [copy(protectedCheckpoint)];
+            }
+            return request(suffix, options);
+          };
+          const bulkPath = '/data/live/' + manifest.publicConditionDetailsArchive.path.slice(2);
+          const readTransport = async (input, options = {}) => {
+            const url = new URL(input);
+            if (url.origin === 'https://project.example') return runtime.fetchImpl(input, options);
+            assert.equal(options.method ?? 'GET', 'GET');
+            if (url.origin === 'https://ravradar.dk') {
+              if (url.pathname === '/data/live/manifest.json') {
+                const bytes = mode === 'changed-public-bytes' && url.searchParams.has('pages-closure')
+                  ? Buffer.concat([targetBytes, Buffer.from(' ')]) : targetBytes;
+                return new Response(bytes);
+              }
+              if (decodeURIComponent(url.pathname) === bulkPath) {
+                return new Response(new Uint8Array(0), { status: 200, headers: { 'content-length': '0' } });
+              }
+              return publicFetch(input, options);
+            }
+            assert.equal(url.origin, 'https://api.github.com');
+            if (url.pathname.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: executorHead } });
+            if (/\/actions\/runs\/51004(?:\/|$)/.test(url.pathname)) {
+              return Response.json({ id: 51004, run_attempt: 1, head_sha: executorHead, head_branch: 'main',
+                path: '.github/workflows/' + workflow + '.yml', repository: { full_name: repository },
+                status: 'in_progress', event: 'workflow_dispatch', actor: { login: 'ravradar' }, triggering_actor: { login: 'ravradar' } });
+            }
+            return Response.json(url.pathname.endsWith('/jobs') ? { total_count: 3, jobs } : prior);
+          };
+          const before = { row: copy(row), central: copy(central), writes: writes.length };
+          const completion = p.completePublishedOrdinaryPreActivationTarget({
+            ...common, request: readDocument, sourceHead: executorHead, env: testEnv,
+            fetchImpl: readTransport, atomicRequest: () => assert.fail('transport deferral cannot activate an incomplete package'),
+            checkSource: async () => {},
+          });
+          if (mode === 'owner-advanced-checkpoint') await assert.rejects(completion, /checkpoint metadata differs from the saved dataset/);
+          else if (mode === 'changed-logical-data') await assert.rejects(completion, /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
+          else if (mode === 'changed-public-bytes') await assert.rejects(completion, /manifest exceeds generation admission bound|manifest bytes changed/);
+          else assert.equal((await completion).reason, 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED');
+          assert.deepEqual({ row, central, writes: writes.length }, before);
+
+          if (mode !== 'repacked') continue;
+          const successorId = 'pages-51004-1';
+          const successor = await directoryFor('fresh-after-repack', { ...target.manifest, datasetId: 'rr-fresh-after-repack-210' }, successorId);
+          const published = await p.publishProtectedOperationalEvidence({
+            ...common, request: readDocument, fetchImpl: readTransport, directory: successor, deploymentId: successorId,
+            activePublicDeploymentId: sourceId, retainPublicManifestSha256: canonicalSha(manifest), requireRetained: true,
+          });
+          assert.equal(published.retainedDeploymentId, sourceId);
+          assert.equal(row.payload.pagesWrite.target.deploymentId, targetId, 'Previous writer remains pinned before reservation');
+          const owner = { repository, runId: 51004, runAttempt: 1, headSha: executorHead, attemptId: successorId };
+          const reserved = await p.registerProtectedPagesWriter({
+            ...common, request: readDocument, fetchImpl: readTransport, owner, baseUrl: 'https://ravradar.dk',
+            env: { ...testEnv, GITHUB_JOB: 'deploy-pages' },
+          });
+          assert.equal(reserved.reserved, true);
+          assert.equal(row.payload.previous.deploymentId, sourceId);
+          assert.equal(row.payload.pagesWrite.target.deploymentId, successorId);
+          const seal = JSON.parse(await fs.readFile(path.join(successor, 'pages-artifact-seal.json'), 'utf8'));
+          const fenced = { ...common, owner, seal, sourceManifest: manifest, fetchImpl: readTransport };
+          const snapshot = await p.readProtectedPagesWriterSnapshot(fenced);
+          assert.equal((await p.readProtectedPagesWriterSnapshot({
+            ...fenced, expectedSnapshot: snapshot.snapshotSha256,
+          })).snapshotSha256, snapshot.snapshotSha256);
+          await assert.rejects(p.readProtectedPagesWriterSnapshot({ ...fenced, sourceManifest: beforeManifest }),
+            /Pages writer central source or pending target changed/);
+
+          // C already staged its own B/S generation before reservation. After
+          // C's aborted Pages request, D can re-prove the same public source.
+          protectedCheckpoint = { ...protectedCheckpoint, datasetId: 'rr-fresh-after-repack-210' };
+          objects.delete(targetArchive.descriptor.objectPath);
+          let outcome = 'unknown';
+          const afterC = async (input, options) => {
+            const url = new URL(input);
+            if (url.origin !== 'https://api.github.com') return readTransport(input, options);
+            if (/\/actions\/runs\/51005(?:\/|$)/.test(url.pathname)) {
+              return Response.json({ id: 51005, run_attempt: 1, head_sha: executorHead, head_branch: 'main',
+                path: '.github/workflows/run-current-weather-once.yml', repository: { full_name: repository },
+                status: 'in_progress', event: 'workflow_dispatch' });
+            }
+            if (!/\/actions\/runs\/51004(?:\/|$)/.test(url.pathname)) return readTransport(input, options);
+            if (url.pathname.endsWith('/jobs')) {
+              const attempted = outcome !== 'not-posted';
+              const completed = jobs.map(item => ({ ...copy(item), id: item.id + 100, run_id: 51004, head_sha: executorHead }));
+              completed[0].name = 'Deploy prepared Pages artifact through reusable workflow / Deploy prepared Pages artifact';
+              completed[0].steps[0].conclusion = attempted ? 'failure' : 'skipped';
+              if (outcome === 'closed') completed[0].steps.push({
+                name: 'Confirm scheduled Pages writes are terminal and unpublished', number: 31,
+                status: 'completed', conclusion: 'success', started_at: '2026-08-29T12:07:01Z',
+              });
+              return Response.json({ total_count: completed.length, jobs: completed });
+            }
+            return Response.json({ ...prior, id: 51004, head_sha: executorHead,
+              path: '.github/workflows/run-current-weather-once.yml' });
+          };
+          const nextId = 'pages-51005-1';
+          const nextDirectory = await directoryFor('after-closed-repack-successor',
+            { ...target.manifest, datasetId: 'rr-after-closed-repack-210' }, nextId);
+          const nextEnv = { ...testEnv, GITHUB_RUN_ID: '51005' };
+          const beginNext = () => p.completePublishedOrdinaryPreActivationTarget({
+            ...common, request: readDocument, sourceHead: executorHead, env: nextEnv, fetchImpl: afterC,
+            atomicRequest: () => assert.fail('known unpublished writer still cannot activate a package'),
+            checkSource: async () => {},
+          });
+          await assert.rejects(beginNext(), /PAGES_OWNER_WRITE_CLOSURE_UNKNOWN/);
+          for (const knownOutcome of ['not-posted', 'closed']) {
+            outcome = knownOutcome;
+            assert.equal((await beginNext()).reason, 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED');
+          }
+          const next = await p.publishProtectedOperationalEvidence({
+            ...common, request: readDocument, fetchImpl: afterC, directory: nextDirectory, deploymentId: nextId,
+            activePublicDeploymentId: sourceId, retainPublicManifestSha256: canonicalSha(manifest), requireRetained: true,
+          });
+          assert.equal(next.retainedDeploymentId, sourceId);
+          const nextOwner = { ...owner, runId: 51005, attemptId: nextId };
+          const nextReservation = await p.registerProtectedPagesWriter({
+            ...common, request: readDocument, fetchImpl: afterC, owner: nextOwner, baseUrl: 'https://ravradar.dk',
+            env: { ...nextEnv, GITHUB_JOB: 'deploy-pages' },
+          });
+          assert.equal(nextReservation.reserved, true);
+          assert.equal(row.payload.pagesWrite.target.deploymentId, nextId);
+        }
+        console.log('Repacked code-only source: owner admission, exact logical bytes, active archive retention and strict writer recheck passed.');
+      }
       if(readinessRolesOnly||historicCodeOnlyOnly){
         if(readinessRolesOnly)await verifyDefaultReadinessMatrix();
         await verifyHistoricCodeOnlyEmpty();
+        if(historicCodeOnlyOnly)await verifyRepackedCodeOnlySource();
         return;
       }
       const completed=await invoke({lostReply:true,defaultReadiness:readinessRoles});initialDefaultCompletion=completed;assert.equal(completed.completed,true);assert.equal(atomicWrites,1);

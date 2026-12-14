@@ -1009,7 +1009,7 @@ test('closed ordinary phase retires only its authenticated unchanged-model defau
     }
     for(const [baseUrl,publicResponse,error] of [
       ['https://untrusted.invalid',null,/Public source observation base differs/],
-      ['https://ravradar.dk',new Response('',{status:302}),/Public source observation unavailable/],
+      ['https://ravradar.dk',new Response('',{status:302}),/Public generation could not be observed \(302\)/],
       ['https://ravradar.dk',new Response(JSON.stringify({...source.manifest,datasetId:'rr-changed-source-210'})),/Public source changed/],
     ]){
       await assert.rejects(p.registerProtectedPagesWriter({...common,owner:writer,env:env(producerId),baseUrl,

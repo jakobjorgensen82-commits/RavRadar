@@ -1605,7 +1605,7 @@ jobs:
               test "$EXACT_TARGET_RESULT" = skipped
               test "$FINALIZE_RESULT" = skipped
               test "$PHASE_COMPLETE_RESULT" = skipped
-              echo 'Historical code-only public verification is deferred. Proceeding with the normal fresh weather path.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'Historical code-only public verification is deferred. The next publication must pass its own public verification.' >> "$GITHUB_STEP_SUMMARY"
               ;;
             NONE|SAFE_SOURCE_ABORT|TARGET_RECONCILE)
               test "$EXACT_TARGET_RESULT" = "skipped"

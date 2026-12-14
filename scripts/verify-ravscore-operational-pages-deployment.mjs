@@ -41,6 +41,7 @@ import {
 
 import { publicDeliveryTransportEntries } from '../js/services/public-delivery-transport-binding.js';
 import { readPublicDeliveryJsonBytes } from './lib/public-delivery-json-transport.mjs';
+import { nextPublicPagesEmptyRead } from './lib/pages-generation-order.mjs';
 
 export const RAVSCORE_OPERATIONAL_PAGES_VERIFICATION_SCHEMA =
   'ravscore-operational-pages-verification-v1';
@@ -200,7 +201,7 @@ function transientFetchCause(error) {
   return null;
 }
 
-async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = null, expectedBytes = null) {
+async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = null, expectedBytes = null, packedDelivery = false) {
   let request = {
     cache: 'no-store',
     headers: { accept: label.endsWith('.json') || label.endsWith('.geojson')
@@ -208,6 +209,7 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
   };
   let requestUrl = url;
   let emptyReads = 0;
+  let emptyBaseUrl;
   // Both kinds of transient error share one short retry budget across all reads.
   for (let attempt = 1; ; attempt += 1) {
     let failure;
@@ -244,26 +246,19 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
         if (emptyReads === 3) {
           const error = new Error(diagnostic, { cause: emptyReadError });
           if (response.status === 200 && response.redirected === false && response.headers.get('content-length') === '0'
-            && Number.isSafeInteger(expectedBytes) && expectedBytes > 0
-            && /^data\/live\/forecast\/[0-9a-f]{64}\.json$/.test(label)) historicForecastEmpty.add(error);
+            && Number.isSafeInteger(expectedBytes) && expectedBytes > 0) {
+            if (/^data\/live\/forecast\/[0-9a-f]{64}\.json$/.test(label)) historicForecastEmpty.add(error);
+            if (packedDelivery) historicPackedDeliveryEmpty.add(error);
+          }
           throw error;
         }
+        if (emptyReads === 0) emptyBaseUrl = requestUrl;
+        const next = nextPublicPagesEmptyRead(emptyBaseUrl, request, emptyReads);
+        if (!next) throw new Error(diagnostic, { cause: emptyReadError });
+        ({ url: requestUrl, request } = next);
         if (emptyReads === 0) {
           console.warn(`${diagnostic}. Retrying with Accept-Encoding: identity and Connection: close.`);
-          request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity', connection: 'close' } };
         } else {
-          const refreshed = new URL(requestUrl);
-          const canonicalPath = new URL(url).pathname;
-          const extension = canonicalPath.match(/\.(json|geojson|gz|html|js)$/)?.[1];
-          if (!extension && emptyReads === 2) throw new Error(diagnostic, { cause: emptyReadError });
-          if (extension) {
-            const alternateExtension = emptyReads === 1 ? '%2e' + extension
-              : '.' + Array.from(extension, letter => '%' + letter.charCodeAt(0).toString(16)).join('');
-            refreshed.pathname = canonicalPath.slice(0, -extension.length - 1) + alternateExtension;
-          }
-          const nonce = refreshed.searchParams.get('ravscore-observation');
-          refreshed.searchParams.set('ravscore-observation', `${nonce}-empty`);
-          requestUrl = refreshed.toString();
           console.warn(`${diagnostic}. Retrying identity with a fresh Pages cache key.`);
         }
         emptyReads += 1;
@@ -650,7 +645,7 @@ async function verifyOnce({
       const physical = 'data/live/' + archive.path.slice(2);
       const archiveBytes = await fetchBytes(fetchImpl,
         withCacheBuster(baseUrl, physical, sourceHead, observationNonce), physical, httpRetryBudget,
-        response => readExactMapResponse(response, archive.bytes), archive.bytes);
+        response => readExactMapResponse(response, archive.bytes), archive.bytes, true);
       fetched[relative] = await readVerifiedPublicBulkArchive({ manifest, archiveBytes });
     } else fetched[relative] = await fetchBytes(fetchImpl,
       withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget);
@@ -707,7 +702,8 @@ async function verifyOnce({
       const readBody = isCompact ? entry.readResponse : exactDeliveryRead ? response => exactDeliveryRead(response, entry.bytes) : null;
       try {
         const bytes = await fetchBytes(fetchImpl,
-          withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody, entry.bytes);
+          withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody,
+          entry.bytes, !isCompact && entry.rawSha256 !== undefined);
         if (isCompact) await entry.read(bytes);
         else {
           const loaded = await readPublicDeliveryJsonBytes(bytes, entry, strictPlain);
@@ -720,7 +716,10 @@ async function verifyOnce({
     }
   }));
   const deliveryErrors = deliveryReads.filter(result => result.status === 'rejected').map(result => result.reason);
-  if (deliveryErrors.length) throw deliveryErrors.find(error => !historicForecastEmpty.has(error)) ?? deliveryErrors[0];
+  if (deliveryErrors.length) {
+    throw deliveryErrors.find(error => !historicForecastEmpty.has(error) && !historicPackedDeliveryEmpty.has(error))
+      ?? deliveryErrors.find(error => historicPackedDeliveryEmpty.has(error)) ?? deliveryErrors[0];
+  }
 
   if (expectedPublicClosure.files.some(item => item.path === 'js/services/forecast-share-projection.js')) {
     // Shape alone does not qualify a historical binding. Check the sealed
@@ -832,6 +831,8 @@ async function verifyOnce({
 // Other verification failures cannot admit a narrowly deferred historic read.
 const historicForecastEmpty = new WeakSet();
 export const isHistoricForecastEmpty = error => historicForecastEmpty.has(error);
+const historicPackedDeliveryEmpty = new WeakSet();
+export const isHistoricPackedDeliveryEmpty = error => historicPackedDeliveryEmpty.has(error);
 
 export async function verifyRavScoreOperationalPagesDeployment({
   baseUrl,

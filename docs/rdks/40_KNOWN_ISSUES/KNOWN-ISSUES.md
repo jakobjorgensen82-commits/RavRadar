@@ -1,3 +1,7 @@
+## 14. december — tomt manifest før første Pages-kald
+
+#520 gemte det nye vejr og checkpoint. Kontrollen af datoen på den eksisterende prognose stoppede før første Pages-kald, da GitHub Pages sendte HTTP 200 uden indhold. Den samme fil kunne efterfølgende læses med den forventede kontrolsum på en tilsvarende cacheadresse. Kandidaten håndterer dette i de normale manifestlæsere. Ejerens bestilling af gemt vejr kan genoptage det verificerede checkpoint uden ny vejrhentning. Offentlig udgivelse og oprydning af råcache afventer. [Udgivelsesjobbet for #520](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49269189080/job/151676514792)
+
 ## 14. december — kortets første programfiler kan genoprettes
 
 Det nye browserbevis omfatter nul-byte-svar før det almindelige program og før opdateringsmodulet kunne starte. Den tidligere fire-filers reserve kunne derfor ikke genoptage denne opstart. I en offentlig måling gav en procentkodet udgave af kortfanernes fil gyldige bytes, mens begge tilsvarende udgaver af lagerbeskyttelsens fil var tomme. Kandidaten lader en tidlig importfejl nå en genopretning direkte fra bootstrap og udvider den kontrolsumbundne reserve med netop de to observerede filer. Offentlig verifikation udestår.
