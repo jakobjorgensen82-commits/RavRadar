@@ -1,3 +1,7 @@
+## 14. december – genlæsning af tomme prognosefiler under udgivelseskontrollen
+
+Hvis GitHub Pages svarer med HTTP 200 og en tom prognosefil, kan udgivelseskontrollen læse den samme fil én gang uden HTTP-komprimering og stadig kræve de forventede bytes og den samme kontrolsum.
+
 ## 14. december – tydelig indgang til grundbogen
 
 Forsiden viser nu »Lær ravjagt fra havbund til fund« i en selvstændig boks lige over »Sådan læses RavScore«.

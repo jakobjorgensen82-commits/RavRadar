@@ -1,3 +1,9 @@
+## 14. december – Pages returnerede tomme svar for fulde timefiler
+
+GitHub Pages accepterede pakke #238 den 14. december kl. 00.55 dansk tid. Den efterfølgende offentlige kontrol stoppede med `MAP_HOUR_PAGES_BODY_SIZE`, så central registrering manglede. En læsning af samme forseglede udgivelse genskabte fejlen på flere fulde timefiler med HTTP 200 og nul byte. For to af filerne gav samme URL med `Accept-Encoding: identity` henholdsvis 516.513 og 527.833 byte og de forventede SHA-256-værdier. Et nyt observationsnummer alene hjalp ikke på den anden fil.
+
+Den lokale kandidat genlæser kun et bekræftet tomt HTTP 200-svar én gang uden HTTP-komprimering og kontrollerer stadig hele filens identitet. Den almindelige vejrhentning og Pages-bestillingen kører hver for sig gennem deres eksisterende forløb. GitHub-kvalifikation og faktisk drift afventer. [Offentlig kontrol af #238](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49180307966/job/151295177407#step:33:1)
+
 ## 12. december – zonekoden vises som kystdelens navn ved Nibe
 
 I den offentlige 4.0.605 står DK-B05-20 i den lokale prognosetekst. Zonen har én kystdel, hvis gemte navn er zonekoden. 4.0.606-kandidaten bruger områdenavnet, når det viste navn er identisk med zonekoden. Den offentlige kontrol af rettelsen afventer.
