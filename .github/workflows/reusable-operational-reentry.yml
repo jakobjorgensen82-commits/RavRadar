@@ -144,6 +144,14 @@ jobs:
             echo "recovery_action=TARGET_RECONCILE" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if test "$(jq -r '.reason' "$RAVRADAR_OPERATIONAL_WORK/published-ordinary-completion.json")" = HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED; then
+            test "$(jq -er '.action' "$RAVRADAR_OPERATIONAL_WORK/pre-activation.json")" = NONE
+            test "$(jq -r '.pending' "$RAVRADAR_OPERATIONAL_WORK/current.json")" = false
+            node scripts/protected-operational-reentry-evidence.mjs --assert-pages-writes-closed \
+              --repository "$GITHUB_REPOSITORY" --output "$RAVRADAR_OPERATIONAL_WORK/pages-writer-closure.json"
+            echo 'recovery_action=HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if test "$(jq -r '.action' "$RAVRADAR_OPERATIONAL_WORK/pre-activation.json")" != NONE; then
             completion_source_output="$RAVRADAR_OPERATIONAL_WORK/completion-source-qualification.txt"
             : > "$completion_source_output"
@@ -1591,6 +1599,13 @@ jobs:
                 TARGET_RECONCILE) ;;
                 *) echo "Unknown revalidated Pages recovery action." >&2; exit 1 ;;
               esac
+              ;;
+            HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED)
+              test "$HAS_PHASE" = false
+              test "$EXACT_TARGET_RESULT" = skipped
+              test "$FINALIZE_RESULT" = skipped
+              test "$PHASE_COMPLETE_RESULT" = skipped
+              echo 'Historical code-only public verification is deferred. Proceeding with the normal fresh weather path.' >> "$GITHUB_STEP_SUMMARY"
               ;;
             NONE|SAFE_SOURCE_ABORT|TARGET_RECONCILE)
               test "$EXACT_TARGET_RESULT" = "skipped"

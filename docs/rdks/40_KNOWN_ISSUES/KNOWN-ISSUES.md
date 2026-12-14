@@ -1,3 +1,9 @@
+## 14. december — nye vejrdata ventede på offentlig genlæsning af en kodeudgivelse
+
+Den automatiske kørsel #518 stoppede, før den hentede nyt vejr. Den foregående kodeudgivelse #238 havde afsluttet selve Pages-skrivningen med den samme prognose, men offentlig genlæsning fik tomme HTTP 200-svar. Både en direkte offentlig gennemgang og en kontrol fra en anden standardrunner fandt stadig enkelte tomme filer efter genlæsningerne.
+
+Den nye vej kontrollerer afsluttet Pages-skrivning, den forseglede genbrugskvittering, uændret prognose og aktiv model samt at det beskyttede checkpoints metadata og version er stabile. To offentlige læsninger skal stadig matche den forventede prognose. Hvis en timefil fortsat svarer tomt i en gammel målt kodeudgivelse, kan næste ordinære vejrhentning fortsætte. Den gamle udgivelse afventer fortsat fuld offentlig verifikation. Den nye udgivelse skal bestå de normale offentlige kontroller. Produktionsbevis udestår. [Vejrkørsel #518](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49243304080)
+
 ## 14. december — tomt cacheindhold på ellers læsbare Pages-filer
 
 Det lykkedes at hente den fulde prognosefil på 11.708.216 byte fra den almindelige Ubuntu-runner, da punktummet i filendelsen var URL-kodet. Den normale adresse svarede med nul byte fra cachen i samme måling. Begge adresser peger på samme sti på RavRadar, og den fulde fil matchede den forseglede SHA-256. En variant med kodede bogstaver i endelsen gav hele en anden fejlramt fil i en direkte offentlig prøve. Skift af klient og en ny forespørgselsværdi alene hjalp ikke på den målte tomme cachepost. Genlæsning ved tomme svar kan nu anvende begge varianter. Fuldt driftsbevis udestår. [Måling fra GitHub Actions](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49244487159)

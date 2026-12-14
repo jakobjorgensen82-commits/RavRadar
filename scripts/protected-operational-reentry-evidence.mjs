@@ -1899,6 +1899,57 @@ export async function checkPublishedOrdinaryReadiness({request,files,sourceHead,
   return target;
 }
 
+function assertUnchangedCodeOnlyHandoff(files, handoff, target, current) {
+  const reportFile = files.find(file => file.path === 'code-only-reuse.json');
+  const manifestFile = files.find(file => file.path === 'manifest.json');
+  const seal = phaseJson(files, 'pages-artifact-seal.json');
+  const manifest = phaseJson(files, 'manifest.json');
+  if (!reportFile || handoff.codeOnlyReuseReportSha256 !== reportFile.sha256
+    || handoff.codeOnlyRepair !== true || handoff.savedWeatherContinuation !== false || handoff.sourceRepairId !== null
+    || seal.targetPublicManifestSha256 !== target.publicManifestSha256
+    || sha256CanonicalJson(manifest) !== target.publicManifestSha256
+    || current.publicManifestSha256 !== target.publicManifestSha256
+    || current.datasetId !== target.datasetId
+    || Date.parse(current.productionReferenceAt) !== Date.parse(target.productionReferenceAt)
+    || !same(manifest.ravScoreModelBinding, current.modelBinding)) {
+    throw new Error('Deferred historic Pages observation does not have the same code-only source');
+  }
+  const report = phaseJson(files, 'code-only-reuse.json');
+  if (report.mode !== 'code-only-reuse' || report.sourcePublicManifestCanonicalSha256 !== target.publicManifestSha256
+    || report.generatedPublicManifestSha256 !== manifestFile.sha256 || report.savedProtectedRuntimeReused !== false
+    || report.sourceDatasetId !== target.datasetId || report.datasetId !== target.datasetId
+    || Date.parse(report.productionReferenceAt) !== Date.parse(target.productionReferenceAt)
+    || report.zoneCount !== 210 || report.coastalPartCount !== 673
+    || ['providerRequestsPerformed','weatherValuesChanged','scoresChanged','geometryChanged','publicRuntimeAdvanced','privatePayloadIncluded']
+      .some(key => report[key] !== false)) {
+    throw new Error('Deferred historic Pages observation has changed forecast data');
+  }
+  const disposition = assertPhaseCheckpoint(files, {
+    sourceHead: target.sourceHead,
+    checkpointOutcomes: {build: handoff.checkpointBuildOutcome, save: handoff.checkpointSaveOutcome, publish: handoff.checkpointPublishOutcome},
+  });
+  if (disposition.disposition !== 'MEASURED_WARMUP_PUBLISHED' || disposition.checkpointRequired !== true
+    || handoff.checkpointDisposition !== disposition.disposition
+    || handoff.checkpointDispositionSha256 !== disposition.bindingSha256 || handoff.checkpointDatasetId !== disposition.datasetId
+    || handoff.checkpointRuntimeAuditSha256 !== disposition.runtimeAuditSha256) {
+    throw new Error('Deferred historic Pages observation lacks the sealed published checkpoint');
+  }
+}
+
+async function readCodeOnlyCheckpointIdentity(request, target, current) {
+  const key = 'ravscore-continuation-checkpoint';
+  const select = 'document_key,version,datasetId:payload->>datasetId,reference:payload->>productionReferenceAt,modelBinding:payload->modelBinding,partCount:payload->partCount,generation:payload->>generationSha256';
+  const rows = await requestDocument(request, '?document_key=eq.' + key + '&select=' + encodeURIComponent(select) + '&limit=2',
+    {}, 'deferred code-only checkpoint identity read');
+  const row = rows?.[0];
+  if (!Array.isArray(rows) || rows.length !== 1 || row.document_key !== key || !Number.isSafeInteger(row.version)
+    || row.version < 1 || row.datasetId !== target.datasetId || Date.parse(row.reference) !== Date.parse(target.productionReferenceAt)
+    || row.partCount !== 673 || !SHA256_PATTERN.test(row.generation ?? '') || !same(row.modelBinding, current.modelBinding)) {
+    throw new Error('Deferred historic Pages observation checkpoint metadata differs from the saved dataset');
+  }
+  return row;
+}
+
 // Finish only an unchanged-model ordinary target which is already public.
 // The executor stays on today's qualified main. Its immutable producer head
 // comes from the protected target, never from an environment override.
@@ -1925,7 +1976,7 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
   if(!row)return {completed:false,reason:'NO_PHASE',privatePayloadIncluded:false};
   const evidence=await inspectProtectedPreActivationTarget({request,storage,repository});
   const current=await phaseCurrent(request);
-  let d,files,owners;
+  let d,files,owners,handoff;
   if(evidence.action==='NONE') {
     // Ordinary Pages has no Edge/model phase. Its immutable handoff binds the
     // exact unchanged central source version; never select a newer pointer.current.
@@ -1940,7 +1991,7 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
     if(!same(writer.owner,ownerFromDescriptor(d)))
       throw new Error('Published ordinary completion source or writer differs');
     files=await decodeArchive(await storage.download(d.objectPath),d,policy);
-    const handoff=phaseJson(files,'handoff.json');
+    handoff=phaseJson(files,'handoff.json');
     if(handoff.action!=='integrated'){
       if(['candidate-execute','candidate-maintenance','candidate-historical-maintenance','candidate-legacy-maintenance',
         'integrated-return','integrated-cutover','integrated-historical-maintenance'].includes(handoff.action))
@@ -1998,7 +2049,46 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
   if(allWriterProofsClosed(proofs))return {completed:false,reason:'NOT_PUBLIC_COMPLETION',privatePayloadIncluded:false};
   if(!proofs.every(p=>['NO_POST','CLOSED_UNPUBLISHED','PUBLIC_TARGET_REQUIRED'].includes(p.state)))
     throw new Error('Published ordinary completion writer is not terminal');
-  const verification=context.publicVerification??await verifyPublishedPagesWriterTarget({storage,target:d,fetchImpl});
+  let verification;
+  try { verification=context.publicVerification??await verifyPublishedPagesWriterTarget({storage,target:d,fetchImpl}); }
+  catch (error) {
+    const {isHistoricForecastEmpty}=await import('./verify-ravscore-operational-pages-deployment.mjs');
+    const liveReadiness=ordinaryReadinessRows.get(readiness);
+    if (evidence.action!=='NONE' || handoff?.codeOnlyRepair!==true || !isHistoricForecastEmpty(error)
+      || !liveReadiness || env.GITHUB_RUN_ATTEMPT!=='1' || proofs.length!==1
+      || proofs[0].roles.find(role=>role.role==='ordinary')?.state!=='PUBLIC_TARGET_REQUIRED'
+      || proofs[0].roles.some(role=>role.role!=='ordinary'&&!['NO_POST','CLOSED_UNPUBLISHED'].includes(role.state))) throw error;
+    const executor=phaseOwner({repository,runId:Number(env.GITHUB_RUN_ID),runAttempt:Number(env.GITHUB_RUN_ATTEMPT),
+      headSha:sourceHead,attemptId:'pages-'+env.GITHUB_RUN_ID+'-'+env.GITHUB_RUN_ATTEMPT});
+    if (!await readDefaultWeatherContext({owner:executor,fetchImpl,env})) throw error;
+    const prior=await repairGithubJson(repository+'/actions/runs/'+d.runId+'/attempts/'+d.runAttempt,fetchImpl);
+    if (prior.path!=='.github/workflows/deploy-code-only-repair.yml' || prior.event!=='workflow_dispatch'
+      || prior.id!==d.runId || prior.run_attempt!==d.runAttempt || prior.head_sha!==d.sourceHead
+      || prior.head_branch!=='main' || prior.repository?.full_name!==repository || prior.status!=='completed') throw error;
+    assertUnchangedCodeOnlyHandoff(files,handoff,d,current);
+    const checkpoint=await readCodeOnlyCheckpointIdentity(request,d,current);
+    const readManifest = async (url, options) => {
+      const response = await fetchImpl(url, {
+        ...options,
+        headers: { ...options.headers, 'Accept-Encoding': 'identity' },
+      });
+      if (response.status !== 200) throw error;
+      return response;
+    };
+    await observeUnchangedSource({baseUrl:'https://ravradar.dk',expectedSha256:d.publicManifestSha256,fetchImpl:readManifest});
+    await checkSource({env});
+    if (!same(proofs,await readWriterOwners(owners,fetchImpl))
+      || !same(liveReadiness,await readPublishedOrdinaryLiveReadiness(request))
+      || !same(checkpoint,await readCodeOnlyCheckpointIdentity(request,d,current))) throw error;
+    const unchanged=await phaseCurrent(request),fresh=await readPointer(request,{allowMissing:false,policy});
+    if (!same(current,unchanged) || !same(phaseDocumentRows.get(current),phaseDocumentRows.get(unchanged))
+      || fresh.version!==row.version || !same(fresh.payload,row.payload)) throw error;
+    await latest();
+    // This attempt has not changed the checkpoint or certified the old site.
+    // The normal fresh build verifies checkpoint content and its new artifact,
+    // then reserves a new writer through the unchanged CAS.
+    return {completed:false,reason:'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED',privatePayloadIncluded:false};
+  }
   if(!context.publicVerification&&!same(proofs,await readWriterOwners(owners,fetchImpl)))
     throw new Error('Published ordinary completion writers changed');
   const rows=phaseDocumentRows.get(current);
