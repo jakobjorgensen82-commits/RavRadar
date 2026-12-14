@@ -966,6 +966,61 @@ test('the exact first CREATE 404 can retry the same sealed artifact once under t
   assert.equal(uncertain.posts.length, 1);
 });
 
+test('ordinary publication checks same-manifest empty-response recovery before POST', async () => {
+  const fs = await import('node:fs/promises'), { runInNewContext } = await import('node:vm');
+  const path = await import('node:path');
+  const { fetchBoundedPublicManifest } = await import('./lib/pages-generation-order.mjs');
+  const { sha256CanonicalJson } = await import('./ravscore-operational-pages-recovery.mjs');
+  const source = (await fs.readFile(new URL('./deploy-ordinary-pages-with-immediate-retry.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const readStart = source.indexOf('  let observations = 0;');
+  const readEnd = source.indexOf('  const revalidateWriter', readStart);
+  const createStart = source.indexOf('beforeCreate: async intent => {');
+  const createEnd = source.indexOf('\n    },', createStart);
+  const admit = source.slice(createStart + 'beforeCreate: '.length, createEnd) + '\n}';
+  const program = source.slice(readStart, readEnd) + '(' + admit + ')({})';
+  const previous = { datasetId: 'earlier-forecast' };
+  const expected = JSON.stringify(previous);
+  for (const { replies, published } of [
+    { replies: [expected], published: true },
+    { replies: ['', '', expected], published: true },
+    { replies: ['', '', '{"datasetId":"different-forecast"}'], published: false },
+    { replies: ['', '', '', ''], published: false },
+  ]) {
+    const requests = [], reservations = [];
+    const server = fakeService({ admitCreate: () => runInNewContext(program, {
+      URL, AbortSignal, assert,
+      publicBase: 'https://ravradar.dk/', env: { GITHUB_RUN_ID: String(seal.runId) },
+      fetchBoundedPublicManifest: (url, options) => fetchBoundedPublicManifest(url, {
+        ...options, fetchImpl: async (target, request) => {
+          assert(requests.length < replies.length);
+          requests.push({ target: new URL(target), signal: request.signal });
+          assert.equal(request.redirect, 'error');
+          assert.equal(request.headers.Authorization, undefined);
+          return new Response(replies[requests.length - 1]);
+        },
+      }),
+      sha256CanonicalJson, predecessorSha256: sha256CanonicalJson(previous),
+      timeRemainingMs: () => 35 * 60_000, hasOrdinaryPagesWriteBudget,
+      deliveryOrdinal: 1, minimumPollMs: MINIMUM_ADAPTIVE_FIRST_PAGES_POLL_MS,
+      completionReserveMs: ORDINARY_PAGES_FIRST_COMPLETION_RESERVE_MS,
+      expectedSeal: seal, readHandoff: async () => seal, revalidateWriter: async () => true,
+      path, receiptDir: 'synthetic-intent', runId: seal.runId,
+      fs: { writeFile: async (...args) => reservations.push(args) },
+    }), firstTerminal: 'succeed' });
+    if (published) assert.equal((await server.deploy(1)).outcome, 'SUCCEEDED');
+    else await assert.rejects(server.deploy(1));
+    assert.equal(server.posts.length, Number(published));
+    assert.equal(reservations.length, Number(published));
+    assert.equal(requests.length, replies.length);
+    for (const { target, signal } of requests) {
+      assert.equal(target.origin, 'https://ravradar.dk');
+      assert.equal(decodeURIComponent(target.pathname), '/data/live/manifest.json');
+      assert.equal(signal, requests[0].signal);
+    }
+    if (replies.length > 1) assert.notEqual(requests[2].target.href, requests[0].target.href);
+  }
+});
+
 test('the ordinary caller reserves a post-rejection write only after its fresh writer and budget checks', async () => {
   const fs = await import('node:fs/promises'), { runInNewContext } = await import('node:vm');
   const path = await import('node:path');
