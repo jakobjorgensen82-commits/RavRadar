@@ -59,6 +59,16 @@ Der kontrolleres stadig to gange, før en almindelig vejrhentning bestilles. Sel
 
 Den faktiske fejl var en skrivefri GitHub-læsning med HTTP 502 før dispatch. Kun de tre faste metadataadresser er tilladt i den nye læser. Authentificering genbruger det eksisterende jobtoken; faste fejlkategorier må ikke afsløre rå svar eller credentials. Ukendte netfejl får ikke genforsøg. Det normale Linux-mål skal udføre de faktiske workflowblokke med begge checkers og bestillingens ukendte udfald; manglende Bash på Windows er ikke en bestået Linux-prøve.
 
+## 14. december — start en ordinær vejrkørsel på ejerens valgte tidspunkt
+
+Åbn **Guard external RavRadar weather cadence** i GitHub Actions. Vælg **Run workflow** fra `main` og markér `owner_start_now`. Send anmodningen med de øvrige felter i standardtilstanden. Det almindelige cron-job kan være aktivt eller pauset. [Vejrvagten](https://github.com/jakobjorgensen82-commits/RavRadar/actions/workflows/watch-missed-weather-schedule.yml)
+
+Den eksplicitte ejerstart bruger den almindelige beskyttede botkørsel. Før bestillingen kontrollerer vejrvagten det konkrete ejerforsøg på main, gyldig kildekode, nyere ordinære starter og hele den aktuelle oversigt over aktive og ventende kørsler. Samme oplysninger genlæses lige før GitHub får bestillingen. Den eksisterende produktionslås og rådatakontrollen gælder også for ejerens start.
+
+En tidligere ejeranmodning i samme firetimersinterval kan erstattes, når GitHubs registrering viser, at dens dispatch-job blev sprunget over uden udførte trin. Usikkert eller udført dispatch giver et stop. En anmodning, der venter over et tidsintervalskifte, skal sendes på ny med det aktuelle grundlag. Det automatiske vindue og den eksisterende cronplan følger fortsat deres egne regler.
+
+De fire trin nedenfor beskriver det særskilte genforsøg efter en bestemt fejlet botkørsel.
+
 ## Når den automatiske vejrhentning stopper
 
 GitHub opretter en sag til ejeren, når en almindelig vejrkørsel fejler. Åbn sagen for at se den konkrete kørsel. Begynd med at kontrollere, om en nyere kørsel allerede har startet eller udgivet prognosen. [Almindelige vejrkørsler](https://github.com/jakobjorgensen82-commits/RavRadar/actions/workflows/run-current-weather-once.yml)

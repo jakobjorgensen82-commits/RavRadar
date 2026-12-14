@@ -179,6 +179,7 @@ assert.doesNotMatch(workflow, /retry-failed-production|external_watchdog=true/);
 assert.match(workflow, /group: .*recovery_source_run_id != '' && 'ravradar-weather-production-v2'/);
 assert.equal((workflow.match(/RAVRADAR_WEATHER_RECOVERY_RUN_ID:/g) || []).length, 2);
 assert.equal((workflow.match(/RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID:/g) || []).length, 2);
+assert.equal((workflow.match(/RAVRADAR_WEATHER_OWNER_START_NOW:/g) || []).length, 2);
 assert.match(workflow, /^run-name:.*'Owner weather request'/m);
 const ordinaryWeather = (await fs.readFile('.github/workflows/run-current-weather-once.yml', 'utf8')).replace(/\r\n/g, '\n');
 const recoveryHandoffJob = ordinaryWeather.split('\n  handoff-recovered-weather:\n')[1]?.split('\n  handoff-raw-reader-retry:\n')[0];
@@ -366,6 +367,57 @@ test('The owner can order one normal retry after the latest failed bot attempt i
   assert.equal(evaluate({ history: ownerHistory({ ...ownerRetryRequest, run_attempt: 2 }) }).dispatch, false);
   assert.equal(evaluate({ history: { ...ownerHistory(ownerRetryRequest), total_count: 2 } }).dispatch, false);
   assert.equal(evaluate({ activity: activeInventory().slice(1) }).dispatch, false);
+});
+
+test('The owner can start outside the automatic window using the same protected cadence', () => {
+  const request = { ...ownerRetryRequest, workflow_id: 368678463, display_title: 'Manual RavRadar weather start',
+    created_at: '2026-09-28T02:25:00Z', updated_at: '2026-09-28T02:26:00Z' };
+  const nowMs = at('2026-09-28T02:30:00Z');
+  const rejectedDirect = { ...ownerRetryFailure, id: ownerRetryFailure.id + 1,
+    actor: cadenceOwner, triggering_actor: cadenceOwner,
+    created_at: '2026-09-28T01:36:00Z', updated_at: '2026-09-28T01:38:00Z' };
+  const context = { ...base, nowMs, manualRuns: ownerHistory(ownerRetryFailure, rejectedDirect) };
+  const order = { ...explicitOrder, failedRunId: '', startNow: true,
+    history: ownerHistory(request), activity: CADENCE_ACTIVE_STATES.map(status => ownerHistory(
+      ...[request].filter(row => row.status === status),
+    )) };
+  const evaluate = (changes = {}, overrides = {}) => assessWeatherCadenceWatchdog({
+    ...context, ownerOrder: { ...order, ...changes }, ...overrides,
+  });
+
+  assert.equal(assessWeatherCadenceWatchdog(context).reason, 'external-cadence-window-expired');
+  assert.equal(evaluate().reason, 'verified-manual-weather-start');
+  assert.equal(evaluate().dispatch, true);
+  assert.equal(evaluate({ failedRunId: explicitOrder.failedRunId }).dispatch, false);
+  assert.equal(evaluate({ rawReaderJobs: jobDocument([]) }).dispatch, false);
+  for (const change of [
+    { actor: cadenceBot }, { triggering_actor: cadenceBot }, { run_attempt: 2 },
+    { head_sha: 'f'.repeat(40) }, { workflow_id: 1 }, { display_title: 'Owner weather request' },
+  ]) assert.equal(evaluate({ history: ownerHistory({ ...request, ...change }) }).dispatch, false);
+  assert.equal(evaluate({}, { nowMs: at('2026-09-28T04:18:00Z') }).dispatch, false);
+  assert.equal(evaluate({ activity: order.activity.slice(1) }).dispatch, false);
+
+  const racing = { ...ownerRetryFailure, id: request.id + 1,
+    created_at: '2026-09-28T02:26:01Z', updated_at: '2026-09-28T02:29:00Z' };
+  assert.equal(evaluate({}, { manualRuns: ownerHistory(ownerRetryFailure, rejectedDirect, racing) }).reason,
+    'weather-run-already-started-after-owner-boundary');
+  assert.equal(evaluate({}, { manualRuns: ownerHistory(ownerRetryFailure, {
+    ...racing, status: 'queued', conclusion: null,
+  }) }).reason, 'weather-run-active-or-queued');
+
+  // Equally protect against an earlier request from another owner mode.
+  const prior = { ...ownerRetryRequest, id: request.id - 1, status: 'completed', conclusion: 'success' };
+  const dispatch = { id: 41000000188, name: 'dispatch', run_id: prior.id, run_attempt: 1,
+    head_branch: 'main', head_sha: prior.head_sha, status: 'completed', conclusion: 'skipped', steps: [] };
+  const retry = { history: ownerHistory(prior, request), samePriorWorkflow: true };
+  assert.equal(evaluate(retry).dispatch, false);
+  assert.equal(evaluate({ ...retry, priorJobs: jobDocument([dispatch]) }).dispatch, true);
+  for (const result of [{ ...dispatch, conclusion: 'success' }, { ...dispatch, conclusion: 'failure' },
+    { ...dispatch, steps: [{ name: 'Dispatch one ordinary current-weather run' }] }]) {
+    assert.equal(evaluate({ ...retry, priorJobs: jobDocument([result]) }).dispatch, false);
+  }
+  assert.equal(evaluate({ ...retry, priorJobs: jobDocument([dispatch]),
+    history: ownerHistory(prior, request, { ...prior, id: prior.id - 1 }) }).dispatch, false);
 });
 
 test('Only one proven pre-dispatch owner failure may be replaced inside the same slot', () => {
@@ -842,7 +894,7 @@ test('A scheduled watchdog alert requires proof that this exact attempt skipped 
   });
   const schedule = await fs.readFile('.github/workflows/watch-missed-weather-schedule.yml', 'utf8');
   assert.match(schedule, /run-name: .*\|\| 'Guard external RavRadar weather cadence'/);
-  assert.match(schedule, /name: \$\{\{ inputs\.external_watchdog == true && inputs\.recovery_source_run_id == '' && inputs\.owner_retry_after_failed_run_id == '' && inputs\.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' \|\| 'inspect' \}\}/);
+  assert.match(schedule, /name: \$\{\{ inputs\.external_watchdog == true && inputs\.owner_start_now != true && inputs\.recovery_source_run_id == '' && inputs\.owner_retry_after_failed_run_id == '' && inputs\.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' \|\| 'inspect' \}\}/);
   const accepted = runAlert({}, jobs(inspect, skippedDispatch));
   assert.equal((await accepted.invoke()).status, 'CREATED');
   assert.deepEqual(writes(accepted)[0].body, {
@@ -855,7 +907,8 @@ test('A scheduled watchdog alert requires proof that this exact attempt skipped 
     { ...skippedDispatch, conclusion: 'failure', steps: [skippedStep] }));
   assert.equal((await beforeDispatch.invoke()).status, 'CREATED');
   for (const fields of [
-    { display_title: 'Owner weather request' }, { display_title: 'Retry weather after an exact pre-DMI RAW reader hold' },
+    { display_title: 'Owner weather request' }, { display_title: 'Manual RavRadar weather start' },
+    { display_title: 'Retry weather after an exact pre-DMI RAW reader hold' },
     { workflow_id: 1 }, { actor: { id: 1 } }, { triggering_actor: { id: 1 } },
     { created_at: '2026-12-12T20:26:09Z' }, { run_attempt: 2 },
   ]) {

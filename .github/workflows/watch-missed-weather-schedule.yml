@@ -1,5 +1,5 @@
 name: Guard external RavRadar weather cadence
-run-name: ${{ inputs.raw_reader_retry_source_run_id != '' && 'Retry weather after an exact pre-DMI RAW reader hold' || inputs.owner_retry_after_failed_run_id != '' && 'Owner weather request' || 'Guard external RavRadar weather cadence' }}
+run-name: ${{ inputs.raw_reader_retry_source_run_id != '' && 'Retry weather after an exact pre-DMI RAW reader hold' || inputs.owner_start_now == true && 'Manual RavRadar weather start' || inputs.owner_retry_after_failed_run_id != '' && 'Owner weather request' || 'Guard external RavRadar weather cadence' }}
 
 on:
   workflow_dispatch:
@@ -14,6 +14,11 @@ on:
         required: false
         default: ''
         type: string
+      owner_start_now:
+        description: Owner only. Start ordinary weather now when production is idle
+        required: false
+        default: false
+        type: boolean
       owner_retry_after_failed_run_id:
         description: Owner only. Run ID of the latest failed ordinary bot run in this cadence window
         required: false
@@ -35,7 +40,7 @@ concurrency:
 
 jobs:
   inspect:
-    name: ${{ inputs.external_watchdog == true && inputs.recovery_source_run_id == '' && inputs.owner_retry_after_failed_run_id == '' && inputs.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' || 'inspect' }}
+    name: ${{ inputs.external_watchdog == true && inputs.owner_start_now != true && inputs.recovery_source_run_id == '' && inputs.owner_retry_after_failed_run_id == '' && inputs.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' || 'inspect' }}
     # The producer ends after acknowledging dispatch. This reader waits in its
     # production queue so the producer is terminal before any recovery proof.
     concurrency:
@@ -68,6 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RAVRADAR_WEATHER_RECOVERY_RUN_ID: ${{ inputs.recovery_source_run_id }}
           RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID: ${{ inputs.owner_retry_after_failed_run_id }}
+          RAVRADAR_WEATHER_OWNER_START_NOW: ${{ inputs.owner_start_now }}
           RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID: ${{ inputs.raw_reader_retry_source_run_id }}
           RAVRADAR_WEATHER_RAW_READER_WAIT: "true"
           RAVRADAR_EXTERNAL_WATCHDOG: ${{ inputs.external_watchdog }}
@@ -84,7 +90,7 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
 
       - name: Require exact current main before source admission
-        if: (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
+        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -95,14 +101,14 @@ jobs:
 
       - name: Qualify existing exact-main source before any weather dispatch
         id: source-proof
-        if: (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
+        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         run: node scripts/weather-source-gate.mjs check
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Choose real validation only after positive proof absence or expiry
         id: source-decision
-        if: (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
+        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         shell: bash
         env:
           REQUIRED: ${{ steps.source-proof.outputs.required }}
@@ -125,7 +131,7 @@ jobs:
   qualify-source:
     name: Qualify exact main source without production
     needs: inspect
-    if: (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && needs.inspect.outputs.renew_source == 'true'
+    if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && needs.inspect.outputs.renew_source == 'true'
     runs-on: ubuntu-24.04
     # Same whole-source ceiling as the existing source-only PR job. The 5min
     # controller does not wait inside a process for this separate job.
@@ -186,7 +192,7 @@ jobs:
 
   dispatch:
     needs: [inspect, qualify-source]
-    if: ${{ !cancelled() && (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.result == 'success' && needs.inspect.outputs.dispatch == 'true' && (needs.qualify-source.result == 'success' || (needs.qualify-source.result == 'skipped' && needs.inspect.outputs.renew_source == 'false')) }}
+    if: ${{ !cancelled() && (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.result == 'success' && needs.inspect.outputs.dispatch == 'true' && (needs.qualify-source.result == 'success' || (needs.qualify-source.result == 'skipped' && needs.inspect.outputs.renew_source == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -227,11 +233,12 @@ jobs:
       # qualifies this v2 proof with its own real, different GITHUB_RUN_ID.
       - name: Recheck immediately before a scheduled rescue
         id: recheck
-        if: (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true'
+        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RAVRADAR_WEATHER_RECOVERY_RUN_ID: ${{ inputs.recovery_source_run_id }}
           RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID: ${{ inputs.owner_retry_after_failed_run_id }}
+          RAVRADAR_WEATHER_OWNER_START_NOW: ${{ inputs.owner_start_now }}
           RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID: ${{ inputs.raw_reader_retry_source_run_id }}
           RAVRADAR_EXTERNAL_WATCHDOG: ${{ inputs.external_watchdog }}
         shell: bash
@@ -245,7 +252,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Dispatch one ordinary current-weather run
-        if: (inputs.external_watchdog == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && steps.recheck.outputs.dispatch == 'true'
+        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && steps.recheck.outputs.dispatch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RAW_RETRY_SOURCE: ${{ inputs.raw_reader_retry_source_run_id }}

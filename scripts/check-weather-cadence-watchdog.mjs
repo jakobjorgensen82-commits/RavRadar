@@ -17,9 +17,11 @@ const ACTIVE = new Set(CADENCE_ACTIVE_STATES);
 const STATUSES = new Set([...ACTIVE, 'completed']);
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const WATCHDOG_PATH = '.github/workflows/watch-missed-weather-schedule.yml';
+const WATCHDOG_WORKFLOW_ID = 368678463;
 const ORDINARY_PATH = '.github/workflows/run-current-weather-once.yml';
 const LEGACY_PATH = '.github/workflows/update-and-deploy.yml';
 const OWNER_ORDER_TITLE = 'Owner weather request';
+const OWNER_START_TITLE = 'Manual RavRadar weather start';
 const RAW_RETRY_TITLE = 'Retry weather after an exact pre-DMI RAW reader hold';
 const RAW_HANDOFF_JOB = 'Hand off the pre-DMI RAW reader hold to the existing cadence watchdog';
 const RAW_HANDOFF_STEP = 'Bind RAW reader retry recipient ';
@@ -117,7 +119,7 @@ function verifiedRecoveryOwner(manualRuns, handoff, nowMs) {
 
 function orderActor(run) {
   if (run?.display_title === RAW_RETRY_TITLE) return BOT;
-  if (run?.display_title === OWNER_ORDER_TITLE) return WEATHER_FAILURE_OWNER;
+  if (run?.display_title === OWNER_ORDER_TITLE || run?.display_title === OWNER_START_TITLE) return WEATHER_FAILURE_OWNER;
   return null;
 }
 
@@ -167,19 +169,19 @@ function verifiedRawReaderHold(failed, request, document) {
     && Boolean(exactOutcome(jobs, 'Require a verified current-weather deployment', 'failure'));
 }
 
-function priorMayHaveSkippedDispatch(run) {
+function priorMayHaveSkippedDispatch(run, allowOwnerSuccess = false) {
   return run?.status === 'completed' && RUN_ID.test(String(run.id))
-    && (run.conclusion === 'failure' || (orderActor(run) === BOT && run.conclusion === 'success'));
+    && (run.conclusion === 'failure' || (run.conclusion === 'success'
+      && (allowOwnerSuccess || orderActor(run) === BOT)));
 }
 
-function priorOrderStoppedBeforeDispatch(prior, request, failed, jobs, sameWorkflow, nowMs) {
-  const automatic = orderActor(prior) === BOT;
+function priorDispatchWasSkipped(prior, jobs, sameWorkflow, earliest, latest, allowOwnerSuccess = false) {
   if (!sameWorkflow || prior.run_attempt !== 1
     || prior.triggering_actor?.login !== orderActor(prior)
-    || !MAIN_HEAD.test(prior.head_sha ?? '') || !priorMayHaveSkippedDispatch(prior)
-    || !(Date.parse(prior.created_at) >= Date.parse(automatic ? failed.created_at : failed.updated_at)
+    || !MAIN_HEAD.test(prior.head_sha ?? '') || !priorMayHaveSkippedDispatch(prior, allowOwnerSuccess)
+    || !(Date.parse(prior.created_at) >= earliest
       && Date.parse(prior.updated_at) >= Date.parse(prior.created_at)
-      && Date.parse(prior.updated_at) <= (automatic ? nowMs : Date.parse(request.created_at)))
+      && Date.parse(prior.updated_at) <= latest)
     || !Array.isArray(jobs?.jobs) || jobs.total_count !== jobs.jobs.length || jobs.jobs.length > 100) return false;
   const dispatchJobs = jobs.jobs.filter(job => job?.name === 'dispatch');
   const [dispatch] = dispatchJobs;
@@ -189,38 +191,60 @@ function priorOrderStoppedBeforeDispatch(prior, request, failed, jobs, sameWorkf
     && Array.isArray(dispatch.steps) && dispatch.steps.length === 0;
 }
 
-function verifiedOwnerOrder(manualRuns, ownerOrder, slotMs, nowMs) {
-  const { failedRunId, requestId, headSha, history, priorJobs, samePriorWorkflow, rawReaderJobs } = ownerOrder ?? {};
-  const automatic = rawReaderJobs !== undefined;
-  const actor = automatic ? BOT : WEATHER_FAILURE_OWNER;
-  if (!RUN_ID.test(failedRunId ?? '') || !RUN_ID.test(requestId ?? '') || requestId === failedRunId
-    || !MAIN_HEAD.test(headSha ?? '') || !Array.isArray(history?.workflow_runs)
-    || history.total_count !== history.workflow_runs.length || history.total_count > 100) return null;
-  const failures = manualRuns.workflow_runs.filter(run => String(run?.id) === failedRunId);
-  const failed = failures[0];
-  if (failures.length !== 1 || !sourceOrdinaryRun(failed, failedRunId, slotMs, nowMs)
-    || failed.status !== 'completed' || failed.conclusion !== 'failure') return null;
-  // A failed POST can still create a run. Only a separately verified skipped
-  // dispatch job permits one replacement of a terminal, earlier owner order.
+function verifiedOwnerRequest(ownerOrder, slotMs, nowMs, title, actor) {
+  const { requestId, headSha, history } = ownerOrder;
+  if (!RUN_ID.test(requestId ?? '') || !MAIN_HEAD.test(headSha ?? '')
+    || !Array.isArray(history?.workflow_runs) || history.total_count !== history.workflow_runs.length
+    || history.total_count > 100) return null;
   const requests = ownerOrders(history);
   if (requests.some(run => !RUN_ID.test(String(run.id)) || run.path !== WATCHDOG_PATH
     || run.head_branch !== 'main' || run.event !== 'workflow_dispatch'
     || !ownRepository(run.repository) || !ownRepository(run.head_repository)
     || !(Date.parse(run.created_at) >= slotMs && Date.parse(run.created_at) <= nowMs))) return null;
+
   const ownRequests = requests.filter(run => String(run.id) === requestId);
   const request = ownRequests[0];
-  const earlier = requests.filter(run => Number(run.id) < Number(requestId));
   if (ownRequests.length !== 1 || request.run_attempt !== 1 || request.status !== 'in_progress'
-    || request.conclusion !== null || request.head_sha !== headSha
+    || request.conclusion !== null || request.head_sha !== headSha || request.display_title !== title
     || orderActor(request) !== actor || request.triggering_actor?.login !== actor) return null;
+  return { request, earlier: requests.filter(run => Number(run.id) < Number(requestId)) };
+}
+
+function verifiedOwnerOrder(manualRuns, ownerOrder, slotMs, nowMs) {
+  const { failedRunId, requestId, priorJobs, samePriorWorkflow, rawReaderJobs } = ownerOrder;
+  const automatic = rawReaderJobs !== undefined;
+  if (!RUN_ID.test(failedRunId ?? '') || requestId === failedRunId) return null;
+  const failures = manualRuns.workflow_runs.filter(run => String(run?.id) === failedRunId);
+  const failed = failures[0];
+  if (failures.length !== 1 || !sourceOrdinaryRun(failed, failedRunId, slotMs, nowMs)
+    || failed.status !== 'completed' || failed.conclusion !== 'failure') return null;
+  const verified = verifiedOwnerRequest(ownerOrder, slotMs, nowMs,
+    automatic ? RAW_RETRY_TITLE : OWNER_ORDER_TITLE, automatic ? BOT : WEATHER_FAILURE_OWNER);
+  if (!verified) return null;
+  const { request, earlier } = verified;
   if (automatic) return earlier.length === 0 && Date.parse(request.created_at) >= Date.parse(failed.created_at)
     && Date.parse(request.created_at) <= Date.parse(failed.updated_at)
     && verifiedRawReaderHold(failed, request, rawReaderJobs) ? failed : null;
-  if (Date.parse(request.created_at) < Date.parse(failed.updated_at)
-    || earlier.length > 1
-    || (earlier.length === 1 && !priorOrderStoppedBeforeDispatch(earlier[0], request, failed,
-      priorJobs, samePriorWorkflow, nowMs))) return null;
+  if (Date.parse(request.created_at) < Date.parse(failed.updated_at) || earlier.length > 1) return null;
+  if (earlier.length === 1) {
+    const [prior] = earlier;
+    const automaticPrior = orderActor(prior) === BOT;
+    if (!priorDispatchWasSkipped(prior, priorJobs, samePriorWorkflow,
+      Date.parse(automaticPrior ? failed.created_at : failed.updated_at),
+      automaticPrior ? nowMs : Date.parse(request.created_at))) return null;
+  }
   return failed;
+}
+
+function verifiedManualStart(ownerOrder, slotMs, nowMs) {
+  if (ownerOrder.failedRunId || ownerOrder.rawReaderJobs !== undefined) return null;
+  const verified = verifiedOwnerRequest(ownerOrder, slotMs, nowMs, OWNER_START_TITLE, WEATHER_FAILURE_OWNER);
+  if (!verified || verified.request.workflow_id !== WATCHDOG_WORKFLOW_ID || verified.earlier.length > 1) return null;
+  const { request, earlier } = verified;
+  // No second POST after a prior dispatch with unknown outcome.
+  if (earlier.length === 1 && !priorDispatchWasSkipped(earlier[0], ownerOrder.priorJobs,
+    ownerOrder.samePriorWorkflow, slotMs, Date.parse(request.created_at), true)) return null;
+  return request;
 }
 
 function sameOwnerWorkflow(priorHead, headSha) {
@@ -281,6 +305,15 @@ export function assessWeatherCadenceWatchdog({
   const slotAt = new Date(slotMs).toISOString();
   const decision = (dispatch, reason) => ({ dispatch, reason, slotAt });
   const runs = [...normal, ...manual];
+  if (ownerOrder?.startNow === true) {
+    const request = recoveryHandoff === undefined && verifiedManualStart(ownerOrder, slotMs, nowMs);
+    if (!request) return decision(false, 'manual-weather-start-unproved');
+    if (runs.some(run => ACTIVE.has(run.status))) return decision(false, 'weather-run-active-or-queued');
+    if (runs.some(run => run.attemptStartedMs >= Date.parse(request.created_at)))
+      return decision(false, 'weather-run-already-started-after-owner-boundary');
+    if (!ownerOrderReadersClear(ownerOrder)) return decision(false, 'owner-weather-order-actions-active-or-unproved');
+    return decision(true, 'verified-manual-weather-start');
+  }
   if (ownerOrder !== undefined) {
     const automatic = ownerOrder.rawReaderJobs !== undefined;
     const failed = recoveryHandoff === undefined && verifiedOwnerOrder(manualRuns, ownerOrder, slotMs, nowMs);
@@ -383,11 +416,12 @@ async function main() {
   const sourceId = env.RAVRADAR_WEATHER_RECOVERY_RUN_ID;
   const failedRunId = env.RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID;
   const rawReaderId = env.RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID;
+  const startNow = env.RAVRADAR_WEATHER_OWNER_START_NOW === 'true';
   const nowMs = Date.now();
   let rawRetryResult;
   if (rawReaderId) {
     const { GITHUB_RUN_ID: requestId, GITHUB_SHA: headSha } = env;
-    if (sourceId || failedRunId || !RUN_ID.test(rawReaderId) || !RUN_ID.test(requestId ?? '')
+    if (sourceId || failedRunId || startNow || !RUN_ID.test(rawReaderId) || !RUN_ID.test(requestId ?? '')
       || requestId === rawReaderId || !MAIN_HEAD.test(headSha ?? '')
       || env.RAVRADAR_EXTERNAL_WATCHDOG !== 'false'
       || env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
@@ -402,9 +436,10 @@ async function main() {
     });
   }
   let ownerOrder;
-  if (failedRunId) {
+  if (failedRunId || startNow) {
     const { GITHUB_RUN_ID: requestId, GITHUB_SHA: headSha } = env;
-    if (sourceId || !RUN_ID.test(failedRunId) || !RUN_ID.test(requestId ?? '') || failedRunId === requestId
+    if (sourceId || rawReaderId || (startNow ? Boolean(failedRunId) : !RUN_ID.test(failedRunId))
+      || !RUN_ID.test(requestId ?? '') || failedRunId === requestId
       || !MAIN_HEAD.test(headSha ?? '') || env.RAVRADAR_EXTERNAL_WATCHDOG !== 'false'
       || env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
       || env.GITHUB_WORKFLOW_REF !== REPOSITORY + '/' + WATCHDOG_PATH + '@refs/heads/main'
@@ -412,12 +447,22 @@ async function main() {
       || env.GITHUB_ACTOR !== WEATHER_FAILURE_OWNER || env.GITHUB_TRIGGERING_ACTOR !== WEATHER_FAILURE_OWNER) {
       throw new Error('WEATHER_OWNER_ORDER_REJECTED');
     }
+    if (startNow) {
+      const event = JSON.parse(await fs.readFile(env.GITHUB_EVENT_PATH, 'utf8'));
+      const inputs = event?.inputs;
+      if (!inputs || !['true', true].includes(inputs.owner_start_now)
+        || ['true', true].includes(inputs.external_watchdog)
+        || ['owner_retry_after_failed_run_id', 'recovery_source_run_id', 'raw_reader_retry_source_run_id']
+          .some(key => inputs[key] !== undefined && inputs[key] !== '')) {
+        throw new Error('WEATHER_OWNER_START_INPUTS_REJECTED');
+      }
+    }
     const access = { repository: REPOSITORY, token: env.GH_TOKEN };
     const history = await readWeatherCadenceGithub({ ...access, kind: 'owner-orders',
       ownerOrdersSince: new Date(slotFor(nowMs)).toISOString() });
     const earlier = ownerOrders(history).filter(run => Number(run.id) < Number(requestId));
     const [prior] = earlier;
-    const samePriorWorkflow = earlier.length === 1 && prior.run_attempt === 1 && priorMayHaveSkippedDispatch(prior)
+    const samePriorWorkflow = earlier.length === 1 && prior.run_attempt === 1 && priorMayHaveSkippedDispatch(prior, startNow)
       && sameOwnerWorkflow(prior.head_sha, headSha);
     const priorJobs = samePriorWorkflow
       ? await readWeatherCadenceGithub({ ...access, kind: 'recovery-jobs', recoveryRunId: String(prior.id), terminalRecoveryRun: prior })
@@ -436,7 +481,7 @@ async function main() {
     manualRuns = freshManual;
     const independentValidationRuns = await readIndependentValidationRuns(activity,
       options => readWeatherCadenceGithub({ ...access, ...options }));
-    ownerOrder = { failedRunId, requestId, headSha, history, activity, priorJobs, samePriorWorkflow,
+    ownerOrder = { failedRunId, startNow, requestId, headSha, history, activity, priorJobs, samePriorWorkflow,
       independentValidationRuns };
   }
   let recoveryHandoff;
