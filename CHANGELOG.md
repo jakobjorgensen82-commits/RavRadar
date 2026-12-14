@@ -1,3 +1,7 @@
+## 14. december – sidste genlæsning med en frisk Pages-forespørgsel
+
+Hvis både den normale og den ukomprimerede læsning af en påkrævet fil giver et tomt HTTP 200-svar, læses samme fil én sidste gang uden HTTP-komprimering og med en ny forespørgselsværdi. De samme krav til filens indhold gælder.
+
 ## 14. december – genlæsning af tomme svar i hele Pages-kontrollen
 
 Den offentlige efterkontrol genlæser én gang, når Pages svarer med HTTP 200 og nul byte på en påkrævet fil. Samme adresse genlæses uden HTTP-komprimering. Det gælder også manifestet og de faste startfiler, som fortsat skal svare til den forseglede udgivelse.
