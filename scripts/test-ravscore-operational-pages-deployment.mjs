@@ -2262,11 +2262,27 @@ if(process.argv.includes('--readiness-roles-only')) {
   await verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary:true,pagesWriteOnly:true,readinessRolesOnly:true});
   process.exit(0);
 }
+if(process.argv.includes('--historic-code-only-empty-only')) {
+  await verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary:true,pagesWriteOnly:true,historicCodeOnlyOnly:true});
+  process.exit(0);
+}
 if(process.argv.includes('--owner-completion-only')) {
-  await verifyNormalPublishedOwnerCompletion();
-  await verifyPreActivationClearRestoresLegacyPointer();
-  await verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary:true});
-  await verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary:true,pagesWriteOnly:true});
+  const {execFile}=await import('node:child_process');
+  const {promisify}=await import('node:util');
+  // The independent fixtures each bind their own synthetic GitHub token.
+  // Run them in separate processes so neither repeats the other's matrix.
+  const historic=promisify(execFile)(process.execPath,[process.argv[1],'--historic-code-only-empty-only'],{
+    windowsHide:true,timeout:240_000,maxBuffer:1024*1024,
+  }).then(({stdout})=>process.stdout.write(stdout));
+  const ordinary=(async()=>{
+    await verifyNormalPublishedOwnerCompletion();
+    await verifyPreActivationClearRestoresLegacyPointer();
+    await verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary:true});
+    await verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary:true,pagesWriteOnly:true,skipHistoricCodeOnly:true});
+  })();
+  const [ordinaryResult,historicResult]=await Promise.allSettled([ordinary,historic]);
+  if(ordinaryResult.status==='rejected')throw ordinaryResult.reason;
+  if(historicResult.status==='rejected')throw historicResult.reason;
   console.log('Owner-completion and existing final phase-clear guards: passed.');
   process.exit(0);
 }
@@ -2942,7 +2958,9 @@ const checkpointDatabaseReadback = {
     hasNewCheckpointMarker:checkpointMigrationVersion!==previousCheckpointMarker};
 }
 
-async function verifyPreActivationClearRestoresLegacyPointer({publishedOrdinary=false,pagesWriteOnly=false,readinessRolesOnly=false}={}) {
+async function verifyPreActivationClearRestoresLegacyPointer({
+  publishedOrdinary=false,pagesWriteOnly=false,readinessRolesOnly=false,historicCodeOnlyOnly=false,skipHistoricCodeOnly=false,
+}={}) {
   // The default backend check uses separate sealed and live records from the
   // same real commit. The previous commit may have changed protected inputs.
   const readinessRoles=pagesWriteOnly||readinessRolesOnly;
@@ -3353,8 +3371,8 @@ function legacySchemaOnePointer(value, {
         }
         console.log('Historic code-only empty forecast read: default fresh caller, exact prior writer, immutable handoff, unchanged checkpoint/readiness and zero CAS: passed.');
       }
-      if(readinessRolesOnly){
-        await verifyDefaultReadinessMatrix();
+      if(readinessRolesOnly||historicCodeOnlyOnly){
+        if(readinessRolesOnly)await verifyDefaultReadinessMatrix();
         await verifyHistoricCodeOnlyEmpty();
         return;
       }
@@ -3386,7 +3404,7 @@ function legacySchemaOnePointer(value, {
         for(const[name,bytes]of saved.objects)assert.deepEqual(objects.get(name),bytes);
         assert.deepEqual(removed,saved.removed,'completion cannot remove objects after legitimate publisher rotation');
         await verifyDefaultReadinessMatrix();
-        await verifyHistoricCodeOnlyEmpty();
+        if(!skipHistoricCodeOnly)await verifyHistoricCodeOnlyEmpty();
         console.log('Normal pagesWrite-only completion: exact central source version, pinned target beyond current/previous, fresh proof/CAS, idempotence and strict negatives passed.');
         return;
       }
