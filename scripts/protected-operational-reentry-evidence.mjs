@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { gzip, gunzip } from 'node:zlib';
 import { createOperationalEvidenceR2Slots, OPERATIONAL_EVIDENCE_SLOT_LIMIT } from './lib/operational-evidence-r2-slots.mjs';
 import { readAuthenticPagesAttemptClosure, authenticPagesPublicCompletionObservation } from './github-pages-attempt-evidence.mjs';
+import { assertRepackedPublicDelivery } from './lib/code-only-public-transport.mjs';
 
 import { assertExactPublicRavScoreModelBindingShape } from '../js/core/ravscore-public-profile-contract.js';
 import { sha256CanonicalJson, assertUploadedOperationalPagesTarget } from './ravscore-operational-pages-recovery.mjs';
@@ -1583,7 +1584,7 @@ export async function registerProtectedPagesWriter({ request, storage, repositor
   const written = await phaseCas(request, row, { ...row.payload, schemaVersion: '3.0.0', pagesWrite: record });
   return { reserved: true, centralVersion: written.version, owner, targetDeploymentId: record.target.deploymentId, privatePayloadIncluded: false };
 }
-async function observeUnchangedSource({ baseUrl, expectedSha256, fetchImpl = fetch } = {}) {
+async function observeUnchangedSource({ baseUrl, expectedSha256, expectedBytes, expectedRawSha256, fetchImpl = fetch } = {}) {
   const base = String(baseUrl ?? '').replace(/\/$/, '');
   if (!['https://ravradar.dk', 'https://jakobjorgensen82-commits.github.io/RavRadar'].includes(base))
     throw new Error('Public source observation base differs');
@@ -1598,7 +1599,18 @@ async function observeUnchangedSource({ baseUrl, expectedSha256, fetchImpl = fet
     const response = await fetchImpl(canonicalBase + '/data/live/manifest.json?pages-closure=' + crypto.randomBytes(12).toString('hex'),
       { redirect: 'error', cache: 'no-store', headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error('Public source observation unavailable');
-    const manifest = validateManifest(JSON.parse(await readBoundedPublicManifest(response)));
+    let manifest;
+    if (expectedRawSha256 === undefined) {
+      manifest = validateManifest(JSON.parse(await readBoundedPublicManifest(response)));
+    } else {
+      if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > 1024 * 1024) {
+        throw new Error('Public repacked source manifest has an invalid byte bound');
+      }
+      const { readExactMapResponse } = await import('./lib/public-map-hour-pages.mjs');
+      const raw = await readExactMapResponse(response, expectedBytes);
+      if (sha256(raw) !== expectedRawSha256) throw new Error('Public repacked source manifest bytes changed');
+      manifest = validateManifest(JSON.parse(raw.toString('utf8')));
+    }
     if (sha256CanonicalJson(manifest) !== expectedSha256) throw new Error('Public source changed before Pages disposition');
     observations.push({manifest,observationNonce:'closed-source-'+crypto.randomBytes(12).toString('hex'),observedAt:new Date().toISOString()});
   }
@@ -1899,7 +1911,7 @@ export async function checkPublishedOrdinaryReadiness({request,files,sourceHead,
   return target;
 }
 
-function assertUnchangedCodeOnlyHandoff(files, handoff, target, current) {
+async function assertUnchangedCodeOnlyHandoff({ files, handoff, target, current, row, storage, publisherCreatedAt }) {
   const reportFile = files.find(file => file.path === 'code-only-reuse.json');
   const manifestFile = files.find(file => file.path === 'manifest.json');
   const seal = phaseJson(files, 'pages-artifact-seal.json');
@@ -1908,14 +1920,13 @@ function assertUnchangedCodeOnlyHandoff(files, handoff, target, current) {
     || handoff.codeOnlyRepair !== true || handoff.savedWeatherContinuation !== false || handoff.sourceRepairId !== null
     || seal.targetPublicManifestSha256 !== target.publicManifestSha256
     || sha256CanonicalJson(manifest) !== target.publicManifestSha256
-    || current.publicManifestSha256 !== target.publicManifestSha256
     || current.datasetId !== target.datasetId
     || Date.parse(current.productionReferenceAt) !== Date.parse(target.productionReferenceAt)
     || !same(manifest.ravScoreModelBinding, current.modelBinding)) {
     throw new Error('Deferred historic Pages observation does not have the same code-only source');
   }
   const report = phaseJson(files, 'code-only-reuse.json');
-  if (report.mode !== 'code-only-reuse' || report.sourcePublicManifestCanonicalSha256 !== target.publicManifestSha256
+  if (report.mode !== 'code-only-reuse' || report.sourcePublicManifestCanonicalSha256 !== current.publicManifestSha256
     || report.generatedPublicManifestSha256 !== manifestFile.sha256 || report.savedProtectedRuntimeReused !== false
     || report.sourceDatasetId !== target.datasetId || report.datasetId !== target.datasetId
     || Date.parse(report.productionReferenceAt) !== Date.parse(target.productionReferenceAt)
@@ -1923,6 +1934,37 @@ function assertUnchangedCodeOnlyHandoff(files, handoff, target, current) {
     || ['providerRequestsPerformed','weatherValuesChanged','scoresChanged','geometryChanged','publicRuntimeAdvanced','privatePayloadIncluded']
       .some(key => report[key] !== false)) {
     throw new Error('Deferred historic Pages observation has changed forecast data');
+  }
+  const transport = report.publicationTransportRecovery;
+  if (current.publicManifestSha256 === target.publicManifestSha256) {
+    if (transport !== undefined) throw new Error('Code-only repack did not change the public transport');
+  } else {
+    exactKeys(transport, ['gzipMtime', 'sourceArtifactId', 'sourceArtifactSha256', 'sourceArtifactBytes'],
+      'Code-only transport receipt');
+    if (!Number.isSafeInteger(transport.gzipMtime) || transport.gzipMtime < 1 || transport.gzipMtime > 0xffffffff
+      || transport.gzipMtime !== Date.parse(publisherCreatedAt) / 1000) {
+      throw new Error('Code-only repack has an invalid publication time');
+    }
+    const source = descriptors(row.payload).find(item => item.deploymentId === current.deploymentId);
+    if (!source || source.repository !== target.repository || source.sourceHead !== current.sourceHead
+      || source.publicManifestSha256 !== current.publicManifestSha256
+      || source.implementationClosureSha256 !== current.activeImplementationClosureSha256
+      || source.modelBindingSha256 !== target.modelBindingSha256
+      || source.datasetId !== target.datasetId || source.productionReferenceAt !== target.productionReferenceAt) {
+      throw new Error('Code-only repack lacks the exact retained active source');
+    }
+
+    const sourceFiles = await decodeArchive(await storage.download(source.objectPath), source,
+      PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY);
+    const sourceManifestFile = sourceFiles.find(file => file.path === 'manifest.json');
+    const sourceSeal = phaseJson(sourceFiles, 'pages-artifact-seal.json');
+    if (report.sourcePublicManifestSha256 !== sourceManifestFile.sha256
+      || transport.sourceArtifactId !== sourceSeal.artifactId
+      || transport.sourceArtifactSha256 !== sourceSeal.artifactDigestSha256
+      || transport.sourceArtifactBytes !== sourceSeal.artifactSizeBytes) {
+      throw new Error('Code-only repack source does not match the retained artifact');
+    }
+    assertRepackedPublicDelivery(phaseJson(sourceFiles, 'manifest.json'), manifest);
   }
   const disposition = assertPhaseCheckpoint(files, {
     sourceHead: target.sourceHead,
@@ -1934,6 +1976,7 @@ function assertUnchangedCodeOnlyHandoff(files, handoff, target, current) {
     || handoff.checkpointRuntimeAuditSha256 !== disposition.runtimeAuditSha256) {
     throw new Error('Deferred historic Pages observation lacks the sealed published checkpoint');
   }
+  return transport === undefined ? {} : { expectedBytes: manifestFile.bytes, expectedRawSha256: manifestFile.sha256 };
 }
 
 async function readCodeOnlyCheckpointIdentity(request, target, current) {
@@ -2065,7 +2108,9 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
     if (prior.path!=='.github/workflows/deploy-code-only-repair.yml' || prior.event!=='workflow_dispatch'
       || prior.id!==d.runId || prior.run_attempt!==d.runAttempt || prior.head_sha!==d.sourceHead
       || prior.head_branch!=='main' || prior.repository?.full_name!==repository || prior.status!=='completed') throw error;
-    assertUnchangedCodeOnlyHandoff(files,handoff,d,current);
+    const publicIdentity = await assertUnchangedCodeOnlyHandoff({
+      files, handoff, target: d, current, row, storage, publisherCreatedAt: prior.created_at,
+    });
     const checkpoint=await readCodeOnlyCheckpointIdentity(request,d,current);
     const readManifest = async (url, options) => {
       const response = await fetchImpl(url, {
@@ -2075,7 +2120,9 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
       if (response.status !== 200) throw error;
       return response;
     };
-    await observeUnchangedSource({baseUrl:'https://ravradar.dk',expectedSha256:d.publicManifestSha256,fetchImpl:readManifest});
+    await observeUnchangedSource({
+      baseUrl: 'https://ravradar.dk', expectedSha256: d.publicManifestSha256, ...publicIdentity, fetchImpl: readManifest,
+    });
     await checkSource({env});
     if (!same(proofs,await readWriterOwners(owners,fetchImpl))
       || !same(liveReadiness,await readPublishedOrdinaryLiveReadiness(request))
