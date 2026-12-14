@@ -24,48 +24,31 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import { createHash } from 'node:crypto';
-          import { execFile } from 'node:child_process';
-          import { promisify } from 'node:util';
-          const curl = promisify(execFile);
           const known = [
             ['manifest', '/data/live/manifest.json',
               '1a9bfb83f15af05480e91234b3f8497092410d80f003a1bd1bd17b5fee6c95a0'],
             ['archive', '/data/live/forecast/daacfd554c49bc61d4d2ba7713e5a760e779684f5178ce3c7e9d9813b9123e0e.json',
               'daacfd554c49bc61d4d2ba7713e5a760e779684f5178ce3c7e9d9813b9123e0e'],
+            ['second-archive', '/data/live/forecast/4550663e416d6b5fef80481e682bdece2641b01a79e6254beafd7458527aaec7.json',
+              '4550663e416d6b5fef80481e682bdece2641b01a79e6254beafd7458527aaec7'],
           ];
           const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-          await Promise.all(known.flatMap(([label, path, sha], i) => [
-            (async () => {
-              const start = Date.now();
-              try {
-                const url = new URL(path, 'https://ravradar.dk');
-                url.searchParams.set('ravscore-observation', 'transport-20261214-' + process.env.GITHUB_RUN_ID + '-' + i);
-                const response = await fetch(url, {
-                  cache: 'no-store', signal: AbortSignal.timeout(20000),
-                  headers: { accept: 'application/json', 'accept-encoding': 'identity', connection: 'close' },
-                });
-                const bytes = Buffer.from(await response.arrayBuffer());
-                console.log(JSON.stringify({ client: 'node', label, status: response.status, bytes: bytes.length,
-                  exact: digest(bytes) === sha, cache: response.headers.get('x-cache'), ms: Date.now() - start }));
-              } catch (error) {
-                console.log(JSON.stringify({ client: 'node', label, outcome: error.name, ms: Date.now() - start }));
-              }
-            })(),
-            ...[['curl-h1', []], ['curl-range', ['--range', '0-']]].map(async ([client, extra]) => {
-              const start = Date.now();
-              try {
-                const url = new URL(path, 'https://ravradar.dk');
-                url.searchParams.set('ravscore-observation', client + '-20261214-' + process.env.GITHUB_RUN_ID + '-' + i);
-                const { stdout } = await curl('curl', [
-                  '--fail', '--silent', '--show-error', '--max-time', '20', '--http1.1',
-                  '-H', 'Connection: close', ...extra, url.href,
-                ], { encoding: 'buffer', maxBuffer: 15000000 });
-                console.log(JSON.stringify({ client, label, bytes: stdout.length,
-                  exact: digest(stdout) === sha, ms: Date.now() - start }));
-              } catch (error) {
-                console.log(JSON.stringify({ client, label, outcome: String(error.code),
-                  partialBytes: error.stdout?.length, ms: Date.now() - start }));
-              }
-            }),
-          ]));
+          await Promise.all(known.flatMap(([label, path, sha], i) => [false, true].map(async encoded => {
+            const start = Date.now();
+            try {
+              const url = new URL(path, 'https://ravradar.dk');
+              if (encoded) url.pathname = url.pathname.replace(/\.json$/, '%2ejson');
+              url.searchParams.set('ravscore-observation', 'path-20261214-' + process.env.GITHUB_RUN_ID + '-' + i);
+              const response = await fetch(url, {
+                cache: 'no-store', signal: AbortSignal.timeout(20000), redirect: 'error',
+                headers: { accept: 'application/json', 'accept-encoding': 'identity', connection: 'close' },
+              });
+              const bytes = Buffer.from(await response.arrayBuffer());
+              console.log(JSON.stringify({ client: 'node', label, encoded, status: response.status, bytes: bytes.length,
+                pathPreserved: decodeURIComponent(new URL(response.url).pathname) === path,
+                exact: digest(bytes) === sha, cache: response.headers.get('x-cache'), ms: Date.now() - start }));
+            } catch (error) {
+              console.log(JSON.stringify({ client: 'node', label, encoded, outcome: error.name, ms: Date.now() - start }));
+            }
+          })));
           JS
