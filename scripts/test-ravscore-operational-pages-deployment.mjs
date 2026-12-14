@@ -1122,7 +1122,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     const result=await verifyRavScoreOperationalPagesDeployment({...common,retryDelayMs:0,fetchImpl:async(input,options)=>{
       const url=new URL(input);
       if (url.pathname === archivePath) {
-        archiveRequests.push({ url: input, encoding: options.headers['accept-encoding'] });
+        archiveRequests.push({ url: input, encoding: options.headers['accept-encoding'], connection: options.headers.connection });
         if (archiveRequests.length <= 2) return emptyBody();
       }
       if(url.pathname===firstSharePath){
@@ -1140,9 +1140,9 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
       { url: projectionRequests[0].url, encoding: 'identity' },
     ]);
     assert.deepEqual(archiveRequests, [
-      { url: archiveRequests[0].url, encoding: undefined },
-      { url: archiveRequests[0].url, encoding: 'identity' },
-      { url: archiveRequests[0].url + '-empty', encoding: 'identity' },
+      { url: archiveRequests[0].url, encoding: undefined, connection: undefined },
+      { url: archiveRequests[0].url, encoding: 'identity', connection: 'close' },
+      { url: archiveRequests[0].url + '-empty', encoding: 'identity', connection: 'close' },
     ]);
     for (const [invalidBody, error, expectedReads] of [
       [emptyBody, /MAP_HOUR_PAGES_BODY_SIZE .*read 0/, 3],

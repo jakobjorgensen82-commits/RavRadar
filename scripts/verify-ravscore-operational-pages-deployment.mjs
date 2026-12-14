@@ -243,8 +243,8 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
           : `Empty HTTP 200 response for ${label}`;
         if (emptyReads === 2) throw new Error(diagnostic, { cause: emptyReadError });
         if (emptyReads === 0) {
-          console.warn(`${diagnostic}. Retrying with Accept-Encoding: identity.`);
-          request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity' } };
+          console.warn(`${diagnostic}. Retrying with Accept-Encoding: identity and Connection: close.`);
+          request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity', connection: 'close' } };
         } else {
           const refreshed = new URL(requestUrl);
           const nonce = refreshed.searchParams.get('ravscore-observation');

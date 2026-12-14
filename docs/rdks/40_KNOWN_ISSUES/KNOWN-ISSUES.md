@@ -1,3 +1,7 @@
+## 14. december — kodeudgivelse #239 stoppede ved genkontrol af den gemte Pages-udgivelse
+
+En frisk forespørgselsværdi kunne stadig give et tomt svar til en prognosefil på 11.708.216 byte. Direkte kontrol med GitHub Pages' officielle DNS-adresser gav henholdsvis to komplette filer med den forseglede SHA-256 og to delvise læsninger, der ramte testens tidsgrænse. En Node-læsning med ukomprimeret levering og `Connection: close` gav hele filen med korrekt SHA-256, både fra ravradar.dk og via Pages-adressens viderestilling. Produktionskontrollen afventer, om dette også virker fra Actions. De normale forespørgsler og det forseglede byte- og checksumkrav er uændrede. [Kodeudgivelse #239](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49240834198)
+
 ## 14. december — kortets opstart stoppede på tomme programfiler
 
 En frisk browser kunne hente forsiden hurtigt. Modulforbindelsen stoppede alligevel, da GitHub Pages gav HTTP 200 uden indhold på fire moduler, herunder den offentlige RavScore-profilkontrakt. Der blev endnu ikke hentet prognosedata, og siden stod stadig på indlæsning. I enkelte læsninger virkede en versionsadresse. Gentagne forsøg med version, ukomprimeret svar og Range gav uens udfald.
