@@ -1,3 +1,7 @@
+## 14. december — verificér gamle og nye udgivelsesbeviser på deres egen version
+
+Når en vejrkørsel har gemt sin nye prognose før et Pages-stop, kan dens nyere backendbevis høre til en anden udgave af forsiden. Genoptagelsen kontrollerer hvert bevis med den kode og kontrolsum, som faktisk hører til.
+
 ## 14. december — udgiv kode med den gemte prognose efter tomme Pages-svar
 
 Ved en dokumenteret tom komprimeret prognosefil kan ejeren bruge den forseglede udgivelsespakke igen. Kodeudgivelsen giver de komprimerede filer nye adresser og kontrollerer, at den udpakkede prognose er identisk. Den offentliggjorte pakke skal fortsat bestå sin egen kontrol, før den bliver registreret som gennemført.

@@ -332,6 +332,7 @@ const PATH_AREAS=freeze({
     'scripts/verify-ravscore-operational-pages-deployment.mjs',
     'scripts/lib/operational-evidence-r2-slots.mjs',
     'scripts/lib/pages-generation-order.mjs',
+    'scripts/lib/ravscore-public-browser-closure.mjs',
     'scripts/lib/pages-per-artifact-identity.mjs',
     'scripts/lib/pages-sealed-retry-decision.mjs',
     'scripts/lib/publish-sealed-pages-with-recovery.mjs',
@@ -844,6 +845,7 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   ],
   'scripts/build-ravscore-model-bundle.mjs':['node --test scripts/test-model-source-imports.mjs'],
   'scripts/lib/static-module-closure.mjs':['node --test scripts/test-model-source-imports.mjs'],
+  'scripts/lib/ravscore-public-browser-closure.mjs':['node scripts/test-ravscore-public-browser-closure.mjs'],
   // The actual Node24 dependency and physical archive proofs run once in the
   // dedicated native phases. The Node22 source driver checks the normal callers.
   '.github/actions/save-owned-dmi-grib/action.yml':[RAW_CACHE_ROTATION_SOURCE_COMMAND],

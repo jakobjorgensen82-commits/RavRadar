@@ -61,6 +61,42 @@ test('published ordinary readiness checks the persisted migration list before ba
   const changed = clone(persisted);
   changed.migrationIds[changed.migrationIds.indexOf(null)] = 'changed-receipt';
   await assert.rejects(checkPublishedOrdinaryReadiness({ ...options, request: async () => row(changed) }), /authentic readiness differs/);
+  const earlierHead = spawnSync('git', ['rev-parse', 'HEAD^'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  assert.match(earlierHead, /^[a-f0-9]{40}$/);
+  const readGit = relative => {
+    const result = spawnSync('git', ['show', sourceHead + ':' + relative], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, relative);
+    return result.stdout;
+  };
+  const { computeRavScorePublicBrowserClosure } = await import('./lib/ravscore-public-browser-closure.mjs');
+  const { computeSealedPublicImplementationClosureIdentity } = await import('./verify-ravscore-operational-pages-deployment.mjs');
+  const { manifest: expectedPublicClosure } = await computeRavScorePublicBrowserClosure({ root });
+  const expectedLiveClosure = computeSealedPublicImplementationClosureIdentity({
+    expectedModel: 'integrated',
+    expectedBinding: readiness.modelBinding,
+    expectedContractText: readGit('js/core/ravscore-model-contract.js'),
+    expectedBundleText: readGit('js/core/ravscore-model-bundle.generated.js'),
+    expectedPublicClosure,
+  }).implementationClosureSha256;
+  assert.notEqual(expectedLiveClosure, publicImplementationClosureSha256);
+  const earlier = await buildIntegratedCutoverReadiness(earlierHead, { publicImplementationClosureSha256 });
+  const later = JSON.parse(JSON.stringify(await buildIntegratedCutoverReadiness(sourceHead, {
+    publicImplementationClosureSha256: expectedLiveClosure,
+  })));
+  const twoSources = {
+    ...options,
+    sourceHead: earlierHead,
+    files: [{ path: 'integrated-readiness.json', contentBase64: Buffer.from(JSON.stringify(earlier)).toString('base64') }],
+    fetchImpl: async (url) => {
+      if (url.includes('/rest/v1/admin_documents')) return Response.json([{ payload: later }]);
+      assert.match(url, /\/rest\/v1\/rpc\/ravradar_integrated_cutover_contract$/);
+      throw backendReached;
+    },
+  };
+  await assert.rejects(checkPublishedOrdinaryReadiness({ ...twoSources, request: async () => row(later) }), backendReached);
+  await assert.rejects(checkPublishedOrdinaryReadiness({
+    ...twoSources, request: async () => row({ ...later, publicImplementationClosureSha256 }),
+  }), /authentic readiness differs/);
 });
 
 test('the exact main read recovers a transient connection and fails closed on invalid metadata or authentication', async () => {

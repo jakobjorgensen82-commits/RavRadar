@@ -1950,6 +1950,33 @@ export async function assertPublishedOrdinaryReadinessSourceParity({producerHead
     await repairGit(['diff','--exit-code',baselineCommit,executorHead,'--',...resources]);
   }
 }
+async function readIntegratedImplementationClosureAtHead(head, modelBinding) {
+  const tree = await repairGit(['ls-tree', '-r', '-z', head]);
+  const blobs = new Map();
+  for (const entry of tree.split('\0')) {
+    const file = /^100(?:644|755) blob ([a-f0-9]{40})\t(.*)$/.exec(entry);
+    if (file) blobs.set(file[2], file[1]);
+  }
+  const readSource = async relative => {
+    const blob = blobs.get(relative);
+    if (!blob) throw new Error('Missing sealed public browser source: ' + relative);
+    return repairGit(['cat-file', 'blob', blob]);
+  };
+  const [{computeRavScorePublicBrowserClosure}, {computeSealedPublicImplementationClosureIdentity}] =
+    await Promise.all([
+      import('./lib/ravscore-public-browser-closure.mjs'),
+      import('./verify-ravscore-operational-pages-deployment.mjs'),
+    ]);
+  const [closure, expectedContractText, expectedBundleText] = await Promise.all([
+    computeRavScorePublicBrowserClosure({readSource,hasSourceFile:relative=>blobs.has(relative)}),
+    readSource('js/core/ravscore-model-contract.js'),
+    readSource('js/core/ravscore-model-bundle.generated.js'),
+  ]);
+  return computeSealedPublicImplementationClosureIdentity({
+    expectedModel:'integrated',expectedBinding:modelBinding,expectedContractText,expectedBundleText,
+    expectedPublicClosure:closure.manifest,
+  }).implementationClosureSha256;
+}
 export async function checkPublishedOrdinaryReadiness({request,files,sourceHead,executorHead,
   publicImplementationClosureSha256,fetchImpl=fetch,env=process.env}={}) {
   // phaseJson refuses an absent original; a rebuilt substitute is never proof.
@@ -1959,9 +1986,15 @@ export async function checkPublishedOrdinaryReadiness({request,files,sourceHead,
   await assertPublishedOrdinaryReadinessSourceParity({producerHead:sourceHead,liveHead:live.sourceHead,executorHead});
   const {buildIntegratedCutoverReadiness,checkSealedIntegratedCutoverReadiness}=
     await import('./integrated-cutover-readiness.mjs');
-  const options={publicImplementationClosureSha256};
-  const expectedLive=await buildIntegratedCutoverReadiness(live.sourceHead,options);
-  if(!same(target,await buildIntegratedCutoverReadiness(sourceHead,options))||!same(live,expectedLive))
+  const expectedTarget=await buildIntegratedCutoverReadiness(sourceHead,{publicImplementationClosureSha256});
+  if(!same(target,expectedTarget))
+    throw new Error('Published ordinary completion authentic readiness differs from its normal builder');
+  // A later builder can publish backend readiness before Pages. Seal the
+  // later browser source from its own Git tree, independently of both rows.
+  const liveClosure=live.sourceHead===sourceHead ? publicImplementationClosureSha256
+    : await readIntegratedImplementationClosureAtHead(live.sourceHead,expectedTarget.modelBinding);
+  const expectedLive=await buildIntegratedCutoverReadiness(live.sourceHead,{publicImplementationClosureSha256:liveClosure});
+  if(!same(live,expectedLive))
     throw new Error('Published ordinary completion authentic readiness differs from its normal builder');
   // The byte-equivalent builder output retains the in-memory migration ID types.
   // Storage serializes the one unassigned migration ID to null.

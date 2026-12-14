@@ -120,7 +120,7 @@ async function regularFile(filePath) {
   } catch { return false; }
 }
 
-async function resolveImport(root, importer, specifier) {
+async function resolveImport(root, importer, specifier, hasSourceFile) {
   const clean = specifier.split(/[?#]/, 1)[0];
   const base = path.resolve(path.dirname(path.join(root, importer)), clean);
   const candidates = path.extname(base)
@@ -130,7 +130,7 @@ async function resolveImport(root, importer, specifier) {
     if (relative.startsWith('../') || path.isAbsolute(relative)) {
       throw new Error(`Public browser import escapes repository: ${importer}`);
     }
-    if (await regularFile(candidate)) return relative;
+    if (await hasSourceFile(relative)) return relative;
   }
   throw new Error(`Public browser import cannot be resolved: ${importer} -> ${clean}`);
 }
@@ -138,9 +138,11 @@ async function resolveImport(root, importer, specifier) {
 export async function computeRavScorePublicBrowserClosure({
   root = ROOT,
   sourceOverrides = new Map(),
+  readSource = relative => fs.readFile(path.join(root, relative), 'utf8'),
+  hasSourceFile = relative => regularFile(path.join(root, relative)),
 } = {}) {
   const readRaw = async relative => String(sourceOverrides.has(relative)
-    ? sourceOverrides.get(relative) : await fs.readFile(path.join(root, relative), 'utf8'));
+    ? sourceOverrides.get(relative) : await readSource(relative));
   const read = async relative => normalizedSource(await readRaw(relative));
   const htmlEntrypoints = Object.freeze(await Promise.all(
     RAVSCORE_PUBLIC_BROWSER_HTML_ENTRYPOINTS.map(async entrypoint => {
@@ -165,7 +167,7 @@ export async function computeRavScorePublicBrowserClosure({
     const source = await read(relative);
     sources.set(relative, source);
     for (const specifier of exactRelativeModuleSpecifiers(source, relative)) {
-      const imported = await resolveImport(root, relative, specifier);
+      const imported = await resolveImport(root, relative, specifier, hasSourceFile);
       if (!sources.has(imported)) pending.push(imported);
     }
   }
