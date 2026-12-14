@@ -207,7 +207,7 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
       ? 'application/json' : label.endsWith('.gz') ? 'application/gzip' : 'text/javascript' },
   };
   let requestUrl = url;
-  let identityRead = false;
+  let emptyReads = 0;
   // Both kinds of transient error share one short retry budget across all reads.
   for (let attempt = 1; ; attempt += 1) {
     let failure;
@@ -234,17 +234,25 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
         }
         if (!emptyReadError && (response.status !== 200 || bytes.length > 0)) return bytes;
 
-        // The verifier only reads required, nonempty files. A Pages edge can
-        // serve an empty 200 while the same URL returns its original contents
-        // without HTTP compression. Callers still verify the returned bytes.
+        // Pages can return an empty 200 even for the uncompressed variant.
+        // Retry the same asset under a fresh observation only after both reads
+        // were empty. Callers still check the expected size and content.
         const encoding = response.headers?.get('content-encoding') ?? 'unreported';
         const diagnostic = readBody
           ? `MAP_HOUR_PAGES_BODY_SIZE ${label}: expected ${expectedBytes}, read 0, encoding ${encoding}`
           : `Empty HTTP 200 response for ${label}`;
-        if (identityRead) throw new Error(diagnostic, { cause: emptyReadError });
-        console.warn(`${diagnostic}. Retrying once with Accept-Encoding: identity.`);
-        identityRead = true;
-        request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity' } };
+        if (emptyReads === 2) throw new Error(diagnostic, { cause: emptyReadError });
+        if (emptyReads === 0) {
+          console.warn(`${diagnostic}. Retrying with Accept-Encoding: identity.`);
+          request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity' } };
+        } else {
+          const refreshed = new URL(requestUrl);
+          const nonce = refreshed.searchParams.get('ravscore-observation');
+          refreshed.searchParams.set('ravscore-observation', `${nonce}-empty`);
+          requestUrl = refreshed.toString();
+          console.warn(`${diagnostic}. Retrying identity with a fresh Pages observation.`);
+        }
+        emptyReads += 1;
         continue;
       }
       failure = new Error(`${label} returned HTTP ${response?.status ?? 'unknown'}`);
@@ -252,7 +260,7 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
       if (typeof response?.body?.cancel === 'function') await response.body.cancel();
       retryable = [502, 503, 504].includes(response?.status);
     }
-    if (identityRead) throw failure;
+    if (emptyReads) throw failure;
     if (requestUrl === url && retryable && attempt < 3 && httpRetryBudget.remaining > 0) {
       httpRetryBudget.remaining -= 1;
       await new Promise(resolve => setTimeout(resolve, httpRetryBudget.delayMs));

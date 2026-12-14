@@ -1,3 +1,7 @@
+## 14. december – vejrhentning #517 stoppede ved det forseglede prognosearkiv
+
+Genoptagelsen af kørsel #517 stoppede, fordi Pages to gange svarede med nul byte til et prognosearkiv på 12.036.155 byte, også uden HTTP-komprimering. Fra en anden forbindelse gav en frisk forespørgselsværdi og ukomprimeret levering alle 12.036.155 byte med den forseglede SHA-256. Efter begge tomme svar kan kontrollen derfor læse den samme fil én sidste gang med en frisk forespørgselsværdi. Fortsat tomt eller forkert indhold stopper kontrollen. Virkningen på den automatiske kørsel afventer produktionsbevis. [Kørsel #517](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49231505657)
+
 ## 14. december – vejrhentning #516 stoppede ved manifestet
 
 Den ordinære kørsel kl. 05.21 standsede før vejrhentning. Genoptagelsens Pages-kontrol rapporterede et manifest, der ikke kunne læses som JSON. En efterfølgende måling genskabte et tomt HTTP 200-svar på manifestadressen. Genlæsning af den præcist samme URL uden HTTP-komprimering gav den forseglede fil med korrekt SHA-256. Den oprindelige kørsel loggede ikke svarlængden. Kandidaten bruger det samme afgrænsede genlæsningstrin for de påkrævede filer og bevarer den eksisterende JSON-, længde- og kontrolsumvalidering. [Kørsel #516](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49211668356)

@@ -1123,7 +1123,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
       const url=new URL(input);
       if (url.pathname === archivePath) {
         archiveRequests.push({ url: input, encoding: options.headers['accept-encoding'] });
-        if (archiveRequests.length === 1) return emptyBody();
+        if (archiveRequests.length <= 2) return emptyBody();
       }
       if(url.pathname===firstSharePath){
         shareReads++;
@@ -1142,10 +1142,11 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     assert.deepEqual(archiveRequests, [
       { url: archiveRequests[0].url, encoding: undefined },
       { url: archiveRequests[0].url, encoding: 'identity' },
+      { url: archiveRequests[0].url + '-empty', encoding: 'identity' },
     ]);
-    for (const [invalidBody, error] of [
-      [emptyBody, /MAP_HOUR_PAGES_BODY_SIZE .*read 0/],
-      [() => new Response(Buffer.alloc(archive.length)), /PUBLIC_BULK_ARCHIVE_DIGEST/],
+    for (const [invalidBody, error, expectedReads] of [
+      [emptyBody, /MAP_HOUR_PAGES_BODY_SIZE .*read 0/, 3],
+      [() => new Response(Buffer.alloc(archive.length)), /PUBLIC_BULK_ARCHIVE_DIGEST/, 2],
     ]) {
       let reads = 0;
       await assert.rejects(verifyRavScoreOperationalPagesDeployment({ ...common, retryDelayMs: 0,
@@ -1155,7 +1156,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
           return reads === 1 ? emptyBody() : invalidBody();
         },
       }), error);
-      assert.equal(reads, 2);
+      assert.equal(reads, expectedReads);
     }
     if(reproduceOnly)return;
     const currentShare=await import('../js/services/forecast-share-projection.js');
@@ -1790,16 +1791,16 @@ async function verifyBoundedTransientHttpContract() {
     assert.equal(first.init.headers['accept-encoding'], undefined);
     assert.equal(retry.init.headers['accept-encoding'], 'identity');
   }
-  for (const [retryPayload, error] of [
-    ['', /Empty HTTP 200 response for manifest\.json/],
-    ['malformed content', /Deployed operational manifest is not JSON/],
+  for (const [retryPayload, error, expectedReads] of [
+    ['', /Empty HTTP 200 response for manifest\.json/, 3],
+    ['malformed content', /Deployed operational manifest is not JSON/, 2],
   ]) {
     const failed = makeFetch(({ pathname, count }) => pathname === manifestPath
       ? new Response(count === 1 ? '' : retryPayload) : undefined);
     await assert.rejects(verifyRavScoreOperationalPagesDeployment({
       ...options, fetchImpl: failed.fetch,
     }), error);
-    assert.equal(failed.counts.get(manifestPath), 2);
+    assert.equal(failed.counts.get(manifestPath), expectedReads);
     assert.equal(failed.counts.size, 1, 'a rejected manifest must not read or verify a different package');
   }
 
