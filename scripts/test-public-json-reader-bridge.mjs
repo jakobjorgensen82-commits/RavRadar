@@ -45,6 +45,8 @@ function updateHost({ readyState = 'complete', serviceWorker = true, registratio
   const nodes = { '#updateBanner': banner, '#updateAppButton': button, '#appVersion': version };
   const document = events({ readyState, visibilityState: 'visible', querySelector: key => nodes[key] });
   const intervals = new Map();
+  const timeouts = new Map();
+  const session = new Map();
   const counts = { fetch: 0, register: 0, update: 0, reload: 0, warn: 0 };
   const registration = events({ waiting: null, installing: null,
     update: async () => { counts.update++; } });
@@ -54,12 +56,15 @@ function updateHost({ readyState = 'complete', serviceWorker = true, registratio
     return registration;
   } });
   const host = events({ document, navigator: serviceWorker ? { serviceWorker: workers } : {},
-    location: { reload: () => { counts.reload++; } },
+    location: { href: 'https://ravradar.invalid/RavRadar/', reload: () => { counts.reload++; } },
+    sessionStorage: { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value) },
+    setTimeout(callback) { const id = timeouts.size + 1; timeouts.set(id, callback); return id; },
+    clearTimeout(id) { timeouts.delete(id); },
     console: { debug() {}, warn() { counts.warn++; } },
     fetch: async () => { counts.fetch++; return { ok: true, json: async () => ({ version: remoteVersion }) }; },
     setInterval(callback, delay) { const id = intervals.size + 1; intervals.set(id, { callback, delay }); return id; },
     clearInterval(id) { intervals.delete(id); } });
-  return { host, document, button, banner, version, workers, registration, intervals, counts };
+  return { host, document, button, banner, version, workers, registration, intervals, timeouts, session, counts };
 }
 function envelope(value) {
   const bytes = Buffer.from(JSON.stringify(value));
@@ -396,13 +401,56 @@ export async function checkPublicReaderBridge() {
       state.stop(); h.document.emit('visibilitychange'); await state.checkVersion();
       assert.equal(h.counts.fetch, 2); assert.equal(h.counts.update, 2); cases++;
     }
+    {
+      const h = updateHost({ controlled: false });
+      const state = installPublicAppUpdateFlow({ version: '4.0.594', translate: key => key, host: h.host });
+      cleanups.push(() => state.stop()); await state.ready;
+      const recovering = state.recoverStartup();
+      assert.equal(h.counts.reload, 0);
+      assert.equal(h.timeouts.size, 1);
+      const workerUrl = new URL(h.host.registrationRequest.url, h.host.location.href).href;
+      assert.match(workerUrl, /startup=module-repair-20261214$/);
+      h.workers.controller = { scriptURL: workerUrl };
+      h.workers.emit('controllerchange');
+      assert.equal(await recovering, true);
+      assert.equal(h.timeouts.size, 0);
+      assert.equal(h.session.size, 1);
+      assert.equal(h.counts.reload, 1);
+      assert.equal(await state.recoverStartup(), true);
+      assert.equal(h.counts.reload, 1);
+
+      const next = updateHost({ controlled: false });
+      const nextState = installPublicAppUpdateFlow({ version: '4.0.594', translate: key => key, host: next.host });
+      cleanups.push(() => nextState.stop()); await nextState.ready;
+      for (const [key, value] of h.session) next.session.set(key, value);
+      next.workers.controller = { scriptURL: workerUrl };
+      assert.equal(await nextState.recoverStartup(), false);
+      assert.equal(next.counts.reload, 0);
+      cases++;
+    }
+    {
+      const h = updateHost({ controlled: false });
+      const state = installPublicAppUpdateFlow({ version: '4.0.594', translate: key => key, host: h.host });
+      cleanups.push(() => state.stop()); await state.ready;
+      const recovering = state.recoverStartup();
+      h.workers.controller = { scriptURL: new URL('./service-worker.js?v=4.0.594', h.host.location.href).href };
+      h.workers.emit('controllerchange');
+      assert.equal(h.counts.reload, 0);
+      assert.equal(h.timeouts.size, 1);
+      [...h.timeouts.values()][0]();
+      assert.equal(await recovering, false);
+      assert.equal(h.counts.reload, 0);
+      assert.equal(h.timeouts.size, 0);
+      cases++;
+    }
+
     // Execute the actual bootstrap body with only the dynamic app-import seam
     // replaced under an exact guard. The updater must run while app I/O waits.
     for (const readyState of ['complete', 'interactive']) {
       const bootstrap = read('bootstrap.js');
       const appImport = bootstrap.match(/await import\("([^"]*app\.js\?[^"]+)"\);/)?.[0];
       assert.ok(appImport);
-      const body = bootstrap.slice(bootstrap.indexOf('let appImported = false;'), bootstrap.indexOf('void import('));
+      const body = bootstrap.slice(bootstrap.indexOf('let appImported = false;'), bootstrap.indexOf('if (appImported) void import('));
       const guarded = exactOnce(body, appImport, 'await waitForAppImport();');
       const storage = deferred(), app = deferred(), h = updateHost({ readyState });
       const marks = [], launched = [];

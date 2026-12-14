@@ -1,3 +1,7 @@
+## 14. december – kortet kan starte efter et tomt svar på en programfil
+
+Forsiden bruger en kontrolleret kopi, hvis GitHub Pages returnerer en tom fil for et af fire nødvendige RavScore-moduler. Kun et mislykket første forsøg kan udløse én automatisk genindlæsning, efter at den nye service worker har fået kontrol over siden. Den almindelige opstart henter ingen reservefil.
+
 ## 14. december – kortere ventetid på kystforsiden
 
 Forsiden henter den valgte korttime, mens startpakken og zoneregistrene hentes. Kortet viser først den nye time, når fil, registre og prognosegrundlag er kontrolleret. Senere timer hentes fortsat, når de bliver valgt.

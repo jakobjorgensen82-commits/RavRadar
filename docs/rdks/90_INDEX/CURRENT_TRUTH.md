@@ -12,6 +12,10 @@ Ejermålet angiver de aktive krav og seneste beslutninger. Det private checkpoin
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
 
+## 14. december — tomme programfiler ved kortstart
+
+En frisk browser nåede bootstrap og appens dataindgang, men stoppede under modulindlæsningen, før prognosekald begyndte. Fire RavScore-moduladresser gav HTTP 200 med nul byte. Versionsparametre og identitets-/rangeopslag gav uens resultater ved genlæsning. Den afgrænsede kandidat genbruger de nøjagtige offentlige kildebytes fra én SHA-256-bundet kopi. Den aktive modelbinding og prognosens normalvej bevares. Den separate offentlige fejl på fulde prognosefiler er fortsat åben.
+
 ## 12. december — kontojobbet og rotation af vejrkopier
 
 Vejrkørsel #504 stoppede før DMI, mens et kontojob ventede på den samme skrivelås. Det automatiske genforsøg #505 kom forbi kontrollen, efter at kontojobbet var færdigt. Kandidaten gør den fælles lås fast for kontoworkflowet. Rotation kan kun se bort fra et ventende kontojob, når GitHubs metadata viser samme hovedcommit, den fælles lås og ingen startede job. Kontojobbets adgangskrav består. Faktisk genopretning efter installation skal verificeres gennem den almindelige plan. [Vejrkørsel #504](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48973558450) · [Automatisk genforsøg #505](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/48974722532)

@@ -12,6 +12,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
 
+## 14. december — lokal genopretning efter tomme programfiler
+
+4.0.606-kandidaten bruger en ny cacheadresse fra forsiden til bootstrap og service worker. En almindelig opstart downloader ingen reservefil. Faktisk Chromium mod en lokal testserver viste én automatisk genindlæsning efter et tomt modulsvar og én hentning af den verificerede kopi. De afgrænsede prøver kontrollerer også forkert SHA-256, ufuldstændig kopi, præcis workeridentitet og stop efter det ene forsøg. Kildekvalifikation, offentlig udgivelse og offentlig kontrol af kortstart og prognose udestår. Se tillægget til DEC-0099.
+
 ## 14. december – kystkortets første time hentes sideløbende med startpakken
 
 Den afgrænsede kandidat læser samme første kortfil og de samme tre startfiler som før. Den fjerner ventetiden mellem deres netkald og bevarer kontrollen af byteantal, SHA-256, kystdelregister, datageneration og gyldig time. Den lokale kortprøve holder startfilerne tilbage og viser, at én delt kortfil læses imens, uden at visningen bliver frigivet. Offentlig udgivelse og måling af indlæsningstid afventer.

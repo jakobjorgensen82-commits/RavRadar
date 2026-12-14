@@ -11,6 +11,10 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
   if (installed.has(host)) return installed.get(host);
   const doc = host.document;
   const workers = host.navigator?.serviceWorker;
+  const workerPath = `./service-worker.js?v=${version}&transport=public-json-bridge-20261103&startup=module-repair-20261214`;
+  const workerUrl = workers ? new URL(workerPath, host.location.href).href : null;
+  const hasRecoveryController = () => Boolean(workers?.controller?.scriptURL === workerUrl);
+  const recoveryControllerAtStart = hasRecoveryController();
   const banner = doc.querySelector('#updateBanner');
   const button = doc.querySelector('#updateAppButton');
   const displayedVersion = doc.querySelector('#appVersion');
@@ -27,6 +31,34 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
     if (stopped || reloadRequested) return;
     reloadRequested = true;
     host.location.reload();
+  };
+  const recoverStartup = async () => {
+    if (!workers || stopped || recoveryControllerAtStart) return false;
+    if (reloadRequested) return true;
+    if (!hasRecoveryController()) {
+      const claimed = await new Promise(resolve => {
+        const finish = value => {
+          host.clearTimeout(timer);
+          workers.removeEventListener('controllerchange', onChange);
+          resolve(value);
+        };
+        const onChange = () => {
+          if (hasRecoveryController()) finish(true);
+        };
+        const timer = host.setTimeout(() => finish(false), 5000);
+        workers.addEventListener('controllerchange', onChange);
+        onChange();
+      });
+      if (!claimed || stopped) return false;
+    }
+    if (reloadRequested) return true;
+    try {
+      const marker = `ravradar:startup-reload:${workerUrl}`;
+      if (host.sessionStorage.getItem(marker)) return false;
+      host.sessionStorage.setItem(marker, '1');
+    } catch { return false; }
+    reloadOnce();
+    return reloadRequested;
   };
   const updateRegistration = () => {
     if (stopped || !registration) return Promise.resolve();
@@ -88,7 +120,7 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
       const firstCheck = checkVersion();
       if (workers) {
         try {
-          registration = await workers.register(`./service-worker.js?v=${version}&transport=public-json-bridge-20261103`, { updateViaCache: 'none' });
+          registration = await workers.register(workerPath, { updateViaCache: 'none' });
           if (stopped) return;
           if (registration.waiting && workers.controller) showUpdate(registration.waiting);
           registration.addEventListener('updatefound', () => {
@@ -108,6 +140,7 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
   const state = {
     get ready() { return startPromise; },
     checkVersion,
+    recoverStartup,
     stop() {
       stopped = true;
       if (interval !== null) host.clearInterval(interval);
