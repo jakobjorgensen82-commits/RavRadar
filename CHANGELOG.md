@@ -1,3 +1,7 @@
+## 14. december – genlæs tomme Pages-filer under en anden cacheadresse
+
+Efter to tomme svar kan Pages-kontrollen genlæse den samme fil via op til to tilsvarende URL-stier. Kun kodningen af filendelsen og forespørgslens observationsværdi ændres. Første læsning og kravene til filstørrelse, gyldigt indhold og kontrolsum er som før.
+
 ## 14. december – luk HTTP-forbindelsen ved genlæsning af tomme Pages-svar
 
 De afgrænsede genlæsninger beder Pages om at lukke forbindelsen efter svaret, så næste genforsøg kan komme videre fra en forbindelse, der lige har leveret en tom fil. Det ændrer ingen valideringskrav eller antallet af genforsøg.
