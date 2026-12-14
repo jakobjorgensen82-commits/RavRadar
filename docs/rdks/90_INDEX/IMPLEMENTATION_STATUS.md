@@ -12,6 +12,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
 
+## 14. december — modstridende statuslister før råcacheoprydning
+
+#523 stoppede før DMI, fordi flere opslag af GitHubs aktive kørsler gav en modstridende oversigt. Der blev ikke fjernet nogen råkopi. Genforsøg #524 brugte samme kode og kom frem til DMI efter verificeret oprydning. Kontojobbet ventede samtidig med det første forsøg. Loggen identificerede ikke den modstridende liste. Kandidaten logger listens status og ved uens optælling antallet af angivne og returnerede kørsler. Hvis første aflæsning stadig har uens statuslister efter genlæsning, og anden aflæsning er komplet med samme lagerliste, bruger kandidaten én ekstra frisk aflæsning. Før sletning skal de sidste to komplette aflæsninger være enige om både lageret og beskyttede kopier. Ved en mulig aktiv læser, ugyldige oplysninger eller fortsat modstrid stopper kontrollen. [Stoppet i #523](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49333624423) · [Automatisk genforsøg #524](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49337408831)
+
 ## 14. december — kortets første programfiler kan genoprettes
 
 En frisk offentlig Chromium på mobil størrelse stod stadig på indlæsning efter 24 sekunder. Både lagerbeskyttelse og kortfanernes tekster gav HTTP 200 med nul bytes. Kandidaten starter de samme otte modulopslag sideløbende fra bootstrap og kan registrere den forventede service worker direkte, hvis et tidligt opslag svigter. Seks kendte offentlige filer genlæses fra den samme SHA-256-bundne reserve. Efter et tomt svar kan service workeren også prøve to tilsvarende adresser til andre afgrænsede JavaScript-filer på samme origin, med samme filsti efter afkodning og samme query. De oprindelige programadresser, modelbinding, data og CSP bevares. Offentlig udgivelse og fysisk mobilkontrol udestår.
