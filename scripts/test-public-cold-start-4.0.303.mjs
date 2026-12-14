@@ -131,6 +131,10 @@ assert.equal(startupCacheParams.get('top20-zone-day'), '20261201');
 assert.equal(startupCacheParams.get('own-trip-export'), '20261203');
 assert.equal(startupCacheParams.get('account-auth-submit'), '20261203');
 assert.equal(startupCacheParams.get('trip-feedback'), '20261204');
+const landingTag = '&landing=parallel-20261214';
+assert.equal(startupCacheParams.get('landing'), 'parallel-20261214');
+const landingDataAsset = app.match(/from "(\.\/js\/services\/data-service\.js\?[^\"]+)"/)?.[1];
+assert.ok(landingDataAsset?.endsWith(landingTag));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
@@ -277,6 +281,7 @@ const previousDeliveredAssets = [
   [previousStatisticsConfirmationSuffix, 'previous-statistics-confirmation'],
   [suffix.replace(accountAuthSubmitTag + tripFeedbackTag, ''), 'previous-account-auth-submit'],
   [suffix.replace(tripFeedbackTag, ''), 'previous-trip-feedback'],
+  [suffix.replace(landingTag, ''), 'previous-landing-startup'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
@@ -361,6 +366,17 @@ for (const file of ['bootstrap.js', 'app.js']) {
     'The exact new UI asset must be reusable from its own cache key.');
 }
 assert.ok(precached.includes(zonePanel));
+assert.ok(precached.includes(landingDataAsset));
+const landingDataUrl = new URL(landingDataAsset, origin).href;
+const previousLandingDataUrl = landingDataUrl.replace(landingTag, '');
+cached.set(previousLandingDataUrl, new Response('previous-landing-data'));
+for (let pass = 0; pass < 2; pass++) {
+  let response;
+  handlers.get('fetch')({request:{method:'GET',mode:'cors',url:landingDataUrl},respondWith:value => {response=value;}});
+  assert.equal(await (await response).text(), `new:${landingDataUrl}`);
+}
+assert.equal(fetched.filter(url => url === landingDataUrl).length, 1);
+assert.equal(await cached.get(previousLandingDataUrl).clone().text(), 'previous-landing-data');
 const previousZonePanelUrl = new URL(previousZonePanel, origin).href;
 const zonePanelUrl = new URL(zonePanel, origin).href;
 cached.set(previousZonePanelUrl, new Response('previous-zone-panel'));
@@ -449,7 +465,7 @@ for (const [url, oldSuffix] of tripAssets) {
   }
   assert.equal(await cached.get(oldUrl).clone().text(), 'previous-trip-module');
 }
-const startupRequests = [canonicalObservation, `${origin}/bootstrap.js${suffix}`, `${origin}/app.js${suffix}`, zonePanelUrl, ...assistantModuleUrls,
+const startupRequests = [canonicalObservation, `${origin}/bootstrap.js${suffix}`, `${origin}/app.js${suffix}`, landingDataUrl, zonePanelUrl, ...assistantModuleUrls,
   ...tripAssets.map(([url]) => url.href)];
 assert.deepEqual(fetched, startupRequests);
 

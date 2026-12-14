@@ -1,3 +1,7 @@
+## 14. december – kortere ventetid på kystforsiden
+
+Forsiden henter den valgte korttime, mens startpakken og zoneregistrene hentes. Kortet viser først den nye time, når fil, registre og prognosegrundlag er kontrolleret. Senere timer hentes fortsat, når de bliver valgt.
+
 ## 14. december – sidste genlæsning med en frisk Pages-forespørgsel
 
 Hvis både den normale og den ukomprimerede læsning af en påkrævet fil giver et tomt HTTP 200-svar, læses samme fil én sidste gang uden HTTP-komprimering og med en ny forespørgselsværdi. De samme krav til filens indhold gælder.

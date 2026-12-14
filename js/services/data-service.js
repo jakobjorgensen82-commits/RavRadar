@@ -1293,34 +1293,52 @@ export function mapForecastTimeline({ manifest, conditions } = {}) {
 }
 
 
-async function readCompactMapHour(manifest, descriptor, entry, conditions) {
+async function fetchCompactMapHourBytes(url, bytes) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(url, { cache: 'force-cache', signal: controller.signal });
+    if (!response.ok) throw new Error('MAP_HOUR_RESPONSE');
+    return await readExactDeliveryResponse(response, bytes, 'MAP_HOUR');
+  } finally { clearTimeout(timeout); }
+}
+
+async function readCompactMapHour(manifest, descriptor, entry, parts) {
   const url = contentAddressedUrl('./data/live/' + descriptor.path.slice(2), manifest.datasetId, descriptor.sha256);
   const key = url + '|map-hour-plain-v2';
-  const scope = { zoneIds: Object.keys(manifest.detailDelivery.zones),
-    partZones: Object.fromEntries(Object.entries(conditions.coastalParts?.parts ?? {}).map(([id, part]) => [id, part.zoneId])),
-    sameModelBinding: sameRavScoreModelBinding, scoreRating };
-  if (Object.keys(scope.partZones).length !== manifest.coastalPartCount) throw new Error('MAP_HOUR_PART_REGISTRY');
-  const binding = { descriptor, manifest, entry, scope };
+  const bind = registry => {
+    const partZones = Object.fromEntries(Object.entries(registry ?? {}).map(([id, part]) => [id, part.zoneId]));
+    if (Object.keys(partZones).length !== manifest.coastalPartCount) throw new Error('MAP_HOUR_PART_REGISTRY');
+    const scope = { zoneIds: Object.keys(manifest.detailDelivery.zones), partZones,
+      sameModelBinding: sameRavScoreModelBinding, scoreRating };
+    return { descriptor, manifest, entry, scope };
+  };
+  // The landing caller may still be verifying its registry. Start reading the
+  // exact manifest-bound bytes now, then parse only with a verified registry.
+  const binding = parts instanceof Promise ? parts.then(bind) : bind(parts);
   const cached = memory.get(key);
-  if (cached) return assertMapHour(cached.value, binding);
-  let pending = inFlight.get(key);
-  if (!pending) {
-    pending = (async () => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-      try {
-        const response = await fetch(url, { cache: 'force-cache', signal: controller.signal });
-        if (!response.ok) throw new Error('MAP_HOUR_RESPONSE');
-        const bytes = await readExactDeliveryResponse(response, descriptor.bytes, 'MAP_HOUR');
-        const value = await readMapHour(bytes, binding);
-        memory.remember(key, { bytes: bytes.length, value });
-        return value;
-      } finally { clearTimeout(timeout); }
-    })();
-    inFlight.set(key, pending);
+  if (cached) return assertMapHour(cached.value, await binding);
+  let request = inFlight.get(key);
+  if (!request) {
+    request = { bytes: fetchCompactMapHourBytes(url, descriptor.bytes), users: 0, parsed: null };
+    inFlight.set(key, request);
   }
-  try { return assertMapHour(await pending, binding); }
-  finally { if (inFlight.get(key) === pending) inFlight.delete(key); }
+  request.users++;
+  try {
+    const [verifiedBinding, bytes] = await Promise.all([binding, request.bytes]);
+    request.parsed ??= readMapHour(bytes, verifiedBinding).then(value => {
+      memory.remember(key, { bytes: bytes.length, value });
+      return value;
+    });
+    return assertMapHour(await request.parsed, verifiedBinding);
+  } finally {
+    request.users--;
+    if (request.users === 0) {
+      // A caller whose registry failed must not remove a still-active GET.
+      const remove = () => { if (!request.users && inFlight.get(key) === request) inFlight.delete(key); };
+      void request.bytes.then(remove, remove);
+    }
+  }
 }
 
 
@@ -1395,11 +1413,14 @@ export async function loadPublicLandingView({ manifest = null, now } = {}) {
   if (manifest.detailDelivery?.mapHoursLandingSchema !== 1) return null;
   const availability = selectPublicRuntimeAvailability(manifest, { now: now === undefined ? Date.now() : now, modelBinding: ravScoreModelBinding() });
   const time = availability.selectedReferenceAt;
-  const [startup, zones] = await Promise.all([loadManifestBoundStartup(manifest), loadZones({ manifest })]);
-  const parts = landingParts(zones);
+  const startupRequest = loadManifestBoundStartup(manifest);
+  const zonesRequest = loadZones({ manifest });
+  const partsRequest = zonesRequest.then(landingParts);
   const entry = { ...manifest.detailDelivery.hours[time], kind: 'hour', key: time };
   const descriptor = manifest.detailDelivery.mapHours[time];
-  const compact = await readCompactMapHour(manifest, descriptor, entry, { coastalParts: { parts } });
+  const [startup, zones, parts, compact] = await Promise.all([
+    startupRequest, zonesRequest, partsRequest, readCompactMapHour(manifest, descriptor, entry, partsRequest),
+  ]);
   assertCompactLandingRankings(compact, manifest);
   const latest = selectPublicRuntimeAvailability(manifest, { now: now === undefined ? Date.now() : now, modelBinding: ravScoreModelBinding() });
   if (latest.selectedReferenceAt !== time) throw new Error("MAP_HOUR_LANDING_EXPIRED");
@@ -1453,7 +1474,7 @@ export async function loadPublicLandingForecastHour({ manifest, view, time } = {
   if (time === view.time) return { generation: view.generation, time };
   const parts = landingParts(view.zones);
   const entry = { ...manifest.detailDelivery.hours[time], key: time, kind: 'hour' };
-  const compact = await readCompactMapHour(manifest, manifest.detailDelivery.mapHours[time], entry, { coastalParts: { parts } });
+  const compact = await readCompactMapHour(manifest, manifest.detailDelivery.mapHours[time], entry, parts);
   publicLandingTimeline({ manifest, view });
   return { generation: view.generation, time, compact,
     conditions: { coastalParts: arrowInputs(compact, Object.fromEntries(Object.entries(parts).map(([id, part]) => [id, part.zoneId]))),
@@ -1501,7 +1522,7 @@ export async function loadMapForecastHour({ manifest, conditions, time } = {}) {
   const compactDescriptor = manifest.detailDelivery.mapHours?.[time];
   if (compactDescriptor) {
     const originalEntry = { ...manifest.detailDelivery.hours[time], key: time, kind: 'hour' };
-    const compact = await readCompactMapHour(manifest, compactDescriptor, originalEntry, conditions);
+    const compact = await readCompactMapHour(manifest, compactDescriptor, originalEntry, conditions.coastalParts?.parts);
     const currentAvailability = selectPublicRuntimeAvailability(manifest, { modelBinding: ravScoreModelBinding() });
     if (time < currentAvailability.selectedReferenceAt) throw new Error('MAP_FORECAST_EXACT_HOUR_EXPIRED');
     const partZones = Object.fromEntries(Object.entries(conditions.coastalParts.parts).map(([id, part]) => [id, part.zoneId]));

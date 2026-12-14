@@ -12,6 +12,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.
 
+## 14. december – kystkortets første time hentes sideløbende med startpakken
+
+Den afgrænsede kandidat læser samme første kortfil og de samme tre startfiler som før. Den fjerner ventetiden mellem deres netkald og bevarer kontrollen af byteantal, SHA-256, kystdelregister, datageneration og gyldig time. Den lokale kortprøve holder startfilerne tilbage og viser, at én delt kortfil læses imens, uden at visningen bliver frigivet. Offentlig udgivelse og måling af indlæsningstid afventer.
+
 ## 14. december – særskilt indgang til grundbogen
 
 Linket til grundbogen er placeret i en selvstændig boks lige over »Sådan læses RavScore« på kystforsiden. Den nye placering leveres med en særskilt cacheadresse for forsidesidens typografi. Udgivelse og offentlig kontrol afventer.
