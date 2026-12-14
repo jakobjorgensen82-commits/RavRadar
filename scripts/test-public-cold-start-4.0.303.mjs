@@ -700,8 +700,9 @@ assert.ok(!worker.slice(worker.indexOf('const STATIC'),worker.indexOf("self.addE
   'The large mask must not be added to service-worker installation prefetch.');
 
 const boundRegistry = `/data/zones.geojson?dataset=rr-20261214183454-210&sha=${maskSha}`;
-for (const [pathname, mode] of [
+for (const [pathname, mode, requestedCache] of [
   [boundRegistry, 'force-cache'],
+  [boundRegistry, 'reload', 'reload'],
   ['/data/zones.geojson?dataset=rr-20261214183454-210&sha=invalid', 'no-store'],
   ['/data/zones.geojson?sha=' + maskSha, 'no-store'],
   ['/data/zones.geojson', 'no-store'],
@@ -709,7 +710,7 @@ for (const [pathname, mode] of [
 ]) {
   const url = origin + pathname;
   let response;
-  handlers.get('fetch')({request:{method:'GET',mode:'cors',url},respondWith:value=>{response=value;}});
+  handlers.get('fetch')({request:{method:'GET',mode:'cors',url,cache:requestedCache},respondWith:value=>{response=value;}});
   assert.equal(await (await response).text(), `new:${url}`);
   assert.equal(fetchModes.get(url),mode);
   if (mode === 'force-cache') assert.equal(cached.has(url),false,'The checked registry uses the browser cache without adding a worker cache copy.');

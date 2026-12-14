@@ -199,7 +199,11 @@ self.addEventListener('fetch',event=>{
   // Immutable display-only coast evidence: exact content key, no background
   // refetch or installation prefetch. The map still verifies its pinned SHA.
   if(url.pathname.endsWith('/data/map/current-arrow-land-mask.json')&&/^[a-f0-9]{64}$/.test(url.searchParams.get('sha256')||'')){event.respondWith(cacheFirst(event.request));return;}
-  if(url.pathname.endsWith('/data/zones.geojson')&&isContentAddressedLiveData(url)){event.respondWith(liveData(event.request));return;}
+  if (url.pathname.endsWith('/data/zones.geojson') && isContentAddressedLiveData(url)) {
+    const request = event.request;
+    event.respondWith(request.cache === 'reload' ? fetch(request, { cache: 'reload' }) : liveData(request));
+    return;
+  }
   if(url.pathname.endsWith('/version.json')||url.pathname.includes('/data/diagnostics/')||url.pathname.endsWith('/data/zones.geojson')||url.pathname.endsWith('/data/zone-plan.json')){event.respondWith(networkFirst(event.request));return;}
   const versioned=url.searchParams.get('v')===APP_VERSION;
   if (event.request.destination === 'script' && !event.request.headers.has('range')) {

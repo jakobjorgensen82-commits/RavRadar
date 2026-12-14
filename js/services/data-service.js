@@ -1010,13 +1010,14 @@ export async function loadZones({ manifest = null } = {}) {
     || contentAddressedCache(zonesUrl) !== 'force-cache') {
     throw new Error('Zoneregisteret eller kystdelspakken mangler en content-addressed dataset- og hashbinding.');
   }
+  const readZoneRegistry = cache => fetchJson(zonesUrl, {
+    ttlMs: 2 * 60 * 1000,
+    cache,
+    expectedSha256: manifest.zoneRegistrySha256,
+    expectedBytes: manifest.zoneRegistryBytes,
+  });
   const [zoneRegistryDocument, coastalParts] = await Promise.all([
-    fetchJson(zonesUrl, {
-      ttlMs: 2 * 60 * 1000,
-      cache: contentAddressedCache(zonesUrl),
-      expectedSha256: manifest.zoneRegistrySha256,
-      expectedBytes: manifest.zoneRegistryBytes,
-    }),
+    readZoneRegistry('force-cache').catch(() => readZoneRegistry('reload')),
     fetchJson(coastalUrl, {
       ttlMs: 2 * 60 * 1000,
       cache: contentAddressedCache(coastalUrl),

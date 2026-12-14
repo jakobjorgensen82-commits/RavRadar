@@ -114,7 +114,7 @@ export async function checkPublicReaderBridge() {
       return () => calls;
     };
     const { loadConditionDetails, loadPublicForecastShareSelection,
-      loadCompactPublicForecastShareSelection } = await import(pathToFileURL(sourcePath).href);
+      loadCompactPublicForecastShareSelection, loadZones } = await import(pathToFileURL(sourcePath).href);
     const { ravScoreModelBinding } = await import(pathToFileURL(path.join(scratch, 'js/core/ravscore-model-contract.js')).href);
     const { ravScoreVerifiedEvidenceTrust } = await import(pathToFileURL(path.join(scratch, 'js/core/ravscore-evidence-trust-contract.js')).href);
     const runtime = await import(pathToFileURL(path.join(scratch, 'js/core/ravscore-public-runtime-contract.js')).href);
@@ -183,6 +183,33 @@ export async function checkPublicReaderBridge() {
         hours: Object.fromEntries(times.map(time => [time, placeholder('hour:' + time)])),
         zones: Object.fromEntries(ids.map(id => [id, placeholder('zone:' + id)])) },
     };
+    {
+      const coast = outer({ schemaVersion: 2, enabled: true, zoneCount: 210, partCount: 673,
+        zones: Object.fromEntries(ids.map(id => [id, parts.filter(part => part.zoneId === id)
+          .map(part => ({ partId: part.id, sourceZoneId: id }))])),
+      });
+      const manifest = { ...baseManifest, coastalPartsSha256: coast.expectedSha256, coastalPartsBytes: coast.expectedBytes };
+      const registryUrl = './data/zones.geojson?dataset=' + manifest.datasetId + '&sha=' + manifest.zoneRegistrySha256;
+      const coastalUrl = './data/live/coastal-parts-v2.json?dataset=' + manifest.datasetId + '&sha=' + manifest.coastalPartsSha256;
+      for (const reloadBody of [registryBody.text, registryBody.text.replace('Synthetic Z000', 'Synthetic Z999')]) {
+        bridgeMemory.clear();
+        const modes = [];
+        globalThis.fetch = async (url, { cache }) => {
+          if (url === coastalUrl) return new Response(coast.text);
+          assert.equal(url, registryUrl);
+          modes.push(cache);
+          return new Response(cache === 'reload' ? reloadBody : '');
+        };
+        if (reloadBody === registryBody.text) {
+          assert.equal((await loadZones({ manifest })).features.length, 210);
+          assert.equal((await loadZones({ manifest })).features.length, 210);
+        } else {
+          await assert.rejects(loadZones({ manifest }), /SHA-256/);
+        }
+        assert.deepEqual(modes, ['force-cache', 'reload']);
+        cases++;
+      }
+    }
     function documentFor(kind) {
       const selectedIds = kind === 'zone' ? [ids[0]] : ids;
       const selectedTimes = kind === 'hour' ? [selected] : times;
