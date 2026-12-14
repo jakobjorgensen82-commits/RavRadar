@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createOrdinaryPagesBaselineReaders } from './pages-cancelled-replay-continuity.mjs';
 import { createAutomaticPagesGithubReader, previousOrdinaryHadPagesFailure, readOrdinaryPagesEvidence,
   selectAutomaticCompletedPrivateRuntime } from './select-automatic-completed-private-runtime.mjs';
 import { parseOrdinaryPagesCancellation, readOrdinaryPagesCancellation } from './lib/ordinary-pages-cancellation.mjs';
@@ -221,6 +222,46 @@ test('a later completed Pages deploy takes precedence over an older failure', as
   };
   assert.equal(await previousOrdinaryHadPagesFailure(read, ordinaryContext), false);
   assert.equal(calls, 2);
+});
+
+test('ordinary Pages reentry rereads the same manifest only for empty responses', async t => {
+  const env = { SUPABASE_URL: 'https://fixture.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-only' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, env);
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected authenticated request'));
+  const manifest = { datasetId: 'published-forecast' };
+  const valid = JSON.stringify(manifest);
+  for (const { replies, validManifest } of [
+    { replies: [valid], validManifest: true },
+    { replies: ['', '', valid], validManifest: true },
+    { replies: ['{'], validManifest: false },
+    { replies: ['', '', '', ''], validManifest: false },
+  ]) {
+    const requests = [];
+    const { readPublic } = createOrdinaryPagesBaselineReaders({ fetchPublic: async (target, options) => {
+      const url = new URL(target);
+      assert.equal(url.origin, 'https://ravradar.dk');
+      assert.equal(decodeURIComponent(url.pathname), '/data/live/manifest.json');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers.Authorization, undefined);
+      assert(requests.length < replies.length);
+      const response = new Response(replies[requests.length]);
+      Object.defineProperty(response, 'url', { value: target });
+      requests.push({ target, signal: options.signal });
+      return response;
+    } });
+    if (validManifest) assert.deepEqual(await readPublic(runId), manifest);
+    else await assert.rejects(readPublic(runId));
+    assert.equal(requests.length, replies.length);
+    assert(requests.every(request => request.signal === requests[0].signal));
+    if (replies.length > 1) assert.notEqual(requests[2].target, requests[0].target);
+  }
 });
 
 test('ordinary Pages selection retries temporary metadata reads and fails closed on invalid evidence', async () => {

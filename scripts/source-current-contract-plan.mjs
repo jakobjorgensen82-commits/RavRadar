@@ -326,6 +326,7 @@ const PATH_AREAS=freeze({
     'scripts/check-pages-generation-order.mjs',
     'scripts/deploy-ordinary-pages-with-immediate-retry.mjs',
     'scripts/select-automatic-completed-private-runtime.mjs',
+    'scripts/pages-cancelled-replay-continuity.mjs',
     'scripts/github-pages-attempt-evidence.mjs',
     'scripts/protected-operational-reentry-evidence.mjs',
     'scripts/ravscore-operational-pages-recovery.mjs',

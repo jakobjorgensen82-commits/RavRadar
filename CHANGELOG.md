@@ -1,3 +1,7 @@
+## 14. december — læs det offentlige manifest ved automatisk genoptagelse
+
+Efter en bekræftet udgivelsesfejl kan genoptagelsen genlæse et tomt offentligt manifest inden for den eksisterende frist. Den kræver fortsat samme kontrolsum og samme gemte udgangspunkt.
+
 ## 14. december — genlæsning i den automatiske Pages-udgivelse
 
 Den planlagte vejrkørsel kan genlæse det offentlige manifest ved et tomt svar, også ved den sidste kontrol før udgivelse. Alle opslag deler den hidtidige tidsgrænse. Kontrollen kræver fortsat den forventede prognose.

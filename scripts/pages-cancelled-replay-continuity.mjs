@@ -7,7 +7,7 @@ import { publicDeliveryTransportEntries } from '../js/services/public-delivery-t
 import { comparePublicWeatherHours } from './check-public-weather-continuity.mjs';
 import { admitCompletedPrivateRuntime, completedRuntimeFailureCode, readCompletedPrivateRuntimePin } from './completed-private-runtime-admission.mjs';
 import { restoreProtectedRavScoreContinuationCheckpoint } from './protected-ravscore-continuation-checkpoint.mjs';
-import { readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
+import { fetchBoundedPublicManifest, readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
 import { classifyOrdinaryPagesContinuation } from './lib/ordinary-completed-pages-route.mjs';
 import { readPublicDeliveryJsonBytes, readPublicDeliveryJsonFile } from './lib/public-delivery-json-transport.mjs';
 import { createProtectedPrivateRuntimeClients } from './protected-private-production-runtime.mjs';
@@ -28,9 +28,8 @@ export function cancelledReplayAnchor({ head, consumerRunId, publicManifestSha25
   return sha256CanonicalJson({ head, consumerRunId, publicManifestSha256, activeSha256, pin });
 }
 
-async function exactPublicResponse(url, signal, fetchPublic, revalidate = false) {
-  const headers = revalidate ? { 'Cache-Control': 'no-cache' } : undefined;
-  const response = await fetchPublic(url, { redirect: 'error', signal, headers });
+async function exactPublicResponse(url, signal, fetchPublic) {
+  const response = await fetchPublic(url, { redirect: 'error', signal });
   assert(response.status === 200 && !response.redirected && response.url === url.href,
     'PAGES_REPLAY_PUBLIC_HTTP');
   return response;
@@ -43,8 +42,15 @@ export function createOrdinaryPagesBaselineReaders({ fetchPublic = fetch } = {})
     readPublic: async run => {
       const url = new URL('manifest.json', live);
       url.searchParams.set('pages-reentry', String(run));
-      const response = await exactPublicResponse(url, AbortSignal.timeout(15_000), fetchPublic, true);
-      return JSON.parse(await readBoundedPublicManifest(response, 512 * 1024));
+      const text = await fetchBoundedPublicManifest(url, {
+        fetchImpl: async (target, options) => {
+          const response = await fetchPublic(target, options);
+          assert.equal(response.url, target, 'PAGES_REPLAY_PUBLIC_HTTP');
+          return response;
+        },
+        signal: AbortSignal.timeout(15_000), maxBytes: 512 * 1024, observationKey: 'pages-reentry',
+      });
+      return JSON.parse(text);
     },
     readActive: async () => {
       const activation = RAVSCORE_OPERATIONAL_ACTIVATION_DOCUMENT_KEY;
