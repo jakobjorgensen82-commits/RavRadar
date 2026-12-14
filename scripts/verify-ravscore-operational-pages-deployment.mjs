@@ -241,7 +241,13 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
         const diagnostic = readBody
           ? `MAP_HOUR_PAGES_BODY_SIZE ${label}: expected ${expectedBytes}, read 0, encoding ${encoding}`
           : `Empty HTTP 200 response for ${label}`;
-        if (emptyReads === 3) throw new Error(diagnostic, { cause: emptyReadError });
+        if (emptyReads === 3) {
+          const error = new Error(diagnostic, { cause: emptyReadError });
+          if (response.status === 200 && response.redirected === false && response.headers.get('content-length') === '0'
+            && Number.isSafeInteger(expectedBytes) && expectedBytes > 0
+            && /^data\/live\/forecast\/[0-9a-f]{64}\.json$/.test(label)) historicForecastEmpty.add(error);
+          throw error;
+        }
         if (emptyReads === 0) {
           console.warn(`${diagnostic}. Retrying with Accept-Encoding: identity and Connection: close.`);
           request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity', connection: 'close' } };
@@ -691,23 +697,30 @@ async function verifyOnce({
   const exactDeliveryRead = strictPlain ? (await import('./lib/public-map-hour-pages.mjs')).readExactMapResponse : null;
   const expectedDelivery = [...deliveryEntries, ...mapHourEntries];
   let deliveryIndex = 0;
-  await Promise.all(Array.from({ length: Math.min(8, expectedDelivery.length) }, async () => {
-    while (deliveryIndex < expectedDelivery.length) {
+  let deliveryFailed = false;
+  const deliveryReads = await Promise.allSettled(Array.from({ length: Math.min(8, expectedDelivery.length) }, async () => {
+    while (!deliveryFailed && deliveryIndex < expectedDelivery.length) {
       const position = deliveryIndex++;
       const entry = expectedDelivery[position];
       const isCompact = position >= deliveryEntries.length;
       const relative = `data/live/${entry.path.replace(/^\.\//, '')}`;
       const readBody = isCompact ? entry.readResponse : exactDeliveryRead ? response => exactDeliveryRead(response, entry.bytes) : null;
-      const bytes = await fetchBytes(fetchImpl,
-        withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody, entry.bytes);
-      if (isCompact) {
-        await entry.read(bytes);
-        continue;
+      try {
+        const bytes = await fetchBytes(fetchImpl,
+          withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody, entry.bytes);
+        if (isCompact) await entry.read(bytes);
+        else {
+          const loaded = await readPublicDeliveryJsonBytes(bytes, entry, strictPlain);
+          assertPublicDeliveryDocument(loaded.value, manifest, entry);
+        }
+      } catch (error) {
+        deliveryFailed = true;
+        throw error;
       }
-      const loaded = await readPublicDeliveryJsonBytes(bytes, entry, strictPlain);
-      assertPublicDeliveryDocument(loaded.value, manifest, entry);
     }
   }));
+  const deliveryErrors = deliveryReads.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (deliveryErrors.length) throw deliveryErrors.find(error => !historicForecastEmpty.has(error)) ?? deliveryErrors[0];
 
   if (expectedPublicClosure.files.some(item => item.path === 'js/services/forecast-share-projection.js')) {
     // Shape alone does not qualify a historical binding. Check the sealed
@@ -815,6 +828,10 @@ async function verifyOnce({
     privatePayloadRead: false,
   });
 }
+
+// Other verification failures cannot admit a narrowly deferred historic read.
+const historicForecastEmpty = new WeakSet();
+export const isHistoricForecastEmpty = error => historicForecastEmpty.has(error);
 
 export async function verifyRavScoreOperationalPagesDeployment({
   baseUrl,

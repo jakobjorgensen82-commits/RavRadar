@@ -1,3 +1,7 @@
+## 14. december – ny vejrhentning ved en tom fil fra en tidligere kodeudgivelse
+
+Den planlagte vejrhentning kan fortsætte efter et tomt fildownload fra en tidligere kodeudgivelse, når dens afsluttede Pages-skrivning, uændrede prognose og gemte checkpoint er bekræftet. Den nye prognose følger de sædvanlige kontroller før og efter offentlig udgivelse.
+
 ## 14. december – genlæs tomme Pages-filer under en anden cacheadresse
 
 Efter to tomme svar kan Pages-kontrollen genlæse den samme fil via op til to tilsvarende URL-stier. Kun kodningen af filendelsen og forespørgslens observationsværdi ændres. Første læsning og kravene til filstørrelse, gyldigt indhold og kontrolsum er som før.

@@ -179,7 +179,7 @@ assert.throws(() => exactPagesAttemptStep([{ ...job('Deploy prepared Pages artif
   await assert.rejects(qualify({ rows: noReservation }), /PAGES_OWNER_REJECTED_CREATE_STEP_UNPROVED/);
 }
 
-const read = file => fs.readFile(`.github/workflows/${file}.yml`, 'utf8');
+const read = async file => (await fs.readFile(`.github/workflows/${file}.yml`, 'utf8')).replace(/\r\n/g, '\n');
 function assertSourceReviewRead(source, job) {
   let scope = source, indent = 0;
   if (job) {
@@ -258,6 +258,10 @@ const recovery = await read('reusable-operational-reentry');
         { RECOVERY_ACTION: 'COMPLETED_PRE_ACTIVATION', PHASE_COMPLETE_RESULT: 'success' }, 'false'],
       ['failed terminal proof for the prior phase closes nothing',
         { RECOVERY_ACTION: 'COMPLETED_PRE_ACTIVATION', PHASE_COMPLETE_RESULT: 'failure' }, null],
+      ['historic code-only read deferral admits fresh weather',
+        { RECOVERY_ACTION: 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED', HAS_PHASE: 'false' }, 'false'],
+      ['historic code-only read deferral is not a phase disposition',
+        { RECOVERY_ACTION: 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED' }, null],
     ];
     for (const [index, [name, values, deferred]] of cases.entries()) {
       const output = path.join(work, 'output-' + index).replace(/\\/g, '/');

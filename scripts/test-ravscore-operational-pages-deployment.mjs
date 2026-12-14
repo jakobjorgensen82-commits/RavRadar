@@ -3026,7 +3026,7 @@ function legacySchemaOnePointer(value, {
   let liveReadinessRow=readinessRoles?{document_key:'ravscore-integrated-cutover-readiness',version:40,payload:copy(liveReadiness)}:null;
   const write=async(directory,name,value)=>fs.writeFile(path.join(directory,name),
     typeof value==='string'?value:JSON.stringify(value));
-  const directoryFor = async (name,manifest,deploymentId) => {
+  const directoryFor = async (name,manifest,deploymentId,{measuredWarmup=false}={}) => {
     const directory=path.join(work,name);await fs.mkdir(directory);
     const [,runId,runAttempt]=deploymentId.match(/^pages-([1-9][0-9]*)-([1-9][0-9]*)$/);
     const seal={schemaVersion:'ravscore-operational-pages-artifact-seal-v1',repository,
@@ -3034,16 +3034,19 @@ function legacySchemaOnePointer(value, {
       artifactId:Number(runId)+1000,artifactName:'github-pages',artifactDigestSha256:'b'.repeat(64),artifactSizeBytes:12345,
       targetPublicManifestSha256:canonicalSha(manifest),targetImplementationClosureSha256:identity.implementationClosureSha256,
       targetModelBinding:implementation.binding,createdAt:'2026-08-29T12:05:00.000Z',privatePayloadIncluded:false};
+    const rollbackStatus=measuredWarmup?'BUILDING_MEASURED_ONLY':'READY';
     const runtimeAudit=publishedOrdinary?{schemaVersion:1,status:'passed',datasetId:manifest.datasetId,privatePayloadIncluded:false,
       model:{modelId:implementation.binding.modelId,stateSchemaVersion:implementation.binding.stateSchemaVersion,
         modelContractSha256:implementation.binding.modelContractSha256,modelBundleSha256:implementation.binding.modelBundleSha256},
       coverage:{expectedZoneCount:210,zoneCount:210,expectedPartCount:673,partCount:673},
-      history:{allCurrentScoresFullHistory:true,currentFullHistoryModeCount:420,currentHistoryIncompleteModeCount:0,currentUnavailableModeCount:0},
-      rollback:{status:'READY',activationReady:true,descriptorValid:true,generationReferenceBound:true,runtimePartCount:673,readyPartCount:673,reconstructedFromIntegratedState:false},
+      history:{allCurrentScoresFullHistory:!measuredWarmup,currentFullHistoryModeCount:measuredWarmup?414:420,
+        currentHistoryIncompleteModeCount:measuredWarmup?6:0,currentUnavailableModeCount:0},
+      rollback:{status:rollbackStatus,activationReady:!measuredWarmup,descriptorValid:true,generationReferenceBound:true,runtimePartCount:673,
+        readyPartCount:measuredWarmup?668:673,reconstructedFromIntegratedState:false},
       payload:{privacyContractPassed:true,publicStateOrEvidenceIncluded:false,publicRawVectorIncluded:false,publicUnapprovedCoordinateIncluded:false,publicShadowIncluded:false},
       errors:[],errorCounts:{}}:{datasetId:manifest.datasetId,privatePayloadIncluded:false};
     const d={schemaVersion:'ravscore-continuation-checkpoint-disposition-v1',sourceHead,datasetId:manifest.datasetId,
-      disposition:'READY_PUBLISHED',rollbackStatus:'READY',rollbackActivationReady:true,checkpointRequired:true,
+      disposition:measuredWarmup?'MEASURED_WARMUP_PUBLISHED':'READY_PUBLISHED',rollbackStatus,rollbackActivationReady:!measuredWarmup,checkpointRequired:true,
       runtimeAuditSha256:canonicalSha(runtimeAudit),privatePayloadIncluded:false};
     const handoff={schemaVersion:'ravscore-operational-deploy-handoff-v2',action:'integrated',sourceHead,
       centralVersion:30,legacySourceRequired:false,checkpointDisposition:d.disposition,
@@ -3264,7 +3267,97 @@ function legacySchemaOnePointer(value, {
           {publicImplementationClosureSha256:identity.implementationClosureSha256}));
         console.log('Normal default ordinary completion: sealed producer and live backend records from the same commit, full DB/Trip/Assistant checks, final row reread and strict no-CAS negatives passed.');
       }
-      if(readinessRolesOnly){await verifyDefaultReadinessMatrix();return;}
+      async function verifyHistoricCodeOnlyEmpty() {
+        runtime.rejectDatabase=false;
+        runtime.staleCheckpointMarker=false;
+        const codeDirectory=await directoryFor('historic-code-only',target.manifest,targetId,{measuredWarmup:true});
+        const manifestFile=await fs.readFile(path.join(codeDirectory,'manifest.json'));
+        const report={mode:'code-only-reuse',sourcePublicManifestCanonicalSha256:canonicalSha(target.manifest),
+          generatedPublicManifestSha256:sha256(manifestFile),savedProtectedRuntimeReused:false,
+          sourceDatasetId:target.manifest.datasetId,datasetId:target.manifest.datasetId,
+          productionReferenceAt:target.manifest.productionReferenceAt,zoneCount:210,coastalPartCount:673,
+          providerRequestsPerformed:false,weatherValuesChanged:false,scoresChanged:false,geometryChanged:false,
+          publicRuntimeAdvanced:false,privatePayloadIncluded:false};
+        await write(codeDirectory,'code-only-reuse.json',report);
+        const codeHandoff=JSON.parse(await fs.readFile(path.join(codeDirectory,'handoff.json'),'utf8'));
+        await write(codeDirectory,'handoff.json',{...codeHandoff,codeOnlyRepair:true,savedWeatherContinuation:false,
+          sourceRepairId:null,codeOnlyReuseReportSha256:sha256(JSON.stringify(report))});
+        const codeTarget=await p.buildProtectedOperationalEvidenceArchive({directory:codeDirectory,deploymentId:targetId,repository});
+        objects.set(codeTarget.descriptor.objectPath,Buffer.from(codeTarget.archive));
+        const emptyFile='/data/live/'+Object.values(target.manifest.detailDelivery.hours)[0].path.slice(2);
+        const previousClosure='c'.repeat(64);
+        const checkpoint={document_key:'ravscore-continuation-checkpoint',version:19,datasetId:target.manifest.datasetId,
+          reference:target.manifest.productionReferenceAt,modelBinding:implementation.binding,partCount:673,generation:'b'.repeat(64)};
+        const eventPath=path.join(work,'ordinary-deferral-event.json');
+        await write(work,'ordinary-deferral-event.json',{inputs:{}});
+        for (const mode of ['empty','corrupt','foreign-checkpoint','wrong-caller','unverified-post']) {
+          row={...copy(saved.row),payload:{...copy(saved.row.payload),pagesWrite:{...copy(saved.row.payload.pagesWrite),target:codeTarget.descriptor}}};
+          central=copy(saved.central);profileRow=copy(saved.profile);
+          Object.assign(central.payload,{datasetId:target.manifest.datasetId,productionReferenceAt:target.manifest.productionReferenceAt,
+            publicManifestSha256:canonicalSha(target.manifest),sourcePublicManifestSha256:canonicalSha(target.manifest),requestedPublicManifestSha256:canonicalSha(target.manifest),
+            sourceImplementationClosureSha256:previousClosure,requestedImplementationClosureSha256:previousClosure});
+          liveReadinessRow={document_key:'ravscore-integrated-cutover-readiness',version:40,payload:copy(liveReadiness)};
+          const original={row:copy(row),central:copy(central),profile:copy(profileRow),writes:writes.length};
+          const pathName=mode==='wrong-caller'?'resume-operational-checkpoint':'run-current-weather-once';
+          const testEnv={...env,GITHUB_EVENT_PATH:eventPath,GITHUB_WORKFLOW_REF:repository+'/.github/workflows/'+pathName+'.yml@refs/heads/main'};
+          const readDocument=(suffix,options={})=>{
+            assert.equal(options.method??'GET','GET','historical deferral may only read durable state');
+            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) return [mode==='foreign-checkpoint'
+              ?{...checkpoint,datasetId:'rr-foreign-210'}:copy(checkpoint)];
+            return request(suffix,options);
+          };
+          const readTransport=async(input,options={})=>{
+            const parsed=new URL(input);
+            if(parsed.origin==='https://project.example')return runtime.fetchImpl(input,options);
+            assert.equal(options.method??'GET','GET','historical deferral does not deploy');
+            if(parsed.origin==='https://ravradar.dk'){
+              if(decodeURIComponent(parsed.pathname)===emptyFile){
+                if(mode==='corrupt')return new Response('bad',{status:200,headers:{'content-length':'3'}});
+                return new Response(new Uint8Array(0),{status:200,headers:{'content-length':'0'}});
+              }
+              return publicFetch(input,options);
+            }
+            assert.equal(parsed.origin,'https://api.github.com');
+            if(parsed.pathname.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:executorHead}});
+            if(/\/actions\/runs\/51004(?:\/|$)/.test(parsed.pathname))return Response.json({id:51004,run_attempt:1,
+              head_sha:executorHead,head_branch:'main',path:'.github/workflows/'+pathName+'.yml',repository:{full_name:repository},
+              status:'in_progress',event:'workflow_dispatch'});
+            const prior={id:51003,run_attempt:1,head_sha:sourceHead,head_branch:'main',path:'.github/workflows/deploy-code-only-repair.yml',
+              repository:{full_name:repository},status:'completed',event:'workflow_dispatch',conclusion:'failure',updated_at:'2026-08-29T12:08:00Z'};
+            const jobs=['Deploy verified code-only artifact / Deploy prepared Pages artifact',
+              'Finish an interrupted generation before new work / resume-pre-activation-pages',
+              'Redeploy only a helper-proven exact sealed Pages target'].map((name,index)=>({id:510030+index,run_id:51003,run_attempt:1,
+                head_sha:sourceHead,name,status:'completed',conclusion:'skipped'}));
+            Object.assign(jobs[0],{conclusion:'failure',steps:[{name:'Deploy to GitHub Pages',number:30,status:'completed',
+              conclusion:mode==='unverified-post'?'failure':'success',completed_at:'2026-08-29T12:07:00Z'}]});
+            return Response.json(parsed.pathname.endsWith('/jobs')?{total_count:3,jobs}:prior);
+          };
+          let casAttempts=0;
+          const attempt=p.completePublishedOrdinaryPreActivationTarget({...common,request:readDocument,sourceHead:executorHead,env:testEnv,
+            fetchImpl:readTransport,atomicRequest:()=>{
+              casAttempts++;
+              assert.fail('deferred read must not attempt CAS');
+            },checkSource:async()=>{}});
+          if(mode==='empty')assert.deepEqual(await attempt,{completed:false,reason:'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED',privatePayloadIncluded:false});
+          else {
+            const reasons={
+              corrupt:/Public delivery hash mismatch\./,
+              'foreign-checkpoint':/checkpoint metadata differs from the saved dataset/,
+              'wrong-caller':/Empty HTTP 200 response for data\/live\/forecast\/[0-9a-f]{64}\.json/,
+              'unverified-post':/PAGES_OWNER_WRITE_CLOSURE_UNKNOWN/,
+            };
+            await assert.rejects(attempt,reasons[mode],mode);
+          }
+          assert.equal(casAttempts,0,mode);
+          assert.deepEqual({row,central,profile:profileRow,writes:writes.length},original);
+        }
+        console.log('Historic code-only empty forecast read: default fresh caller, exact prior writer, immutable handoff, unchanged checkpoint/readiness and zero CAS: passed.');
+      }
+      if(readinessRolesOnly){
+        await verifyDefaultReadinessMatrix();
+        await verifyHistoricCodeOnlyEmpty();
+        return;
+      }
       const completed=await invoke({lostReply:true,defaultReadiness:readinessRoles});initialDefaultCompletion=completed;assert.equal(completed.completed,true);assert.equal(atomicWrites,1);
       assert.equal(central.payload.sourceHead,sourceHead,'immutable producer identity is preserved');
       assert.equal(central.payload.deploymentId,targetId);assert.equal(central.payload.datasetId,target.manifest.datasetId);
@@ -3293,6 +3386,7 @@ function legacySchemaOnePointer(value, {
         for(const[name,bytes]of saved.objects)assert.deepEqual(objects.get(name),bytes);
         assert.deepEqual(removed,saved.removed,'completion cannot remove objects after legitimate publisher rotation');
         await verifyDefaultReadinessMatrix();
+        await verifyHistoricCodeOnlyEmpty();
         console.log('Normal pagesWrite-only completion: exact central source version, pinned target beyond current/previous, fresh proof/CAS, idempotence and strict negatives passed.');
         return;
       }
