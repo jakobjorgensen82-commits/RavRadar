@@ -1,3 +1,7 @@
+## 14. december — udgiv kode med den gemte prognose efter tomme Pages-svar
+
+Ved en dokumenteret tom komprimeret prognosefil kan ejeren bruge den forseglede udgivelsespakke igen. Kodeudgivelsen giver de komprimerede filer nye adresser og kontrollerer, at den udpakkede prognose er identisk. Den offentliggjorte pakke skal fortsat bestå sin egen kontrol, før den bliver registreret som gennemført.
+
 ## 14. december — ejeren kan starte vejrhentning ved ledig drift
 
 Vejrvagten kan starte en ordinær vejrkørsel på ejerens anmodning, også uden for cronens automatiske startvindue. Den kontrollerer kilden og igangværende kørsler igen før bestillingen. Usikkert udfald af en tidligere bestilling i samme tidsinterval stopper et nyt forsøg.

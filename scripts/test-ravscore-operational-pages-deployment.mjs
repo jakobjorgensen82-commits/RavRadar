@@ -3415,7 +3415,7 @@ function legacySchemaOnePointer(value, {
           const sameManifest = mode === 'owner-code-only';
           const manifest = sameManifest ? beforeManifest : packedManifest('replacement');
           if (mode === 'changed-logical-data') Object.values(manifest.detailDelivery.hours)[12].rawSha256 = 'f'.repeat(64);
-          const targetDirectory = await directoryFor('packed-target-' + mode, manifest, targetId, { measuredWarmup: true });
+          const targetDirectory = await directoryFor('packed-target-' + mode, manifest, targetId, { measuredWarmup: mode !== 'repacked' });
           const targetBytes = await fs.readFile(path.join(targetDirectory, 'manifest.json'));
           const report = {
             mode: 'code-only-reuse', sourcePublicManifestCanonicalSha256: beforeHash,

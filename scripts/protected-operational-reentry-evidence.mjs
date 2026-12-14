@@ -2029,7 +2029,7 @@ async function assertUnchangedCodeOnlyHandoff({ files, handoff, target, current,
     sourceHead: target.sourceHead,
     checkpointOutcomes: {build: handoff.checkpointBuildOutcome, save: handoff.checkpointSaveOutcome, publish: handoff.checkpointPublishOutcome},
   });
-  if (disposition.disposition !== 'MEASURED_WARMUP_PUBLISHED' || disposition.checkpointRequired !== true
+  if (!['MEASURED_WARMUP_PUBLISHED', 'READY_PUBLISHED'].includes(disposition.disposition) || disposition.checkpointRequired !== true
     || handoff.checkpointDisposition !== disposition.disposition
     || handoff.checkpointDispositionSha256 !== disposition.bindingSha256 || handoff.checkpointDatasetId !== disposition.datasetId
     || handoff.checkpointRuntimeAuditSha256 !== disposition.runtimeAuditSha256) {

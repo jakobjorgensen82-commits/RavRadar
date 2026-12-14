@@ -43,3 +43,11 @@ Den konkrete lokale 588-kaldermålprøve består med 39 tilfælde uden fejl elle
 - Vejrrettelser installeres først og bevises derefter i den næste normale vejrkørsel.
 - Den senest gyldige offentlige tilstand forbliver synlig, indtil en ny atomisk vejrproduktion er fuldført.
 - Kode-only betyder ikke kontrolfrit: konkret dataintegritet, private data, modelbinding, artifact og deploy forbliver beskyttet.
+
+## Tillæg 14. december 2026 — genbrug af gemt vejr efter en tom komprimeret fil
+
+En kodeudgivelse kan fortsætte fra den allerede forseglede aktive prognose, når Pages har afsluttet den tidligere skrivning, og den offentlige kontrol stadig finder en tom komprimeret prognosefil. Det kræver ejerens almindelige kodebestilling på `main` og et verificeret gemt checkpoint for den samme prognose. Genpakning bruger den forseglede udgivelse og ændrer kun de fysiske adresser for komprimerede timefiler og bulkarkivet. Kontrolsummerne af de udpakkede data og resten af manifestet skal stemme.
+
+Hvis Pages har taget imod den genpakkede udgivelse, og genlæsningen stadig fejler, kan den næste almindelige vejrhentning fortsætte efter bevis for samme prognose, præcis skriver og stabilt checkpoint. Den aktive forseglede udgivelse beholdes, og den næste udgivelse gemmer beviset for den faktisk viste forgænger. Beviset aflæses igen før skrivning. Ukendt udfald af et Pages-kald eller andre ændringer af den offentlige prognose afvises fortsat. Oprydning og afsluttende offentlig verifikation følger den eksisterende udgivelsesvej.
+
+Den lokale prøve omfatter ejerstart, tomt bulkarkiv, afvisning af ændrede prognosebytes og genlæsning af skriveadgangen før næste udgivelse. GitHub-kvalifikation og offentlig virkning afventer.
