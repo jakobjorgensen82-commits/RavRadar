@@ -1105,11 +1105,18 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     const firstSharePath='/data/live/'+first.entry.path.slice(2);
     const readWithArchive = files => {
       const read = mockFetch(files);
-      return (input, options) => new URL(input).pathname === archivePath
-        ? new Response(archive) : read(input, options);
+      return (input, options) => {
+        const pathname = new URL(input).pathname;
+        if (pathname === archivePath) return new Response(archive);
+        if (pathname.startsWith('/data/live/share/') && files.has(pathname)) {
+          return new Response(files.get(pathname));
+        }
+        return read(input, options);
+      };
     };
     const read=readWithArchive(files);
     const archiveRequests = [];
+    const projectionRequests = [];
     const emptyBody = () => new Response(new Uint8Array(0), { headers: { 'content-length': '0' } });
     let shareReads=0;
     const result=await verifyRavScoreOperationalPagesDeployment({...common,retryDelayMs:0,fetchImpl:async(input,options)=>{
@@ -1121,11 +1128,17 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
       if(url.pathname===firstSharePath){
         shareReads++;
         if(!url.searchParams.get('ravscore-observation').endsWith('-retry'))return new Response(null,{status:503});
+        projectionRequests.push({ url: input, encoding: options.headers['accept-encoding'] });
+        if (projectionRequests.length === 1) return emptyBody();
       }
       return read(input,options);
     }});
     assert.equal(result.status,'passed');assert.deepEqual(result.modelBinding,binding);
-    assert.equal(shareReads,4,'three HTTP 503 responses on one share file recover without another Pages deploy');
+    assert.equal(shareReads,5,'transient HTTP errors and a subsequent empty 200 recover without another Pages deploy');
+    assert.deepEqual(projectionRequests, [
+      { url: projectionRequests[0].url, encoding: undefined },
+      { url: projectionRequests[0].url, encoding: 'identity' },
+    ]);
     assert.deepEqual(archiveRequests, [
       { url: archiveRequests[0].url, encoding: undefined },
       { url: archiveRequests[0].url, encoding: 'identity' },
@@ -1160,7 +1173,11 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     const descriptorPath='/data/live/forecast-share.json';
     await mutate('descriptor manifest mismatch',m=>{const d=structuredClone(shared.descriptor);d.manifestSha256='0'.repeat(64);m.set(descriptorPath,jsonBytes(d));},/FORECAST_SHARE_DESCRIPTOR_BINDING/);
     await mutate('descriptor model mismatch',m=>{const d=structuredClone(shared.descriptor);d.modelBinding={...binding,modelBundleSha256:'0'.repeat(64)};m.set(descriptorPath,jsonBytes(d));},/FORECAST_SHARE_PROJECTION_GENERATION/);
-    await mutate('payload byte mismatch',m=>m.set('/data/live/'+first.entry.path.slice(2),Buffer.from(first.bytes.toString()+' ')),/projection digest mismatch/);
+    await mutate('same-size payload digest mismatch', files => {
+      const changed = Buffer.from(first.bytes);
+      changed[0] ^= 1;
+      files.set(firstSharePath, changed);
+    }, /projection digest mismatch: data\/live\/share\//);
     const coherent=change=>m=>{const payload=structuredClone(first.payload);change(payload);const bytes=jsonBytes(payload),hash=sha256(bytes),d=structuredClone(shared.descriptor);
       d.zones[0]={id:first.entry.id,path:'./share/'+hash+'.json',sha256:hash,bytes:bytes.length};m.delete('/data/live/'+first.entry.path.slice(2));
       m.set('/data/live/share/'+hash+'.json',bytes);m.set(descriptorPath,jsonBytes(d));};
@@ -1757,6 +1774,34 @@ async function verifyBoundedTransientHttpContract() {
     ...options, fetchImpl: baseline.fetch,
   })).status, 'passed');
   for (const relative of legacyPaths) assert.equal(baseline.counts.get(relative), 1);
+
+  const emptyPaths = [manifestPath, ...legacyPaths, '/index.html'];
+  const emptyPublicFiles = makeFetch(({ pathname, count }) =>
+    emptyPaths.includes(pathname) && count === 1 ? new Response(new Uint8Array(0)) : undefined);
+  assert.equal((await verifyRavScoreOperationalPagesDeployment({
+    ...options, fetchImpl: emptyPublicFiles.fetch,
+  })).status, 'passed');
+  for (const [pathname, count] of baseline.counts) {
+    assert.equal(emptyPublicFiles.counts.get(pathname), count + Number(emptyPaths.includes(pathname)));
+  }
+  for (const pathname of emptyPaths) {
+    const [first, retry] = emptyPublicFiles.requests.get(pathname);
+    assert.equal(retry.url, first.url);
+    assert.equal(first.init.headers['accept-encoding'], undefined);
+    assert.equal(retry.init.headers['accept-encoding'], 'identity');
+  }
+  for (const [retryPayload, error] of [
+    ['', /Empty HTTP 200 response for manifest\.json/],
+    ['malformed content', /Deployed operational manifest is not JSON/],
+  ]) {
+    const failed = makeFetch(({ pathname, count }) => pathname === manifestPath
+      ? new Response(count === 1 ? '' : retryPayload) : undefined);
+    await assert.rejects(verifyRavScoreOperationalPagesDeployment({
+      ...options, fetchImpl: failed.fetch,
+    }), error);
+    assert.equal(failed.counts.get(manifestPath), 2);
+    assert.equal(failed.counts.size, 1, 'a rejected manifest must not read or verify a different package');
+  }
 
   for (const [status, failedPath] of [[502, detailsPath], [503, detailsPath], [504, '/index.html']]) {
     const transient = makeFetch(({ pathname, count, refused }) =>

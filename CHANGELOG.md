@@ -1,3 +1,11 @@
+## 14. december – genlæsning af tomme svar i hele Pages-kontrollen
+
+Den offentlige efterkontrol genlæser én gang, når Pages svarer med HTTP 200 og nul byte på en påkrævet fil. Samme adresse genlæses uden HTTP-komprimering. Det gælder også manifestet og de faste startfiler, som fortsat skal svare til den forseglede udgivelse.
+
+## 14. december – genlæsning af tomme delingsfiler
+
+Den offentlige efterkontrol læser nu også delingsprognosens enkelte filer med den forseglede filstørrelse. Et tomt HTTP 200-svar kan genlæses én gang. Indhold og kontrolsum skal stadig stemme.
+
 ## 14. december – genoptag vejrhentning efter uafsluttet udgivelseskontrol
 
 Genoptagelse bekræfter den gemte kontrolkvittering mod dens normale builder og bruger builderens identiske indhold til backendkontrollen. Det lader næste vejrhentning færdiggøre en allerede udgivet prognose gennem de normale kontroller.

@@ -223,22 +223,29 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
     }
     if (!failure) {
       if (response?.ok) {
-        if (!readBody) return Buffer.from(await response.arrayBuffer());
+        let bytes;
+        let emptyReadError;
         try {
-          return await readBody(response);
+          bytes = readBody ? await readBody(response) : Buffer.from(await response.arrayBuffer());
         } catch (error) {
-          if (error?.message !== 'MAP_HOUR_PAGES_BODY_SIZE' || response.status !== 200
+          if (response.status !== 200 || error?.message !== 'MAP_HOUR_PAGES_BODY_SIZE'
             || response.headers?.get('content-length') !== '0') throw error;
-          const encoding = response.headers?.get('content-encoding') ?? 'identity';
-          const diagnostic = `MAP_HOUR_PAGES_BODY_SIZE ${label}: expected ${expectedBytes}, read 0, encoding ${encoding}`;
-          // Pages has served an empty HTTP 200 for its compressed variant while
-          // the same content-addressed URL served the exact bytes with identity.
-          if (identityRead) throw new Error(diagnostic, { cause: error });
-          console.warn(`${diagnostic}. Retrying once with Accept-Encoding: identity.`);
-          identityRead = true;
-          request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity' } };
-          continue;
+          emptyReadError = error;
         }
+        if (!emptyReadError && (response.status !== 200 || bytes.length > 0)) return bytes;
+
+        // The verifier only reads required, nonempty files. A Pages edge can
+        // serve an empty 200 while the same URL returns its original contents
+        // without HTTP compression. Callers still verify the returned bytes.
+        const encoding = response.headers?.get('content-encoding') ?? 'unreported';
+        const diagnostic = readBody
+          ? `MAP_HOUR_PAGES_BODY_SIZE ${label}: expected ${expectedBytes}, read 0, encoding ${encoding}`
+          : `Empty HTTP 200 response for ${label}`;
+        if (identityRead) throw new Error(diagnostic, { cause: emptyReadError });
+        console.warn(`${diagnostic}. Retrying once with Accept-Encoding: identity.`);
+        identityRead = true;
+        request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity' } };
+        continue;
       }
       failure = new Error(`${label} returned HTTP ${response?.status ?? 'unknown'}`);
       // Finish cleanup before a retry. Cleanup and body-read errors still fail immediately.
@@ -714,13 +721,13 @@ async function verifyOnce({
     }
     const { readExactMapResponse } = await import('./lib/public-map-hour-pages.mjs');
     const readShareFile = (name, size) => fetchBytes(fetchImpl, withCacheBuster(baseUrl, name, sourceHead, observationNonce),
-      name, httpRetryBudget, size === undefined ? null : response => readExactMapResponse(response, size), size);
+      name, httpRetryBudget, response => readExactMapResponse(response, size), size);
     const payloads = [];
     for (const entry of descriptor.zones) {
       const relative = 'data/live/' + entry.path.slice(2);
-      const bytes = await readShareFile(relative);
+      const bytes = await readShareFile(relative, entry.bytes);
       if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) {
-        throw new Error('Deployed forecast sharing projection digest mismatch');
+        throw new Error(`Deployed forecast sharing projection digest mismatch: ${relative}`);
       }
       const projectionText = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
       payloads.push(JSON.parse(projectionText));

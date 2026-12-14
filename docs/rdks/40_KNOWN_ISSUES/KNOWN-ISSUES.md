@@ -1,3 +1,11 @@
+## 14. december – vejrhentning #516 stoppede ved manifestet
+
+Den ordinære kørsel kl. 05.21 standsede før vejrhentning. Genoptagelsens Pages-kontrol rapporterede et manifest, der ikke kunne læses som JSON. En efterfølgende måling genskabte et tomt HTTP 200-svar på manifestadressen. Genlæsning af den præcist samme URL uden HTTP-komprimering gav den forseglede fil med korrekt SHA-256. Den oprindelige kørsel loggede ikke svarlængden. Kandidaten bruger det samme afgrænsede genlæsningstrin for de påkrævede filer og bevarer den eksisterende JSON-, længde- og kontrolsumvalidering. [Kørsel #516](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49211668356)
+
+## 14. december – vejrhentning #515 stoppede på tomme delingsfiler
+
+#515 gik videre fra den tidligere kvitteringsfejl. Offentlig efterkontrol af den gemte prognose stoppede på kontrolsummen for en delingsfil. Ved samme slags læsning af den forseglede udgivelse returnerede otte af elleve offentlige delingsfiler HTTP 200 med nul byte. Samme adresser gav de forventede bytes og kontrolsummer uden HTTP-komprimering. Delingsprognosen blev læst uden det forseglede byteantal, så det tomme svar ramte en generel kontrolsumfejl før genlæsning. Kandidaten bruger det eksisterende bytekontrollerede læseforløb for hver delingsfil. [Vejrkørsel #515](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49188637553/job/151318279958#step:5:1)
+
 ## 14. december – vejrhentning #514 stoppede på en gemt kontrolkvittering
 
 Den ordinære kørsel 14. december kl. 01.20 nåede aldrig leverandørhentningen. Den gemte migration 20261122200000 har ingen historisk overgangs-ID. Den forseglede JSON har derfor null på dens plads, mens genoptagelsen krævede den JavaScript-interne værdi undefined. Kandidaten kræver samme gemte JSON-identitet som den normale builder og bruger først derefter builderens repræsentation til den uændrede backendkontrol. Den afgrænsede prøve genlæser den faktiske kvitteringsform og afviser en ændret ID-værdi. [Vejrkørsel #514](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49184356175/job/151304406093#step:5:1)
