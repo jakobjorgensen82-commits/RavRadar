@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 import {
   ravScoreModelBinding as integratedModelBinding,
 } from '../js/core/ravscore-model-contract.js';
@@ -1076,6 +1077,13 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
         coastalParts:{...details.coastalParts,parts,zones:Object.fromEntries(Object.entries(details.coastalParts.zones).map(([id,zone])=>[id,{...zone,currentReferenceAt:time,hourly:zone.hourly.filter(row=>row.time===time)}]))}});
     }
     for(const id of Object.keys(details.zones))await delivery(lib.buildPublicDeliveryDocument(source,details,manifest,'zone',id));
+    const archive = gzipSync(detailsText);
+    const archiveSha256 = sha256(archive);
+    const archiveRelative = `public-condition-details-${archiveSha256}.json.gz`;
+    const archivePath = `/data/live/${archiveRelative}`;
+    manifest.publicConditionDetailsArchive = {
+      kind: 'gzip-single-v1', path: './' + archiveRelative, bytes: archive.length, sha256: archiveSha256,
+    };
     const manifestBytes=jsonBytes(manifest);files.set('/data/live/manifest.json',manifestBytes);
     await fs.writeFile(path.join(live,'manifest.json'),manifestBytes);
     await fs.writeFile(path.join(live,'public-condition-details.json'),detailsText);
@@ -1095,10 +1103,21 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
       observationNonce:'synthetic-real-sealed594-sharing',attempts:1};
     const first=shared.zoneFiles[0];
     const firstSharePath='/data/live/'+first.entry.path.slice(2);
-    const read=mockFetch(files);
+    const readWithArchive = files => {
+      const read = mockFetch(files);
+      return (input, options) => new URL(input).pathname === archivePath
+        ? new Response(archive) : read(input, options);
+    };
+    const read=readWithArchive(files);
+    const archiveRequests = [];
+    const emptyBody = () => new Response(new Uint8Array(0), { headers: { 'content-length': '0' } });
     let shareReads=0;
     const result=await verifyRavScoreOperationalPagesDeployment({...common,retryDelayMs:0,fetchImpl:async(input,options)=>{
       const url=new URL(input);
+      if (url.pathname === archivePath) {
+        archiveRequests.push({ url: input, encoding: options.headers['accept-encoding'] });
+        if (archiveRequests.length === 1) return emptyBody();
+      }
       if(url.pathname===firstSharePath){
         shareReads++;
         if(!url.searchParams.get('ravscore-observation').endsWith('-retry'))return new Response(null,{status:503});
@@ -1107,6 +1126,24 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     }});
     assert.equal(result.status,'passed');assert.deepEqual(result.modelBinding,binding);
     assert.equal(shareReads,4,'three HTTP 503 responses on one share file recover without another Pages deploy');
+    assert.deepEqual(archiveRequests, [
+      { url: archiveRequests[0].url, encoding: undefined },
+      { url: archiveRequests[0].url, encoding: 'identity' },
+    ]);
+    for (const [invalidBody, error] of [
+      [emptyBody, /MAP_HOUR_PAGES_BODY_SIZE .*read 0/],
+      [() => new Response(Buffer.alloc(archive.length)), /PUBLIC_BULK_ARCHIVE_DIGEST/],
+    ]) {
+      let reads = 0;
+      await assert.rejects(verifyRavScoreOperationalPagesDeployment({ ...common, retryDelayMs: 0,
+        fetchImpl: (input, options) => {
+          if (new URL(input).pathname !== archivePath) return read(input, options);
+          reads += 1;
+          return reads === 1 ? emptyBody() : invalidBody();
+        },
+      }), error);
+      assert.equal(reads, 2);
+    }
     if(reproduceOnly)return;
     const currentShare=await import('../js/services/forecast-share-projection.js');
     const direct=()=>currentShare.assertForecastShareProjectionParity({projection:shared.projection,
@@ -1119,7 +1156,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
       ()=>currentShare.assertForecastShareProjectionParity({projection:shared.projection,descriptor:shared.descriptor,manifest,details,registry:JSON.parse(zoneRegistryText)})];
     for(const check of defaults)assert.throws(check,/incompatible modelBundleSha256/);
     const mutate=async(label,change,pattern)=>{const altered=new Map(files);change(altered);
-      await assert.rejects(()=>verifyRavScoreOperationalPagesDeployment({...common,fetchImpl:mockFetch(altered)}),pattern,label);};
+      await assert.rejects(()=>verifyRavScoreOperationalPagesDeployment({...common,fetchImpl:readWithArchive(altered)}),pattern,label);};
     const descriptorPath='/data/live/forecast-share.json';
     await mutate('descriptor manifest mismatch',m=>{const d=structuredClone(shared.descriptor);d.manifestSha256='0'.repeat(64);m.set(descriptorPath,jsonBytes(d));},/FORECAST_SHARE_DESCRIPTOR_BINDING/);
     await mutate('descriptor model mismatch',m=>{const d=structuredClone(shared.descriptor);d.modelBinding={...binding,modelBundleSha256:'0'.repeat(64)};m.set(descriptorPath,jsonBytes(d));},/FORECAST_SHARE_PROJECTION_GENERATION/);
@@ -1132,7 +1169,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     await mutate('later final browser seal still required',m=>m.set('/app.js',Buffer.from('/* changed genuine sealed browser bytes */')),/public browser implementation closure drifted/);
     let descriptorReads=0;await assert.rejects(()=>verifyRavScoreOperationalPagesDeployment({...common,
       expectedBinding:{...binding,modelBundleSha256:'0'.repeat(64)},fetchImpl:async(...args)=>{
-        if(new URL(args[0]).pathname==='/data/live/forecast-share.json')descriptorReads++;return mockFetch(files)(...args);
+        if(new URL(args[0]).pathname==='/data/live/forecast-share.json')descriptorReads++;return read(...args);
       }}),/not exact|incompatible|differs/);assert.equal(descriptorReads,0);
     console.log('Genuine594 sealed implementation + synthetic210/673 share fixture: complete current verifier,49,560 parity, strict default, coherent model/score tamper and final browser seal: passed.');
   } finally {

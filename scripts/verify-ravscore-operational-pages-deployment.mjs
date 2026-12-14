@@ -200,13 +200,14 @@ function transientFetchCause(error) {
   return null;
 }
 
-async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = null) {
-  const request = {
+async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = null, expectedBytes = null) {
+  let request = {
     cache: 'no-store',
     headers: { accept: label.endsWith('.json') || label.endsWith('.geojson')
       ? 'application/json' : label.endsWith('.gz') ? 'application/gzip' : 'text/javascript' },
   };
   let requestUrl = url;
+  let identityRead = false;
   // Both kinds of transient error share one short retry budget across all reads.
   for (let attempt = 1; ; attempt += 1) {
     let failure;
@@ -221,12 +222,30 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
       retryable = category !== null;
     }
     if (!failure) {
-      if (response?.ok) return readBody ? await readBody(response) : Buffer.from(await response.arrayBuffer());
+      if (response?.ok) {
+        if (!readBody) return Buffer.from(await response.arrayBuffer());
+        try {
+          return await readBody(response);
+        } catch (error) {
+          if (error?.message !== 'MAP_HOUR_PAGES_BODY_SIZE' || response.status !== 200
+            || response.headers?.get('content-length') !== '0') throw error;
+          const encoding = response.headers?.get('content-encoding') ?? 'identity';
+          const diagnostic = `MAP_HOUR_PAGES_BODY_SIZE ${label}: expected ${expectedBytes}, read 0, encoding ${encoding}`;
+          // Pages has served an empty HTTP 200 for its compressed variant while
+          // the same content-addressed URL served the exact bytes with identity.
+          if (identityRead) throw new Error(diagnostic, { cause: error });
+          console.warn(`${diagnostic}. Retrying once with Accept-Encoding: identity.`);
+          identityRead = true;
+          request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity' } };
+          continue;
+        }
+      }
       failure = new Error(`${label} returned HTTP ${response?.status ?? 'unknown'}`);
       // Finish cleanup before a retry. Cleanup and body-read errors still fail immediately.
       if (typeof response?.body?.cancel === 'function') await response.body.cancel();
       retryable = [502, 503, 504].includes(response?.status);
     }
+    if (identityRead) throw failure;
     if (requestUrl === url && retryable && attempt < 3 && httpRetryBudget.remaining > 0) {
       httpRetryBudget.remaining -= 1;
       await new Promise(resolve => setTimeout(resolve, httpRetryBudget.delayMs));
@@ -600,7 +619,7 @@ async function verifyOnce({
       const physical = 'data/live/' + archive.path.slice(2);
       const archiveBytes = await fetchBytes(fetchImpl,
         withCacheBuster(baseUrl, physical, sourceHead, observationNonce), physical, httpRetryBudget,
-        response => readExactMapResponse(response, archive.bytes));
+        response => readExactMapResponse(response, archive.bytes), archive.bytes);
       fetched[relative] = await readVerifiedPublicBulkArchive({ manifest, archiveBytes });
     } else fetched[relative] = await fetchBytes(fetchImpl,
       withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget);
@@ -655,7 +674,7 @@ async function verifyOnce({
       const relative = `data/live/${entry.path.replace(/^\.\//, '')}`;
       const readBody = isCompact ? entry.readResponse : exactDeliveryRead ? response => exactDeliveryRead(response, entry.bytes) : null;
       const bytes = await fetchBytes(fetchImpl,
-        withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody);
+        withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody, entry.bytes);
       if (isCompact) {
         await entry.read(bytes);
         continue;
@@ -695,7 +714,7 @@ async function verifyOnce({
     }
     const { readExactMapResponse } = await import('./lib/public-map-hour-pages.mjs');
     const readShareFile = (name, size) => fetchBytes(fetchImpl, withCacheBuster(baseUrl, name, sourceHead, observationNonce),
-      name, httpRetryBudget, size === undefined ? null : response => readExactMapResponse(response, size));
+      name, httpRetryBudget, size === undefined ? null : response => readExactMapResponse(response, size), size);
     const payloads = [];
     for (const entry of descriptor.zones) {
       const relative = 'data/live/' + entry.path.slice(2);
