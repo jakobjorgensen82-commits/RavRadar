@@ -50,7 +50,9 @@ const REQUIRED_FILES = Object.freeze([
   'target-contract.js',
   'target-public-closure.json',
 ]);
+const REPACKED_SOURCE_FILE = 'repacked-public-source.json';
 const OPTIONAL_FILES = Object.freeze([
+  REPACKED_SOURCE_FILE,
   'code-only-reuse.json',
   'integrated-readiness.json',
   'legacy-source-attestation.json',
@@ -803,10 +805,12 @@ export async function publishProtectedOperationalEvidence({
   deploymentId,
   retainDeploymentId = null,
   retainPublicManifestSha256 = null,
+  activePublicDeploymentId = null,
   requireRetained = false,
   repository,
   request,
   storage,
+  fetchImpl = fetch,
   policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY,
 } = {}) {
   if (retainDeploymentId !== null && retainPublicManifestSha256 !== null) {
@@ -816,14 +820,31 @@ export async function publishProtectedOperationalEvidence({
     && !SHA256_PATTERN.test(String(retainPublicManifestSha256))) {
     throw new Error('Retained operational evidence manifest hash is invalid');
   }
+  if (activePublicDeploymentId !== null && (!DEPLOYMENT_PATTERN.test(activePublicDeploymentId)
+    || retainPublicManifestSha256 === null)) {
+    throw new Error('Public source retention requires the exact deployment and observed manifest');
+  }
+  const existing = await readPointer(request, { allowMissing: true, policy });
+  const existingDescriptors = descriptors(existing?.payload);
+  const active = existingDescriptors.find(item => item.deploymentId === activePublicDeploymentId);
+  if (active && active.publicManifestSha256 !== retainPublicManifestSha256) {
+    const current = await phaseCurrent(request);
+    if (current.deploymentId !== activePublicDeploymentId || !phaseTargetCompleted(current, active)) {
+      throw new Error('Current weather source changed before protected retention');
+    }
+    const proof = await readRepackedPublicPredecessor({
+      request, storage, row: existing, current, expectedSha256: retainPublicManifestSha256, fetchImpl,
+    });
+    await fs.writeFile(path.join(directory, REPACKED_SOURCE_FILE), JSON.stringify(proof), { flag: 'wx', mode: 0o600 });
+    retainDeploymentId = activePublicDeploymentId;
+    retainPublicManifestSha256 = null;
+  }
   const built = await buildProtectedOperationalEvidenceArchive({
     directory,
     deploymentId,
     repository,
     policy,
   });
-  const existing = await readPointer(request, { allowMissing: true, policy });
-  const existingDescriptors = descriptors(existing?.payload);
   const retained = retainDeploymentId !== null
     ? existingDescriptors.find(item => item.deploymentId === retainDeploymentId) ?? null
     : retainPublicManifestSha256 !== null
@@ -1262,6 +1283,27 @@ async function readDefaultWeatherContext({ owner, fetchImpl = fetch, env = proce
     throw new Error('Ordinary phase caller is not the actual active default run');
   return inputs;
 }
+const DEFAULT_CODE_ONLY_PATH = '.github/workflows/deploy-code-only-repair.yml';
+const DEFAULT_CODE_ONLY_INPUTS = Object.freeze({
+  confirmation: 'DEPLOY-CODE-ONLY-REPAIR',
+  upgrade_existing_owner_export: false, upgrade_account_assistant: false, upgrade_statistics_preference_revision: false,
+  upgrade_established_native_current_origin: false, upgrade_account_statistics_assistant: false,
+  upgrade_native_original_continuity: false, restart_archived_weather: false, upgrade_last_mile_enclosure: false,
+  publish_newest_saved_weather: false, recover_public_run_id: '', recover_public_run_attempt: '1',
+});
+
+async function isDefaultCodeOnlyOwner(run, repository, env) {
+  const account = repository.split('/')[0];
+  if (run.path !== DEFAULT_CODE_ONLY_PATH || run.event !== 'workflow_dispatch'
+    || run.actor?.login !== account || run.triggering_actor?.login !== account || !env.GITHUB_EVENT_PATH) return false;
+  const { inputs } = JSON.parse(await fs.readFile(env.GITHUB_EVENT_PATH, 'utf8'));
+  if (!isObject(inputs) || inputs.confirmation !== DEFAULT_CODE_ONLY_INPUTS.confirmation
+    || Object.keys(inputs).some(key => !Object.hasOwn(DEFAULT_CODE_ONLY_INPUTS, key))) return false;
+  return Object.entries(DEFAULT_CODE_ONLY_INPUTS).every(([key, expected]) => {
+    const input = inputs[key] ?? expected;
+    return expected === false ? input === false || input === 'false' : input === expected;
+  });
+}
 async function attachOrdinaryMaintenanceOrigin(directory, { repository, deploymentId, existing, storage, fetchImpl = fetch, env=process.env } = {}) {
   const file = path.join(directory, 'pre-activation.json');
   const phase = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -1463,7 +1505,7 @@ export async function assertProtectedPagesRecoveryWriter({request,repository,own
     throw new Error('Actual recovery writer target changed');
   return {reserved:true,privatePayloadIncluded:false};
 }
-export async function readProtectedPagesWriterSnapshot({request,storage,repository,owner,seal,sourceManifest,expectedSnapshot}={}){
+export async function readProtectedPagesWriterSnapshot({request,storage,repository,owner,seal,sourceManifest,expectedSnapshot,fetchImpl=fetch}={}){
   phaseOwner(owner);
   const policy=PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
   const row=await readPointer(request,{allowMissing:false,policy}),record=validatePagesWrite(row.payload.pagesWrite),target=record.target;
@@ -1478,13 +1520,20 @@ export async function readProtectedPagesWriterSnapshot({request,storage,reposito
   if(!same(phaseJson(files,'pages-artifact-seal.json'),seal))throw new Error('Pages writer original artifact seal changed');
   validateManifest(sourceManifest);
   const sourceHash=sha256CanonicalJson(sourceManifest),current=await phaseCurrent(request);
+  const repacked = readSealedRepackedPredecessor(files, current, row, repository);
   if(current.pending?(current.deploymentId!==target.deploymentId||current.sourceHead!==target.sourceHead
       ||current.sourcePublicManifestSha256!==sourceHash||!same(current.sourceModelBinding,sourceManifest.ravScoreModelBinding)
       ||current.requestedPublicManifestSha256!==target.publicManifestSha256
       ||current.requestedImplementationClosureSha256!==target.implementationClosureSha256
       ||!same(current.requestedModelBinding,seal.targetModelBinding))
-    :(current.publicManifestSha256!==sourceHash||!same(current.modelBinding,sourceManifest.ravScoreModelBinding)
+    :((repacked?.expectedSha256 ?? current.publicManifestSha256)!==sourceHash||!same(current.modelBinding,sourceManifest.ravScoreModelBinding)
       ||!same(current.modelBinding,seal.targetModelBinding)))throw new Error('Pages writer central source or pending target changed');
+  if (repacked) {
+    await observeUnchangedSource({
+      baseUrl: 'https://ravradar.dk', expectedSha256: repacked.expectedSha256, expectedBytes: repacked.expectedBytes,
+      expectedRawSha256: repacked.expectedRawSha256, fetchImpl,
+    });
+  }
   const fresh=await readPointer(request,{allowMissing:false,policy});
   if(fresh.version!==row.version||!same(fresh.payload,row.payload)||!same(current,await phaseCurrent(request)))
     throw new Error('Pages writer reservation changed during readback');
@@ -1574,9 +1623,19 @@ export async function registerProtectedPagesWriter({ request, storage, repositor
       ||current.requestedImplementationClosureSha256!==target.implementationClosureSha256
       ||sha256CanonicalJson(current.requestedModelBinding)!==target.modelBindingSha256)
     :sha256CanonicalJson(current.modelBinding)!==target.modelBindingSha256))throw new Error('Ordinary Pages source or pending target changed');
-  await verifyObject(storage, target, target.kind === PRE_ACTIVATION_POLICY.descriptorKind ? phasePolicy() : policy);
-  await observeUnchangedSource({ baseUrl, expectedSha256: recovery?pending.sourcePublicManifestSha256
-    :current.pending?current.sourcePublicManifestSha256:current.publicManifestSha256, fetchImpl });
+  const targetPolicy = target.kind === PRE_ACTIVATION_POLICY.descriptorKind ? phasePolicy() : policy;
+  const targetFiles = await decodeArchive(await storage.download(target.objectPath), target, targetPolicy);
+  const repacked = readSealedRepackedPredecessor(targetFiles, current, row, repository);
+  if (repacked) {
+    if (recovery || current.pending) throw new Error('Public repack does not authorize model recovery');
+    const proved = await readRepackedPublicPredecessor({
+      request, storage, row, current, expectedSha256: repacked.expectedSha256, fetchImpl,
+    });
+    if (!same(proved, repacked.proof)) throw new Error('Protected Pages predecessor evidence changed');
+  } else {
+    await observeUnchangedSource({ baseUrl, expectedSha256: recovery?pending.sourcePublicManifestSha256
+      :current.pending?current.sourcePublicManifestSha256:current.publicManifestSha256, fetchImpl });
+  }
   if (!same(current, await phaseCurrent(request))) throw new Error('Recovery source changed during reservation');
   const fresh=await readPointer(request,{allowMissing:false,policy});
   if(fresh.version!==row.version||!same(fresh.payload,row.payload))throw new Error('Pages writer pointer changed before reservation');
@@ -1979,6 +2038,82 @@ async function assertUnchangedCodeOnlyHandoff({ files, handoff, target, current,
   return transport === undefined ? {} : { expectedBytes: manifestFile.bytes, expectedRawSha256: manifestFile.sha256 };
 }
 
+async function readRepackedPublicPredecessor({ request, storage, row, current, expectedSha256, fetchImpl }) {
+  if (!row.payload.pagesWrite || row.payload.preActivation || current.pending || current.model !== 'integrated') {
+    throw new Error('Public repack predecessor requires the unchanged active weather state');
+  }
+  const { target, owner } = validatePagesWrite(row.payload.pagesWrite);
+  const policy = PROTECTED_OPERATIONAL_REENTRY_EVIDENCE_POLICY;
+  if (target.kind !== policy.descriptorKind || !same(owner, ownerFromDescriptor(target))
+    || target.publicManifestSha256 !== expectedSha256 || target.publicManifestSha256 === current.publicManifestSha256) {
+    throw new Error('Public repack predecessor is not the registered writer');
+  }
+  const closure = await readAuthenticPagesAttemptClosure({ owner, fetchImpl });
+  if (closure.state !== 'PUBLIC_TARGET_REQUIRED'
+    || closure.roles.find(role => role.role === 'ordinary')?.state !== 'PUBLIC_TARGET_REQUIRED'
+    || closure.roles.some(role => role.role !== 'ordinary' && !['NO_POST', 'CLOSED_UNPUBLISHED'].includes(role.state))) {
+    throw new Error('Public repack predecessor does not have a proved successful Pages request');
+  }
+  const prior = await repairGithubJson(owner.repository + '/actions/runs/' + owner.runId + '/attempts/' + owner.runAttempt, fetchImpl);
+  if (prior.path !== '.github/workflows/deploy-code-only-repair.yml' || prior.event !== 'workflow_dispatch'
+    || prior.id !== owner.runId || prior.run_attempt !== owner.runAttempt || prior.head_sha !== owner.headSha
+    || prior.head_branch !== 'main' || prior.repository?.full_name !== owner.repository || prior.status !== 'completed') {
+    throw new Error('Public repack predecessor is not an exact terminal code-only run');
+  }
+
+  const files = await decodeArchive(await storage.download(target.objectPath), target, policy);
+  const handoff = phaseJson(files, 'handoff.json');
+  if (handoff.action !== 'integrated' || handoff.legacySourceRequired !== false || handoff.centralVersion !== current.centralVersion) {
+    throw new Error('Public repack predecessor is not unchanged integrated maintenance');
+  }
+  const publicIdentity = await assertUnchangedCodeOnlyHandoff({
+    files, handoff, target, current, row, storage, publisherCreatedAt: prior.created_at,
+  });
+  const checkpoint = await readCodeOnlyCheckpointIdentity(request, target, current);
+  await observeUnchangedSource({
+    baseUrl: 'https://ravradar.dk', expectedSha256, ...publicIdentity, fetchImpl,
+  });
+  if (!same(closure, await readAuthenticPagesAttemptClosure({ owner, fetchImpl }))
+    || !same(checkpoint, await readCodeOnlyCheckpointIdentity(request, target, current))) {
+    throw new Error('Public repack predecessor changed during observation');
+  }
+  return {
+    activeDeploymentId: current.deploymentId,
+    activeManifestSha256: current.publicManifestSha256,
+    owner,
+    manifestBase64: files.find(file => file.path === 'manifest.json').contentBase64,
+  };
+}
+
+function readSealedRepackedPredecessor(files, current, row, repository) {
+  if (!files.some(file => file.path === REPACKED_SOURCE_FILE)) return null;
+  const proof = phaseJson(files, REPACKED_SOURCE_FILE);
+  exactKeys(proof, ['activeDeploymentId', 'activeManifestSha256', 'owner', 'manifestBase64'], 'Sealed public repack predecessor');
+  const owner = phaseOwner(proof.owner);
+  const source = descriptors(row.payload).find(item => item.deploymentId === proof.activeDeploymentId);
+  if (!source || owner.repository !== repository || source.repository !== repository
+    || current.deploymentId !== proof.activeDeploymentId || current.publicManifestSha256 !== proof.activeManifestSha256
+    || !phaseTargetCompleted(current, source)) {
+    throw new Error('Sealed repack predecessor lost its exact active source');
+  }
+  if (typeof proof.manifestBase64 !== 'string' || proof.manifestBase64.length > 1398104) {
+    throw new Error('Sealed repack predecessor manifest is oversized');
+  }
+  const manifestBytes = Buffer.from(proof.manifestBase64, 'base64');
+  if (manifestBytes.length === 0 || manifestBytes.length > 1024 * 1024
+    || manifestBytes.toString('base64') !== proof.manifestBase64) {
+    throw new Error('Sealed repack predecessor manifest bytes are invalid');
+  }
+  const manifest = validateManifest(JSON.parse(manifestBytes.toString('utf8')));
+  if (manifest.datasetId !== current.datasetId || Date.parse(manifest.productionReferenceAt) !== Date.parse(current.productionReferenceAt)
+    || !same(manifest.ravScoreModelBinding, current.modelBinding)) {
+    throw new Error('Sealed repack predecessor changes the active forecast');
+  }
+  return {
+    proof, expectedSha256: sha256CanonicalJson(manifest),
+    expectedBytes: manifestBytes.length, expectedRawSha256: sha256(manifestBytes),
+  };
+}
 async function readCodeOnlyCheckpointIdentity(request, target, current) {
   const key = 'ravscore-continuation-checkpoint';
   const select = 'document_key,version,datasetId:payload->>datasetId,reference:payload->>productionReferenceAt,modelBinding:payload->modelBinding,partCount:payload->partCount,generation:payload->>generationSha256';
@@ -2013,8 +2148,9 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
       ||!TERMINAL_REPAIR_OWNERS.has(run.path)||!run.path.startsWith('.github/workflows/')
       ||env.GITHUB_WORKFLOW_REF!==repository+'/'+run.path+'@refs/heads/main')
       throw new Error('Published ordinary completion executor is not the actual active workflow');
+    return run;
   };
-  await latest();
+  const executorRun = await latest();
   const row=await readPointer(request,{allowMissing:true,policy});
   if(!row)return {completed:false,reason:'NO_PHASE',privatePayloadIncluded:false};
   const evidence=await inspectProtectedPreActivationTarget({request,storage,repository});
@@ -2095,15 +2231,23 @@ export async function completePublishedOrdinaryPreActivationTarget({request,atom
   let verification;
   try { verification=context.publicVerification??await verifyPublishedPagesWriterTarget({storage,target:d,fetchImpl}); }
   catch (error) {
-    const {isHistoricForecastEmpty}=await import('./verify-ravscore-operational-pages-deployment.mjs');
+    const { isHistoricForecastEmpty, isHistoricPackedDeliveryEmpty } = await import('./verify-ravscore-operational-pages-deployment.mjs');
+    const packedDeliveryWasEmpty = isHistoricPackedDeliveryEmpty(error);
+    const sameManifest = current.publicManifestSha256 === d.publicManifestSha256;
     const liveReadiness=ordinaryReadinessRows.get(readiness);
-    if (evidence.action!=='NONE' || handoff?.codeOnlyRepair!==true || !isHistoricForecastEmpty(error)
+    if (evidence.action!=='NONE' || handoff?.codeOnlyRepair!==true
+      || !(packedDeliveryWasEmpty || (sameManifest && isHistoricForecastEmpty(error)))
       || !liveReadiness || env.GITHUB_RUN_ATTEMPT!=='1' || proofs.length!==1
       || proofs[0].roles.find(role=>role.role==='ordinary')?.state!=='PUBLIC_TARGET_REQUIRED'
       || proofs[0].roles.some(role=>role.role!=='ordinary'&&!['NO_POST','CLOSED_UNPUBLISHED'].includes(role.state))) throw error;
     const executor=phaseOwner({repository,runId:Number(env.GITHUB_RUN_ID),runAttempt:Number(env.GITHUB_RUN_ATTEMPT),
       headSha:sourceHead,attemptId:'pages-'+env.GITHUB_RUN_ID+'-'+env.GITHUB_RUN_ATTEMPT});
-    if (!await readDefaultWeatherContext({owner:executor,fetchImpl,env})) throw error;
+    const freshWeather = await readDefaultWeatherContext({ owner: executor, fetchImpl, env });
+    const publicManifest = phaseJson(files, 'manifest.json');
+    const exactCodeOnly = sameManifest && packedDeliveryWasEmpty && publicManifest.detailDelivery?.coldHoursSchema === 1
+      && publicManifest.publicConditionDetailsArchive !== undefined
+      && await isDefaultCodeOnlyOwner(executorRun, repository, env);
+    if (!freshWeather && !exactCodeOnly) throw error;
     const prior=await repairGithubJson(repository+'/actions/runs/'+d.runId+'/attempts/'+d.runAttempt,fetchImpl);
     if (prior.path!=='.github/workflows/deploy-code-only-repair.yml' || prior.event!=='workflow_dispatch'
       || prior.id!==d.runId || prior.run_attempt!==d.runAttempt || prior.head_sha!==d.sourceHead
@@ -2539,6 +2683,7 @@ function parseArgs(argv) {
     else if (argument === '--public-manifest-sha256') result.publicManifestSha256 = value;
     else if (argument === '--retain-deployment-id') result.retainDeploymentId = value;
     else if (argument === '--retain-public-manifest-sha256') result.retainPublicManifestSha256 = value;
+    else if (argument === '--active-public-deployment-id') result.activePublicDeploymentId = value;
     else if (argument === '--repository') result.repository = value;
     else if (argument === '--output') result.output = value;
     else if (['--attempt','--readiness','--plan','--base-url'].includes(argument)) result[argument.slice(2)] = value;
@@ -2650,6 +2795,7 @@ async function main() {
       publicManifestSha256: options.publicManifestSha256 ?? null,
       retainDeploymentId: options.retainDeploymentId ?? null,
       retainPublicManifestSha256: options.retainPublicManifestSha256 ?? null,
+      activePublicDeploymentId: options.activePublicDeploymentId ?? null,
       requireRetained: options.requireRetained,
       repository: options.repository,
       request: clients.documentRequest,

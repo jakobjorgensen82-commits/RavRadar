@@ -172,7 +172,10 @@ try {
   assert.ok(!(await fs.readdir(path.join(source, 'forecast'))).some(file => file.endsWith('.stage')));
   const oldTransportManifest = structuredClone(manifest);
   oldTransportManifest.detailDelivery.mapHoursLandingSchema = 1;
-  oldTransportManifest.detailDelivery.mapHours = {};
+  oldTransportManifest.detailDelivery.mapHours = Object.fromEntries(times.map(key => {
+    const sha256 = crypto.createHash('sha256').update('compact-map-' + key).digest('hex');
+    return [key, { path: './forecast/' + sha256 + '.json', bytes: 42, sha256 }];
+  }));
   oldTransportManifest.detailDelivery.coldHoursSchema = 1;
   oldTransportManifest.publicConditionDetailsArchive = archive;
   const newTransportManifest = structuredClone(oldTransportManifest);
@@ -196,7 +199,7 @@ try {
   changed.generatedAt = times[1];
   assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
   changed = structuredClone(newTransportManifest);
-  changed.detailDelivery.mapHours.changed = true;
+  changed.detailDelivery.mapHours[times[0]].bytes++;
   assert.throws(() => assertRepackedPublicDelivery(oldTransportManifest, changed), /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
   changed = structuredClone(newTransportManifest);
   changed.detailDelivery.hours[times[12]] = oldTransportManifest.detailDelivery.hours[times[12]];

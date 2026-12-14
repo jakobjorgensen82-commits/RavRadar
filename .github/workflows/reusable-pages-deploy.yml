@@ -444,6 +444,13 @@ jobs:
               --retain-public-manifest-sha256 "$source_manifest_sha256"
               --require-retained
             )
+            if [ "${{ inputs.operational_action }}" = integrated ] \
+              && [ "${{ inputs.pre_activation_recovery }}" != "true" ] \
+              && [ "${{ inputs.exact_public_recovery }}" != "true" ] \
+              && [ -z "${{ inputs.source_repair_id }}" ] \
+              && [ -n "${{ inputs.active_deployment_id }}" ]; then
+              retain_args+=(--active-public-deployment-id "${{ inputs.active_deployment_id }}")
+            fi
           fi
           node scripts/protected-operational-reentry-evidence.mjs --publish \
             --directory "$RAVRADAR_OPERATIONAL_HANDOFF" \

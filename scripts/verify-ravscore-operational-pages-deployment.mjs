@@ -200,7 +200,7 @@ function transientFetchCause(error) {
   return null;
 }
 
-async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = null, expectedBytes = null) {
+async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = null, expectedBytes = null, packedDelivery = false) {
   let request = {
     cache: 'no-store',
     headers: { accept: label.endsWith('.json') || label.endsWith('.geojson')
@@ -244,8 +244,10 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
         if (emptyReads === 3) {
           const error = new Error(diagnostic, { cause: emptyReadError });
           if (response.status === 200 && response.redirected === false && response.headers.get('content-length') === '0'
-            && Number.isSafeInteger(expectedBytes) && expectedBytes > 0
-            && /^data\/live\/forecast\/[0-9a-f]{64}\.json$/.test(label)) historicForecastEmpty.add(error);
+            && Number.isSafeInteger(expectedBytes) && expectedBytes > 0) {
+            if (/^data\/live\/forecast\/[0-9a-f]{64}\.json$/.test(label)) historicForecastEmpty.add(error);
+            if (packedDelivery) historicPackedDeliveryEmpty.add(error);
+          }
           throw error;
         }
         if (emptyReads === 0) {
@@ -650,7 +652,7 @@ async function verifyOnce({
       const physical = 'data/live/' + archive.path.slice(2);
       const archiveBytes = await fetchBytes(fetchImpl,
         withCacheBuster(baseUrl, physical, sourceHead, observationNonce), physical, httpRetryBudget,
-        response => readExactMapResponse(response, archive.bytes), archive.bytes);
+        response => readExactMapResponse(response, archive.bytes), archive.bytes, true);
       fetched[relative] = await readVerifiedPublicBulkArchive({ manifest, archiveBytes });
     } else fetched[relative] = await fetchBytes(fetchImpl,
       withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget);
@@ -707,7 +709,8 @@ async function verifyOnce({
       const readBody = isCompact ? entry.readResponse : exactDeliveryRead ? response => exactDeliveryRead(response, entry.bytes) : null;
       try {
         const bytes = await fetchBytes(fetchImpl,
-          withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody, entry.bytes);
+          withCacheBuster(baseUrl, relative, sourceHead, observationNonce), relative, httpRetryBudget, readBody,
+          entry.bytes, !isCompact && entry.rawSha256 !== undefined);
         if (isCompact) await entry.read(bytes);
         else {
           const loaded = await readPublicDeliveryJsonBytes(bytes, entry, strictPlain);
@@ -720,7 +723,10 @@ async function verifyOnce({
     }
   }));
   const deliveryErrors = deliveryReads.filter(result => result.status === 'rejected').map(result => result.reason);
-  if (deliveryErrors.length) throw deliveryErrors.find(error => !historicForecastEmpty.has(error)) ?? deliveryErrors[0];
+  if (deliveryErrors.length) {
+    throw deliveryErrors.find(error => !historicForecastEmpty.has(error) && !historicPackedDeliveryEmpty.has(error))
+      ?? deliveryErrors.find(error => historicPackedDeliveryEmpty.has(error)) ?? deliveryErrors[0];
+  }
 
   if (expectedPublicClosure.files.some(item => item.path === 'js/services/forecast-share-projection.js')) {
     // Shape alone does not qualify a historical binding. Check the sealed
@@ -832,6 +838,8 @@ async function verifyOnce({
 // Other verification failures cannot admit a narrowly deferred historic read.
 const historicForecastEmpty = new WeakSet();
 export const isHistoricForecastEmpty = error => historicForecastEmpty.has(error);
+const historicPackedDeliveryEmpty = new WeakSet();
+export const isHistoricPackedDeliveryEmpty = error => historicPackedDeliveryEmpty.has(error);
 
 export async function verifyRavScoreOperationalPagesDeployment({
   baseUrl,

@@ -3371,9 +3371,179 @@ function legacySchemaOnePointer(value, {
         }
         console.log('Historic code-only empty forecast read: default fresh caller, exact prior writer, immutable handoff, unchanged checkpoint/readiness and zero CAS: passed.');
       }
+      async function verifyRepackedCodeOnlySource() {
+        const createdAt = '2026-08-29T12:05:00Z';
+        const physical = (hash, bytes) => ({ path: './forecast/' + hash + '.json', sha256: hash, bytes });
+        const packedManifest = (salt) => {
+          const manifest = copy(target.manifest);
+          const delivery = manifest.detailDelivery;
+          delivery.coldHoursSchema = 1;
+          delivery.mapHoursLandingSchema = 1;
+          delivery.mapHours = Object.fromEntries(Object.keys(delivery.hours).map(key =>
+            [key, physical(sha256('compact-' + key), 42)]));
+          for (const [key, original] of Object.entries(delivery.hours).slice(12)) {
+            delivery.hours[key] = { ...physical(sha256(salt + key), Math.min(42, original.bytes - 1)),
+              rawSha256: original.sha256, rawBytes: original.bytes };
+          }
+          const archiveHash = sha256(salt + '-bulk');
+          manifest.publicConditionDetailsArchive = {
+            kind: 'gzip-single-v1', path: './public-condition-details-' + archiveHash + '.json.gz',
+            bytes: 42, sha256: archiveHash,
+          };
+          return manifest;
+        };
+
+        const beforeManifest = packedManifest('source');
+        const sourceDirectory = await directoryFor('repack-proven-source', beforeManifest, sourceId);
+        const sourceArchive = await p.buildProtectedOperationalEvidenceArchive({
+          directory: sourceDirectory, deploymentId: sourceId, repository,
+        });
+        objects.set(sourceArchive.descriptor.objectPath, Buffer.from(sourceArchive.archive));
+        const activeSourceBytes = await fs.readFile(path.join(sourceDirectory, 'manifest.json'));
+        const archiveSeal = JSON.parse(await fs.readFile(path.join(sourceDirectory, 'pages-artifact-seal.json'), 'utf8'));
+        const transport = {
+          gzipMtime: Date.parse(createdAt) / 1000, sourceArtifactId: archiveSeal.artifactId,
+          sourceArtifactSha256: archiveSeal.artifactDigestSha256, sourceArtifactBytes: archiveSeal.artifactSizeBytes,
+        };
+        const beforeHash = canonicalSha(beforeManifest);
+        const checkpoint = {
+          document_key: 'ravscore-continuation-checkpoint', version: 19, datasetId: beforeManifest.datasetId,
+          reference: beforeManifest.productionReferenceAt, modelBinding: implementation.binding,
+          partCount: 673, generation: 'b'.repeat(64),
+        };
+        for (const mode of ['owner-code-only', 'changed-logical-data', 'changed-public-bytes', 'repacked']) {
+          const sameManifest = mode === 'owner-code-only';
+          const manifest = sameManifest ? beforeManifest : packedManifest('replacement');
+          if (mode === 'changed-logical-data') Object.values(manifest.detailDelivery.hours)[12].rawSha256 = 'f'.repeat(64);
+          const targetDirectory = await directoryFor('packed-target-' + mode, manifest, targetId, { measuredWarmup: true });
+          const targetBytes = await fs.readFile(path.join(targetDirectory, 'manifest.json'));
+          const report = {
+            mode: 'code-only-reuse', sourcePublicManifestCanonicalSha256: beforeHash,
+            sourcePublicManifestSha256: sha256(activeSourceBytes), generatedPublicManifestSha256: sha256(targetBytes),
+            savedProtectedRuntimeReused: false, sourceDatasetId: manifest.datasetId, datasetId: manifest.datasetId,
+            productionReferenceAt: manifest.productionReferenceAt, zoneCount: 210, coastalPartCount: 673,
+            providerRequestsPerformed: false, weatherValuesChanged: false, scoresChanged: false, geometryChanged: false,
+            publicRuntimeAdvanced: false, privatePayloadIncluded: false,
+            ...(sameManifest ? {} : { publicationTransportRecovery: transport }),
+          };
+          await write(targetDirectory, 'code-only-reuse.json', report);
+          const handoff = JSON.parse(await fs.readFile(path.join(targetDirectory, 'handoff.json'), 'utf8'));
+          await write(targetDirectory, 'handoff.json', {
+            ...handoff, codeOnlyRepair: true, savedWeatherContinuation: false, sourceRepairId: null,
+            codeOnlyReuseReportSha256: sha256(JSON.stringify(report)),
+          });
+          const targetArchive = await p.buildProtectedOperationalEvidenceArchive({
+            directory: targetDirectory, deploymentId: targetId, repository,
+          });
+          objects.set(targetArchive.descriptor.objectPath, Buffer.from(targetArchive.archive));
+          row = { ...copy(saved.row), payload: { ...copy(saved.row.payload),
+            previous: sourceArchive.descriptor, current: targetArchive.descriptor,
+            pagesWrite: { ...copy(saved.row.payload.pagesWrite), target: targetArchive.descriptor } } };
+          central = copy(saved.central);
+          profileRow = copy(saved.profile);
+          Object.assign(central.payload, {
+            sourceHead, datasetId: beforeManifest.datasetId, productionReferenceAt: beforeManifest.productionReferenceAt,
+            publicManifestSha256: beforeHash, sourcePublicManifestSha256: beforeHash, requestedPublicManifestSha256: beforeHash,
+            sourceImplementationClosureSha256: identity.implementationClosureSha256,
+            requestedImplementationClosureSha256: identity.implementationClosureSha256,
+            deploymentId: sourceId, sourceDeploymentId: sourceId,
+          });
+          liveReadinessRow = { document_key: 'ravscore-integrated-cutover-readiness', version: 40, payload: copy(liveReadiness) };
+          const workflow = sameManifest ? 'deploy-code-only-repair' : 'run-current-weather-once';
+          const eventFile = path.join(work, 'repacked-event-' + mode + '.json');
+          await write(work, 'repacked-event-' + mode + '.json',
+            { inputs: sameManifest ? { confirmation: 'DEPLOY-CODE-ONLY-REPAIR' } : {} });
+          const testEnv = { ...env, GITHUB_EVENT_PATH: eventFile,
+            GITHUB_WORKFLOW_REF: repository + '/.github/workflows/' + workflow + '.yml@refs/heads/main' };
+          const prior = {
+            id: 51003, run_attempt: 1, head_sha: sourceHead, head_branch: 'main',
+            path: '.github/workflows/deploy-code-only-repair.yml', repository: { full_name: repository },
+            status: 'completed', event: 'workflow_dispatch', conclusion: 'failure', created_at: createdAt,
+            updated_at: '2026-08-29T12:08:00Z',
+          };
+          const jobs = ['Deploy verified code-only artifact / Deploy prepared Pages artifact',
+            'Finish an interrupted generation before new work / resume-pre-activation-pages',
+            'Redeploy only a helper-proven exact sealed Pages target'].map((name, index) => ({
+            id: 510030 + index, run_id: 51003, run_attempt: 1, head_sha: sourceHead,
+            name, status: 'completed', conclusion: 'skipped',
+          }));
+          Object.assign(jobs[0], { conclusion: 'failure', steps: [{ name: 'Deploy to GitHub Pages', number: 30,
+            status: 'completed', conclusion: 'success', completed_at: '2026-08-29T12:07:00Z' }] });
+          const readDocument = (suffix, options = {}) => {
+            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) {
+              assert.equal(options.method ?? 'GET', 'GET');
+              return [copy(checkpoint)];
+            }
+            return request(suffix, options);
+          };
+          const bulkPath = '/data/live/' + manifest.publicConditionDetailsArchive.path.slice(2);
+          const readTransport = async (input, options = {}) => {
+            const url = new URL(input);
+            if (url.origin === 'https://project.example') return runtime.fetchImpl(input, options);
+            assert.equal(options.method ?? 'GET', 'GET');
+            if (url.origin === 'https://ravradar.dk') {
+              if (url.pathname === '/data/live/manifest.json') {
+                const bytes = mode === 'changed-public-bytes' && url.searchParams.has('pages-closure')
+                  ? Buffer.concat([targetBytes, Buffer.from(' ')]) : targetBytes;
+                return new Response(bytes);
+              }
+              if (decodeURIComponent(url.pathname) === bulkPath) {
+                return new Response(new Uint8Array(0), { status: 200, headers: { 'content-length': '0' } });
+              }
+              return publicFetch(input, options);
+            }
+            assert.equal(url.origin, 'https://api.github.com');
+            if (url.pathname.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: executorHead } });
+            if (/\/actions\/runs\/51004(?:\/|$)/.test(url.pathname)) {
+              return Response.json({ id: 51004, run_attempt: 1, head_sha: executorHead, head_branch: 'main',
+                path: '.github/workflows/' + workflow + '.yml', repository: { full_name: repository },
+                status: 'in_progress', event: 'workflow_dispatch', actor: { login: 'ravradar' }, triggering_actor: { login: 'ravradar' } });
+            }
+            return Response.json(url.pathname.endsWith('/jobs') ? { total_count: 3, jobs } : prior);
+          };
+          const before = { row: copy(row), central: copy(central), writes: writes.length };
+          const completion = p.completePublishedOrdinaryPreActivationTarget({
+            ...common, request: readDocument, sourceHead: executorHead, env: testEnv,
+            fetchImpl: readTransport, atomicRequest: () => assert.fail('transport deferral cannot activate an incomplete package'),
+            checkSource: async () => {},
+          });
+          if (mode === 'changed-logical-data') await assert.rejects(completion, /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
+          else if (mode === 'changed-public-bytes') await assert.rejects(completion, /MAP_HOUR_PAGES_BODY_SIZE|manifest bytes changed/);
+          else assert.equal((await completion).reason, 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED');
+          assert.deepEqual({ row, central, writes: writes.length }, before);
+
+          if (mode !== 'repacked') continue;
+          const successorId = 'pages-51004-1';
+          const successor = await directoryFor('fresh-after-repack', { ...target.manifest, datasetId: 'rr-fresh-after-repack-210' }, successorId);
+          const published = await p.publishProtectedOperationalEvidence({
+            ...common, request: readDocument, fetchImpl: readTransport, directory: successor, deploymentId: successorId,
+            activePublicDeploymentId: sourceId, retainPublicManifestSha256: canonicalSha(manifest), requireRetained: true,
+          });
+          assert.equal(published.retainedDeploymentId, sourceId);
+          assert.equal(row.payload.pagesWrite.target.deploymentId, targetId, 'Previous writer remains pinned before reservation');
+          const owner = { repository, runId: 51004, runAttempt: 1, headSha: executorHead, attemptId: successorId };
+          const reserved = await p.registerProtectedPagesWriter({
+            ...common, request: readDocument, fetchImpl: readTransport, owner, baseUrl: 'https://ravradar.dk',
+            env: { ...testEnv, GITHUB_JOB: 'deploy-pages' },
+          });
+          assert.equal(reserved.reserved, true);
+          assert.equal(row.payload.previous.deploymentId, sourceId);
+          assert.equal(row.payload.pagesWrite.target.deploymentId, successorId);
+          const seal = JSON.parse(await fs.readFile(path.join(successor, 'pages-artifact-seal.json'), 'utf8'));
+          const fenced = { ...common, owner, seal, sourceManifest: manifest, fetchImpl: readTransport };
+          const snapshot = await p.readProtectedPagesWriterSnapshot(fenced);
+          assert.equal((await p.readProtectedPagesWriterSnapshot({
+            ...fenced, expectedSnapshot: snapshot.snapshotSha256,
+          })).snapshotSha256, snapshot.snapshotSha256);
+          await assert.rejects(p.readProtectedPagesWriterSnapshot({ ...fenced, sourceManifest: beforeManifest }),
+            /Pages writer central source or pending target changed/);
+        }
+        console.log('Repacked code-only source: owner admission, exact logical bytes, active archive retention and strict writer recheck passed.');
+      }
       if(readinessRolesOnly||historicCodeOnlyOnly){
         if(readinessRolesOnly)await verifyDefaultReadinessMatrix();
         await verifyHistoricCodeOnlyEmpty();
+        if(historicCodeOnlyOnly)await verifyRepackedCodeOnlySource();
         return;
       }
       const completed=await invoke({lostReply:true,defaultReadiness:readinessRoles});initialDefaultCompletion=completed;assert.equal(completed.completed,true);assert.equal(atomicWrites,1);

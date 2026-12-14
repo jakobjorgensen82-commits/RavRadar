@@ -1560,6 +1560,8 @@ jobs:
         if: inputs.restart_archived_weather != true
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_SOURCE_REENTRY: ${{ needs.operational-recovery-gate.outputs.recovery_action }}
           RAVRADAR_PLAIN_MAP_HOURS: 'true'
           RAVRADAR_PUBLIC_COLD_HOURS: 'true'
           RAVRADAR_PUBLIC_BULK_ARCHIVE: 'true'
@@ -1581,12 +1583,29 @@ jobs:
             test "$mode" = "saved-weather-continuation"
             exact_public_recovery_flag+=(--allow-equal-saved-weather-reference)
           fi
+          repack_args=()
+          if test "$PUBLIC_SOURCE_REENTRY" = HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED; then
+            test "$mode" = code-only-reuse
+            test -z "${{ inputs.recover_public_run_id }}"
+            test "${{ steps.migrated-private-install.outcome }}" != success
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            acquired="$RAVRADAR_OPERATIONAL_WORK/public-acquisition.json"
+            jq -e '.mode == "sealed-active-artifact"' "$acquired" > /dev/null
+            jq -e '.status == "CENTRAL_AND_PUBLIC_MATCH"' "$RAVRADAR_OPERATIONAL_WORK/public-source.json" > /dev/null
+            created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/1" | jq -er \
+              --argjson run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
+              'select(.id == $run and .run_attempt == 1 and .head_sha == $head and .head_branch == "main"
+                and .repository.full_name == $repository and .path == ".github/workflows/deploy-code-only-repair.yml"
+                and .event == "workflow_dispatch" and .status == "in_progress")
+                | .created_at | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))')"
+            repack_args=(--publication-gzip-mtime "$(date -u -d "$created_at" +%s)" --sealed-public-acquisition "$acquired")
+          fi
           node scripts/prepare-code-only-public-runtime.mjs \
             --repository-root "$GITHUB_WORKSPACE" \
             --snapshot-root "$RAVRADAR_CODE_ONLY_PUBLIC_SNAPSHOT" \
             --report .geometry-v2-work/code-only-public-runtime-reuse.json \
             --mode "$mode" \
-            "${exact_public_recovery_flag[@]}"
+            "${exact_public_recovery_flag[@]}" "${repack_args[@]}"
 
       - name: Require exact code-only reuse invariants
         if: inputs.restart_archived_weather != true

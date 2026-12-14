@@ -1,9 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { publicDeliveryTransportEntries } from '../../js/services/public-delivery-transport-binding.js';
+import { plainMapHourEntries } from '../../js/services/plain-map-hour.js';
 import { publicBulkArchiveEntry } from './public-bulk-details-archive.mjs';
 
 function describePackedDelivery(manifest) {
-  const packedHours = publicDeliveryTransportEntries(manifest).filter(entry => entry.rawSha256 !== undefined);
+  const entries = publicDeliveryTransportEntries(manifest);
+  const packedHours = entries.filter(entry => entry.rawSha256 !== undefined);
+  plainMapHourEntries(manifest, entries);
   const archive = publicBulkArchiveEntry(manifest);
   if (!archive || packedHours.length === 0) throw new Error('CODE_ONLY_PACKED_PUBLIC_DELIVERY_REQUIRED');
 
