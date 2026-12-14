@@ -542,7 +542,7 @@ assert.deepEqual(await readReviewDuringQueueTransition({nextQueued: [queuedAudit
   activity: {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'}, censusReads: 2,
 });
 assert.deepEqual(await readReviewDuringQueueTransition({nextQueued: [isolatedReview]}), {
-  activity: {status: 'HOLD', reason: 'incomplete-reader-inventory'}, censusReads: 2,
+  activity: {status: 'HOLD', reason: 'incomplete-reader-inventory', inconsistentStatusPages: true}, censusReads: 2,
 });
 assert.deepEqual(await readActivity([ordinaryOwner, isolatedReview, queuedAudit], reviewedFile),
   {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'});
@@ -564,7 +564,7 @@ assert.deepEqual(await readActivity([ordinaryOwner, inertLegacy], route =>
 });
 assert.deepEqual(await readActivity([ordinaryOwner], route =>
   route.includes('status=pending') ? {total_count: 1, workflow_runs: []} : undefined), {
-  status: 'HOLD', reason: 'incomplete-reader-inventory',
+  status: 'HOLD', reason: 'incomplete-reader-inventory', inconsistentStatusPages: true,
 });
 let incompleteCensus = true;
 const checkedStates = new Map();
@@ -577,6 +577,7 @@ assert.deepEqual(await readActivity([ordinaryOwner], route => {
   }
 }), {status: 'CLEAR', checkedRuns: 1, inertLegacy: 0});
 assert.deepEqual([...checkedStates.values()], [2, 2, 2, 2, 2]);
+
 for (const readerOnSecondSample of [false, true]) {
   let samples = 0;
   const categories = [];
@@ -592,7 +593,7 @@ for (const readerOnSecondSample of [false, true]) {
     }
   }, category => categories.push(category));
   assert.equal(samples, 2);
-  assert.deepEqual(categories, ['status-pages-changed']);
+  assert.deepEqual(categories, ['status-page-completed-row in_progress', 'status-pages-changed']);
   assert.deepEqual(result, readerOnSecondSample
     ? {status: 'HOLD', reason: 'possible-raw-reader-active-or-queued'}
     : {status: 'CLEAR', checkedRuns: 1, inertLegacy: 0});
@@ -618,7 +619,8 @@ for (const mismatch of ['active-reader', 'duplicate', 'owner']) {
     }
   }, category => categories.push(category));
   assert.deepEqual(result, {status: 'HOLD', reason: 'incomplete-reader-inventory'});
-  assert.deepEqual(categories, [mismatch === 'duplicate' ? 'duplicate-status-row' : 'status-row-state']);
+  assert.deepEqual(categories, mismatch === 'duplicate'
+    ? ['status-page-completed-row queued', 'duplicate-status-row'] : ['status-row-state']);
   assert.equal(samples, 1);
 }
 incompleteCensus = true;
@@ -819,6 +821,23 @@ assert.deepEqual(await verifyRetirement({
   response: acknowledged,
 }), {result: {status: 'HOLD', reason: 'raw-cache-protection-changed', retire: []},
   reads: 2, locks: 1, deletes: []});
+const mismatchedReaderPages = {
+  ...snapshot(),
+  protection: {complete: false, reason: 'incomplete-reader-inventory', inconsistentStatusPages: true},
+};
+assert.deepEqual(await verifyRetirement({
+  snapshots: [mismatchedReaderPages, snapshot(), snapshot(), withoutOldest], response: acknowledged,
+}), {result: {status: 'RETIRED', cacheId: rawCaches[0].id, remainingRawCopies: 3},
+  reads: 4, locks: 4, deletes: [retirementUrl]});
+for (const refreshed of [mismatchedReaderPages, new Error('synthetic status read unavailable')]) {
+  assert.deepEqual(await verifyRetirement({
+    snapshots: [mismatchedReaderPages, snapshot(), refreshed], response: acknowledged,
+  }), {result: {status: 'HOLD', reason: 'incomplete-reader-inventory', retire: []}, reads: 3, locks: 1, deletes: []});
+}
+assert.deepEqual(await verifyRetirement({
+  snapshots: [{...snapshot(), protection: {complete: false, reason: 'incomplete-reader-inventory'}}, snapshot()],
+  response: acknowledged,
+}), {result: {status: 'HOLD', reason: 'incomplete-reader-inventory', retire: []}, reads: 2, locks: 1, deletes: []});
 console.log('OK: one exact DELETE at most; confirmed only when expected retained inventory agrees.');
 
 const publishedBefore = snapshot([rawCaches[0], ...rawCaches.slice(2), otherRefCache]);

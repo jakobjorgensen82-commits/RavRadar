@@ -301,7 +301,10 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
         || data.total_count < 0 || data.total_count > 100 || data.workflow_runs.length > 100) {
       return incomplete('status-page-shape');
     }
-    if (data.total_count !== data.workflow_runs.length) censusChanged = true;
+    if (data.total_count !== data.workflow_runs.length) {
+      reportCensus('status-page-count-mismatch ' + status + ' total=' + data.total_count + ' rows=' + data.workflow_runs.length);
+      censusChanged = true;
+    }
     if (status === 'in_progress') ownerPageIncomplete = data.total_count > data.workflow_runs.length;
     for (const run of data.workflow_runs) {
       if (!Number.isSafeInteger(run?.id) || run.id < 1 || run.repository?.full_name !== repository
@@ -318,6 +321,7 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
         // Only a completed non-owner row may be left out of the first census.
         // A positively active reader or a duplicate can never take this exit.
         completedTransitions.add(run.id);
+        reportCensus('status-page-completed-row ' + status);
         censusChanged = true;
         continue;
       }
@@ -325,6 +329,7 @@ async function readRawCacheReaderCensus({repository, sourceHead, ownerRunId, get
       const existing = runs.get(run.id);
       if (existing) {
         if (!sameQueuedSourceValidation(existing, run)) return incomplete('duplicate-status-row');
+        reportCensus('source-validation-status-transition');
         censusChanged = true;
       }
       runs.set(run.id, run);
@@ -385,7 +390,7 @@ export async function readRawCacheReaderActivity({repository, sourceHead, ownerR
   const updated = await readRawCacheReaderCensus(scope);
   if (updated.status !== 'CENSUS_CHANGED') return updated;
   reportCensus('status-pages-still-inconsistent');
-  return {status: 'HOLD', reason: 'incomplete-reader-inventory'};
+  return {status: 'HOLD', reason: 'incomplete-reader-inventory', inconsistentStatusPages: true};
 }
 
 // The caller supplies the locked, authenticated protected B/S and the full
@@ -403,6 +408,9 @@ export async function readRawCacheProtection({inventory, boundary, repository, s
     return hold('legacy-exact-raw-request-admissible');
   }
   const activity = await readRawCacheReaderActivity({repository, sourceHead, ownerRunId, getJson, reportCensus});
+  if (activity.inconsistentStatusPages === true) {
+    return {...hold(activity.reason), inconsistentStatusPages: true};
+  }
   if (activity.status !== 'CLEAR') return hold(activity.reason);
 
   // The fixed exact keys are already declared in these checked-out workflows.
@@ -461,8 +469,22 @@ export async function retireVerifiedRawCache({
   if (!restoredSuccessor) return hold('retirement-requires-successor-coverage');
   await verifyOwner();
   const before = await readSnapshot();
-  const after = await readSnapshot();
-  const plan = planRawDmiCacheRotation({before, after, current, restoredSuccessor, retained});
+  let after = await readSnapshot();
+  let plan = planRawDmiCacheRotation({before, after, current, restoredSuccessor, retained});
+  if (plan.reason === 'incomplete-reader-inventory' && before.protection?.inconsistentStatusPages === true
+      && completeProtectedCaches(after.protection)) {
+    // The stock agreed and the status pages recovered on the second read.
+    // Use that complete read only with a fresh, matching one before any DELETE.
+    console.log('RAW_CACHE_READER_CENSUS resample-before-retirement');
+    try {
+      const refreshed = await readSnapshot();
+      plan = planRawDmiCacheRotation({before: after, after: refreshed, current, restoredSuccessor, retained});
+      after = refreshed;
+    } catch {
+      // Keep the original hold when the optional, read-only recheck is unavailable.
+      console.log('RAW_CACHE_READER_CENSUS resample-unavailable-before-retirement');
+    }
+  }
   if (plan.status !== 'READY' || plan.retire.length !== 1) return plan;
 
   const [oldest] = plan.retire;
