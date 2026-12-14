@@ -296,13 +296,22 @@ const startupFiles = [
   'ravscore-public-weather-source-age.js',
   'ravscore-regime-memory.js',
 ];
-const startupSources = await Promise.all(startupFiles.map(file =>
-  fs.readFile(new URL('../js/core/' + file, import.meta.url))));
+// Pages checks out the public sources with Git line endings. On Windows,
+// core.autocrlf can add carriage returns to the same tracked source.
+const startupSources = await Promise.all(startupFiles.map(async file => {
+  const source = await fs.readFile(new URL('../js/core/' + file, import.meta.url), 'utf8');
+  return Buffer.from(source.replace(/\r\n/g, '\n'));
+}));
 const startupSha = worker.match(/STARTUP_MODULE_SHA256 = "([a-f0-9]{64})"/)?.[1];
 assert.ok(startupSha);
 const recoveryPath = 'js/services/ravscore-startup-' + startupSha + '.bin';
+const publishedStartupArchives = (await fs.readdir(new URL('../js/services/', import.meta.url)))
+  .filter(name => /^ravscore-startup-[0-9a-f]{64}\.bin$/.test(name));
+assert.deepEqual(publishedStartupArchives, [recoveryPath.split('/').at(-1)],
+  'Only the byte-verified startup recovery archive belongs in the public package');
 const recoveryBytes = await fs.readFile(new URL('../' + recoveryPath, import.meta.url));
-assert.deepEqual(recoveryBytes, Buffer.concat([Buffer.of(0), ...startupSources]));
+assert.ok(recoveryBytes.equals(Buffer.concat([Buffer.of(0), ...startupSources])),
+  'The archive must contain the exact deployed module source');
 assert.equal(createHash('sha256').update(recoveryBytes).digest('hex'), startupSha);
 const recoveryUrl = new URL(recoveryPath, scope).href;
 let recoveryFetches = 0;

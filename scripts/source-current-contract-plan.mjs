@@ -36,6 +36,7 @@ const PUBLIC_RUNTIME_AUDIT_SOURCE_TEST='node scripts/test-ravscore-integrated-pu
 const PAGES_DEPLOYMENT_COMMAND='node scripts/test-ravscore-operational-pages-deployment.mjs';
 const PAGES_PUBLIC_VERIFICATION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --public-verification-only';
 const PAGES_OWNER_COMPLETION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --owner-completion-only';
+const STARTUP_RECOVERY_ASSET=/^js\/services\/ravscore-startup-[0-9a-f]{64}\.bin$/;
 const OPERATIONAL_EVIDENCE_SOURCE_TEST='node --test scripts/test-protected-operational-reentry-evidence.mjs';
 const PRIVATE_R2_RUNTIME_SOURCE_TEST='node scripts/test-r2-private-runtime-storage.mjs';
 const OPERATIONAL_EVIDENCE_SOURCE_TARGETS=freeze({
@@ -136,6 +137,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   mapArrows:['node scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
   publicUI:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
+    'node scripts/test-pages-module-closure-4.0.68.mjs',
     'node scripts/test-ravscore-public-browser-closure.mjs',
     'node scripts/test-map-forecast-timeline.mjs',
     MAP_FORECAST_PANEL_SOURCE_TEST,
@@ -414,7 +416,7 @@ const PATH_AREAS=freeze({
   mapArrows:['scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
-    'js/services/data-service.js',
+    'js/services/data-service.js','js/services/app-update-flow.js',
     'scripts/lib/assert-public-app-forecast-loading.mjs',
     'scripts/test-ravscore-public-data-service-binding.mjs',
     'scripts/test-ravscore-public-browser-closure.mjs',
@@ -422,6 +424,7 @@ const PATH_AREAS=freeze({
     'scripts/test-map-timeline-generation.mjs',
     'scripts/test-public-json-reader-bridge.mjs',
     'scripts/test-public-cold-start-4.0.303.mjs',
+    'scripts/test-pages-module-closure-4.0.68.mjs',
   ],
   publicDataService:[
     'js/services/data-service.js',
@@ -1823,7 +1826,8 @@ export function planSourceCurrentContractsFromGit(input){
       const pagesAndSupportOnly=file===WEATHER_BUILD&&!supportOnly&&isPagesAndSupportOnlyWeatherBuildChange(
         readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file));
       let areas=(recoveryAreas??(recoveryScope?['dmiCollectionRecovery']:dmiAreas))??(supportOnly?['workflowSupport']:pagesAndSupportOnly?['pages','workflowSupport']:
-        tripWorkerHistoryOnly?['tripStorage']:pathAreas.get(file)??(/^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
+        tripWorkerHistoryOnly?['tripStorage']:pathAreas.get(file)??(STARTUP_RECOVERY_ASSET.test(file)?['publicUI']:
+          /^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
       const diagnosticTest=!areas&&registeredSourceDiagnosticTest(file);
       if(diagnosticTest){
         if(row.status!=='M'||row.beforeMode!=='100644'||row.afterMode!=='100644')
