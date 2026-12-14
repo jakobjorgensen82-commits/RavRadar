@@ -1,3 +1,7 @@
+## 14. december — gemt backendbevis og den tidligere Pages-udgivelse
+
+#521 stoppede før vejrhentning og Pages. Kontrollen havde brugt den gamle udgivelses kontrolsum for de offentlige programfiler til at genberegne et nyt backendbevis fra #520. De to versioner har forskellig forsidekode. Den tidligere udgivelse kontrolleres mod sin forseglede udgave. Det nyere backendbevis genberegnes fra de versionsstyrede programfiler på sin egen verificerede Git-commit. Offentlig genudgivelse afventer. [Kørsel #521](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49301842329)
+
 ## 14. december — tomt manifest før første Pages-kald
 
 #520 gemte det nye vejr og checkpoint. Kontrollen af datoen på den eksisterende prognose stoppede før første Pages-kald, da GitHub Pages sendte HTTP 200 uden indhold. Den samme fil kunne efterfølgende læses med den forventede kontrolsum på en tilsvarende cacheadresse. Kandidaten håndterer dette i de normale manifestlæsere. Ejerens bestilling af gemt vejr kan genoptage det verificerede checkpoint uden ny vejrhentning. Offentlig udgivelse og oprydning af råcache afventer. [Udgivelsesjobbet for #520](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49269189080/job/151676514792)
