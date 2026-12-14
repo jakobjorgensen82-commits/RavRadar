@@ -1,3 +1,7 @@
+## 14. december — kortets første start og genindlæsning
+
+På den verificerede udgivelse fra #524 tog tre kolde mobilbreddeprøver 11,5–17,2 sekunder. To browsermålinger viste 4,5–7,1 sekunder for læsningen af kystregistret. Kontrol med og uden worker viste fortsat ventetid for samme komprimerede register. Kandidaten overlapper den eksisterende manifestlæsning med programindlæsningen og giver det eksakt adresserede zoneregister normal browsercache. Kystregistrets indhold og protokol er de samme. Tiden efter offentlig udgivelse skal måles særskilt. [Vejrkørsel #524](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49337408831)
+
 ## 14. december — genlæsning efter en afsluttet Pages-fejl
 
 Hvis en dokumenteret Pages-fejl fører til automatisk genoptagelse, læser forløbet den eksisterende offentlige prognoses manifest. Ved et tomt svar kan det genlæse manifestet inden for de eksisterende 15 sekunder. Den gemte prognose og dens beskyttede kontrollæsninger afgør fortsat, om genoptagelsen må fortsætte.

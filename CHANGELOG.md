@@ -1,3 +1,7 @@
+## 14. december — kortets første start og genindlæsning
+
+Forsiden begynder at læse det aktuelle prognosemanifest, mens kortets programfiler indlæses. Når browseren allerede har et zoneregister til præcis samme generation og kontrolsum, må den genbruge det. Fejler læsningen, henter browseren den samme fil frisk én gang og kontrollerer den igen.
+
 ## 14. december — læs det offentlige manifest ved automatisk genoptagelse
 
 Efter en bekræftet udgivelsesfejl kan genoptagelsen genlæse et tomt offentligt manifest inden for den eksisterende frist. Den kræver fortsat samme kontrolsum og samme gemte udgangspunkt.

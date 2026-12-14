@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export function assertPublicAppForecastLoading(app) {
   // The initial page must load the manifest before the first legacy zone read.
   const authCallbackAt = app.indexOf('await consumeAuthCallback()');
-  const manifestAt = app.indexOf('loadDataManifest()', authCallbackAt);
+  const manifestAt = app.indexOf('loadInitialDataManifest()', authCallbackAt);
   const firstZoneReadAt = app.indexOf('loadZones({manifest})', authCallbackAt);
   assert(authCallbackAt >= 0 && manifestAt > authCallbackAt && firstZoneReadAt > manifestAt);
   assert.match(app, /conditionDetailsReady=conditions\.detailsAvailable===true/);

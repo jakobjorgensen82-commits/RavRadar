@@ -68,6 +68,7 @@ const SCORE_BOUND_FIELDS = Object.freeze([
 ]);
 const memory = createBoundedPublicMemory();
 const inFlight = new Map();
+let initialManifestRequest;
 
 const sha256Text = text => sha256Bytes(new TextEncoder().encode(text));
 async function sha256Bytes(bytes) {
@@ -1009,13 +1010,14 @@ export async function loadZones({ manifest = null } = {}) {
     || contentAddressedCache(zonesUrl) !== 'force-cache') {
     throw new Error('Zoneregisteret eller kystdelspakken mangler en content-addressed dataset- og hashbinding.');
   }
+  const readZoneRegistry = cache => fetchJson(zonesUrl, {
+    ttlMs: 2 * 60 * 1000,
+    cache,
+    expectedSha256: manifest.zoneRegistrySha256,
+    expectedBytes: manifest.zoneRegistryBytes,
+  });
   const [zoneRegistryDocument, coastalParts] = await Promise.all([
-    fetchJson(zonesUrl, {
-      ttlMs: 2 * 60 * 1000,
-      cache: contentAddressedCache(zonesUrl),
-      expectedSha256: manifest.zoneRegistrySha256,
-      expectedBytes: manifest.zoneRegistryBytes,
-    }),
+    readZoneRegistry('force-cache').catch(() => readZoneRegistry('reload')),
     fetchJson(coastalUrl, {
       ttlMs: 2 * 60 * 1000,
       cache: contentAddressedCache(coastalUrl),
@@ -1041,6 +1043,16 @@ export async function loadDataManifest() {
     console.warn('Datamanifest kunne ikke hentes eller valideres', error);
     return null;
   }
+}
+
+export function prepareInitialDataManifest() {
+  initialManifestRequest ??= loadDataManifest();
+}
+
+export async function loadInitialDataManifest() {
+  const prepared = await initialManifestRequest;
+  initialManifestRequest = undefined;
+  return prepared ?? loadDataManifest();
 }
 
 export async function loadConditions({ manifest = null, now = Date.now() } = {}) {
