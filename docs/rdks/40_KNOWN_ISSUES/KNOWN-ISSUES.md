@@ -1,3 +1,7 @@
+## 14. december — genlæsning efter en afsluttet Pages-fejl
+
+Hvis en dokumenteret Pages-fejl fører til automatisk genoptagelse, læser forløbet den eksisterende offentlige prognoses manifest. Ved et tomt svar kan det genlæse manifestet inden for de eksisterende 15 sekunder. Den gemte prognose og dens beskyttede kontrollæsninger afgør fortsat, om genoptagelsen må fortsætte.
+
 ## 14. december — sidste manifestlæsning i den automatiske Pages-udgivelse
 
 Ejerens #522 offentliggjorde det gemte vejr og kontrollerede den offentlige prognose. Den planlagte vejrkørsel har sin egen sidste læsning af det offentlige manifest før anmodningen til Pages. Viser GitHub et tomt svar her, kan læsningen bruge de afprøvede adresser for samme manifest inden for de eksisterende 12 sekunder. Den skal stadig se den forventede kontrolsum, før Pages får anmodningen. Verifikation på næste automatiske udgivelse afventer. [Kørsel #522](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49306615320)
