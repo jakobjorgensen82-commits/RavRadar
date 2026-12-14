@@ -1,54 +1,54 @@
-name: Measure public RavRadar Pages transport
+name: Verify the exact public RavRadar package from a second runner
 
 on:
   push:
     branches: [codex/pages-netprobe-dec14]
 
-permissions: {}
+permissions:
+  actions: read
+  contents: read
 
 jobs:
-  measure:
-    name: Compare exact public reads on ${{ matrix.runner }}
-    timeout-minutes: 3
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.runner }}
+  verify:
+    timeout-minutes: 8
+    runs-on: ubuntu-24.04-arm
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 9c1b25bc895eb33102ccd11479868d4354c0e8f3
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Measure an exact manifest and weather archive without credentials
+      - name: Read and verify the exact published forecast and browser closure
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          node --input-type=module <<'JS'
-          import { createHash } from 'node:crypto';
-          const known = [
-            ['manifest', '/data/live/manifest.json',
-              '1a9bfb83f15af05480e91234b3f8497092410d80f003a1bd1bd17b5fee6c95a0'],
-            ['archive', '/data/live/forecast/daacfd554c49bc61d4d2ba7713e5a760e779684f5178ce3c7e9d9813b9123e0e.json',
-              'daacfd554c49bc61d4d2ba7713e5a760e779684f5178ce3c7e9d9813b9123e0e'],
-            ['second-archive', '/data/live/forecast/4550663e416d6b5fef80481e682bdece2641b01a79e6254beafd7458527aaec7.json',
-              '4550663e416d6b5fef80481e682bdece2641b01a79e6254beafd7458527aaec7'],
-          ];
-          const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-          await Promise.all(known.flatMap(([label, path, sha], i) => [false, true].map(async encoded => {
-            const start = Date.now();
-            try {
-              const url = new URL(path, 'https://ravradar.dk');
-              if (encoded) url.pathname = url.pathname.replace(/\.json$/, '%2ejson');
-              url.searchParams.set('ravscore-observation', 'path-20261214-' + process.env.GITHUB_RUN_ID + '-' + i);
-              const response = await fetch(url, {
-                cache: 'no-store', signal: AbortSignal.timeout(20000), redirect: 'error',
-                headers: { accept: 'application/json', 'accept-encoding': 'identity', connection: 'close' },
-              });
-              const bytes = Buffer.from(await response.arrayBuffer());
-              console.log(JSON.stringify({ client: 'node', label, encoded, status: response.status, bytes: bytes.length,
-                pathPreserved: decodeURIComponent(new URL(response.url).pathname) === path,
-                exact: digest(bytes) === sha, cache: response.headers.get('x-cache'), ms: Date.now() - start }));
-            } catch (error) {
-              console.log(JSON.stringify({ client: 'node', label, encoded, outcome: error.name, ms: Date.now() - start }));
-            }
-          })));
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/ravradar-public-handoff"
+          gh run download 49180307966 --repo "$GITHUB_REPOSITORY" \
+            --name ravscore-operational-handoff-49180307966-1 --dir "$evidence"
+          node --input-type=module - "$evidence" <<'JS'
+          import { readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          import { verifyRavScoreOperationalPagesDeployment } from './scripts/verify-ravscore-operational-pages-deployment.mjs';
+          const evidence = process.argv[2];
+          const read = file => readFile(join(evidence, file), 'utf8');
+          const json = async file => JSON.parse(await read(file));
+          const result = await verifyRavScoreOperationalPagesDeployment({
+            baseUrl: 'https://ravradar.dk/',
+            sourceHead: 'b4c942652de56d3e6817c80c71fb461e6f0f86fc',
+            expectedModel: 'integrated',
+            expectedManifest: await json('manifest.json'),
+            expectedBinding: await json('target-binding.json'),
+            expectedContractText: await read('target-contract.js'),
+            expectedBundleText: await read('target-bundle.generated.js'),
+            expectedPublicClosure: await json('target-public-closure.json'),
+            attempts: 1,
+            retryDelayMs: 0,
+            observationNonce: 'readonly-arm-' + process.env.GITHUB_RUN_ID,
+          });
+          console.log(JSON.stringify({ status: result.status, datasetId: result.datasetId,
+            publicManifestSha256: result.publicManifestSha256, verifiedFiles: result.verifiedPublicFileCount }));
           JS
