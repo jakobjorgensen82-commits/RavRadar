@@ -3308,7 +3308,7 @@ function legacySchemaOnePointer(value, {
           reference:target.manifest.productionReferenceAt,modelBinding:implementation.binding,partCount:673,generation:'b'.repeat(64)};
         const eventPath=path.join(work,'ordinary-deferral-event.json');
         await write(work,'ordinary-deferral-event.json',{inputs:{}});
-        for (const mode of ['empty','corrupt','foreign-checkpoint','wrong-caller','unverified-post']) {
+        for (const mode of ['empty','corrupt','advanced-checkpoint','wrong-caller','unverified-post']) {
           row={...copy(saved.row),payload:{...copy(saved.row.payload),pagesWrite:{...copy(saved.row.payload.pagesWrite),target:codeTarget.descriptor}}};
           central=copy(saved.central);profileRow=copy(saved.profile);
           Object.assign(central.payload,{datasetId:target.manifest.datasetId,productionReferenceAt:target.manifest.productionReferenceAt,
@@ -3320,8 +3320,8 @@ function legacySchemaOnePointer(value, {
           const testEnv={...env,GITHUB_EVENT_PATH:eventPath,GITHUB_WORKFLOW_REF:repository+'/.github/workflows/'+pathName+'.yml@refs/heads/main'};
           const readDocument=(suffix,options={})=>{
             assert.equal(options.method??'GET','GET','historical deferral may only read durable state');
-            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) return [mode==='foreign-checkpoint'
-              ?{...checkpoint,datasetId:'rr-foreign-210'}:copy(checkpoint)];
+            if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) return [mode==='advanced-checkpoint'
+              ?{...checkpoint,datasetId:'rr-newer-protected-210',reference:new Date(Date.parse(checkpoint.reference)+3600000).toISOString()}:copy(checkpoint)];
             return request(suffix,options);
           };
           const readTransport=async(input,options={})=>{
@@ -3356,11 +3356,10 @@ function legacySchemaOnePointer(value, {
               casAttempts++;
               assert.fail('deferred read must not attempt CAS');
             },checkSource:async()=>{}});
-          if(mode==='empty')assert.deepEqual(await attempt,{completed:false,reason:'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED',privatePayloadIncluded:false});
+          if(['empty','advanced-checkpoint'].includes(mode))assert.deepEqual(await attempt,{completed:false,reason:'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED',privatePayloadIncluded:false});
           else {
             const reasons={
               corrupt:/Public delivery hash mismatch\./,
-              'foreign-checkpoint':/checkpoint metadata differs from the saved dataset/,
               'wrong-caller':/Empty HTTP 200 response for data\/live\/forecast\/[0-9a-f]{64}\.json/,
               'unverified-post':/PAGES_OWNER_WRITE_CLOSURE_UNKNOWN/,
             };
@@ -3411,8 +3410,8 @@ function legacySchemaOnePointer(value, {
           reference: beforeManifest.productionReferenceAt, modelBinding: implementation.binding,
           partCount: 673, generation: 'b'.repeat(64),
         };
-        for (const mode of ['owner-code-only', 'changed-logical-data', 'changed-public-bytes', 'repacked']) {
-          const sameManifest = mode === 'owner-code-only';
+        for (const mode of ['owner-code-only', 'owner-advanced-checkpoint', 'changed-logical-data', 'changed-public-bytes', 'repacked']) {
+          const sameManifest = ['owner-code-only', 'owner-advanced-checkpoint'].includes(mode);
           const manifest = sameManifest ? beforeManifest : packedManifest('replacement');
           if (mode === 'changed-logical-data') Object.values(manifest.detailDelivery.hours)[12].rawSha256 = 'f'.repeat(64);
           const targetDirectory = await directoryFor('packed-target-' + mode, manifest, targetId, { measuredWarmup: mode !== 'repacked' });
@@ -3469,10 +3468,15 @@ function legacySchemaOnePointer(value, {
           }));
           Object.assign(jobs[0], { conclusion: 'failure', steps: [{ name: 'Deploy to GitHub Pages', number: 30,
             status: 'completed', conclusion: 'success', completed_at: '2026-08-29T12:07:00Z' }] });
+          let protectedCheckpoint = copy(checkpoint);
+          if (mode === 'owner-advanced-checkpoint' || mode === 'repacked') {
+            protectedCheckpoint = { ...checkpoint, datasetId: 'rr-newer-protected-210',
+              reference: new Date(Date.parse(checkpoint.reference) + 3600000).toISOString() };
+          }
           const readDocument = (suffix, options = {}) => {
             if (suffix.includes('document_key=eq.ravscore-continuation-checkpoint')) {
               assert.equal(options.method ?? 'GET', 'GET');
-              return [copy(checkpoint)];
+              return [copy(protectedCheckpoint)];
             }
             return request(suffix, options);
           };
@@ -3507,7 +3511,8 @@ function legacySchemaOnePointer(value, {
             fetchImpl: readTransport, atomicRequest: () => assert.fail('transport deferral cannot activate an incomplete package'),
             checkSource: async () => {},
           });
-          if (mode === 'changed-logical-data') await assert.rejects(completion, /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
+          if (mode === 'owner-advanced-checkpoint') await assert.rejects(completion, /checkpoint metadata differs from the saved dataset/);
+          else if (mode === 'changed-logical-data') await assert.rejects(completion, /CODE_ONLY_REPACK_CHANGED_PUBLIC_DATA/);
           else if (mode === 'changed-public-bytes') await assert.rejects(completion, /MAP_HOUR_PAGES_BODY_SIZE|manifest bytes changed/);
           else assert.equal((await completion).reason, 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED');
           assert.deepEqual({ row, central, writes: writes.length }, before);
@@ -3537,6 +3542,61 @@ function legacySchemaOnePointer(value, {
           })).snapshotSha256, snapshot.snapshotSha256);
           await assert.rejects(p.readProtectedPagesWriterSnapshot({ ...fenced, sourceManifest: beforeManifest }),
             /Pages writer central source or pending target changed/);
+
+          // C already staged its own B/S generation before reservation. After
+          // C's aborted Pages request, D can re-prove the same public source.
+          protectedCheckpoint = { ...protectedCheckpoint, datasetId: 'rr-fresh-after-repack-210' };
+          objects.delete(targetArchive.descriptor.objectPath);
+          let outcome = 'unknown';
+          const afterC = async (input, options) => {
+            const url = new URL(input);
+            if (url.origin !== 'https://api.github.com') return readTransport(input, options);
+            if (/\/actions\/runs\/51005(?:\/|$)/.test(url.pathname)) {
+              return Response.json({ id: 51005, run_attempt: 1, head_sha: executorHead, head_branch: 'main',
+                path: '.github/workflows/run-current-weather-once.yml', repository: { full_name: repository },
+                status: 'in_progress', event: 'workflow_dispatch' });
+            }
+            if (!/\/actions\/runs\/51004(?:\/|$)/.test(url.pathname)) return readTransport(input, options);
+            if (url.pathname.endsWith('/jobs')) {
+              const attempted = outcome !== 'not-posted';
+              const completed = jobs.map(item => ({ ...copy(item), id: item.id + 100, run_id: 51004, head_sha: executorHead }));
+              completed[0].name = 'Deploy prepared Pages artifact through reusable workflow / Deploy prepared Pages artifact';
+              completed[0].steps[0].conclusion = attempted ? 'failure' : 'skipped';
+              if (outcome === 'closed') completed[0].steps.push({
+                name: 'Confirm scheduled Pages writes are terminal and unpublished', number: 31,
+                status: 'completed', conclusion: 'success', started_at: '2026-08-29T12:07:01Z',
+              });
+              return Response.json({ total_count: completed.length, jobs: completed });
+            }
+            return Response.json({ ...prior, id: 51004, head_sha: executorHead,
+              path: '.github/workflows/run-current-weather-once.yml' });
+          };
+          const nextId = 'pages-51005-1';
+          const nextDirectory = await directoryFor('after-closed-repack-successor',
+            { ...target.manifest, datasetId: 'rr-after-closed-repack-210' }, nextId);
+          const nextEnv = { ...testEnv, GITHUB_RUN_ID: '51005' };
+          const beginNext = () => p.completePublishedOrdinaryPreActivationTarget({
+            ...common, request: readDocument, sourceHead: executorHead, env: nextEnv, fetchImpl: afterC,
+            atomicRequest: () => assert.fail('known unpublished writer still cannot activate a package'),
+            checkSource: async () => {},
+          });
+          await assert.rejects(beginNext(), /PAGES_OWNER_WRITE_CLOSURE_UNKNOWN/);
+          for (const knownOutcome of ['not-posted', 'closed']) {
+            outcome = knownOutcome;
+            assert.equal((await beginNext()).reason, 'HISTORIC_CODE_ONLY_PUBLIC_READ_DEFERRED');
+          }
+          const next = await p.publishProtectedOperationalEvidence({
+            ...common, request: readDocument, fetchImpl: afterC, directory: nextDirectory, deploymentId: nextId,
+            activePublicDeploymentId: sourceId, retainPublicManifestSha256: canonicalSha(manifest), requireRetained: true,
+          });
+          assert.equal(next.retainedDeploymentId, sourceId);
+          const nextOwner = { ...owner, runId: 51005, attemptId: nextId };
+          const nextReservation = await p.registerProtectedPagesWriter({
+            ...common, request: readDocument, fetchImpl: afterC, owner: nextOwner, baseUrl: 'https://ravradar.dk',
+            env: { ...nextEnv, GITHUB_JOB: 'deploy-pages' },
+          });
+          assert.equal(nextReservation.reserved, true);
+          assert.equal(row.payload.pagesWrite.target.deploymentId, nextId);
         }
         console.log('Repacked code-only source: owner admission, exact logical bytes, active archive retention and strict writer recheck passed.');
       }
