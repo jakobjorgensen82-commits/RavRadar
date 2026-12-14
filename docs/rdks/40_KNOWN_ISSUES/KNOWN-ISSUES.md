@@ -1,3 +1,9 @@
+## 14. december — kortets opstart stoppede på tomme programfiler
+
+En frisk browser kunne hente forsiden hurtigt. Modulforbindelsen stoppede alligevel, da GitHub Pages gav HTTP 200 uden indhold på fire moduler, herunder den offentlige RavScore-profilkontrakt. Der blev endnu ikke hentet prognosedata, og siden stod stadig på indlæsning. I enkelte læsninger virkede en versionsadresse. Gentagne forsøg med version, ukomprimeret svar og Range gav uens udfald.
+
+Den lokale kandidat henter en kontrolsumbundet kopi af de fire allerede offentlige programfiler, når samme-origin JavaScript svarer tomt. Ved afbrudt opstart kan browseren genindlæse én gang efter kontrol af den nye service worker. Hvis kopien svigter, vises en fejl. Offentlig verifikation udestår. De observerede tomme fulde prognosefiler har en anden læsesti og kræver deres eget driftsbevis.
+
 ## 14. december – vejrhentning #517 stoppede ved det forseglede prognosearkiv
 
 Genoptagelsen af kørsel #517 stoppede, fordi Pages to gange svarede med nul byte til et prognosearkiv på 12.036.155 byte, også uden HTTP-komprimering. Fra en anden forbindelse gav en frisk forespørgselsværdi og ukomprimeret levering alle 12.036.155 byte med den forseglede SHA-256. Efter begge tomme svar kan kontrollen derfor læse den samme fil én sidste gang med en frisk forespørgselsværdi. Fortsat tomt eller forkert indhold stopper kontrollen. Virkningen på den automatiske kørsel afventer produktionsbevis. [Kørsel #517](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49231505657)

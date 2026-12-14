@@ -2,13 +2,24 @@ const APP_VERSION = "4.0.606";
 const CACHE_PREFIX = "ravradar-app-";
 const PUBLIC_JSON_TRANSPORT = "public-json-bridge-20261103";
 const COMPACT_MAP = "plain-map-v3-20261104";
-const CACHE = `${CACHE_PREFIX}${APP_VERSION.replaceAll('.', '-')}-${PUBLIC_JSON_TRANSPORT}-${COMPACT_MAP}-owner-notice-20261109-account-report-20261125-assistant-raman-route-trip-test-water-level-card-20261128-trip-hour-20261129-trip-owner-20261129-auth-tabs-20261129-trip-forecast-20261129-points-complete-revision-20261130-trip-statistics-copy-20261130-zone-link-20261201-trip-statistics-confirmation-20261201-top20-zone-day-20261201-own-trip-export-20261203-review-owner-20261203-account-auth-submit-20261203-review-retry-20261203-trip-feedback-20261204-now-current-20261206`;
+const CACHE = `${CACHE_PREFIX}${APP_VERSION.replaceAll('.', '-')}-${PUBLIC_JSON_TRANSPORT}-${COMPACT_MAP}-owner-notice-20261109-account-report-20261125-assistant-raman-route-trip-test-water-level-card-20261128-trip-hour-20261129-trip-owner-20261129-auth-tabs-20261129-trip-forecast-20261129-points-complete-revision-20261130-trip-statistics-copy-20261130-zone-link-20261201-trip-statistics-confirmation-20261201-top20-zone-day-20261201-own-trip-export-20261203-review-owner-20261203-account-auth-submit-20261203-review-retry-20261203-trip-feedback-20261204-now-current-20261206-landing-parallel-20261214-module-repair-20261214`;
 const ACCOUNT_PANEL_ASSET = `./js/ui/account-panel.js?v=${APP_VERSION}&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&trip-statistics-confirmation=20261201&own-trip-export=20261203&account-auth-submit=20261203`;
-const BOOTSTRAP_ASSET = `./bootstrap.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206`;
-const APP_ASSET = `./app.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206`;
+const BOOTSTRAP_ASSET = `./bootstrap.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&startup=module-repair-20261214`;
+const APP_ASSET = `./app.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&startup=module-repair-20261214`;
 const AUTH_SESSION_ASSET = `./js/services/auth-service.js?v=${APP_VERSION}&auth-tabs=20261129`;
 const TRIP_OBSERVATION_ASSET = `./js/services/observation-service.js?v=${APP_VERSION}&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203`;
 const I18N_ASSET = `./js/i18n.js?v=${APP_VERSION}`;
+// Byte ranges in the SHA-addressed backup of these four existing public files.
+const STARTUP_MODULE_SHA256 = "ece6f5e62ab520d33abe7b2ed4b23a90cf27e5f3da718cee4840e962612a2cbc";
+const STARTUP_MODULE_RANGES = {
+  "ravscore-public-profile-contract.js": [1, 5566],
+  "ravscore-evidence-trust-contract.js": [5566, 9043],
+  "ravscore-public-weather-source-age.js": [9043, 16194],
+  "ravscore-regime-memory.js": [16194, 52431],
+};
+const STARTUP_MODULE_ARCHIVE_BYTES = 52431;
+let startupModuleArchive;
+let startupModuleRetryAfter = 0;
 const STATIC = [
   AUTH_SESSION_ASSET,
   TRIP_OBSERVATION_ASSET,
@@ -18,8 +29,8 @@ const STATIC = [
   `./js/ui/info-panel.js?v=${APP_VERSION}&ui=zone-panels-20261027&map=${COMPACT_MAP}&water-level-card=20261128&top20-zone-day=20261201`,
   BOOTSTRAP_ASSET,
   APP_ASSET,
-  `./js/services/data-service.js?v=${APP_VERSION}&ui=forecast-share-20261024&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&trip-hour=20261129`,
-  `./js/services/app-update-flow.js?v=${APP_VERSION}&transport=${PUBLIC_JSON_TRANSPORT}`,
+  `./js/services/data-service.js?v=${APP_VERSION}&ui=forecast-share-20261024&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&trip-hour=20261129&landing=parallel-20261214`,
+  `./js/services/app-update-flow.js?v=${APP_VERSION}&transport=${PUBLIC_JSON_TRANSPORT}&startup=module-repair-20261214`,
   `./js/services/public-json-transport.js?v=${APP_VERSION}&transport=${PUBLIC_JSON_TRANSPORT}`,
   `./js/core/public-page-resume.js?v=${APP_VERSION}`,
   ACCOUNT_PANEL_ASSET,
@@ -69,6 +80,51 @@ async function liveData(request){
 }
 async function cacheFirst(request){const cache=await caches.open(CACHE);const cached=await cache.match(request);if(cached)return cached;const response=await fetch(request);if(response.ok)cache.put(request,response.clone());return response;}
 async function staleWhileRevalidate(request){const cache=await caches.open(CACHE);const cached=await cache.match(request);const update=fetch(request).then(response=>{if(response.ok)cache.put(request,response.clone());return response;}).catch(()=>null);return cached||await update||Response.error();}
+function isJavaScript(response) {
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  return type === 'text/javascript' || type === 'application/javascript';
+}
+async function loadStartupModuleArchive(signal) {
+  const url = new URL(`js/services/ravscore-startup-${STARTUP_MODULE_SHA256}.bin`, self.registration.scope);
+  const response = await fetch(url.href, { cache: 'no-store', redirect: 'error', signal });
+  if (response.status !== 200) throw new Error('STARTUP_MODULE_ARCHIVE_UNAVAILABLE');
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength !== STARTUP_MODULE_ARCHIVE_BYTES) throw new Error('STARTUP_MODULE_ARCHIVE_SIZE');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  if (sha256 !== STARTUP_MODULE_SHA256) throw new Error('STARTUP_MODULE_ARCHIVE_INTEGRITY');
+  return bytes;
+}
+async function readStartupModule(request, range, versioned) {
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(request);
+  const usableCache = cached && isJavaScript(cached) && (await cached.clone().arrayBuffer()).byteLength > 0;
+  if (versioned && usableCache) return cached;
+  const signal = AbortSignal.timeout(5000);
+  let response;
+  try {
+    response = await fetch(request, { cache: 'no-store', redirect: 'error', signal });
+    if (response.status !== 200 || !isJavaScript(response)) return response;
+    if ((await response.clone().arrayBuffer()).byteLength === 0) {
+      if (startupModuleRetryAfter && Date.now() >= startupModuleRetryAfter) {
+        startupModuleArchive = undefined;
+        startupModuleRetryAfter = 0;
+      }
+      startupModuleArchive ??= loadStartupModuleArchive(signal).catch(error => {
+        startupModuleRetryAfter = Date.now() + 5000;
+        throw error;
+      });
+      const archive = await startupModuleArchive;
+      response = new Response(archive.slice(...range), {
+        headers: { 'content-type': 'text/javascript; charset=utf-8' },
+      });
+    }
+  } catch {
+    return usableCache ? cached : Response.error();
+  }
+  await cache.put(request, response.clone()).catch(() => {});
+  return response;
+}
 self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;const url=new URL(event.request.url);if(url.origin!==self.location.origin)return;
   if(event.request.mode==='navigate'){event.respondWith(networkFirst(event.request));return;}
@@ -78,6 +134,17 @@ self.addEventListener('fetch',event=>{
   if(url.pathname.endsWith('/data/map/current-arrow-land-mask.json')&&/^[a-f0-9]{64}$/.test(url.searchParams.get('sha256')||'')){event.respondWith(cacheFirst(event.request));return;}
   if(url.pathname.endsWith('/version.json')||url.pathname.includes('/data/diagnostics/')||url.pathname.endsWith('/data/zones.geojson')||url.pathname.endsWith('/data/zone-plan.json')){event.respondWith(networkFirst(event.request));return;}
   const versioned=url.searchParams.get('v')===APP_VERSION;
+  if (event.request.destination === 'script' && (url.search === '' || url.search === `?v=${APP_VERSION}`)
+    && !event.request.headers.has('range')) {
+    const coreDirectory = new URL('js/core/', self.registration.scope);
+    if (url.pathname.startsWith(coreDirectory.pathname)) {
+      const file = url.pathname.slice(coreDirectory.pathname.length);
+      if (Object.hasOwn(STARTUP_MODULE_RANGES, file)) {
+        event.respondWith(readStartupModule(event.request, STARTUP_MODULE_RANGES[file], versioned));
+        return;
+      }
+    }
+  }
   if(versioned||/\.(?:png|svg|ico|webp|woff2)$/.test(url.pathname)){event.respondWith(cacheFirst(event.request));return;}
   if(/\.(?:js|css)$/.test(url.pathname)){event.respondWith(networkFirst(event.request));return;}
   if(/\.(?:json|geojson|webmanifest)$/.test(url.pathname)){event.respondWith(staleWhileRevalidate(event.request));return;}

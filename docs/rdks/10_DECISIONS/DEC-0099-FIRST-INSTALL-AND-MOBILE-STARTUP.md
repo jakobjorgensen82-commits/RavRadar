@@ -34,3 +34,11 @@ Ejeren bekræftede derefter korrekt version og fungerende Om-retur på fysisk iP
 ## Grænser
 
 Ændringen påvirker kun offentlig opstartsorkestrering og service-worker-cache. Candidate G, RavScore, vejr, prognoseværdier, sortering, konto-/turdata, assistent, privatliv, geometri og land-/vandpunkter er uændrede. Geodatafiler må kun få topversion 4.0.303. Sibirien forbliver privat staged og uaktiveret.
+
+## Tillæg 14. december 2026 — genoptag en afbrudt opstart
+
+En frisk browser fik tomme HTTP 200-svar for fire nødvendige, offentlige RavScore-moduler og stoppede før første prognoselæsning. Den almindelige første worker-overtagelse fortsætter uden automatisk genindlæsning. Hvis appens modulindlæsning allerede er gået i stå med en fejl, må forsiden vente højst fem sekunder på, at den præcist forventede service worker får kontrol. Fejlede moduler ligger i sidens modulregister, så den afbrudte start må genindlæses én gang per fane og workeradresse. Hvis en ældre worker stadig kontrollerer siden, kan den afbrudte opstart bede den præcist forventede ventende worker om at aktivere. Genindlæsning afventer fortsat kontrol fra den nye worker.
+
+Kun på et tomt JavaScript-svar for de fire afgrænsede adresser henter workeren en enkelt fælles, SHA-256-bundet reserve. Filen består af en nulbyte efterfulgt af de fire originale, publicerede modulers byteintervaller i samme rækkefølge som i service-workerens tabel. Prøven af den normale browservej kontrollerer kopien mod kildefilerne, og prøven af Pages-pakken kontrollerer dens kontrolsum. En tom eller beskadiget kopi forbliver afvist, og brugerfladen viser en indlæsningsfejl, hvis opstarten fortsat svigter. Model- og prognosebindingerne håndhæves fortsat i de samme moduler.
+
+Versionsparametre og ukomprimerede læseforsøg blev fravalgt som eneste reserve, fordi de ikke kunne genskabe alle fire filer ved måling. Resultatet er afprøvet lokalt. Offentlig udgivelse og fysisk mobilkontrol udestår.

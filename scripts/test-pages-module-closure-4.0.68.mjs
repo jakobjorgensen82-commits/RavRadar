@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { exactRelativeModuleSpecifiers } from './lib/static-module-closure.mjs';
 
 const root=process.cwd();
@@ -71,6 +72,13 @@ while(queue.length){
 if(!visited.has('js/services/handbook-review-store.js')) throw new Error('Admin-importgrafen nåede ikke handbook-review-store.js');
 if(!visited.has('js/map/current-arrow-land-mask.js')) throw new Error('Kortets normale importgraf mangler landsmaskens kalder');
 await fs.access(path.join(site,'data/map/current-arrow-land-mask.json'));
+const worker = await fs.readFile(path.join(site, 'service-worker.js'), 'utf8');
+const startupDigest = worker.match(/STARTUP_MODULE_SHA256 = "([a-f0-9]{64})"/)?.[1];
+if (!startupDigest) throw new Error('Pages-artifact mangler kontrolsummen for startfilerne');
+const startupModuleArchive = await fs.readFile(path.join(site, 'js/services', 'ravscore-startup-' + startupDigest + '.bin'));
+if (createHash('sha256').update(startupModuleArchive).digest('hex') !== startupDigest) {
+  throw new Error('Pages-artifactets reserve til startfilerne har en forkert kontrolsum');
+}
 for(const retired of ['js/services/trip-service.js','js/services/trip-evidence-legacy-bridge.js']){
  if(visited.has(retired))throw new Error(`Den pensionerede GPS-runtime findes stadig i Pages-importgrafen: ${retired}`);
  try{await fs.access(path.join(site,retired));throw new Error(`Den pensionerede GPS-runtime findes stadig i Pages-artifactet: ${retired}`);}catch(error){if(error?.code!=='ENOENT')throw error;}

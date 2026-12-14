@@ -1108,7 +1108,46 @@ try{
       service.clearDataMemoryCache();
       const countBefore=countFull(),landingBefore=countLanding();
       context.activeManifest=landingManifest;context.state.conditions={available:false,zones:{}};context.runtimeGeneration++;
-      context.activeLandingView=await service.loadPublicLandingView({manifest:landingManifest});
+      const waitingInputs = new Set([startupUrl,
+        './data/zones.geojson?dataset='+manifest.datasetId+'&sha='+manifest.zoneRegistrySha256,
+        './data/live/coastal-parts-v2.json?dataset='+manifest.datasetId+'&sha='+manifest.coastalPartsSha256]);
+      const seenInputs = new Set();
+      const firstCompactUrl = [...landingAssets.keys()][0];
+      const gate = Promise.withResolvers();
+      const landingFetch = globalThis.fetch;
+      let bodyReads = 0;
+      globalThis.fetch = async (input, options) => {
+        const url = String(input);
+        if (waitingInputs.has(url)) {
+          seenInputs.add(url);
+          await gate.promise;
+        }
+        if (url !== firstCompactUrl) return landingFetch(input, options);
+        requests.push(url);
+        return new Response(new ReadableStream({ pull(controller) {
+          controller.enqueue(landingAssets.get(url));
+          controller.close();
+          bodyReads++;
+        } }, { highWaterMark: 0 }));
+      };
+      const landing = service.loadPublicLandingView({manifest:landingManifest});
+      let settled = false;
+      void landing.then(() => { settled = true; }, () => { settled = true; });
+      let concurrent;
+      try {
+        await turn();
+        assert.deepEqual(seenInputs, waitingInputs);
+        assert.equal(bodyReads, 1, 'The first compact body is already read while all three starting assets are pending');
+        concurrent = service.loadPublicLandingView({manifest:landingManifest});
+        await turn();
+        assert.equal(countLanding(), landingBefore+1, 'Concurrent landing views share the same exact compact GET');
+        assert.equal(settled, false, 'Compact bytes alone cannot publish the landing view');
+      } finally {
+        gate.resolve();
+        globalThis.fetch = landingFetch;
+      }
+      context.activeLandingView=await landing;
+      assert.equal((await concurrent).compact, context.activeLandingView.compact);
       context.state.zones=context.activeLandingView.zones;
       context.configureMapTimeline();
       assert.equal(controller.snapshot().committedTime,generatedAt);

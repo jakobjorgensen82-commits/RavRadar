@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { createHash, webcrypto } from 'node:crypto';
 import { exactRelativeModuleSpecifiers } from './lib/static-module-closure.mjs';
 import { assertPublicAppForecastLoading } from './lib/assert-public-app-forecast-loading.mjs';
 import { createServiceWorkerControllerChangeHandler } from '../js/core/public-page-resume.js';
@@ -131,6 +132,11 @@ assert.equal(startupCacheParams.get('top20-zone-day'), '20261201');
 assert.equal(startupCacheParams.get('own-trip-export'), '20261203');
 assert.equal(startupCacheParams.get('account-auth-submit'), '20261203');
 assert.equal(startupCacheParams.get('trip-feedback'), '20261204');
+const landingTag = '&landing=parallel-20261214';
+assert.equal(startupCacheParams.get('landing'), 'parallel-20261214');
+assert.equal(startupCacheParams.get('startup'), 'module-repair-20261214');
+const landingDataAsset = app.match(/from "(\.\/js\/services\/data-service\.js\?[^\"]+)"/)?.[1];
+assert.ok(landingDataAsset?.endsWith(landingTag));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
@@ -277,20 +283,50 @@ const previousDeliveredAssets = [
   [previousStatisticsConfirmationSuffix, 'previous-statistics-confirmation'],
   [suffix.replace(accountAuthSubmitTag + tripFeedbackTag, ''), 'previous-account-auth-submit'],
   [suffix.replace(tripFeedbackTag, ''), 'previous-trip-feedback'],
+  [suffix.replace(landingTag, ''), 'previous-landing-startup'],
 ];
 for (const [oldSuffix, label] of previousDeliveredAssets) {
   for (const file of ['bootstrap.js', 'app.js']) cached.set(`${origin}/${file}${oldSuffix}`, new Response(`${label}-${file}`));
 }
 const fetched = [], precached = [];
+const scope = origin + '/RavRadar/';
+const startupFiles = [
+  'ravscore-public-profile-contract.js',
+  'ravscore-evidence-trust-contract.js',
+  'ravscore-public-weather-source-age.js',
+  'ravscore-regime-memory.js',
+];
+// Pages checks out the public sources with Git line endings. On Windows,
+// core.autocrlf can add carriage returns to the same tracked source.
+const startupSources = await Promise.all(startupFiles.map(async file => {
+  const source = await fs.readFile(new URL('../js/core/' + file, import.meta.url), 'utf8');
+  return Buffer.from(source.replace(/\r\n/g, '\n'));
+}));
+const startupSha = worker.match(/STARTUP_MODULE_SHA256 = "([a-f0-9]{64})"/)?.[1];
+assert.ok(startupSha);
+const recoveryPath = 'js/services/ravscore-startup-' + startupSha + '.bin';
+const publishedStartupArchives = (await fs.readdir(new URL('../js/services/', import.meta.url)))
+  .filter(name => /^ravscore-startup-[0-9a-f]{64}\.bin$/.test(name));
+assert.deepEqual(publishedStartupArchives, [recoveryPath.split('/').at(-1)],
+  'Only the byte-verified startup recovery archive belongs in the public package');
+const recoveryBytes = await fs.readFile(new URL('../' + recoveryPath, import.meta.url));
+assert.ok(recoveryBytes.equals(Buffer.concat([Buffer.of(0), ...startupSources])),
+  'The archive must contain the exact deployed module source');
+assert.equal(createHash('sha256').update(recoveryBytes).digest('hex'), startupSha);
+const recoveryUrl = new URL(recoveryPath, scope).href;
+let recoveryFetches = 0;
+let returnRecovery = () => new Response(recoveryBytes);
+const startupReplies = new Map();
+let workerNow = Date.now();
 let failedPrecacheUrl = null;
 vm.runInNewContext(worker, {
-  URL, Response, Request: class extends Request {
+  URL, Response, AbortSignal, Date: { now: () => workerNow }, crypto: webcrypto, Request: class extends Request {
     constructor(url, options) { super(new URL(url, origin), options); }
   },
-  self: { location: {origin}, addEventListener: (event, handler) => handlers.set(event, handler) },
+  self: { location: {origin}, registration: {scope}, addEventListener: (event, handler) => handlers.set(event, handler) },
   caches: { open: async () => ({
     match: async request => cached.get(request.url),
-    put: (request, response) => cached.set(request.url, response),
+    put: async (request, response) => cached.set(request.url, response),
     add: async request => {
       precached.push(request);
       if (new URL(request.url ?? request, origin).href === failedPrecacheUrl) {
@@ -298,7 +334,19 @@ vm.runInNewContext(worker, {
       }
     },
   }) },
-  fetch: async request => { fetched.push(request.url); return new Response(`new:${request.url}`); },
+  fetch: async (request, options) => {
+    if (request === recoveryUrl) {
+      recoveryFetches++;
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.redirect, 'error');
+      assert.ok(options.signal);
+      return returnRecovery();
+    }
+    fetched.push(request.url);
+    return startupReplies.has(request.url)
+      ? startupReplies.get(request.url)(options)
+      : new Response(`new:${request.url}`);
+  },
 });
 const installWorker = () => {
   let installation;
@@ -319,6 +367,67 @@ for (const requiredAsset of [bootstrapUrl, appUrl, accountPanelUrl]) {
 failedPrecacheUrl = i18nUrl.href;
 await installWorker();
 failedPrecacheUrl = null;
+
+const scriptFetch = request => {
+  let response;
+  handlers.get('fetch')({ request, respondWith: value => { response = value; } });
+  assert.ok(response);
+  return response;
+};
+const moduleRequest = (file, query = '') => ({
+  url: new URL('js/core/' + file + query, scope).href,
+  method: 'GET', destination: 'script', headers: new Headers(),
+});
+const jsResponse = body => new Response(body, {
+  headers: { 'content-type': 'application/javascript; charset=utf-8' },
+});
+const healthyModule = moduleRequest(startupFiles[0], '?v=' + releaseVersion);
+startupReplies.set(healthyModule.url, options => {
+  assert.equal(options.cache, 'no-store');
+  return jsResponse(startupSources[0]);
+});
+assert.deepEqual(Buffer.from(await (await scriptFetch(healthyModule)).arrayBuffer()), startupSources[0]);
+assert.deepEqual(Buffer.from(await (await scriptFetch(healthyModule)).arrayBuffer()), startupSources[0]);
+assert.equal(fetched.filter(url => url === healthyModule.url).length, 1);
+assert.equal(recoveryFetches, 0, 'Healthy startup must never download the backup archive');
+
+const damagedModule = moduleRequest(startupFiles[3], '?v=' + releaseVersion);
+startupReplies.set(damagedModule.url, () => jsResponse(''));
+returnRecovery = () => new Response(Buffer.from(recoveryBytes).fill(0));
+assert.equal((await scriptFetch(damagedModule)).type, 'error');
+assert.equal(cached.has(damagedModule.url), false, 'A hash mismatch must not supply or cache code');
+returnRecovery = () => new Response(recoveryBytes.subarray(0, -1));
+assert.equal((await scriptFetch(damagedModule)).type, 'error');
+assert.equal(recoveryFetches, 1, 'A failed backup response is shared during the current startup');
+workerNow += 5001;
+assert.equal((await scriptFetch(damagedModule)).type, 'error');
+assert.equal(cached.has(damagedModule.url), false, 'A short archive must not supply or cache code');
+
+returnRecovery = () => new Response(recoveryBytes);
+workerNow += 5001;
+const brokenModules = startupFiles.map((file, index) => moduleRequest(file, index === 3 ? '?v=' + releaseVersion : ''));
+for (const request of brokenModules) startupReplies.set(request.url, () => jsResponse(''));
+const restoredModules = await Promise.all(brokenModules.map(scriptFetch));
+for (const [index, response] of restoredModules.entries()) {
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/javascript/);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), startupSources[index]);
+}
+assert.equal(recoveryFetches, 3, 'Four empty JS responses share one verified archive read');
+assert.deepEqual(Buffer.from(await (await scriptFetch(damagedModule)).arrayBuffer()), startupSources[3]);
+assert.equal(recoveryFetches, 3);
+
+const unrelated = moduleRequest('local-zone-score.js', '?v=' + releaseVersion);
+startupReplies.set(unrelated.url, () => jsResponse(''));
+assert.equal(await (await scriptFetch(unrelated)).text(), '');
+assert.equal(recoveryFetches, 3, 'No backup for unrelated paths');
+let foreignResponse;
+handlers.get('fetch')({
+  request: { ...damagedModule, url: 'https://other.invalid/js/core/' + startupFiles[3] },
+  respondWith: value => { foreignResponse = value; },
+});
+assert.equal(foreignResponse, undefined);
+fetched.length = 0;
 
 const { MESSAGES } = await import(`../js/i18n.js?v=${releaseVersion}`);
 const staleStatisticsStatus = /endnu ikke aktiveret|noch nicht aktiviert|not yet enabled|not enabled yet/i;
@@ -361,6 +470,17 @@ for (const file of ['bootstrap.js', 'app.js']) {
     'The exact new UI asset must be reusable from its own cache key.');
 }
 assert.ok(precached.includes(zonePanel));
+assert.ok(precached.includes(landingDataAsset));
+const landingDataUrl = new URL(landingDataAsset, origin).href;
+const previousLandingDataUrl = landingDataUrl.replace(landingTag, '');
+cached.set(previousLandingDataUrl, new Response('previous-landing-data'));
+for (let pass = 0; pass < 2; pass++) {
+  let response;
+  handlers.get('fetch')({request:{method:'GET',mode:'cors',url:landingDataUrl},respondWith:value => {response=value;}});
+  assert.equal(await (await response).text(), `new:${landingDataUrl}`);
+}
+assert.equal(fetched.filter(url => url === landingDataUrl).length, 1);
+assert.equal(await cached.get(previousLandingDataUrl).clone().text(), 'previous-landing-data');
 const previousZonePanelUrl = new URL(previousZonePanel, origin).href;
 const zonePanelUrl = new URL(zonePanel, origin).href;
 cached.set(previousZonePanelUrl, new Response('previous-zone-panel'));
@@ -449,7 +569,7 @@ for (const [url, oldSuffix] of tripAssets) {
   }
   assert.equal(await cached.get(oldUrl).clone().text(), 'previous-trip-module');
 }
-const startupRequests = [canonicalObservation, `${origin}/bootstrap.js${suffix}`, `${origin}/app.js${suffix}`, zonePanelUrl, ...assistantModuleUrls,
+const startupRequests = [canonicalObservation, `${origin}/bootstrap.js${suffix}`, `${origin}/app.js${suffix}`, landingDataUrl, zonePanelUrl, ...assistantModuleUrls,
   ...tripAssets.map(([url]) => url.href)];
 assert.deepEqual(fetched, startupRequests);
 

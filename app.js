@@ -1,7 +1,7 @@
 import { requireExactZone, visibleZonePreview } from './js/services/zone-hour-preview.js?v=4.0.606&map=plain-map-v3-20261104';
 import { sameRavScoreModelBinding } from './js/core/ravscore-public-runtime-contract.js?v=4.0.606';
 import { exceptionalScoreMark, scoreRating } from "./js/core/score-presentation.js?v=4.0.606";
-import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones, loadDataManifest, mapForecastTimeline, loadMapForecastHour, loadPublicLandingView, publicLandingTimeline, loadPublicLandingForecastHour, refreshPublicLandingRuntime, publicTripHourEvidence } from "./js/services/data-service.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&trip-hour=20261129";
+import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones, loadDataManifest, mapForecastTimeline, loadMapForecastHour, loadPublicLandingView, publicLandingTimeline, loadPublicLandingForecastHour, refreshPublicLandingRuntime, publicTripHourEvidence } from "./js/services/data-service.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&trip-hour=20261129&landing=parallel-20261214";
 import { createMapForecastController, exactMapZoneScore, mapCoastalPartsForDisplay } from './js/services/map-forecast-view.js?v=4.0.606';
 import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.606&ui=timeline-days-20261018';
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102';
