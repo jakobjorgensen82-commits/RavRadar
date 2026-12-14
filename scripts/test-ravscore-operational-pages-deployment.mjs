@@ -1106,7 +1106,7 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     const readWithArchive = files => {
       const read = mockFetch(files);
       return (input, options) => {
-        const pathname = new URL(input).pathname;
+        const pathname = decodeURIComponent(new URL(input).pathname);
         if (pathname === archivePath) return new Response(archive);
         if (pathname.startsWith('/data/live/share/') && files.has(pathname)) {
           return new Response(files.get(pathname));
@@ -1121,9 +1121,9 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
     let shareReads=0;
     const result=await verifyRavScoreOperationalPagesDeployment({...common,retryDelayMs:0,fetchImpl:async(input,options)=>{
       const url=new URL(input);
-      if (url.pathname === archivePath) {
+      if (decodeURIComponent(url.pathname) === archivePath) {
         archiveRequests.push({ url: input, encoding: options.headers['accept-encoding'], connection: options.headers.connection });
-        if (archiveRequests.length <= 2) return emptyBody();
+        if (archiveRequests.length <= 3) return emptyBody();
       }
       if(url.pathname===firstSharePath){
         shareReads++;
@@ -1139,24 +1139,32 @@ async function verifySealed594CompactShareRegression({ reproduceOnly = false } =
       { url: projectionRequests[0].url, encoding: undefined },
       { url: projectionRequests[0].url, encoding: 'identity' },
     ]);
-    assert.deepEqual(archiveRequests, [
-      { url: archiveRequests[0].url, encoding: undefined, connection: undefined },
-      { url: archiveRequests[0].url, encoding: 'identity', connection: 'close' },
-      { url: archiveRequests[0].url + '-empty', encoding: 'identity', connection: 'close' },
+    assert.deepEqual(archiveRequests.map(({ encoding, connection }) => [encoding, connection]), [
+      [undefined, undefined], ['identity', 'close'], ['identity', 'close'], ['identity', 'close'],
     ]);
-    for (const [invalidBody, error, expectedReads] of [
-      [emptyBody, /MAP_HOUR_PAGES_BODY_SIZE .*read 0/, 3],
-      [() => new Response(Buffer.alloc(archive.length)), /PUBLIC_BULK_ARCHIVE_DIGEST/, 2],
+    const [normalUrl, rawUrl, dotUrl, suffixUrl] = archiveRequests.map(({ url }) => new URL(url));
+    assert.equal(rawUrl.href, normalUrl.href);
+    for (const alternate of [dotUrl, suffixUrl]) {
+      assert.equal(alternate.origin, normalUrl.origin);
+      assert.equal(decodeURIComponent(alternate.pathname), normalUrl.pathname);
+      assert.equal(alternate.searchParams.get('ravscore-source'), normalUrl.searchParams.get('ravscore-source'));
+      assert.notEqual(alternate.searchParams.get('ravscore-observation'), normalUrl.searchParams.get('ravscore-observation'));
+    }
+    assert.match(dotUrl.pathname, /%2egz$/);
+    assert.match(suffixUrl.pathname, /\.%67%7a$/);
+    for (const [invalidBody, error] of [
+      [emptyBody, /MAP_HOUR_PAGES_BODY_SIZE .*read 0/],
+      [() => new Response(Buffer.alloc(archive.length)), /PUBLIC_BULK_ARCHIVE_DIGEST/],
     ]) {
       let reads = 0;
       await assert.rejects(verifyRavScoreOperationalPagesDeployment({ ...common, retryDelayMs: 0,
         fetchImpl: (input, options) => {
-          if (new URL(input).pathname !== archivePath) return read(input, options);
+          if (decodeURIComponent(new URL(input).pathname) !== archivePath) return read(input, options);
           reads += 1;
-          return reads === 1 ? emptyBody() : invalidBody();
+          return reads <= 3 ? emptyBody() : invalidBody();
         },
       }), error);
-      assert.equal(reads, expectedReads);
+      assert.equal(reads, 4);
     }
     if(reproduceOnly)return;
     const currentShare=await import('../js/services/forecast-share-projection.js');
@@ -1701,7 +1709,7 @@ function installCompletelyUnavailableMigrationPendingState(fixture) {
 
 function mockFetch(files) {
   return async url => {
-    const bytes = files.get(new URL(url).pathname);
+    const bytes = files.get(decodeURIComponent(new URL(url).pathname));
     return bytes ? response(bytes) : { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
   };
 }
@@ -1762,7 +1770,7 @@ async function verifyBoundedTransientHttpContract() {
     return {
       counts, requests, cancellations: () => cancelled,
       fetch: async (url, init) => {
-        const pathname = new URL(url).pathname, count = (counts.get(pathname) ?? 0) + 1;
+        const pathname = decodeURIComponent(new URL(url).pathname), count = (counts.get(pathname) ?? 0) + 1;
         counts.set(pathname, count);
         requests.set(pathname, [...(requests.get(pathname) ?? []), { url, init }]);
         const selected = await intercept?.({ pathname, count, refused, url, init });
@@ -1792,7 +1800,7 @@ async function verifyBoundedTransientHttpContract() {
     assert.equal(retry.init.headers['accept-encoding'], 'identity');
   }
   for (const [retryPayload, error, expectedReads] of [
-    ['', /Empty HTTP 200 response for manifest\.json/, 3],
+    ['', /Empty HTTP 200 response for manifest\.json/, 4],
     ['malformed content', /Deployed operational manifest is not JSON/, 2],
   ]) {
     const failed = makeFetch(({ pathname, count }) => pathname === manifestPath
@@ -1803,6 +1811,14 @@ async function verifyBoundedTransientHttpContract() {
     assert.equal(failed.counts.get(manifestPath), expectedReads);
     assert.equal(failed.counts.size, 1, 'a rejected manifest must not read or verify a different package');
   }
+  const missingAlias = makeFetch(({ pathname, count, refused }) => {
+    if (pathname !== manifestPath) return undefined;
+    return count <= 2 ? new Response('') : refused(404);
+  });
+  await assert.rejects(verifyRavScoreOperationalPagesDeployment({
+    ...options, fetchImpl: missingAlias.fetch,
+  }), /manifest\.json returned HTTP 404 for its alternate Pages cache key/);
+  assert.equal(missingAlias.counts.get(manifestPath), 3);
 
   for (const [status, failedPath] of [[502, detailsPath], [503, detailsPath], [504, '/index.html']]) {
     const transient = makeFetch(({ pathname, count, refused }) =>

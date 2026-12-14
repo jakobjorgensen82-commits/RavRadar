@@ -1,3 +1,7 @@
+## 14. december — tomt cacheindhold på ellers læsbare Pages-filer
+
+Det lykkedes at hente den fulde prognosefil på 11.708.216 byte fra den almindelige Ubuntu-runner, da punktummet i filendelsen var URL-kodet. Den normale adresse svarede med nul byte fra cachen i samme måling. Begge adresser peger på samme sti på RavRadar, og den fulde fil matchede den forseglede SHA-256. En variant med kodede bogstaver i endelsen gav hele en anden fejlramt fil i en direkte offentlig prøve. Skift af klient og en ny forespørgselsværdi alene hjalp ikke på den målte tomme cachepost. Genlæsning ved tomme svar kan nu anvende begge varianter. Fuldt driftsbevis udestår. [Måling fra GitHub Actions](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49244487159)
+
 ## 14. december — kodeudgivelse #239 stoppede ved genkontrol af den gemte Pages-udgivelse
 
 En frisk forespørgselsværdi kunne stadig give et tomt svar til en prognosefil på 11.708.216 byte. Direkte kontrol med GitHub Pages' officielle DNS-adresser gav henholdsvis to komplette filer med den forseglede SHA-256 og to delvise læsninger, der ramte testens tidsgrænse. En Node-læsning med ukomprimeret levering og `Connection: close` gav hele filen med korrekt SHA-256, både fra ravradar.dk og via Pages-adressens viderestilling. Produktionskontrollen afventer, om dette også virker fra Actions. De normale forespørgsler og det forseglede byte- og checksumkrav er uændrede. [Kodeudgivelse #239](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49240834198)

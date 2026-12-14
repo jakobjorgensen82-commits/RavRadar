@@ -234,28 +234,38 @@ async function fetchBytes(fetchImpl, url, label, httpRetryBudget, readBody = nul
         }
         if (!emptyReadError && (response.status !== 200 || bytes.length > 0)) return bytes;
 
-        // Pages can return an empty 200 even for the uncompressed variant.
-        // Retry the same asset under a fresh observation only after both reads
-        // were empty. Callers still check the expected size and content.
+        // Pages can cache an empty 200 even across observation queries.
+        // Try equivalent paths for the same asset. Callers still check the
+        // expected size and content.
         const encoding = response.headers?.get('content-encoding') ?? 'unreported';
         const diagnostic = readBody
           ? `MAP_HOUR_PAGES_BODY_SIZE ${label}: expected ${expectedBytes}, read 0, encoding ${encoding}`
           : `Empty HTTP 200 response for ${label}`;
-        if (emptyReads === 2) throw new Error(diagnostic, { cause: emptyReadError });
+        if (emptyReads === 3) throw new Error(diagnostic, { cause: emptyReadError });
         if (emptyReads === 0) {
           console.warn(`${diagnostic}. Retrying with Accept-Encoding: identity and Connection: close.`);
           request = { ...request, headers: { ...request.headers, 'accept-encoding': 'identity', connection: 'close' } };
         } else {
           const refreshed = new URL(requestUrl);
+          const canonicalPath = new URL(url).pathname;
+          const extension = canonicalPath.match(/\.(json|geojson|gz|html|js)$/)?.[1];
+          if (!extension && emptyReads === 2) throw new Error(diagnostic, { cause: emptyReadError });
+          if (extension) {
+            const alternateExtension = emptyReads === 1 ? '%2e' + extension
+              : '.' + Array.from(extension, letter => '%' + letter.charCodeAt(0).toString(16)).join('');
+            refreshed.pathname = canonicalPath.slice(0, -extension.length - 1) + alternateExtension;
+          }
           const nonce = refreshed.searchParams.get('ravscore-observation');
           refreshed.searchParams.set('ravscore-observation', `${nonce}-empty`);
           requestUrl = refreshed.toString();
-          console.warn(`${diagnostic}. Retrying identity with a fresh Pages observation.`);
+          console.warn(`${diagnostic}. Retrying identity with a fresh Pages cache key.`);
         }
         emptyReads += 1;
         continue;
       }
-      failure = new Error(`${label} returned HTTP ${response?.status ?? 'unknown'}`);
+      const alternatePath = emptyReads >= 2 && new URL(requestUrl).pathname !== new URL(url).pathname;
+      const cacheKeySuffix = alternatePath ? ' for its alternate Pages cache key' : '';
+      failure = new Error(`${label} returned HTTP ${response?.status ?? 'unknown'}${cacheKeySuffix}`);
       // Finish cleanup before a retry. Cleanup and body-read errors still fail immediately.
       if (typeof response?.body?.cancel === 'function') await response.body.cancel();
       retryable = [502, 503, 504].includes(response?.status);
