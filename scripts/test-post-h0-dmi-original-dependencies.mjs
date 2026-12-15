@@ -823,6 +823,7 @@ const POST_H0_FIXED_CLI_SOURCES=[
   'js/services/public-json-transport.js',
   'js/services/vendor/fflate-0.8.2/browser.js',
   'scripts/lib/public-bulk-details-archive.mjs',
+  'scripts/lib/public-cold-hour-transport.mjs',
   // Actual compact-sharing static neighbours of the normal audit CLI.
   'scripts/build-forecast-share-projection.mjs',
   'js/services/forecast-share-projection.js',
