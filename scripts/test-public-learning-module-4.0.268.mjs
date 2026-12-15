@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const read = file => fs.readFileSync(file, 'utf8');
 const index = read('index.html');
-const learning = read('learn.html');
+const guide = read('learn.html');
+const learning = read('learn-international.html');
 const learningCss = read('learn.css');
 const learningDe = read('js/ui/learn-i18n-de.js');
 const learningEn = read('js/ui/learn-i18n-en.js');
@@ -18,8 +20,35 @@ const app = read('app.js');
 
 assert.match(index, /href="\.\/learn\.html"/, 'Forsiden skal linke tydeligt til læringsmodulet');
 assert.match(index, /Lær ravjagt fra havbund til fund/, 'Linket skal forklare, at modulet handler om ravjagt');
-assert.match(serviceWorker, /\.\/learn\.html/, 'Læringsmodulet skal være en del af appens offlinepakke');
+assert.match(serviceWorker, /"\.\/learn-international\.html"/, 'En kort udgave skal være tilgængelig før første opslag i grundbogen');
+assert.doesNotMatch(serviceWorker, /"\.\/learn\.html"/, 'Den udvidede grundbog skal hentes ved besøg');
 assert.match(serviceWorker, /learn\.css/, 'Læringsmodulets typografi skal være en del af offlinepakken');
+
+assert.match(guide, /<link rel="canonical" href="https:\/\/ravradar\.dk\/learn\.html">/);
+assert.match(guide, /<script type="module" src="js\/ui\/learn-guide\.js\?/);
+assert.doesNotMatch(guide, /Privat forhåndsvisning|name="robots"[^>]+noindex|data:image\//);
+for (const language of ['de', 'en']) {
+  assert.ok(guide.includes('href="./learn-international.html?lang=' + language + '"'));
+}
+const guideIds = [...guide.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+const guideTargets = new Set(guideIds);
+assert.equal(guideIds.length, guideTargets.size, 'Opslag i grundbogen skal have entydige mål');
+for (const [, target] of guide.matchAll(/href="#([^"]+)"/g)) {
+  assert.ok(guideTargets.has(target), 'Manglende opslagsmål: ' + target);
+}
+for (const [, target] of learning.matchAll(/<section\b[^>]*\sid="([^"]+)"/g)) {
+  assert.ok(guideTargets.has(target), 'Eksisterende grundbogslink er gået tabt: ' + target);
+}
+for (const fragment of ['waders-titel', 'danske-ravkyster', 'emneoversigt', 'fund-i-felthaandbogen']) {
+  assert.ok(guideTargets.has(fragment), 'Mangler opslag: ' + fragment);
+}
+const guidePhotos = new Set([...guide.matchAll(/assets\/grundbog\/grundbog-[a-f0-9]{16}\.jpg/g)].map(([file]) => file));
+assert.ok(guidePhotos.size > 10, 'Grundbogen skal have de forklarende billeder med i udgivelsen');
+for (const file of guidePhotos) {
+  const sha = createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16);
+  assert.equal(file, 'assets/grundbog/grundbog-' + sha + '.jpg');
+}
+assert.doesNotMatch(index + serviceWorker, /assets\/grundbog\/|learn-guide\.css|learn-guide\.js/, 'Grundbogens billeder og funktioner hentes først, når den åbnes');
 
 for (const marker of [
   'Grundbog i ravjagt',

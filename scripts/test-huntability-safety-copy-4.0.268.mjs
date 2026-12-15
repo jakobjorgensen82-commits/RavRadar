@@ -4,7 +4,7 @@ import fs from 'node:fs';
 const ui = fs.readFileSync('js/ui/info-panel.js', 'utf8');
 const assistant = fs.readFileSync('js/services/rav-assistant.js', 'utf8');
 const i18n = fs.readFileSync('js/i18n.js', 'utf8');
-const learning = fs.readFileSync('learn.html', 'utf8');
+const learning = fs.readFileSync('learn-international.html', 'utf8');
 
 assert.ok(!ui.includes('Hvor let og sikkert'), 'Søgeforhold og sikkerhed må ikke blandes sammen');
 assert.ok(ui.includes("t('score.huntabilityDefinition')"), 'Scorepanelet skal bruge den stabile nøgle for søgeforhold');

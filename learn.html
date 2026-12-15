@@ -3,37 +3,176 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://unpkg.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://services.arcgisonline.com https://server.arcgisonline.com; connect-src 'self' https://afqhhdrkjfjtpadntdzo.supabase.co; font-src 'self' data:; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; upgrade-insecure-requests">
   <meta name="theme-color" content="#073b4c">
-  <meta name="description" data-i18n-content="learn.meta.description" content="RavRadars grundbog i ravjagt: ravets oprindelse, mobilisering, strøm, vind, bølger, kystformer, felttegn, strandjagt og wadersjagt.">
-  <title data-i18n="learn.meta.title">Lær ravjagt – RavRadar</title>
+  <meta name="description" content="RavRadars grundbog i ravjagt: ravets oprindelse, mobilisering, strøm, vind, bølger, kystformer, felttegn, strandjagt og wadersjagt.">
+  <title>Grundbog i ravjagt i Danmark · RavRadar</title>
   <link rel="canonical" href="https://ravradar.dk/learn.html">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/ravradar-192.png">
-  <link rel="stylesheet" href="learn.css?v=4.0.606">
+  <link rel="stylesheet" href="learn-guide.css?v=20261215">
 </head>
-<body>
-  <header class="learn-header">
-    <a class="back-link" href="./index.html" data-i18n-aria-label="static.back"><span aria-hidden="true">←</span> RavRadar</a>
-    <span class="header-label" data-i18n="learn.header">Grundbog i ravjagt</span>
-    <div class="static-language-switcher" role="group" data-i18n-aria-label="language.selector">
-      <button type="button" data-language="da"><span class="language-flag flag-da" aria-hidden="true"></span><span>Dansk</span></button>
-      <button type="button" data-language="de"><span class="language-flag flag-de" aria-hidden="true"></span><span>Deutsch</span></button>
-      <button type="button" data-language="en"><span class="language-flag flag-en" aria-hidden="true"></span><span>English</span></button>
-    </div>
+<body id="top">
+<a class="field-skip" href="#grundbog-indhold">Spring til grundbogen</a>
+<header class="learn-header">
+    <a class="back-link" href="./index.html"><span aria-hidden="true">←</span> RavRadar</a>
+    <span class="header-label">Grundbog i ravjagt</span>
+    <a class="header-label back-link" href="#top">Til toppen</a>
   </header>
 
-  <main>
+  <main id="grundbog-indhold" tabindex="-1">
     <section class="hero">
-      <div data-i18n-html="learn.hero">
-        <p class="eyebrow">Fra havbund til fund</p>
-        <h1>Lær at læse havet og kysten</h1>
-        <p class="hero-intro">Her samler vi den viden om ravjagt, som RavRadar bygger på. Du lærer, hvordan rav løsnes, flyttes og samles, hvilke spor du kan lede efter, og hvorfor det gode tidspunkt ofte kommer efter det hårdeste vejr.</p>
+      <div>
+        <h1>Ravjagt langs Danmarks kyster</h1>
+        <p class="hero-intro">Ser hele stranden ens ud? Begynd ved vandkanten. Kig i opskyllet, mellem skallerne og på sandet omkring dem. Her finder du råd til at lede på stranden, med lygte og i vandet med waders.</p>
         <div class="hero-actions">
-          <a class="primary-link" href="#grundideen">Start med grundideen</a>
-          <a class="secondary-link" href="#selve-jagten">Gå til selve jagten</a>
+          <a class="primary-link" href="#foerste-ravtur">Din første ravtur</a>
+          <a class="secondary-link" href="#wadersjagt">I vandet med waders</a>
+          <a class="secondary-link" href="#opslag">Find et emne</a>
         </div>
       </div>
-      <div class="hero-illustration" role="img" data-i18n-aria-label="learn.illustration.aria" aria-label="Bølger løsner materiale, strøm fører det langs bunden, og kysten samler noget af det i et opskyl">
+      <figure class="field-photo field-cover"><img src="assets/grundbog/grundbog-987d66be6b7e16dd.jpg" srcset="assets/grundbog/grundbog-987d66be6b7e16dd.jpg 640w, assets/grundbog/grundbog-802738f9237580b6.jpg 1152w" sizes="(max-width: 720px) 94vw, 550px" width="1152" height="768" fetchpriority="high" alt="Lav dansk klitkyst med marehalm, bølgeskum og en mørk opskylslinje"><figcaption><span class="figure-kind">Illustration</span>På klitstranden ligger opskyllet i det våde sand langs vandkanten.</figcaption></figure>
+    </section>
+
+    <nav class="chapter-nav" aria-label="Emner i grundbogen">
+      <a href="#ravet">Ravet</a>
+      <a href="#havet">Vejr og vand</a>
+      <a href="#kysten">Kysten</a>
+      <a href="#felttegn">Opskyl</a>
+      <a href="#selve-jagten">Sådan leder du</a>
+      <a href="#forloeb">Vælg en dag</a>
+      <a href="#ravscore">RavScore</a>
+    </nav>
+
+    <section id="opslag" class="field-index section-card learning-section" aria-labelledby="opslag-titel">
+      <div class="section-heading">
+        <h2 id="opslag-titel">Find et emne</h2>
+      </div>
+
+      <div id="emnesoegning" class="field-search" hidden>
+        <label for="soeg-laering">Søg efter et emne</label>
+        <input id="soeg-laering" type="search" placeholder="Fx ålegræs, lavvande eller UV" aria-controls="emneoversigt">
+        <p id="emnesoegning-resultat" role="status" aria-live="polite"></p>
+      </div>
+      <div id="emneoversigt" class="field-shortcuts">
+        <a class="field-topic-link" data-find="ny begynde begynder børn enkel første tur dag sand" href="#foerste-ravtur"><strong>Din første ravtur</strong><span>Hvor skal du begynde at lede?</span></a>
+        <a class="field-topic-link" data-find="storm blæst bølger vind tidevand højvande lavvande vandstand dmi" href="#laes-vejret"><strong>Vind og vandstand</strong><span>Hvad er der sket, før du kommer?</span></a>
+        <a class="field-topic-link" data-find="åben kyst læ bugt vade strandtype sand sten revle" href="#kysttyper"><strong>Kend kysten</strong><span>Åben kyst, bugt og Vadehav</span></a>
+        <a class="field-topic-link" data-find="ravpinde ravpindelag tangbræmme tangbramme opskyl rille" href="#opskyl-i-felten"><strong>Læs opskyllet</strong><span>Hvor ligger det små og lette materiale?</span></a>
+        <a class="field-topic-link" data-find="ålegræs aalegraes vade wader revle revler revlehul revlegennembrud kese vand deepwater lys bund drivende ravpindelag" href="#wadersjagt"><strong>I vandet med waders</strong><span>Ålegræs, revler og brug af kese</span></a>
+        <a class="field-topic-link" data-find="lygte lygter UV lys 365 395 deepwater filter kese pandelampe" href="#udstyr"><strong>Udstyr og UV</strong><span>Støvler, waders, kese og ravlygte</span></a>
+        <a class="field-topic-link" data-find="genkende kendetegn ravet ægte farve vægt overflade vejrhud flyder" href="#fundkendetegn"><strong>Er det rav?</strong><span>Farve, vægt og overflade</span></a>
+        <a class="field-topic-link" data-find="adgang regler tilladelse makker fosfor revlehul indsamling" href="#sikkerhed-ved-kysten"><strong>Sikkerhed og adgang</strong><span>Færdsel ved kysten</span></a>
+        <a class="field-topic-link" data-find="finde igen historik turlog erfaring kendt sted" href="#lokal-erfaring"><strong>Bliv klogere på din egen strand</strong><span>Hvad er værd at huske fra en tur?</span></a>
+        <a class="field-topic-link" data-find="luftfoto kort ny strand adgang vind kyst" href="#laes-en-ukendt-kyst"><strong>Prøv en ny kyst</strong><span>Find en strækning på kort og flyfoto</span></a>
+        <a class="field-topic-link" data-find="situation scenarie opskyl faldende vand plante" href="#tre-kystscenarier"><strong>Hvor ville du lede?</strong><span>Tre eksempler fra stranden</span></a>
+        <a class="field-topic-link" data-find="alder fossil harpiks istid geologi" href="#ravets-vej-gennem-tiden"><strong>Fra træ til dansk strand</strong><span>Hvordan blev harpiks til rav?</span></a>
+        <a class="field-topic-link" data-find="Fanø Fano Rømø Romo Vadehavet Mandø Vestkyst Limfjorden Nordsjælland Skagen Kattegat Østersø Bornholm" href="#danske-ravkyster"><strong>Danske ravkyster</strong><span>Fra Vadehavet til Bornholm</span></a>
+        <a class="field-topic-link" data-find="erfaren stenstrand rille tangbræmme ravpindelag metode øve" href="#feltmetoder-for-oevede"><strong>Flere måder at lede på</strong><span>Prøv andre steder i opskyllet</span></a>
+        <a class="field-topic-link" data-find="genkende billedguide fotos plast glas strandglas vejrhud ægte lookalike fund" href="#fund-i-felthaandbogen"><strong>Undersøg dit fund</strong><span>Sammenlign rav med det, der ligner</span></a>
+        <a class="field-topic-link" data-find="quiz prøve selv spørgsmål test læring" href="#selvtest-ravjagt"><strong>Prøv dig selv</strong><span>Seks spørgsmål med svar</span></a>
+        <a class="field-topic-link" data-find="huskeseddel telefon kort tur gem skærmbillede" href="#kort-til-turen"><strong>Huskeseddel til turen</strong><span>Gem den på telefonen</span></a>
+        <a class="field-topic-link" data-find="prognose score farve point mod kyst strøm vind bølge vandstand" href="#ravscore"><strong>RavScore</strong><span>Læs scoren, strømmen og vandstanden</span></a>
+        <a class="field-topic-link" data-find="forskning kilder havbund forsøg bølger transport strøm" href="#viden"><strong>Hvordan flytter ravet sig?</strong><span>Forsøg og kilder om strøm og bølger</span></a>
+      </div>
+    </section>
+
+    <section id="grundideen" class="quick-start section-card">
+      <div><h2>Hvordan kommer ravet op på stranden?</h2><p>Bølger kan løsne rav fra bunden eller fra gammelt opskyl. Strømmen kan flytte ravet. Når det ender på stranden, kan det ligge i et ravpindelag, mellem skaller, i tang eller frit på sandet.</p></div>
+      <ol class="process-chain">
+        <li><b>På bunden</b><span>Ravet kan ligge i sandet, i løs tang eller i et ældre lag.</span></li>
+        <li><b>Bølgerne rusker op i bunden</b><span>Noget af det, der lå fast, kommer løs.</span></li>
+        <li><b>Strømmen tager fat</b><span>Materialet kan drive ind mod land, langs kysten eller ud igen.</span></li>
+        <li><b>Vandet kommer ind ved stranden</b><span>Noget af materialet kommer over revlen eller rundt om enden af den.</span></li>
+        <li><b>Ravet bliver liggende</b><span>Det kan ende i opskyllet eller ligge for sig selv langs vandkanten og i små lavninger.</span></li>
+        <li><b>Vandet flytter sig igen</b><span>Når vandet falder, kan det blotlægge opskyl, der før lå under vand. Næste bølge kan tage noget af materialet med igen.</span></li>
+      </ol>
+    </section>
+
+    <section id="foerste-ravtur" class="learning-section section-card field-chapter" aria-labelledby="foerste-titel">
+      <div class="section-heading">
+        <h2 id="foerste-titel">Din første ravtur</h2>
+        <p>Tag ud i dagslys, gerne til en strand, du kender. Vælg et kort stykke, hvor du kan kigge i frisk opskyl og på sandet ned mod vandet.</p>
+      </div>
+      <ol class="field-steps">
+        <li><strong>Vælg en strand.</strong> Se efter en adgang, du må bruge, og tjek DMI’s varsler. Skal vandet stige, så vælg en strækning med plads til at gå et stykke op fra vandkanten.</li>
+        <li><strong>Gå lidt og kig ned langs stranden.</strong> Se efter mørkt opskyl på det våde sand. Ravpinde er sorte, kulagtige kviste og træstykker. De kan være alt fra fint smuld til større pinde.</li>
+        <li><strong>Led langsomt på et kort stykke.</strong> Kig både i opskyllet og på sandet lige langs kanten. Hvor opskyllet ligger i lag, kan du forsigtigt vende en håndfuld.</li>
+        <li><strong>Kig videre langs vandkanten.</strong> Følg et ravpindelag, hvis du finder et. Rav kan også ligge for sig selv i små riller i sandet eller mellem skallerne.</li>
+      </ol>
+      <p><strong>Har du børn med?</strong> Vælg et lille stykke tør strand, og lad dem finde en pind, en skal og et stykke tang. Måske får de øje på noget, der ligner rav, mens de leder. Kig på det sammen.</p>
+      <p class="field-references"><a href="https://respektforvand.dk/bad-sikkert/de-fem-baderaad">TrygFondens baderåd</a> · <a href="https://www.dmi.dk/varsler">DMI’s varsler</a></p>
+    </section>
+
+    <section class="amber-journey learning-section" aria-labelledby="amberJourneyTitle">
+      <div class="section-heading"><h2 id="amberJourneyTitle">Fra havbunden til stranden</h2><p>Tegningen viser seks steder, hvor ravet kan ende. Undervejs kan det blive liggende ved en revle, blive ført langs stranden eller komme helt op i opskyllet.</p></div>
+      <figure class="amber-journey-figure"><img src="assets/learn/rav-jagt-where-is-amber.svg" alt="Kysttværsnit med seks steder, rav kan ligge fra havbund til strand"><figcaption>Illustration efter skitser fra Rav Jagt.</figcaption></figure>
+      <ol class="amber-position-grid">
+        <li><b>På havbunden</b><span>Kan ligge længe i sandet. Bølger og strøm kan sætte det i bevægelse igen.</span></li>
+        <li><b>I vandet uden for revlerne</b><span>Når et stykke kort bliver løftet fra bunden, kan vandet flytte det i flere retninger.</span></li>
+        <li><b>På ydersiden af revlerne</b><span>Noget bliver liggende her. Andet kommer ind over revlen eller følger vandet rundt om den.</span></li>
+        <li><b>Mellem revlen og stranden</b><span>Ved lavt og klart vand kan du kigge langs ålegræskanten og i lavningen på indersiden af revlen.</span></li>
+        <li><b>I vandkanten</b><span>Hold øje med småting mellem to skyl. En kese gør det lettere at tage et stykke i vandet.</span></li>
+        <li><b>På stranden</b><span>Her kan det ligge i opskyllet eller frit på sandet, til bølger, vind eller strandgæster flytter det.</span></li>
+      </ol>
+      <div class="journey-thanks">
+        <p>Tak til Rav Jagt for skitser og hjælp til RavRadar.</p>
+        <p class="journey-thanks-links"><a href="https://www.facebook.com/profile.php?id=61550028713868&amp;locale=da_DK" target="_blank" rel="noopener noreferrer">Rav Jagt på Facebook</a><span aria-hidden="true"> · </span><a href="https://www.youtube.com/@ravjagt887" target="_blank" rel="noopener noreferrer">Rav Jagt på YouTube</a></p>
+      </div>
+    </section>
+
+    <section id="ravet" class="learning-section">
+      <div class="section-heading"><h2>Flyder rav?</h2><p>Kompakt rav kan synke i almindeligt havvand. Rav med mange små luftbobler kan flyde. Selv når ravet synker, kan strøm og bølger flytte det langs bunden. Størrelse og form har betydning for, hvor let et stykke bliver sat i bevægelse.</p></div>
+      <div class="lesson-grid">
+        <article class="lesson"><h3>Rav på bunden</h3><p>Rav er gammel harpiks fra træer. Baltisk rav har ofte en massefylde omkring 1,05–1,10 g/cm³, så det kan ligge på bunden, indtil bølgerne får fat. Et strandfund kan være flyttet flere gange, fx fra en istidsaflejring til havbunden og senere ind til stranden.</p></article>
+        <article class="lesson"><h3>Hvordan kan noget af det så flyde?</h3><p>Bittesmå luftbobler kan gøre nogle stykker lettere. Hvor nemt et stykke flyder, afhænger også af saltindholdet. En saltlage i et glas kan være langt saltere end vandet ved stranden.</p></article>
+        <article class="lesson"><h3>Se efter ravpindene</h3><p>Når vandet lægger ravpindene i et mørkt lag, er det et godt sted at lede. Kig både mellem pindene og i det fine smuld langs kanten.</p></article>
+        <article class="lesson"><h3>Hvorfor kan to storme give forskellige fund?</h3><p>På den ene tur har bølgerne måske fået fat i gammelt opskyl eller blotlagt sand, hvor der lå rav. På den næste tur kan det samme sted være dækket af sand. På stranden er frisk opskyl et sted at begynde at lede, selv hvis vejret ligner det, du så sidst.</p></article>
+      </div>
+
+      <p class="field-references"><a href="https://lex.dk/rav">Lex om ravets massefylde</a> · <a href="https://www.getty.edu/publications/ambers/intro/6/">Getty Museum om ravets egenskaber</a> · <a href="https://natmus.dk/historisk-viden/danmark/oldtid-indtil-aar-1050/jaegerstenalderen-indtil-4000-fkr/magiske-ravdyr/hvad-er-rav/">Nationalmuseet om ravpindelag</a> · <a href="https://detsortegeomuseum.dk/rav.html">Det Sorte Geomuseum om kulpinde</a></p>
+    </section>
+
+    <aside class="temperature-callout myth-strip" aria-labelledby="temperatureTitle"><b id="temperatureTitle">Salt, temperatur og opdrift</b><span>Et stykke rav får mere opdrift, når vandet er tættere. Ved samme saltindhold er almindeligt havvand normalt lidt tættere, når det bliver koldere. Det kan gøre ravet lidt lettere at løfte fra bunden.</span><a href="https://youtu.be/TiR96bdTRr0?is=W-cXDa-m4sUaZzXF" target="_blank" rel="noopener noreferrer">Rav Jagts video om opdrift</a></aside>
+
+    <section id="fundkendetegn" class="learning-section section-card field-chapter" aria-labelledby="fund-titel">
+      <div class="section-heading">
+        <h2 id="fund-titel">Sådan genkender du råt rav</h2>
+        <p>Råt rav kan være hvidt, gult, brunt eller næsten sort. Nogle stykker er matte og ru, mens andre er blanke eller gennemsigtige i kanten.</p>
+      </div>
+      <figure class="field-photo">
+        <img src="assets/grundbog/grundbog-3aeca183e9206ee2.jpg" srcset="assets/grundbog/grundbog-3aeca183e9206ee2.jpg 640w, assets/grundbog/grundbog-392aa38b60135c6a.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Fire tegnede ravstykker med forskellig farve, form og gennemsigtighed">
+        <figcaption><span class="figure-kind">Illustration</span>Her kan du se spændet fra lyse, uklare stykker til mørkere stykker med gennemsigtige kanter.</figcaption>
+      </figure>
+      <div class="field-grid">
+        <article>
+          <h3>Hold kanten op mod lyset</h3>
+          <p>Er kanten tynd nok, kan lyset nogle gange skinne igennem. Et stykke kan have en ru, mat skal, som ravjægere kalder vejrhud. Sammenlign vægten med en sten af samme størrelse. Rav er ofte lettere i hånden.</p>
+        </article>
+        <article>
+          <h3>Se på stykket i hvidt lys efter UV</h3>
+          <p>Rav kan lyse, når du bruger ravlygten. Det kan nogle kunststoffer også. Se efter støbekanter, meget regelmæssige former og tydelige samlinger, når du skifter til hvidt lys. Et insekt kan ligge både i ægte rav og i en efterligning.</p>
+        </article>
+      </div>
+      <p>Står du med et stykke, du er i tvivl om, så brug tabellen og de enkle prøver under <a href="#fund-i-felthaandbogen">Undersøg dit fund</a>.</p>
+      <p class="field-references"><a href="https://www.getty.edu/publications/ambers/intro/6/">Getty om ravets udseende</a> · <a href="https://www.gia.edu/gems-gemology/wn13-gni-composite-amber">GIA om efterligninger</a> · <a href="https://www.mdpi.com/1420-3049/30/12/2617">Studie af baltisk rav i UV-lys</a> · <a href="https://ambermuseum.eu/en/infrared-spectrometry/">Ravmuseet i Gdańsk om infrarød analyse</a></p>
+      <details>
+        <summary>Hvor gammelt kan et stykke rav være?</summary>
+        <p>Baltisk rav er mange millioner år gammelt. Hvis du vil vide, hvordan forskerne daterer det, så læs <a href="#ravets-vej-gennem-tiden">Fra harpiks til rav på stranden</a>. Forskerne diskuterer stadig, hvilke træer der leverede harpiksen.</p>
+        <p class="field-references"><a href="https://lex.dk/rav">Lex om ravets oprindelse</a> · <a href="https://www.cambridge.org/core/journals/earth-and-environmental-science-transactions-of-royal-society-of-edinburgh/article/critical-review-of-the-age-of-baltic-amber-from-the-samland-peninsula-russia/C43DC50BC7BCA63E643ED79581D07E8B">Datering af lag ved Samland</a> · <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC2817186/">Studie af de mulige træer</a></p>
+      </details>
+      <details>
+        <summary>Hvad gør du med en gammel perle eller et stykke med et fossil?</summary>
+        <p>Ravbjørnen fra Fanø Vesterstrand er et dansk eksempel på et stykke rav, som nogen havde skåret til for længe siden. Hvis dit stykke ligner en gammel perle eller har et usædvanligt fossil, så se <a href="#fund-i-felthaandbogen">hvordan du tager billeder og spørger et museum</a>.</p>
+        <p class="field-references"><a href="https://natmus.dk/salg-og-ydelser/museumsfaglige-ydelser/danefae/hvad-kan-vaere-danefae/">Nationalmuseet om danefæ</a> · <a href="https://samlinger.snm.ku.dk/danekrae/">Statens Naturhistoriske Museum om danekræ</a> · <a href="https://pure.kb.dk/ws/files/10258374/2018_Ravfigurer_og_zigzagm_nstre_Arbejdsmarken.pdf#page=4">Ravbjørnen fra Fanø</a></p>
+      </details>
+      <details>
+        <summary>Sådan opbevarer du dine fund</summary>
+        <p>Læg stykkerne, så de ikke ridser hinanden, og hold dem væk fra direkte sol, varme og opløsningsmidler.</p>
+        <p class="field-references"><a href="https://www.nps.gov/subjects/museums/upload/11-17_508.pdf#page=4">National Park Service om opbevaring af rav</a></p>
+      </details>
+    </section>
+
+    <figure class="field-photo field-diagram"><div class="hero-illustration" role="img" aria-label="Bølger løsner materiale, strøm fører det langs bunden, og kysten samler noget af det i et opskyl">
         <svg viewBox="0 0 560 330" aria-hidden="true">
           <defs>
             <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#78c8dc"/><stop offset="1" stop-color="#0f6574"/></linearGradient>
@@ -45,194 +184,656 @@
           <path d="M36 178 C142 145 230 170 346 207" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" marker-end="url(#arrow)"/>
           <g fill="#d98827" stroke="#7d4b14" stroke-width="3"><path d="M134 252 q18-22 38 0 q-13 20-38 0Z"/><path d="M235 225 q14-18 30 0 q-11 17-30 0Z"/><path d="M348 230 q16-20 33 0 q-12 18-33 0Z"/></g>
           <g fill="#365f32"><path d="M93 269 q35-42 70 0 q-36-17-70 0Z"/><path d="M287 258 q31-34 59 0 q-31-14-59 0Z"/></g>
-          <text x="28" y="36" data-i18n="learn.svg.waves1">Bølger kan løsne</text><text x="28" y="61" data-i18n="learn.svg.waves2">rav og let materiale</text>
-          <text x="184" y="142" data-i18n="learn.svg.current">Strømmen transporterer</text>
-          <text x="401" y="228" data-i18n="learn.svg.coast1">Kysten kan</text><text x="401" y="253" data-i18n="learn.svg.coast2">samle materialet</text>
+          <text x="28" y="36">Bølger kan løsne</text><text x="28" y="61">rav og let materiale</text>
+          <text x="184" y="142">Strømmen flytter rav</text>
+          <text x="401" y="228">Kysten kan</text><text x="401" y="253">samle materialet</text>
         </svg>
-      </div>
-    </section>
+      </div><figcaption><span class="figure-kind">Illustration</span>Bølger kan løsne materiale. Strømmen kan flytte det. Kysten kan samle noget af det igen.</figcaption></figure>
 
-    <nav class="chapter-nav" data-i18n-aria-label="learn.nav.aria" data-i18n-html="learn.nav" aria-label="Emner i grundbogen">
-      <a href="#ravet"><span>1</span> Ravet</a>
-      <a href="#havet"><span>2</span> Havet</a>
-      <a href="#kysten"><span>3</span> Kysten</a>
-      <a href="#felttegn"><span>4</span> Felttegn</a>
-      <a href="#selve-jagten"><span>5</span> Jagten</a>
-      <a href="#forloeb"><span>6</span> Forløbet</a>
-      <a href="#ravscore"><span>7</span> RavRadar</a>
-    </nav>
-
-    <section id="grundideen" class="quick-start section-card" data-i18n-html="learn.quick">
-      <div><p class="eyebrow dark">Det vigtigste på ét minut</p><h2>Et fund kræver en hel kæde</h2><p>Godt ravvejr er ikke bare en bestemt vindretning. Flere ting skal lykkes i den rigtige rækkefølge.</p></div>
-      <ol class="process-chain">
-        <li><b>Rav skal være til stede</b><span>i et lokalt eller opstrøms lager.</span></li>
-        <li><b>Det skal løsnes</b><span>fra sand, tang eller ældre aflejringer.</span></li>
-        <li><b>Det skal flyttes</b><span>i et gunstigt vandlag og en gunstig retning.</span></li>
-        <li><b>Det skal nå kystzonen</b><span>uden blot at blive ført forbi eller ud gennem en rende.</span></li>
-        <li><b>Det skal samles</b><span>i et opskyl, en lavning, en tanglinje eller en anden fælde.</span></li>
-        <li><b>Det skal kunne findes</b><span>før det begraves, skylles ud eller samles op af andre.</span></li>
-      </ol>
-      <p class="plain-note"><strong>Den korte huskeregel:</strong> Bølgerne mobiliserer. Strømmen transporterer. Kysten sorterer og samler. Jægeren skal finde det rigtige sted i den rigtige fase.</p>
-    </section>
-
-    <section class="amber-journey learning-section" aria-labelledby="amberJourneyTitle">
-      <div class="section-heading"><p class="eyebrow dark" data-i18n="learn.journey.eyebrow">Illustrationer fra Rav Jagt</p><h2 id="amberJourneyTitle" data-i18n="learn.journey.title">Hvor kan ravet være på vej mod et fund?</h2><p data-i18n="learn.journey.intro">Rav kan befinde sig flere steder i kæden. Nummereringen følger vejen fra havbund til strand, men et stykke behøver ikke passere alle steder i én ubrudt bevægelse.</p></div>
-      <figure class="amber-journey-figure"><img src="assets/learn/rav-jagt-where-is-amber.svg" alt="Forenklet kysttværsnit med seks mulige placeringer for rav fra havbund til strand" data-i18n-alt="learn.journey.alt"><figcaption data-i18n="learn.journey.credit">Illustration bygget på skitser lavet af Rav Jagt.</figcaption></figure>
-      <ol class="amber-position-grid">
-        <li><b data-i18n="learn.journey.1.title">På havbunden</b><span data-i18n="learn.journey.1.body">Kan normalt ikke samles op. Strøm, bølger og turbulens kan senere sætte det i bevægelse.</span></li>
-        <li><b data-i18n="learn.journey.2.title">I vandsøjlen uden for revlerne</b><span data-i18n="learn.journey.2.body">Er ikke inden for rækkevidde endnu. Strøm kan føre det mod revlerne, langs kysten eller væk.</span></li>
-        <li><b data-i18n="learn.journey.3.title">På ydersiden af revlerne</b><span data-i18n="learn.journey.3.body">Kan nogle steder nås ved lavt vand. Bølger og strøm kan føre det over eller gennem revlesystemet.</span></li>
-        <li><b data-i18n="learn.journey.4.title">Mellem revler og strand</b><span data-i18n="learn.journey.4.body">Kan nås med ravkese ved højere vand og nogle steder med hånden ved lavere vand. Lokale render og strømveje er afgørende.</span></li>
-        <li><b data-i18n="learn.journey.5.title">I vandkanten</b><span data-i18n="learn.journey.5.body">Kan samles op med ravkese eller hænder. Opskyl og tilbageskyl afgør, om det bliver afleveret eller ført ud igen.</span></li>
-        <li><b data-i18n="learn.journey.6.title">På stranden</b><span data-i18n="learn.journey.6.body">Kan samles op, indtil nyt vand, vind, sand eller andre strandgæster flytter det.</span></li>
-      </ol>
-      <p class="plain-note" data-i18n="learn.journey.note"><strong>Vigtigt:</strong> Tegningen viser mulige placeringer og transporttrin, ikke en garanti for, at rav altid følger samme rute.</p>
-      <div class="journey-thanks">
-        <p data-i18n="learn.journey.thanks">Tak til Rav Jagt for hans illustrationer og hjælpen undervejs med RavRadar.</p>
-        <p data-i18n="learn.journey.follow">Følg ham på Facebook og YouTube, og lær en masse spændende om rav.</p>
-        <p class="journey-thanks-links"><a href="https://www.facebook.com/profile.php?id=61550028713868&amp;locale=da_DK" target="_blank" rel="noopener noreferrer">Facebook</a><span aria-hidden="true"> · </span><a href="https://www.youtube.com/@ravjagt887" target="_blank" rel="noopener noreferrer">YouTube</a></p>
-      </div>
-    </section>
-
-    <section id="ravet" class="learning-section" data-i18n-html="learn.amber">
-      <div class="section-heading"><p class="eyebrow dark">Del 1</p><h2>Hvad er det egentlig, havet flytter?</h2><p>Rav opfører sig ikke som en sten, men heller ikke som en korkprop. Forskelle mellem ravstykker er en del af forklaringen på, at samme hændelse kan sortere dem forskelligt.</p></div>
-      <div class="lesson-grid">
-        <article class="lesson"><span class="lesson-number">1</span><h3>Fra harpiks til rav</h3><p>Rav er fossil harpiks fra fortidens træer. Det rav, der findes i Danmark, kan være flyttet og genaflejret mange gange gennem geologiske lag, istidsmateriale, havbund og ældre strandlagre.</p><details><summary>Hvor kommer et nyt strandfund fra?</summary><p>Ikke nødvendigvis direkte fra et fjernt oprindelsessted. Det kan være frigivet fra et lokalt eller regionalt sekundært lager, som tidligere hændelser har efterladt i havbunden, ved en revle eller på stranden.</p></details></article>
-        <article class="lesson"><span class="lesson-number">2</span><h3>Vejret skaber ikke rav</h3><p>En storm kan kun flytte det rav, der allerede er tilgængeligt. To næsten ens storme kan derfor give meget forskellige fund, hvis et lager er blevet blotlagt, ligger skjult eller allerede er tømt.</p><details><summary>Hvorfor er det vigtigt?</summary><p>Det forklarer, hvorfor mere vind eller større bølger ikke automatisk betyder mere rav. Tilgængeligheden under og opstrøms for kysten er en skjult faktor.</p></details></article>
-        <article class="lesson"><span class="lesson-number">3</span><h3>Det meste rav synker</h3><p>Mange baltiske ravstykker har en massefylde omkring 1,05–1,10 g/cm³ og synker derfor i almindeligt dansk havvand. De er dog meget lettere under vand end sand og sten og kan lettere løftes eller hoppe.</p><details><summary>Men noget rav kan flyde</summary><p>Luftbobler, porøsitet og urenheder kan gøre enkelte stykker lettere. Saltindhold og temperatur ændrer vandets tæthed og dermed opdriften en smule. Koldere saltvand er normalt lidt tættere end varmere saltvand med samme saltindhold, men forskellen er for lille til at få det meste rav til at flyde. Rav skal derfor forstås som et spænd fra let, overfladenært materiale til tydeligt bundnære stykker.</p></details></article>
-        <article class="lesson"><span class="lesson-number">4</span><h3>Størrelse og form betyder noget</h3><p>Et fladt, lille stykke kan blive løftet og holdt svævende anderledes end en kompakt klump. Et stykke kan rulle, glide, hoppe eller være kortvarigt frit i vandet. Derfor findes der ikke én strømgrænse, der passer til alt rav.</p><details><summary>Hvorfor følger rav tit let opskyl?</summary><p>Rav, tang, træ, frø, kul og skaller kan blive sorteret i nogle af de samme transportforløb. Men de har ikke samme form og massefylde og følger derfor ikke nødvendigvis præcis samme bane.</p></details></article>
-      </div>
-      <div class="myth-strip"><b>Koldt vand kan gøre rav lettere at mobilisere:</b> Når vandet bliver koldere, bliver det normalt tættere, og ravet får større opdrift. Det meste rav synker stadig, men den mindre forskel mellem ravets og vandets tæthed kan gøre det lettere for bølger og turbulens at løfte og sætte ravet i bevægelse. <span>Temperaturen virker sammen med saltindhold, bølger, strøm, vandstand og adgang til ravførende lag; den kan ikke alene love fund.</span> <a href="https://youtu.be/TiR96bdTRr0?is=W-cXDa-m4sUaZzXF" target="_blank" rel="noopener noreferrer">Vil du vide mere, så se denne video fra Rav Jagt.</a></div>
-    </section>
-
-    <aside class="temperature-callout myth-strip" aria-labelledby="temperatureTitle"><b id="temperatureTitle" data-i18n="learn.temperature.title">Koldt vand kan gøre rav lettere at mobilisere:</b><span data-i18n="learn.temperature.body">Når vandet bliver koldere, bliver det normalt tættere, og ravet får større opdrift. Det meste rav synker stadig, men den mindre forskel mellem ravets og vandets tæthed kan gøre det lettere for bølger og turbulens at løfte og sætte ravet i bevægelse. Temperaturen virker sammen med saltindhold, bølger, strøm, vandstand og adgang til ravførende lag; den kan ikke alene love fund.</span><a href="https://youtu.be/TiR96bdTRr0?is=W-cXDa-m4sUaZzXF" target="_blank" rel="noopener noreferrer" data-i18n="learn.temperature.video">Vil du vide mere, så se denne video fra Rav Jagt.</a></aside>
-
-    <section id="havet" class="learning-section section-card" data-i18n-html="learn.sea">
-      <div class="section-heading"><p class="eyebrow dark">Del 2</p><h2>Vind, bølger, strøm og vandstand har forskellige job</h2><p>De påvirker hinanden, men de er ikke udskiftelige. Den vigtigste fejl er at tro, at én pil fortæller hele historien.</p></div>
+    <section id="havet" class="learning-section section-card">
+      <div class="section-heading"><h2>Vind, bølger, strøm og vandstand</h2><p>De fire ting hjælper dig med at svare på forskellige spørgsmål, inden du vælger en strand.</p></div>
       <div class="role-grid">
-        <article><span class="role-icon">≈</span><h3>Bølger mobiliserer</h3><p>Bølgernes bevægelse og turbulens kan løsne rav fra bunden, vende let materiale og holde det i bevægelse. Højde, periode, varighed, dybde og bund betyder alle noget.</p></article>
-        <article><span class="role-icon">→</span><h3>Strøm transporterer</h3><p>En middelstrøm kan flytte det allerede løsnede materiale mod kysten, langs kysten eller ud i havet. Den relevante retning afhænger af kystens lokale orientering.</p></article>
-        <article><span class="role-icon">↝</span><h3>Vind virker mest indirekte</h3><p>Vind bygger bølger, driver overfladelag, ændrer vandstand og påvirker let opskyl. Vindretningen alene er ikke en sikker retning for bundnært rav.</p></article>
-        <article><span class="role-icon">↕</span><h3>Vandstand flytter arbejdsområdet</h3><p>Stigende eller faldende vand flytter brænding, revler og opskylslinjer. Faldende vand kan blotlægge nyt materiale, mens højere vand kan føre materiale over lavt vand.</p></article>
+        <article><span class="role-icon">≈</span><h3>Har bølgerne fået fat i bunden?</h3><p>Se på højden, tiden mellem bølgerne og hvor længe de har slået ind. Lange bølger kan mærkes dybere end korte bølger af samme højde. Vanddybden og bunden har også betydning for, hvor meget der kommer løs.</p></article>
+        <article><span class="role-icon">→</span><h3>Hvor er strømmen gået hen?</h3><p>En strøm kan føre løst rav ind mod land, langs kysten eller ud. Kig på, hvilken vej den enkelte strand vender. En strøm kan gå langs en bugt og gå lige ind mod en nabostrand.</p></article>
+        <article><span class="role-icon">↝</span><h3>Hvad gør vinden?</h3><p>Vinden kan sætte bølger i gang, ændre vandstanden og flytte løse blade og tang oppe i vandet eller på stranden. Strømmen nede ved bunden kan gå en anden vej end vinden.</p></article>
+        <article><span class="role-icon">↕</span><h3>Hvad kan du nå ved den vandstand?</h3><p>Når vandet falder, kan et ravpindelag komme til syne i det våde sand. Når det stiger, ændrer det, hvilke steder bølgerne kan nå, og hvor de bryder.</p></article>
       </div>
       <div class="lesson-grid compact-lessons">
-        <article class="lesson"><span class="lesson-number">5</span><h3>Bølgehøjde er ikke nok</h3><p>Lange bølger kan mærkes dybere end korte bølger med samme højde. En kort voldsom top er heller ikke det samme som mange timers udviklet sø. Derfor skal hændelsens varighed og bølgeperiode ses sammen med højden.</p></article>
-        <article class="lesson"><span class="lesson-number">6</span><h3>Vandlag kan gå hver sin vej</h3><p>Overfladestrøm, strøm længere nede, bølgernes nettodrift og returstrøm kan have forskellige retninger. RavRadar viser den verificerede modelgridstrøm i det valgte modellag. DMI-værdien er et lagmiddel, ikke en lokal bundmåling; den bruges som relativt transportbevis mod kystzonen og ikke som den præcise strøm, et ravstykke mærker i surfzonen.</p></article>
-        <article class="lesson"><span class="lesson-number">7</span><h3>Langs kysten er også transport</h3><p>Skrå bølger og strøm kan føre rav parallelt med stranden. Det kan ankomme fra en nabokyst, samle sig ved et knæk eller fortsætte forbi. Direkte strøm mod land er derfor ikke den eneste mulige vej.</p></article>
+        <article class="lesson"><h3>Der kan være flere strømretninger på ét sted</h3><p>Vandet ved overfladen kan drive én vej, mens det ved bunden eller inde i brændingen går en anden. RavRadar viser strømmen i det lag, vejrmodellen regner på.</p></article>
+        <article class="lesson"><h3>Rav kan komme fra en nabostrand</h3><p>Når bølgerne kommer skråt ind, kan vandet føre rav langs stranden. Det kan lægge sig ved et knæk eller blive ført videre til næste bugt.</p></article>
       </div>
-      <p class="plain-note"><strong>Der findes ikke én dansk vind- eller strømretning, som altid er bedst.</strong> Vestenvind kan være pålandsvind ved en vestvendt kyst og fralandsvind ved en østvendt kyst. Den samme gridstrøm kan gå mod én kyststrækning, langs en anden og væk fra en tredje, fordi kysterne vender forskelligt. Forløbet før nu betyder også noget: En storm kan først have løsnet rav, hvorefter en ændret verificeret gridstrøm kan give transportbevis mod en bestemt kystzone. Derfor skal retningen altid sammenlignes med den konkrete kyst og timerne eller dagene, der gik forud.</p>
+      <p class="plain-note">Vestenvind blæser ind mod en vestvendt strand og ud fra en østvendt. Sæt vejrudsigten sammen med den kyst, du faktisk vil besøge, og se også på vejret dagen før.</p>
     </section>
+<section id="laes-vejret" class="learning-section section-card field-chapter" aria-labelledby="lokal-vejr-titel">
+  <div class="section-heading">
+    <h2 id="lokal-vejr-titel">Vejret før og under turen</h2>
+    <p>Se, hvad vinden og bølgerne har gjort de sidste dage, før du læser dagens udsigt. Bølgerne kan have løsnet materialet længe før det blev skyllet op. Når bølgerne lægger sig, eller vandet trækker sig, kan du måske nå det friske opskyl fra land.</p>
+  </div>
+  <div class="field-grid">
+    <article><h3>Vind og bølger</h3><p>Se, hvilken vej stranden vender. Den samme vestenvind kan stå lige ind på én strand, gå langs en anden og give læ bag en odde. Tjek kortets tegnforklaring. En pil kan vise, hvor vinden eller strømmen kommer fra, eller hvor den bevæger sig hen.</p></article>
+    <article><h3>Vandstanden på turen</h3><p>Tjek prognosen time for time og se, om DMI har varslet høj vandstand. Hvis du sammenligner med en nærliggende måler, så brug samme klokkeslæt og se, om tallene er angivet i forhold til det samme højdenul. Vandet i en havn kan stå anderledes end ved den åbne strand.</p></article>
+    <article><h3>Det du ser fra land</h3><p>Se, hvor langt de store skyl kommer op. Kig så efter frisk opskyl, du kan nå fra tør strand. Når vandet falder, kan det blotlægge ravpindelag længere nede. Vil du vide, hvilken vej strømmen går, så slå strømprognosen op for sig.</p></article>
+    <article><h3>Tabel, prognose og måling</h3><p>Tidevandstabellen viser det astronomiske tidevand. Vandstandsprognosen tager også højde for vejret. Måleren viser den vandstand, der er registreret dér, hvor den står. Brug prognosen til at planlægge turen, og se på stedet, hvor langt vand og bølgeskyl faktisk når op på stranden.</p></article>
+  </div>
+  <details>
+    <summary>Dagen efter blæsevejret</summary>
+    <p>I går nåede bølgerne næsten helt op til klitten. I dag er der plads til at gå på stranden, og vandet har lagt et smalt ravpindelag. Start dér, hvis du kan komme hen til det fra land. Det kan ske hurtigt på én strand og tage længere tid på den næste.</p>
+  </details>
+  <details>
+    <summary>Strømmen under overfladen</summary>
+    <p>I Øresund kan det lettere brakvand øverst løbe én vej, mens det saltere vand længere nede løber en anden. En pil for overfladestrømmen viser kun det øverste lag. Et modelpunkt længere ude viser strømmen dér. Tæt ved land påvirker bølgerne, vanddybden og hullerne i revlerne også, hvor vandet løber.</p>
+  </details>
+  <p class="field-references"><a href="https://www.dmi.dk/hav-og-is/temaforside-tidevand/tidevandstabeller/">DMI’s tidevandstabeller</a> · <a href="https://www.dmi.dk/dmis-vejrprodukter/om-vandstand">DMI om målt og beregnet vandstand</a> · <a href="https://sgavmst.dk/natur-og-jagt/naturen-i-danmark/novana-overvaagning-af-natur-og-vandmiljoe/guider-til-danske-vandomraader/marin/oeresund">Vandlagene i Øresund</a> · <a href="https://www.sciencedirect.com/science/article/abs/pii/S0272771423000094">Feltstudie af opskyl efter bølger</a></p>
+</section>
 
-    <section id="kysten" class="learning-section" data-i18n-html="learn.coast">
-      <div class="section-heading"><p class="eyebrow dark">Del 3</p><h2>Kysten er en sorteringsmaskine</h2><p>Det sidste stykke fra hav til fund foregår i et meget lokalt system. Revler, render, høfder, odder, strandhældning og opskyl kan ændre både bane og ophobningssted.</p></div>
+<figure class="field-photo"><img src="assets/grundbog/grundbog-7d93e773ecebc5fa.jpg" srcset="assets/grundbog/grundbog-7d93e773ecebc5fa.jpg 640w, assets/grundbog/grundbog-c4213ac3d7a16889.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Samme flade strand vist ved to vandstande"><figcaption><span class="figure-kind">Illustration</span>Når vandet trækker sig, kan du komme til at søge en opskylsstribe, der før lå i skyllet.</figcaption></figure>
+<section id="kysten" class="learning-section">
+      <div class="section-heading"><h2>Hvor opskyllet samler sig</h2><p>Følg stranden med øjnene, før du går ned til vandet. Læg mærke til, hvor kysten slår et knæk, hvor der ligger en revle, og hvor opskyllet ender eller ligger tættere.</p></div>
       <div class="coast-explainer">
-        <article><h3>Revler</h3><p>En revle kan bremse bølger, samle materiale eller holde det ude. Når materialet kommer over revlen, kan det ende på plateauet inden for eller nå helt til stranden.</p></article>
-        <article><h3>Render og revlehuller</h3><p>Vand, der er ført ind af bølger, kan løbe ud gennem render og revlehuller, men rav kan stadig samle sig meget lokalt. Praktisk erfaring viser, at man ofte bør undersøge selve revlehullet, området lige bag hullet på kystsiden og bagsiden af revlen – især den ende, der ligger nærmest hullet. Her kan lavere fart, hvirvler og skift i strømmen aflejre let materiale. Det er mulige samlesteder, ikke en regel om at hele revlehullet altid er godt.</p></article>
-        <article><h3>Opskyl og tilbageskyl</h3><p>Indgående vand kan føre rav op ad stranden. Tilbageskyllet kan tage det med igen. Form, strandhældning, infiltration og faldende energi afgør, om stykket bliver liggende.</p></article>
-        <article><h3>Høfder, moler og kystknæk</h3><p>Strukturer og retningsskift kan stoppe eller dreje den langsgående transport. Materiale kan samle sig på én side, mens den anden side tømmes.</p></article>
+        <article><h3>Revler</h3><p>På en sandstrand kan bølgerne bryde ude på revlen. Noget materiale bliver liggende ved revlen. Det, der kommer over, kan ende på den flade bund indenfor eller nå helt op på stranden.</p></article>
+        <article><h3>Render og revlehuller</h3><p>Når bølgerne presser vand ind over revlen, kan det løbe ud gennem en rende eller et hul. Let materiale kan samle sig tæt ved åbningen, langs revlens inderside eller på strandsiden ud for hullet. Fra land kan du kigge efter et ravpindelag i opskyllet langs vandet.</p></article>
+        <article><h3>Opskyl og tilbageskyl</h3><p>En bølge kan lægge et ravstykke på stranden. Tilbageskyllet kan tage det med ud igen. Stykkets form, strandens hældning og styrken af tilbageskyllet er med til at afgøre, om det bliver liggende.</p></article>
+        <article><h3>Høfder, moler og kystknæk</h3><p>En høfde, en mole eller et knæk kan bremse materialet eller føre det en anden vej. Kig på begge sider fra land. På den ene side kan der ligge tang og småtræ. På den anden kan sandet være næsten rent.</p></article>
       </div>
       <div class="coast-comparison" role="img" aria-label="Samme strøm rammer to forskelligt vendte kyster på forskellige måder">
         <div><b>Kyst A</b><span class="coast-line coast-a"></span><span class="flow-arrow">←</span><small>Strøm mod kysten</small></div>
         <div><b>Kyst B</b><span class="coast-line coast-b"></span><span class="flow-arrow">↑</span><small>Strøm langs kysten</small></div>
       </div>
-      <h3 class="subheading">Danmark har flere forskellige kystsystemer</h3>
-      <div class="regime-grid">
-        <article><b>Åben vestkyst</b><p>Stor bølgeenergi, flere revler og stærk langs- og tværtransport. Stormforløb, periode og revlesystem betyder meget.</p></article>
-        <article><b>Vadehavet</b><p>Tidevand, render og flader kan ændre strøm og adgang hurtigt. Vandstandsfasen fylder mere end på mange andre danske kyster.</p></article>
-        <article><b>Skagen og åbne odder</b><p>Kystretninger mødes, og transport kan konvergere, dreje eller passere et fremspring.</p></article>
-        <article><b>Kattegat og østkyster</b><p>Kortere bølger, skiftende bund og lagdelt strøm kan gøre lokale forskelle store. Fralandsvind kan give roligt søgevand uden at slette det foregående forløb.</p></article>
-        <article><b>Bælter og Øresund</b><p>Smalle farvande og trykdrevet strøm kan give forskellige retninger i overflade og dybde.</p></article>
-        <article><b>Fjorde og Limfjorden</b><p>Kortere frit stræk over vandet giver mere lokale vindbølger. Smalle forbindelser og lokale lagre kan være afgørende.</p></article>
-      </div>
+
     </section>
 
-    <section id="felttegn" class="learning-section section-card" data-i18n-html="learn.signs">
-      <div class="section-heading"><p class="eyebrow dark">Del 4</p><h2>Læs det, stranden viser dig</h2><p>Felttegn er spor efter sortering og aflevering. De er værdifulde, men ingen af dem er en garanti for rav.</p></div>
+<section id="kysttyper" class="learning-section section-card field-chapter" aria-labelledby="kysttype-titel">
+  <div class="section-heading">
+    <h2 id="kysttype-titel">Sandstrand, bugt og vade</h2>
+    <p>En strand kan ændre sig på få hundrede meter. På det lige stykke kan opskyllet ligge i et langt bånd. Rundt om næste kystknæk kan samme slags materiale ligge i små lommer.</p>
+  </div>
+  <figure class="field-photo">
+    <img src="assets/grundbog/grundbog-594a205c3660bbbf.jpg" srcset="assets/grundbog/grundbog-594a205c3660bbbf.jpg 640w, assets/grundbog/grundbog-89eca1af7b03c0d4.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Tværsnit af en sandstrand med opskyl, en lavning og en revle under vandet">
+    <figcaption><span class="figure-kind">Illustration</span>Der kan ligge en lavning mellem stranden og den første revle. Både bundens form og vandets vej ind og ud varierer fra strand til strand.</figcaption>
+  </figure>
+  <dl class="field-glossary">
+    <div><dt>Åben sandkyst</dt><dd>Kig både højt og lavt på stranden. En gammel, tør linje kan ligge oppe ved klitten, mens en frisk, smal stribe ligger tættere på vandet. Er stranden stejl, eller løber dønningerne langt op, så hold dig til den øverste stribe.</dd></div>
+    <div><dt>Bugt, odde og kystknæk</dt><dd>I en bugt kan let materiale ligge samlet i et roligt hjørne, mens det føres videre langs den anden side. Hvor du har adgang fra land, kan du følge en stribe rundt om knækket og se, om der ligger andre eller mindre stykker på den anden side.</dd></div>
+    <div><dt>Vade og flad kyst</dt><dd>En lille stigning i vandstanden kan flytte vandkanten langt på en flad kyst. En rende kan blive fyldt, før sandet længere ude kommer under vand. Tjek prognosen fra land og tag en opladt telefon med.</dd></div>
+  </dl>
+  <details>
+    <summary>Forsøg med strøm og bølger</summary>
+    <p>Da forskere lod vand strømme gennem en forsøgsrende, hoppede små ravkugler hen over bunden. I et andet forsøg med brydende bølger samlede synkende plastpartikler sig forskellige steder, blandt andet ved en revle. Det første forsøg viser, hvordan rav kan bevæge sig langs bunden. Det andet viser, hvordan en revle kan påvirke, hvor små partikler ender. På stranden varierer bund, bølger og stykkernes form.</p>
+    <p class="field-references"><a href="https://orca.cardiff.ac.uk/id/eprint/161026/">Forsøget med rav i strømmende vand</a> · <a href="https://open.metu.edu.tr/handle/11511/109330">Bølgeforsøget med plastpartikler</a></p>
+  </details>
+  <p class="field-references"><a href="https://www2.mst.dk/Udgiv/publikationer/2025/11/Vejledning_om_kystbeskyttelsesmetoder.pdf#page=22">Kystdirektoratet om bølger og kyststrøm</a> · <a href="https://nationalparkvadehavet.dk/oplev-vadehavet/aktiv-og-sund-ved-vadehavet/oplev-tidevandet">Nationalpark Vadehavet om tidevandet</a> · <a href="https://orca.cardiff.ac.uk/id/eprint/161026/1/1-s2.0-S0043135423007650-main.pdf">Forsøg med ravs bundtransport</a> · <a href="https://open.metu.edu.tr/bitstream/handle/11511/109330/1-s2.0-S0025326X22005847-main.pdf">Bølgeforsøg med lette partikler</a></p>
+</section>
+
+    <section id="danske-ravkyster" class="learning-section section-card field-chapter" aria-labelledby="danske-ravkyster-titel">
+  <div class="section-heading">
+    <h2 id="danske-ravkyster-titel">Kystguide fra Vadehavet til Bornholm</h2>
+    <p>På vaden følger du med i, hvor vandet kommer ind. På en åben klitstrand kigger du efter gamle og nye opskylsstriber i forskellig højde. Ved et sund kan den synlige strøm ude i løbet og en lille vig ved siden af fortælle hver sin historie.</p>
+  </div>
+  <figure class="field-photo"><img src="assets/grundbog/grundbog-ff47be66e27252f7.jpg" srcset="assets/grundbog/grundbog-ff47be66e27252f7.jpg 640w, assets/grundbog/grundbog-2a6c7f47ed57f24a.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Vade med render, jysk klitstrand og en bugt i læ"><figcaption><span class="figure-kind">Illustration</span>Fra venstre ses en vade med render, en åben klitstrand og en bugt i læ. Kig efter, hvor vandet kommer ind, og hvor der er tør strand at søge fra.</figcaption></figure>
+  <nav aria-label="Regioner i kystguiden">
+    <ul class="field-quick-kyst field-references">
+      <li><a href="#kystguide-vadehavet">Vadehavet og barriereøerne<span>Veststranden og vaden har hver deres rytme.</span></a></li>
+      <li><a href="#kystguide-vestjylland">Den åbne jyske vestkyst<span>Se langs de høje, gamle opskyl og i rillerne længere nede.</span></a></li>
+      <li><a href="#kystguide-skagerrak">Skagerrak og Nordjyllands spids<span>Sammenlign de to sider af odden, hvor kysten vender forskelligt.</span></a></li>
+      <li><a href="#kystguide-kattegat">Kattegat, Østjylland og Nordsjælland<span>Begynd ved fint opskyl på de lave flader eller ved en offentlig strandnedgang.</span></a></li>
+      <li><a href="#kystguide-baelter-fjorde">Bælter, sunde og fjorde<span>Kig i vigen ved siden af sundet, og se, hvor opskyllet samler sig.</span></a></li>
+      <li><a href="#kystguide-ostersoen">De sydlige og østlige Østersøkyster<span>Se efter opskyl både nær vandet og længere oppe efter høj vandstand.</span></a></li>
+      <li><a href="#kystguide-bornholm">Bornholm<span>Kig, hvor sand, småsten og opskyl mødes i bugterne.</span></a></li>
+      <li><a href="#kystguide-jordrav">Jordrav og de geologiske lag<span>Find ud af, hvorfor rav kan ligge i ældre jordlag.</span></a></li>
+    </ul>
+  </nav>
+  <p>Stednavnene er eksempler på kysttyper. Turene nedenfor er tænkte. Et ravpindelag kan se lovende ud, selv om du på den tur kun finder træ og tang. På en strand, du kender, kan du tit se, at opskyllet ender et nyt sted, når vejret skifter.</p>
+  <details>
+    <summary>Adgang og regler for at samle</summary>
+    <p>Gå ned ad en offentlig vej, sti eller markeret nedgang. Du må som udgangspunkt gå til fods og opholde dig kortvarigt på strandbredden. På private strandbredder skal du holde mindst 50 meter til beboelseshuse, hvis du vil bade eller slå dig ned. Retten til at gå langs stranden giver dig ingen ret til at skyde genvej gennem en privat have eller over en mark. Hold øje med skilte ved reservater, fredede områder, militære områder og lokale afspærringer.</p>
+    <p>Se, hvem der ejer stranden, og hvilke regler der gælder for at samle. På mange af Naturstyrelsens strande har du på forhånd lov til at tage små mængder med hjem. Brug de anlagte passager gennem klitterne, og lad vegetationen være. Ser et fund bearbejdet ud, eller kan det være af særlig kulturhistorisk interesse, så spørg et museum, inden du renser det.</p>
+    <p class="field-references"><a href="https://sgavmst.dk/natur-og-jagt/regler-for-faerdsel-i-naturen/hvor-maa-jeg-faerdes/vejledning/afsnit-6">Styrelsens adgangsvejledning for strandbredder og klitter</a> · <a href="https://sgavmst.dk/natur-og-jagt/regler-for-faerdsel-i-naturen/hvad-maa-jeg-samle">Styrelsens vejledning om indsamling</a> · <a href="https://natmus.dk/salg-og-ydelser/museumsfaglige-ydelser/danefae/hvad-kan-vaere-danefae/">Nationalmuseet om mulige danefæ</a></p>
+  </details>
+</section>
+<section id="kystguide-vadehavet" class="learning-section section-card field-chapter" aria-labelledby="kystguide-vadehavet-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-vadehavet-titel">Vadehavet og barriereøerne</h2>
+    <p>Fanø og Rømø ligger mellem det åbne hav og Vadehavets flade inderside. Mod vest arbejder bølgerne hen over brede sandstrande. På øernes indersider og langs fastlandet er det især tidevandet, der dækker og blotlægger fladerne. Tag højde for det, når du vælger, hvilken side du vil gå på.</p>
+  </div>
+  <p>På den brede veststrand kan en tør linje ligge oppe ved klitten, mens vådt småtræ og tang ligger i en tyndere stribe længere ude på det faste sand. Gå et kort stykke langs hver stribe. Læg mærke til, om de små stykker ligger i bunden af rillerne, mens den grove tang er spredt over sandet. Ender striben ved en rende eller ude på vaden, så stop, mens du stadig har tør vej tilbage.</p>
+  <p>Det kan se ud, som om der er god tid på vaden, når sandet længere ude stadig ligger tørt. Imens kan en rende bag dig fyldes og lukke vejen tilbage. Se tidevandstabellen sammen med vejrudsigten, vandstandsprognosen og eventuelle varsler. Låningsvejen til Mandø er et godt eksempel på en vej, der kommer under vand.</p>
+  <p>Følg afmærkningen for færdsel, fugle og bilkørsel. Gå uden om fugleflokke, når de søger føde eller raster ved opskyllet. Juvre Sand på det nordlige Rømø er afspærret. Vælg en almindelig strandadgang og brug hellere tiden på nogle korte striber i nærheden.</p>
+  <p class="field-references"><a href="https://nationalparkvadehavet.dk/oplev-vadehavet/oeer-byer-og-steder/fanoe">Nationalparken om barriereøen Fanø</a> · <a href="https://nationalparkvadehavet.dk/oplev-vadehavet/aktiv-og-sund-ved-vadehavet/oplev-tidevandet">Vadehavets tidevand, render og Mandø</a> · <a href="https://nationalparkvadehavet.dk/oplev-vadehavet/oeer-byer-og-steder/strandene">Nationalparkens råd ved strandene</a> · <a href="https://naturstyrelsen.dk/find-et-naturomraade/naturguider/sydvestjylland/roemoe/oplevelser">Naturstyrelsen om adgangen på Rømø</a></p>
+</section>
+<section id="kystguide-vestjylland" class="learning-section section-card field-chapter" aria-labelledby="kystguide-vestjylland-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-vestjylland-titel">Den åbne jyske vestkyst</h2>
+    <p>På vestkysten hænger strand og revler sammen. Bølgerne bryder på revlerne og flytter sand både langs stranden og ind og ud over revlerne. Kystfodring, høfder og stensikring præger også nogle strækninger. Efter hårdt vejr kan klitfoden være skåret til, og de riller, du kendte fra sidst, kan være dækket af nyt sand.</p>
+  </div>
+  <p>Se ned langs kysten fra strandnedgangen. Find den øverste sammenhængende stribe, og læg mærke til, hvor rent sand går over i småsten eller opskyl. Kig i åbne kanter og lavninger, og lad klitter og skrænter være. Rundt om en høfde eller stensikring kan striben stoppe eller dreje. Hold dig til passagerne på land.</p>
+  <p>Efter en blæsende nat kan det våde sand se helt rent ud, mens gårsdagens bånd af træ og tang stadig ligger højt. Prøv den kant af båndet, hvor småstykkerne ligger. Se bagefter, om vandet har efterladt en tyndere stribe længere nede. De to striber kan være lagt ved forskellig vandstand eller af forskellige bølger, også hvis vinden er vendt siden.</p>
+  <p>Bliv stående et øjeblik og se, hvor lang tid der går mellem dønningerne, og hvor højt de store skyl kommer. De kan nå langt op, efter at vinden er løjet af. Når skyllet når klitfoden eller en stejl skrænt, så vælg en bredere strand med tydelig vej tilbage.</p>
+  <p class="field-references"><a href="https://kyst.dk/media/yrtda5kp/vejledning_om_kystbeskyttelsesmetoder_11_06_2024_doede_links_rettet.pdf#page=53">Kystdirektoratet om revler og kystfodring</a> · <a href="https://mst.dk/erhverv/kyster-og-klimatilpasning/klimatilpasning/kyster-og-kystbeskyttelse/kystdynamik/sedimenttransport">Miljøstyrelsen om sandets transport</a> · <a href="https://respektforvand.dk/bad-sikkert/en-sikker-strandtur/laer-at-tackle-et-revlehul">TrygFonden om revlehuller</a></p>
+</section>
+<section id="kystguide-skagerrak" class="learning-section section-card field-chapter" aria-labelledby="kystguide-skagerrak-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-skagerrak-titel">Skagerrak og Nordjyllands spids</h2>
+    <p>Fra de åbne strande i Nordvestjylland op mod Skagens Odde drejer kysten, og læsiden skifter med vejret. Hvor strømme mødes, kan materialet samle sig eller blive ført videre forbi spidsen. GEUS beskriver, hvordan bølger og strøm flytter sand langs vestsiden af odden, og hvordan sand og grus har bygget Grenen op.</p>
+  </div>
+  <p>Vælg en almindelig strandadgang på hver side af odden, i god afstand fra Grenens spids. Læg mærke til, hvilken vej hver strand vender. Vestenvind kan sende bølger skråt ind over den ene side og efterlade en ganske anden strand på den anden.</p>
+  <p>På den åbne side kan småt træ ligge i én lang stribe mellem sand og skaller. På den anden side kan det samme materiale ligge pletvist i lavningerne. Brug omtrent lige lang tid på begge sider, og følg kun de lavninger, du kan nå fra tør strand. Ved et nyt vejrskifte kan du prøve de samme to strækninger igen.</p>
+  <p>På selve Grenens spids er badning forbudt på grund af den kraftige strøm. Hold ravjagten på land og følg skiltene. Sandtangen kan have en anden form fra tur til tur, så se efter, hvor der er tør strand at gå på i dag.</p>
+  <p class="field-references"><a href="https://www.geus.dk/media/8387/grenen.pdf#page=1">GEUS om Grenens dannelse og sandtransport</a> · <a href="https://frederikshavn.dk/kongeparrets-besoeg-i-frederikshavn-kommune-mandag-den-25-august/mere-om-besoegsstederne/mere-om-besoegsstederne/grenen">Frederikshavn Kommune om Grenen og badeforbuddet</a></p>
+</section>
+<section id="kystguide-kattegat" class="learning-section section-card field-chapter" aria-labelledby="kystguide-kattegat-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-kattegat-titel">Kattegat, Østjylland og Nordsjælland</h2>
+    <p>Langs Jyllands Kattegatkyst begynder revlerne og de lave flader syd for Sæby. De fortsætter forbi Mariager Fjord ned til Randers Fjord og videre langs det første stykke af Norddjurslands kyst. På Nordsjællands nordkyst veksler åbne sandstrande og klinter. På de mere beskyttede Kattegatkyster kan du møde kortere bølger og strøm i flere lag. Fralandsvind kan give roligt vand tæt på land, mens opskyl fra den foregående blæst stadig ligger på stranden.</p>
+  </div>
+  <p>På de lave jyske strande kan opskyllet ligge i små buer af tang, opskyllet ålegræs og andet småt materiale. Gå langs den fine kant mod sandet, og se efter endnu en bue lidt længere henne. På en åben, nordvendt strand kan det være kanten af et bredt tangbånd, du følger. Gå uden om strandenge og steder, hvor fuglene søger føde.</p>
+  <p>En lille vandfyldt rende kan afbryde søgningen på den lave strand. På den sjællandske nordkyst kan vandet nå ind til stensætningen. Vend om, mens der stadig er en god passage tilbage, og prøv næste sted fra en anden nedgang.</p>
+  <p>I de bebyggede områder på Nordkysten kan du se efter en offentlig kystkile, en skiltet nedgang eller en trappe. På de lave jyske kyster er det værd at kigge efter reservater og fredninger på det officielle kort hjemmefra. Følg skiltene, når du kommer frem.</p>
+  <p class="field-references"><a href="https://sgavmst.dk/media/nufpbamn/n14-revideret-basisanalyse-2022-27-aalborg-bugt_randers-fjord_mariager-fjord.pdf#page=76">Basisanalyse om lavvandede flader i det jyske Kattegat</a> · <a href="https://naturstyrelsen.dk/vildere-natur/planer-for-naturen/driftsplaner/nordsjaelland/omraadeplaner-i-nordsjaelland/kattegat-arealerne">Naturstyrelsen om Nordsjællands Kattegatkyster</a></p>
+</section>
+<section id="kystguide-baelter-fjorde" class="learning-section section-card field-chapter" aria-labelledby="kystguide-baelter-fjorde-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-baelter-fjorde-titel">Bælter, sunde og fjorde</h2>
+    <p>I Lillebælts snævring kan strømmen være kraftig. I de indre farvande ligger der også laguner, strandenge og lave bugter med andre strøm- og bølgeforhold. Limfjorden spænder fra vestlige bredninger med nær forbindelse til Nordsøen til mindre vige og snævre sunde. Se derfor altid, hvor på kortet en strømpil eller en havnemåling hører til.</p>
+  </div>
+  <p>Du kan stå på land og se vandet løbe gennem et sund. Gå hen til en vig i nærheden og se, hvad der ligger i vandkanten dér. I en lille vig har vinden ofte kortere frit stræk til at danne bølger, og opskyllet kan komme fra vigen selv. Kig efter ravpindelag i det opskyl, der har samlet sig. Sejlrender, gennemløb og havneanlæg er gode at orientere sig efter på afstand.</p>
+  <p>Ved en vig i Lillebælt kan opskyllet ligge tæt inden for et lille knæk og mere spredt på den åbne strand udenfor. Kig begge steder efter mørke ravpinde i opskyllet. Næste gang kan bølger fra en anden side have flyttet opskyllet længere op i vigen.</p>
+  <p>I Limfjorden påvirker vinden og vandstandsforskelle mellem fjordens dele, hvor vandet løber hen. Vandets vej afhænger også af, om det skal gennem et sund eller hen over en bredning. Brug målinger og dine egne observationer fra den del af fjorden, hvor du går. Rytmen fra Vadehavet passer dårligt her.</p>
+  <p class="field-references"><a href="https://naturparklillebaelt.dk/vandmiljoeet/">Naturpark Lillebælt om strøm og vandmiljø</a> · <a href="https://edit.mst.dk/media/apqb3ioj/n112-natura-2000-plan-2022-27-lillebaelt.pdf#page=11">Natura 2000-planen om Lillebælts kysttyper</a> · <a href="https://e-learning.skaldyrcenter.dk/vandmiljoe/limfjordens-hydrodynamik/">DTU Aqua om vandets bevægelser i Limfjorden</a> · <a href="https://sgavmst.dk/natur-og-jagt/naturen-i-danmark/novana-overvaagning-af-natur-og-vandmiljoe/guider-til-danske-vandomraader/marin/limfjorden">Styrelsens guide til Limfjordens vandområder</a></p>
+</section>
+<section id="kystguide-ostersoen" class="learning-section section-card field-chapter" aria-labelledby="kystguide-ostersoen-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-ostersoen-titel">De sydlige og østlige Østersøkyster</h2>
+    <p>Østfalster har sandstrande og diger, Sydlolland har odder og grunde, og på Møn ligger der en smal strand under kridtklinten. Tidevandet spiller mindre rolle ved Østersøen end i Vadehavet, men blæst kan stadig flytte vandstanden meget. DMI beskriver, hvordan langvarig blæst i oktober 2023 gav usædvanligt højt vand ved Østersøkysterne og Lillebælt.</p>
+  </div>
+  <p>På Østfalster kan du efter højt vand finde opskyl helt oppe ved diget og en ny stribe nær vandet. Start ved en åben nedgang med plads til at vende om. Se, om det er to linjer, eller om de seneste skyl har skåret et bredt bånd op i mindre stykker. Det kan du bedst se på en bred sandstrand.</p>
+  <p>Ved Møns Klint kan der komme skred hele året, og trapper kan være lukket efter skred eller højvande. Vælg en anden strand, hvis ruten går under en ustabil skrænt, og respekter afspærringerne. Ved Hyllekrog-Rødsand skal vandfuglene have plads til at yngle, raste og finde føde. Tjek reservatets grænse og de lokale adgangsregler, før du går ud.</p>
+  <p>Efter østenvind kan du sammenligne to strande, der begge vender mod øst. Se på kortet, hvilken der havde frit vand foran sig i bølgernes retning. En ø, et dige, en lav grund eller et knæk kan gøre forskel på, hvilke bølger der nåede ind, og hvor opskyllet ligger, efter at vejret har lagt sig.</p>
+  <p class="field-references"><a href="https://www.dmi.dk/nyheder/2023/varste-stormflod-lange/">DMI om stormfloden i oktober 2023</a> · <a href="https://www.dmi.dk/hav-og-is/temaforside-tidevand/tidevandstabeller/">DMI om tidevandstabeller</a> · <a href="https://naturstyrelsen.dk/vildere-natur/planer-for-naturen/driftsplaner/storstroem/omraadeplaner-for-storstroem/moens-klint">Naturstyrelsen om klintens adgang og skred</a> · <a href="https://naturstyrelsen.dk/vildere-natur/planer-for-naturen/driftsplaner/storstroem/omraadeplaner-for-storstroem/oestlolland">Naturstyrelsen om reservater på Østlolland</a></p>
+</section>
+<section id="kystguide-bornholm" class="learning-section section-card field-chapter" aria-labelledby="kystguide-bornholm-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-bornholm-titel">Bornholms sandstrande og klippekyster</h2>
+    <p>Ved Dueodde kan du følge sandstranden neden for klitterne. På Nordbornholm, for eksempel ved Hammerknuden, er kysten klippefuld, og stierne kan være stejle. Det ændrer både, hvor opskyllet samler sig, og hvor du kan komme til det.</p>
+  </div>
+  <p>På sydkysten kan små mørke stykker skille sig tydeligt ud på det lyse sand. Gå ad en skiltet passage gennem klitten og kig først i dagslys, så skum, vådt træ og blanke sten er lettere at kende fra hinanden. Sammenlign det små opskyl ved vandkanten med en højere aflejringsstribe fra land.</p>
+  <p>På nordkysten kan du vælge en bugt med almindelig adgang og kigge dér, hvor småsten, sand og opskyl mødes. En stribe kan slutte brat ved en klippe. Ligger fortsættelsen ude mellem klipperne, så gå videre på land til en anden bugt eller strand.</p>
+  <p>Er der rent sand, hvor striben lå sidst, så kig lidt længere fremme. På en anden side af øen kan vinden og bølgerne have lagt opskyllet helt anderledes. Tjek kommunens oplysninger om stedet, fredninger og skiltningen på turen.</p>
+  <p class="field-references"><a href="https://naturstyrelsen.dk/vildere-natur/planer-for-naturen/driftsplaner/bornholm/omraadeplaner/sydkysten">Naturstyrelsen om Bornholms sydkyst</a> · <a href="https://naturstyrelsen.dk/find-et-naturomraade/naturguider/bornholm/nordbornholm/praktisk">Naturstyrelsen om Nordbornholms klippekyst og adgang</a> · <a href="https://bornholm.dk/service-og-selvbetjening/natur-og-miljoe/bornholms-natur/naturbeskyttelse/fredede-arealer">Bornholms Regionskommune om fredede arealer</a></p>
+</section>
+<section id="kystguide-jordrav" class="learning-section section-card field-chapter" aria-labelledby="kystguide-jordrav-titel">
+  <div class="section-heading">
+    <h2 id="kystguide-jordrav-titel">Jordrav i danske jordlag</h2>
+    <p>Museum Salling beskriver danske jordlag med ravpinde og rav fra istidsaflejringer. Ravet kan være flyttet flere gange, før det endte i det lag, en geolog kan undersøge i dag. På stranden ser du, hvor vandet sidst har efterladt materialet.</p>
+  </div>
+  <p>Se de åbne jordlag fra et godkendt udsigtspunkt eller på en museumstur. Spørg først, hvor du må færdes og samle, især i fredede områder. Hold dig væk fra råstofgrave, ustabile klinter og friske skred. Finder du et usædvanligt stykke, kan du spørge det lokale museum om hjælp til at bestemme det.</p>
+  <p class="field-references"><a href="https://www.museumsalling.dk/wp-content/uploads/2024/11/rav-og-flint.pdf#page=4">Museum Salling om ravførende jordlag og istidsaflejringer</a> · <a href="https://lex.dk/rav">Lex om ravets forekomster</a> · <a href="https://samlinger.snm.ku.dk/danekrae/">Statens Naturhistoriske Museum om danekræ</a></p>
+</section>
+<section id="felttegn" class="learning-section section-card">
+      <div class="section-heading"><h2>Vådt og tørt opskyl</h2><p>Se, hvad opskyllet består af, hvor det ligger, og om det stadig er vådt. Kig både i opskyllet og på sandet op til det.</p></div>
       <div class="sign-grid">
-        <article><span>01</span><h3>Frisk, våd tanglinje</h3><p>En ny linje med vådt organisk materiale kan markere den seneste afleveringshøjde. Kig både i materialet, lige foran og bag linjen samt i små lommer langs kanten.</p><small>Tør tang længere oppe kan være gammel eller flyttet af vind.</small></article>
-        <article><span>02</span><h3>Træ, frø, kul og let materiale</h3><p>En blanding af let opskyl viser, at havet har sorteret og samlet en bestemt fraktion. Rav kan følge dele af samme proces.</p><small>Materialerne følger ikke altid præcis samme vandlag eller bane.</small></article>
-        <article><span>03</span><h3>Skaller, let opskyl og mørke striber</h3><p>Smalle sorterede bånd og lommer kan vise et sted, hvor transportkraften har ændret sig. Undersøg overgange, fordybninger og kanter frem for kun det største opskyl.</p><small>Rav kan både ligge synligt og være skjult lige under let materiale.</small></article>
-        <article><span>04</span><h3>Flere opskylslinjer</h3><p>De kan stamme fra forskellige vandstande og tidspunkter. Den friskeste linje er ofte vådere, mørkere og mindre vindspredt, men ældre linjer kan stadig rumme rav.</p><small>Et faldende vand kan åbne en helt ny smal søgeflade.</small></article>
-        <article><span>05</span><h3>Lokale læsider og lommer</h3><p>Kystknæk, sten, høfder og små lavninger kan bremse materiale. Følg en lovende fraktion langs stranden og se, hvor den bliver tykkere eller stopper.</p><small>En fælde kan flytte sig, når retning eller vandstand ændrer sig.</small></article>
-        <article><span>06</span><h3>Rav i vandet</h3><p>Ved wadersjagt er målet ofte let materiale på eller lige over bunden. Små vindkrusninger gør det vanskeligere at lyse gennem overfladen, også når de større bølger ikke virker generende.</p><small>Lokalkendskab til bund, revler og passager kan ikke læses sikkert af et groft vejrpunkt.</small></article>
+        <article><h3>Rav kan sidde fast i tang</h3><p>Våd tang kan holde fast på rav i opskyllet. Ravet og tangen kan godt være skyllet op hver for sig. Et ravstykke kan flyttes langs bunden af bølger og strøm, mens løs tang også kan drive højere oppe i vandet.</p><small>Kig mellem tangbladene og på sandet lige under dem.</small></article>
+        <article><h3>Ravpindelag</h3><p>Kig efter sorte, kulagtige træstykker, der ligger samlet i opskyllet. Der kan ligge frø og skalstykker i laget. Små ravstykker kan gemme sig i det mørke smuld mellem pindene.</p></article>
+        <article><h3>Rav uden ravpinde</h3><p>Bølgerne kan også efterlade rav, hvor der ingen ravpinde ligger. Kig mellem skallerne, i små riller og på det bare sand langs vandkanten. Et stykke rav kan ligge helt for sig selv.</p></article>
+        <article><h3>Friskt opskyl og ældre lag</h3><p>Vådt, mørkt opskyl tæt på vandet kan være lagt senere end den tørre tang højere oppe. Når vandet falder, kan det blotlægge et tyndt ravpindelag. Kig også i det ældre opskyl, hvis de små stykker stadig ligger der.</p></article>
+        <article><h3>Ved en sten eller et knæk</h3><p>Følg opskyllet hen til en sten, en lavning, en høfde eller et knæk. Se efter, hvor ravpindene ligger tættest, og hvor laget slutter. Efter et skift i bølgernes retning eller vandstanden kan materialet samle sig et andet sted.</p></article>
+        <article><h3>Småstykker på bunden</h3><p>I waders leder man ofte langs en ophobning af let materiale på eller lige over bunden. Små vindkrusninger kan gøre det svært at se ned, selv når de store bølger løjer af.</p><small>Læs revlerne, renderne og passagerne på stedet. Et vejrpunkt på kortet viser kun forholdene i et større område.</small></article>
       </div>
-      <div class="myth-strip"><b>Husk:</b> Tang er et spor, ikke et bevis. <span>Friskhed, placering, det øvrige materiale og hele vejrhændelsen fortæller mere end ordet “tang” alene.</span></div>
+      <p class="field-references"><a href="https://www.bricksite.com/ravklubben/ole-og-tina">Den Danske Rav Klub om rav i våd tang</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/28215582/">Forskning i, hvordan rav flyttes i Østersøen</a> · <a href="https://www.frontiersin.org/journals/marine-science/articles/10.3389/fmars.2022.813516/full">Undersøgelse af tangopskyl i Odense Fjord</a></p>
+
     </section>
 
-    <section id="selve-jagten" class="learning-section" data-i18n-html="learn.hunt">
-      <div class="section-heading"><p class="eyebrow dark">Del 5</p><h2>Selve jagten: søg systematisk</h2><p>Den bedste metode afhænger af, hvor ravet forventes at være afleveret, og hvor let det er at se. Skift metode, når felttegnene skifter.</p></div>
+<section id="opskyl-i-felten" class="learning-section section-card field-chapter" aria-labelledby="opskyl-titel">
+  <div class="section-heading">
+    <h2 id="opskyl-titel">Sådan undersøger du en opskylsstribe</h2>
+    <p>Begynd med et kort stykke af et tyndt ravpindelag, hvor du kan se både pindene og det fine smuld.</p>
+  </div>
+  <figure class="field-photo">
+    <img src="assets/grundbog/grundbog-e5ccdc11adac009a.jpg" srcset="assets/grundbog/grundbog-e5ccdc11adac009a.jpg 640w, assets/grundbog/grundbog-4ed72c1656e03911.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Smalt bånd af mørkt opskyl med tang og skalstykker på en fugtig strand">
+    <figcaption><span class="figure-kind">Illustration</span>Bøj dig ned ved kanten af opskyllet. Små ravpinde og skalstykker kan ligge nede i rillerne, hvor de er svære at se oppefra.</figcaption>
+  </figure>
+  <div class="field-grid">
+    <article><h3>Et tyndt ravpindelag</h3><p>Gå først langs den kant, der er nemmest at se, og tag så den anden. Sammenlign et sted med tæt opskyl med den tynde fortsættelse. Se efter, om der ligger fint, mørkt smuld i kanten eller mellem de større ravpinde.</p></article>
+    <article><h3>En tyk tangdynge</h3><p>Start langs kanten. Løft lidt af den våde tang, og kig både mellem bladene og på sandet lige under. Lad dyngen ligge, hvis fugle søger føde i den.</p></article>
+    <article><h3>Riller og mørke pletter</h3><p>Bøj dig ned ved overgangen fra glat sand til riller. Kig også fra den anden side. Et strejf af lys på en våd skal eller sten kan ligne kanten af et ravstykke, når du kun ser den fra én vinkel.</p></article>
+    <article><h3>Hvor opskyllet ender</h3><p>Se efter, hvor opskyllet fortsætter på den anden side af knækket eller lavningen. Kig også langs randen af skallerne og over det bare sand, hvor opskyllet slipper op.</p></article>
+  </div>
+  <p class="field-references"><a href="https://forum.steinkern.de/viewtopic.php?t=3209">Samlere deler Fanø-erfaringer</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/35950352/">Faglig gennemgang af opskyl og dyreliv</a> · <a href="https://www.visitdenmark.dk/danmark/explore/rav-fanoes-guld-gdk1089165">Vadehavskysten om rav blandt skaller</a></p>
+</section>
+
+<figure class="field-photo"><img src="assets/grundbog/grundbog-b455a3b7e8965375.jpg" srcset="assets/grundbog/grundbog-b455a3b7e8965375.jpg 640w, assets/grundbog/grundbog-c4c0f0eab74f64ef.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Frisk mørk stribe, tør tang, skalstykker og en rille i sandet"><figcaption><span class="figure-kind">Illustration</span>Øverst ligger der småstykker i et frisk bånd og tør tang i en ældre bunke. Nederst ses en stribe skaller og småstykker i en rille.</figcaption></figure>
+<section id="selve-jagten" class="learning-section">
+      <div class="section-heading"><h2>Ravjagt på stranden og i vandet</h2></div>
       <div class="method-grid">
-        <article><span class="method-label">Stranden</span><h3>Følg fraktionen</h3><ol><li>Find den friskeste tydelige opskylslinje.</li><li>Se efter tang, træ, frø, kul og skaller, der er sorteret sammen.</li><li>Følg linjen til steder, hvor materialet bliver tættere, møder en lavning eller stopper ved et kystknæk.</li><li>Søg også lidt foran og bag linjen; vandstand og vind kan have flyttet det lette materiale.</li></ol></article>
-        <article><span class="method-label">Vandkanten</span><h3>Se efter den aktive aflevering</h3><ol><li>Følg den kant, som gentagne gange bliver våd og tør.</li><li>Hold øje med små lommer af let materiale i tilbageskyllet.</li><li>Ved faldende vand: undersøg den netop blotlagte stribe.</li><li>Ved stigende vand: læg mærke til, hvor en ny opskylslinje begynder at dannes.</li></ol></article>
-        <article><span class="method-label">Waders</span><h3>Prioritér sigt og rolig overflade</h3><ol><li>Søg de steder, hvor let materiale samler sig på eller lige over bunden.</li><li>Arbejd langs kanten af en tydelig fraktion frem for at dække hele området tilfældigt.</li><li>Vind under 6 m/s giver RavRadars bedste waders-søgeforhold; højere vind giver gradvist mere krusning.</li><li>Revler og render kan gøre to nærliggende spor helt forskellige.</li></ol></article>
-        <article><span class="method-label">UV-lys</span><h3>Brug fluorescensen til at opdage små stykker</h3><ol><li>Arbejd i mørke nok omgivelser til, at fluorescensen kan ses.</li><li>Bevæg lyset roligt og tæt på det område, du undersøger.</li><li>En ravlygte med UV-lys omkring 395 nm får typisk baltisk rav til at fluorescere tydeligt.</li><li>Der findes også speciallygter med andre, ikke offentligt oplyste bølgelængder. Praktisk erfaring viser, at nogle af dem kan gøre det lettere at se rav gennem alger, når man går i vandet. Virkningen afhænger af lygten og forholdene.</li><li>Kontrollér lyse fund fysisk; andre materialer kan også reagere på UV.</li></ol></article>
+        <article><span class="method-label">Stranden</span><h3>Få øje på det fine opskyl</h3><p>Kig i et ravpindelag, hvis du ser et. Giv også de smalle bånd af skaller og sandet ved siden af et kig.</p><a href="#opskyl-i-felten">Læs opskyllet i felten</a></article>
+        <article><span class="method-label">Vandkanten</span><h3>Kig mellem to skyl</h3><p>Se, hvad der ligger stille, når vandet løber tilbage. Ved faldende vand kan du nå nyt opskyl fra land, efterhånden som sandet bliver blotlagt.</p><a href="#tre-kystscenarier">Se tre situationer ved vandet</a></article>
+        <article><span class="method-label">Waders</span><h3>Led dér, hvor du kan se bunden</h3><p>Hold øje med mørke ravpindelag på bunden, især langs ålegræskanten og ved foden af revlen. Gå ved siden af det, du vil se på, så du ikke hvirvler sand op med støvlerne.</p><a href="#kort-over-revlen">Find de fire steder på skitsen</a></article>
+        <article><span class="method-label">UV-lys</span><h3>Find gløden og se på stykket</h3><p>Før ravlygten roligt tæt hen over opskyllet. Se derefter overfladen og de tynde kanter i hvidt lys.</p><a href="#udstyr">Se, hvad de forskellige lygter kan</a></article>
       </div>
-      <div class="field-card">
-        <div><h3>En enkel søgestrategi</h3><p><b>Læs → vælg → følg → sammenlign.</b> Læs opskyllet, vælg den mest lovende fraktion, følg den langs kysten, og sammenlign hele tiden med nabostrækningen. Når materialet ændrer sig, skal din søgelinje også ændre sig.</p></div>
-        <div><h3>Notér også turen uden fund</h3><p>Dato, tid, kyststrækning, metode, søgetid, hvor grundigt du ledte, frisk opskyl og nul fund er reel viden. Et nul-fund betyder ikke nødvendigvis nul rav, men mange ensartede ture kan vise, hvilke regler der rammer eller fejler.</p></div>
-      </div>
-      <details class="find-check"><summary>Hvordan undersøger jeg, om et fund kan være rav?</summary><p>Se først på den lave vægt i forhold til størrelsen og den harpiksagtige overflade. Rav kan være hvidt, gult, orange, brunt eller næsten sort og ligner ikke altid et poleret smykke. Langbølget UV kan give tydelig fluorescens og er et godt spor, men ikke et endeligt ægthedsbevis. Saltvand kan sortere efter massefylde, men let plast kan også flyde. Undgå varme nåle, ild og andre ødelæggende hjemmetests; et værdifuldt eller usikkert fund bør vurderes fagligt.</p></details>
     </section>
+<section id="wadersjagt" class="learning-section section-card field-chapter" aria-labelledby="waders-titel">
+  <div class="section-heading">
+    <h2 id="waders-titel">I vandet med waders</h2>
+    <p>Kig efter mørke lag af ravpinde på bunden, når du går i waders. Prøv langs kanten af ålegræsset, i lavningen bag en revle og langs renden ved et revlegennembrud. Kig også over bar sandbund langs de samme kanter. Her kan rav ligge frit.</p>
+  </div>
+  <figure class="field-photo"><img src="assets/grundbog/grundbog-e8371bac9202e5cf.jpg" srcset="assets/grundbog/grundbog-e8371bac9202e5cf.jpg 640w, assets/grundbog/grundbog-08dbaa39c9ab670a.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Ravjæger i waders undersøger en stribe løst tang med ravkese i lavt vand"><figcaption><span class="figure-kind">Illustration</span>Kig på sandet langs kanten af det løse materiale. Der er bedre udsyn, før du vader ind over stedet.</figcaption></figure>
 
-    <section id="forloeb" class="learning-section section-card" data-i18n-html="learn.sequence">
-      <div class="section-heading"><p class="eyebrow dark">Del 6</p><h2>Det gode tidspunkt er ofte en fase</h2><p>Ravjagt handler mere om rækkefølgen af hændelser end om vejret i ét øjeblik.</p></div>
-      <div class="event-timeline" aria-label="Et typisk vejrhændelsesforløb">
-        <article><span>1</span><h3>Før hændelsen</h3><p>Rav kan ligge skjult i bund, tang, ældre opskyl eller et nærkystlager.</p></article>
-        <article><span>2</span><h3>Opbygning og storm</h3><p>Bølger og turbulens kan løsne materiale. Samtidig kan strømmen føre det ind, langs kysten eller ud.</p></article>
-        <article><span>3</span><h3>Aftagende fase</h3><p>Materialet kan fortsat være mobiliseret. Roligere vind kan gøre søgning lettere, ændret gridstrøm kan give nyt transportbevis, og faldende vand kan blotlægge materiale, som allerede er afleveret eller fastholdt. Det beviser ikke lokal aflejring.</p></article>
-        <article><span>4</span><h3>Sen efterfase</h3><p>Ravet kan blive begravet, samlet op eller flyttet igen. Nye bølger og kraftig udtransport kan ændre billedet hurtigt.</p></article>
+  <figure id="kort-over-revlen" class="wader-field-map">
+    <div class="wader-plan" role="img" aria-label="Kysten set ovenfra, med havet øverst og stranden nederst. Punkt 1 er ved ålegræskanten, punkt 2 på revlens landside, punkt 3 på havsiden og punkt 4 på den lave bund ved siden af åbningen. Pilen viser vand, der kan løbe ud gennem åbningen.">
+      <span class="wader-ridge wader-ridge-left" aria-hidden="true"></span>
+      <span class="wader-ridge wader-ridge-right" aria-hidden="true"></span>
+      <span class="wader-grass" aria-hidden="true"></span>
+      <span class="wader-litter" aria-hidden="true"></span>
+      <span class="wader-flow" aria-hidden="true"></span>
+      <span class="wader-label wader-ocean" aria-hidden="true">Hav</span>
+      <span class="wader-label wader-shore" aria-hidden="true">Strand</span>
+      <span class="wader-label wader-sandbar" aria-hidden="true">Revle</span>
+      <span class="wader-label wader-opening" aria-hidden="true">Åbning</span>
+      <span class="wader-point wader-spot-1" aria-hidden="true">1</span>
+      <span class="wader-point wader-spot-2" aria-hidden="true">2</span>
+      <span class="wader-point wader-spot-3" aria-hidden="true">3</span>
+      <span class="wader-point wader-spot-4" aria-hidden="true">4</span>
+    </div>
+    <figcaption><span class="figure-kind">Skitse set ovenfra</span> Pilen viser, hvor vandet kan løbe ud. De nummererede punkter viser steder, hvor let materiale kan ligge på bunden.</figcaption>
+    <ol class="wader-key">
+      <li><strong>Ålegræskanten.</strong> Se mellem de yderste blade og på sandet langs kanten, hvor ravpindene kan ligge samlet.</li>
+      <li><strong>Revlens landside.</strong> Søg ved foden, hvor revlen går over i lavningen mod stranden.</li>
+      <li><strong>Revlens havside.</strong> Kig langs sandkanten og i små lavninger, hvor løst materiale kan samle sig.</li>
+      <li><strong>Ved siden af åbningen.</strong> Kig på den lave bund rundt om revleenden. Vandet kan løbe ud gennem selve renden.</li>
+    </ol>
+  </figure>
+
+  <div class="field-grid">
+    <article>
+      <h3>Langs kanten af ålegræsset</h3>
+      <p>Følg overgangen fra bar sandbund til ålegræs. Kig ind mellem de yderste blade og langs de åbne pletter i græsset. Kig både mellem de løse blade og på det bare sand ved siden af. Finder du et stykke, så gå langsomt videre langs samme kant.</p>
+    </article>
+    <article>
+      <h3>På landsiden og havsiden af revlen</h3>
+      <p>Når du vader over en revle, så kig dér, hvor sandet skråner ned. På landsiden kan du følge revlens fod og se ned i lavningen mellem revlen og stranden. Giv også sandkanten på havsiden et kig, hvis vandet er klart dér.</p>
+    </article>
+    <article>
+      <h3>Omkring et revlegennembrud</h3>
+      <p>Et revlegennembrud er en åbning i revlen. Kig i det lave vand ved siden af åbningen. Følg kanten af renden rundt om revleenden, og se efter rav på den lave bund og langs løst ålegræs. Der kan løbe stærk strøm gennem selve hullet. Søg langs de lave kanter, du kan nå fra land eller kendt bund.</p>
+    </article>
+    <article>
+      <h3>Kig, før du træder</h3>
+      <p>Gå ved siden af det, du vil se på. Kig et stykke frem og skråt til siden, før du sætter foden. Når sandet først er hvirvlet op, er den lille ravklump svær at få øje på igen. Ser du noget lovende, så kig området omkring stykket efter, inden du går videre. Et kendemærke på stranden gør det lettere at finde samme sted en anden dag.</p>
+    </article>
+  </div>
+  <div class="field-case-pair">
+    <article><h4>Klart vand ved revlen, grumset ved græsset</h4><p>Begynd ved revlens fod, hvor du kan se sandet og eventuelle løse blade. Kig ved græskanten, hvis vandet senere klarer op dér.</p></article>
+    <article><h4>Rent sand på revlen, løse blade i lavningen</h4><p>Brug tiden på overgangen mellem sand og blade. Følg laget et stykke i stedet for at lede lige længe på hele revlen.</p></article>
+  </div>
+  <h3>Når ravpindelaget driver forbi</h3>
+  <p>Et ravpindelag kan bugte sig som et langt, smalt bånd gennem vandet. Hvor strømme mødes nær overfladen, kan løst materiale samle sig i bånd. Se et stykke ud over vandet, og læg mærke til, hvilken vej båndet driver. Når det kommer inden for rækkevidde, kan du sætte kesen lige foran og lade lidt af laget drive ind i nettet.</p>
+  <h3>Sådan ser du bedre ned på bunden</h3>
+  <p>I dagslys kan det hjælpe at flytte dig lidt til siden, hvis himlen spejler sig i vandet. Små krusninger og løst tang gør det sværere at se, selv på en rolig dag. Prøv at lyse skråt hen over bunden, hvis du får genskin. Med UV kan du lede efter ravets glød. Med en lygte med synligt lys, fx en Deepwater, kan du kigge efter stykker, der skiller sig ud fra ålegræs og småsten i farve eller form. Prøv lygten med et kendt stykke rav i det vand, du plejer at gå i.</p>
+  <h3>Tag stykket med kesen</h3>
+  <p>En kese er et finmasket net på skaft. Før nettet roligt ned til stykket, eller sæt det lige foran, hvis stykket driver med vandet. Løft, lad vandet løbe fra, og kig i nettet. Ser du et ravpindelag på bunden, kan du tage lidt af laget op med kesen og kigge mellem pindene.</p>
+  <p>Prøv både langs kanten af det levende ålegræs og på sandet omkring løse blade. På RavRadar vælger du <strong>I vandet (waders)</strong>, når du sammenligner steder og tidspunkter før turen.</p>
+  <p class="plain-note">Gå gerne ud sammen. Hvis bunden er for grumset, eller strømmen gør det svært at stå roligt, så fortsæt fra stranden.</p>
+  <p class="field-references"><a href="https://kyst.dk/media/yrtda5kp/vejledning_om_kystbeskyttelsesmetoder_11_06_2024_doede_links_rettet.pdf#page=22">Kystdirektoratet om strøm ved revler</a> · <a href="https://dce2.au.dk/pub/SR323.pdf#page=37">Aarhus Universitet om ålegræs og bundmateriale</a> · <a href="https://www.bricksite.com/ravklubben/ole-og-tina">Den Danske Rav Klub om pindelag i vandet</a> · <a href="https://www.sciencedirect.com/science/article/abs/pii/S0034425715000450">Feltstudie af bånd med løsrevet havgræs</a></p>
+</section>
+<section id="udstyr" class="learning-section section-card field-chapter" aria-labelledby="udstyr-titel">
+  <div class="section-heading">
+    <h2 id="udstyr-titel">Hvad skal du have med?</h2>
+    <p>Til en tur på stranden i dagslys rækker støvler og tøj til vejret langt. En lille bøtte i lommen er praktisk til fundene.</p>
+  </div>
+  <div class="field-grid">
+    <article><h3>På stranden</h3><p>Vandtætte sko eller støvler er rare i det våde sand. Tag en hvid lygte med, hvis turen går ind i skumringen. Med en lille lup kan du se ridser, kanter og den matte overflade på et fund, når du kommer hjem.</p></article>
+    <article><h3>I waders</h3><p>Vælg waders med plads til et varmt lag og såler, der står godt på den bund, du går på. En kese gør det nemt at samle et synligt stykke op uden at række helt ned til bunden.</p></article>
+    <article><h3>På en mørk tur</h3><p>Lær vejen ind og ud i dagslys. Tænd den hvide lygte, når du skal finde vej, og brug ravlygten til at søge et kort stykke ad gangen. Pak en ekstra lygte.</p></article>
+    <article><h3>365 og 395 nm</h3><p>Du kan lede efter rav med både 365 og 395 nm. Lyset fra en 395 nm-lygte ser ofte mere lilla ud. Prøv begge lygter på de samme små ravstykker i vådt sand eller tang, og hold samme afstand. Læg mærke til, hvor let du får øje på ravet blandt alt det andet.</p></article>
+  </div>
+  <h3>Sådan vælger du en ravlygte</h3>
+  <p>Brug et lille stykke rav, du kender, når du prøver lygten. Læg det på vådt sand eller i en tot tang. Hold lygten i den afstand, du normalt ville holde den på stranden. Kan du se stykket hurtigt, også når det ligger ude i siden af lyskeglen?</p>
+  <div class="field-grid">
+    <article><h4>Se på lyskeglen</h4><p>En bred, jævn kegle er rar, når du går langs en tangstribe. En smal kegle er god, når du vil kigge nærmere på en lille plet. Prøv at gå et par skridt med lygten, som du ville gøre på stranden.</p></article>
+    <article><h4>Se, hvad der sker ved vandet</h4><p>Våde skaller og vandoverfladen giver genskin. Vend lygten lidt på skrå, og se, om ravet træder tydeligere frem. Sammenligner du to lygter, så brug de samme stykker og samme afstand hver gang. Se, med hvilken lygte du hurtigst får øje på det mindste stykke.</p></article>
+    <article><h4>Prøv lygten med handsker</h4><p>Kan du tænde og skifte styrke med kolde fingre eller våde handsker? Tjek, hvor længe lygten holder strøm på den styrke, du bruger, og hvad producenten skriver om vand, hvis du vil bruge den med waders.</p></article>
+  </div>
+<h3>Andre slags lygter</h3>
+  <div class="field-grid">
+    <article><h4>Håndlygte til brede striber</h4><p>Et bredt lysfelt gør det nemt at se en større bid strand ad gangen. Den passer godt til mørke ture, hvor du går langs en tanglinje og lyser skråt ned foran dig.</p></article>
+    <article><h4>Koncentreret lygte til små felter</h4><p>En smal kegle samler lyset på et lille område. Brug den til en mørk plet under tangen, i en rille eller på et sted, du vil se grundigt efter. I skumring eller dagslys kan du prøve i skyggen. Jo mere lys der er i forvejen, desto sværere kan det være at se ravet lyse.</p></article>
+    <article><h4>Pandelampe</h4><p>Med lampen på hovedet har du hænderne fri, når du bruger kesen eller samler et stykke op. En hvid pandelampe er praktisk, mens du går. Mange vil gerne have ravlygten i hånden, så de kan føre den tæt hen over opskyllet eller ændre vinklen i vandet.</p></article>
+    <article><h4>Kombilygte med UV og hvidt lys</h4><p>Du kan hurtigt skifte fra at lede med UV til at se formen og farven i hvidt lys. Prøv knappen med handsker, og se, om begge indstillinger har en lyskegle, der passer til det, du skal bruge den til.</p></article>
+    <article><h4>UV-lygte med filter</h4><p>Et passende filter foran lampen kan dæmpe noget af det synlige lys fra lygten. Se i praksis, om du får lettere ved at skelne gløden fra det lilla genskin, især på skaller og vådt sand. Både filtret og bølgelængden har betydning.</p></article>
+    <article><h4>En lygte til at se bunden i vandet</h4><p>Med en lygte med synligt lys kan du se farver og former på bunden. Prøv den med et stykke rav i det vand, du plejer at gå i. Vil du have selve lygten under vand, så tjek, hvad din model er beregnet til.</p></article>
+  </div>
+  <p>Står der lumen på pakken, siger tallet noget om det synlige lys, øjet opfatter. Vurder UV-delen med et stykke rav, du kender, på den afstand og det underlag, du vil lede i.</p>
+
+  <details>
+    <summary>Prøv med rav, plast og en sten</summary>
+    <p>Læg et stykke rav, en stump plastik og en lille sten i en bakke. Skift mellem hvidt lys og ravlygten. Prøv det samme ravstykke på lyst sand og på mørk tang. Så lærer du både, hvordan ravet ser ud i din lygte, og hvad der ligner det. Hold strålen væk fra øjnene, når I lyser flere sammen.</p>
+  </details>
+  <p class="field-references"><a href="https://www.mdpi.com/1420-3049/30/12/2617">Målinger af, hvordan baltisk rav lyser</a> · <a href="https://www.ncbi.nlm.nih.gov/books/NBK401584/">Inddeling af UV-lys</a> · <a href="https://ph.health.mil/resources/HazardAlertforUltraviolet-AFlashlightsandBlackLightsUsedforInspections_FS_24-014-0815.pdf#page=1">Vejledning til UV-A-lygter</a> · <a href="https://www.nist.gov/publications/radiometry-and-photometry-review-vision-optics">NIST om lumen og måling af UV-lys</a> · <a href="https://plato-usa.org/ansi-plato-fl-1-2025-getting-the-testing-right/">Måling af lygters batteritid og vandtæthed</a></p>
+</section>
+
+    <figure class="field-photo"><img src="assets/grundbog/grundbog-937c7d731df92a5b.jpg" srcset="assets/grundbog/grundbog-937c7d731df92a5b.jpg 640w, assets/grundbog/grundbog-a4e436ba80299e55.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Lygter, æske, notesbog, handsker og telefon lagt frem til turen"><figcaption><span class="figure-kind">Illustration</span>En pandelampe med hvidt lys gør det lettere at se, hvor du går. Brug ravlygten til at afsøge opskyllet, og kig på fundet i hvidt lys bagefter.</figcaption></figure>
+    <section id="forloeb" class="learning-section section-card">
+      <div class="section-heading"><h2>Hvornår er det værd at tage af sted?</h2><p>Se tilbage på, hvad vandet har gjort de sidste timer. En stille morgen kan være oplagt, hvis der kom frisk opskyl i løbet af natten.</p></div>
+      <div class="event-timeline" aria-label="Fra blæsevejr til roligt vand">
+        <article><span>1</span><h3>Inden det blæser op</h3><p>Der kan ligge rav i bunden eller i gammelt opskyl.</p></article>
+        <article><span>2</span><h3>Mens det blæser</h3><p>Bølgerne kan løsne rav fra bunden. Vandet kan føre det mod stranden, langs kysten eller ud igen.</p></article>
+        <article><span>3</span><h3>Når vinden løjer af</h3><p>Her er det tit lettere at se bunden. Kig efter, om der er kommet frisk opskyl, eller om en ny stribe viser sig, efterhånden som vandet falder.</p></article>
+        <article><span>4</span><h3>Efter nogle timer i ro</h3><p>En stribe kan stadig være værd at lede i. Sand kan dog allerede have dækket noget, og der kan have været andre forbi.</p></article>
       </div>
       <div class="case-grid">
-        <article><h3>Storm først, god strøm bagefter</h3><p>Det er et klassisk lovende forløb: energien har løsnet materiale, og den senere strøm kan føre det mod kysten. Kort svag modstrøm behøver ikke slette hele hændelsen.</p></article>
-        <article><h3>Kraftig strøm ud i havet</h3><p>Mobilisering kan stadig være høj, men transporten går den forkerte vej. Jo længere en kraftig udtransport varer, desto mindre vægt bør den tidligere indtransport have.</p></article>
-        <article><h3>Roligt vejr uden forudgående hændelse</h3><p>Det kan være let at søge, men der er måske ikke nyligt løsnet eller leveret materiale. Gode søgeforhold er ikke det samme som højt ravpotentiale.</p></article>
-        <article><h3>Fralandsvind efter en hændelse</h3><p>Fralandsvind kan give en roligere overflade tæt ved kysten og bedre sigt. Vinden fortæller ikke i sig selv, hvilken vej den verificerede modelgridstrøm går. Hvis gridstrømmens lagmiddel samtidig er kraftigt udgående i længere tid, er det negativt transportbevis og kan føre noget mobilt materiale væk; RavRadar måler ikke den lokale bund- eller surfzonestrøm.</p></article>
+        <article><h3>Først storm, så strøm mod land</h3><p>Hvis bølgerne fik løsnet materiale, og strømmen bagefter gik ind mod stranden, så kig efter en ny linje i det våde sand.</p></article>
+        <article><h3>Strømmen er gået udad længe</h3><p>Løst materiale kan være ført længere ud. Start med det, der allerede er skyllet op, især hvis der ligger en gammel stribe oven for vandet.</p></article>
+        <article><h3>Stille i flere dage</h3><p>Det kan være let at se bunden i waders. Prøv langs ålegræsset eller ved foden af en revle, hvor du kan se bunden.</p></article>
+        <article><h3>Vinden vender og blæser fra land</h3><p>Vandet nær stranden kan blive roligere. Kig på strømmen i timerne op til turen, før du beslutter, hvilken strand du vil prøve.</p></article>
       </div>
-      
     </section>
 
-    <section id="ravscore" class="learning-section" data-i18n-html="learn.score">
-      <div class="section-heading"><p class="eyebrow dark">Del 7 · værktøjet efter fagligheden</p><h2>Sådan omsætter RavRadar forløbet til en vurdering</h2><p>RavScore er et indeks over modellerede rav- og søgeforhold. Det er ikke en procentchance for fund. Brug delene til at forstå vurderingen — ikke kun farven.</p></div>
+    <section id="ravscore" class="learning-section">
+      <div class="section-heading"><h2>Sådan bruger du RavScore</h2><p>Vælg, om du leder på stranden eller i waders. Brug derefter scoren fra 0 til 100 til at sammenligne steder og tidspunkter. Kig i selve prognosen efter vandstand, bølger og vind, før du tager af sted. De tre bidrag nedenfor danner grundberegningen.</p></div>
       <div class="three-parts">
-        <article><span class="part-number">20 %</span><h3>Søgeforhold</h3><p>Hvor effektiv den valgte metode forventes at være. Strand og waders vurderes forskelligt.</p></article>
-        <article><span class="part-number">50 %</span><h3>Relativt transportbevis mod kystzonen</h3><p>Verificeret kystnormal gridstrøm gennem de seneste 48 timer. Modellen bruger et kausalt, energivægtet gennemsnit af bølgernes retning: kun den aktuelle og de tidligere timer tæller, aldrig fremtidige timer. Gennemsnittet har fire timers halveringstid, så ældre timer tæller gradvist mindre. Det kan kun dæmpe det eksisterende supply med højst 15 % og kan aldrig skabe eller øge det. Den fysiske vej gennem revler og surfzone er fortsat uopløst.</p></article>
-        <article><span class="part-number">30 %</span><h3>Bølgeenergi og mobiliseringsmulighed</h3><p>Bølgehøjde og periode danner en relativ energihukommelse. RavRadar observerer ikke det lokale ravlager eller faktisk ravbevægelse.</p></article>
+        <article><span class="part-number">20 %</span><h3>Hvor let er det at lede?</h3><p>Vind og bølger kan gøre det svært at se ned i vandet. Du kan godt have fine forhold på stranden samme dag.</p></article>
+        <article><span class="part-number">50 %</span><h3>Hvilken vej er strømmen gået?</h3><p>RavRadar bruger de sidste 48 timers beregnede strøm mod eller væk fra kysten. Bølgernes retning i forhold til kysten kan trække op til 15 % fra strømmens bidrag. Kraftigere bølger tæller mere, og vægten halveres for hver fire timer tilbage. Det sidste stykke ind over revlerne afhænger af forholdene på stedet.</p></article>
+        <article><span class="part-number">30 %</span><h3>Hvad kan bølgerne have løsnet?</h3><p>Højden og tiden mellem bølgerne siger noget om, hvor meget energi de har haft over tid. Modellen ved ikke, hvor meget rav der ligger i bunden.</p></article>
       </div>
       <div class="score-guide">
         <div class="score-scale" aria-label="RavScores fire farvetrin"><span class="poor">0–34<br><b>Dårlig</b></span><span class="weak">35–54<br><b>Svag</b></span><span class="fair">55–74<br><b>Middel</b></span><span class="good">75–100<br><b>God</b></span></div>
         <div class="score-steps">
-          <article><b>Pilen er strømmen nu</b><p>Den viser det aktuelle modellerede vandlag. Historikken fortæller, hvad de foregående timer har gjort ved transportpotentialet.</p></article>
-          <article><b>Waders reagerer på vinden</b><p>Vind under 6 m/s giver den højeste søgeeffektivitet. Derefter falder den trinvist, og ved 15 m/s er waders-søgeforholdene nul.</p></article>
-          <article><b>Strandpotentialet må godt være højt</b><p>Kraftig vind kan gøre en strandtur mere krævende uden at slette god mobilisering og transport.</p></article>
-          <article><b>Lang kraftig udtransport svækker transportleddet</b><p>Fuld udgående strøm trækker 8 transportpoint pr. effektiv time, indtil transportpotentialet er nul. De andre komponenter nulstilles ikke, for nul transportbevis betyder ikke, at alt lokalt rav er væk.</p></article>
+          <article><b>Pilen viser strømmen i den valgte time</b><p>Pilen gælder det vandlag, modellen bruger. Bladr tilbage i prognosen for at se, hvilken vej strømmen gik tidligere.</p></article>
+          <article><b>Vind tæller meget i waders</b><p>I waders sætter søgeforholdene også et loft for den samlede score. Vinddelen får fuld værdi til og med 6 m/s og falder derefter. Ved 15 m/s eller mere bliver den samlede waders-score 0.</p></article>
+          <article><b>Se på opskyllet, hvis du går på stranden</b><p>En blæsende strand kan stadig have fået frisk opskyl, især hvis strømmen gik mod kysten tidligere.</p></article>
+          <article><b>Kraftig strøm væk fra kysten trækker ned</b><p>Ved kraftig strøm væk fra kysten kan modellen trække op til otte point pr. time fra transporttallet, som kan falde helt til nul. Rav, der allerede ligger på stranden, kan stadig findes.</p></article>
         </div>
       </div>
-      <blockquote>Kraftig udgående gridstrøm er negativt transportbevis og kan føre noget mobilt materiale væk. Samtidig kan faldende vand blotlægge materiale, som allerede er afleveret eller fastholdt ved revler og kanter, og gøre et mindre område lettere at afsøge. Det beviser ikke, at vandstandsfaldet har samlet materialet. RavRadar bruger derfor vandstanden som søgekontekst, ikke som ekstra transportpoint.</blockquote>
-      <p class="plain-note"><strong>Model — ikke naturgrænse:</strong> Vægte, tider og tærskler er forsknings- og ejerpriorer, ikke en massebalance eller fundkalibreret sandhed. Det sidste nærkystled forbliver eksplicit strukturelt usikkert.</p>
+      <p class="plain-note">Brug den timevise vandstandsprognose til at se, hvornår vandet forventes at blotlægge det opskyl, du vil lede i. Vandstanden bruges til at vurdere søgeforholdene og giver ingen transportpoint i modellen.</p>
     </section>
+<section id="feltmetoder-for-oevede" class="learning-section section-card field-chapter" aria-labelledby="feltmetoder-titel">
+  <div class="section-heading">
+    <h2 id="feltmetoder-titel">Sådan leder du efter rav fra land</h2>
+    <p>Begynd med det opskyl, du kan se, og vælg, hvordan du vil gå det igennem. En lang tangbræmme, en rille i sandet og et lille ravpindelag kræver hver sin måde at lede på. Øv dig på korte stykker strand, så du når at se, hvad der virker i det lys og på det underlag, du har den dag.</p>
+  </div>
 
-    <section id="viden" class="learning-section section-card" data-i18n-html="learn.knowledge">
-      <div class="section-heading"><p class="eyebrow dark">Hvad ved vi sikkert?</p><h2>Viden, stærke analogier og åbne spørgsmål</h2><p>Direkte forskning i ravtransport er begrænset. Derfor skelner RavRadar mellem dokumenteret viden, stærk kystfysisk analogi, praktisk erfaring og arbejdshypoteser.</p></div>
-      <div class="limits-grid">
-        <article><h3>Godt underbygget</h3><ul><li>Rav varierer i tæthed, størrelse og form; det meste synker i almindeligt havvand.</li><li>Bølger, strøm, bundkontakt og turbulens påvirker mobilisering og transport.</li><li>Brændingszone, revler og strandprofil kan sortere og fastholde lette partikler meget forskelligt.</li><li>Stormens forløb og de foregående timer betyder mere end ét vejrtal.</li></ul></article>
-        <article><h3>Fortsat usikkert lokalt</h3><ul><li>Hvor stort et ravlager der faktisk er tilgængeligt ved hver kyst.</li><li>Den præcise bundnære bane for et naturligt ravstykke.</li><li>Hvilke revler, render og fælder der er aktive netop i dag.</li><li>Præcise danske naturgrænser for bølger, strøm og varighed.</li></ul></article>
+  <h3 id="feltmetoder-feltoever">Træn blikket for rav</h3>
+  <ol>
+    <li><strong>Begynd med det rav, du har hjemme.</strong> Læg et par sikre stykker på en bakke sammen med en træstump, en sten, en skal og en plastperle. Tag også et mat og uanseligt stykke med, hvis du har et. Få en makker til at flytte rundt på tingene, mens du kigger væk. Se først på bakken stående og så tæt på. Hvad fik du øje på først? Læg mærke til kanten, farven, formen og lyset. På bakken kan du øve dig uden at lægge noget ud på stranden.</li>
+    <li><strong>Find ud af, hvor bred en stribe du kan overskue.</strong> Vælg et jævnt, tørt stykke strand. Se efter små ting, der allerede ligger der, som en knækket skal, to pinde på kryds eller en gruppe mørke sten. Gå tilbage den anden vej, og hold øje med en smallere stribe. Hvor meget mere ser du på turen tilbage? Prøv igen, når underlaget skifter. På glat sand kan du tit overskue mere ad gangen end på blandet grus.</li>
+    <li><strong>Gå samme stykke fra hver sin ende.</strong> Peg på, hvad I hver især fik øje på. Den ene ser måske de blanke ting i midten, mens den anden opdager de mørke træstykker langs kanten. Prøv begge retninger næste sted.</li>
+    <li><strong>Prøv at kigge nede fra sandet.</strong> Gennemgå først et lille stykke stående. Gå så tættere på underlaget, og kig i samme retning og i samme lys. Hvilke ting kommer til syne? Prøv at begynde tæt på underlaget på det næste stykke. Så får du en fornemmelse af, hvor meget synshøjden betyder, og hvor meget du så, fordi du kendte stedet fra første gennemgang. Små skaller er fine at øve sig på.</li>
+  </ol>
+
+  <h3 id="feltmetoder-fejlfinding">Når du går tomhændet hjem</h3>
+  <ul>
+    <li><strong>Brug tiden dér, hvor du leder.</strong> Vælg et kendemærke i hver ende af søgestykket. Gå i almindeligt tempo imellem stederne, og sæt farten ned, når du er kommet frem.</li>
+    <li><strong>Kig efter andet end orange.</strong> Tag et kort stykke igen, og se efter kanter, matte former og små farveskift. Sammenlign gerne med de forskellige stykker, du øver dig med hjemme.</li>
+    <li><strong>Gem lidt tid til striben ved siden af.</strong> Efter et første fund er det fristende at blive på samme sted. Stykket kan ligge i udkanten af en samling, stamme fra ældre opskyl eller være det eneste, der ligger fremme. Prøv også et lignende stykke i nærheden.</li>
+    <li><strong>Tænk efter, hvor meget du faktisk kunne se.</strong> Hvis du så toppen af en tæt bunke eller den blanke side af skallerne, kan meget ligge skjult. Giv kanten en tur fra siden, hvis det kan gøre mere af opskyllet synligt.</li>
+  </ul>
+
+  <h3 id="feltmetoder-lys">Sol, skumring og ravlygte</h3>
+  <p>I direkte sol kan den samme stribe se helt forskellig ud, alt efter hvilken vej du går. Prøv med solen skråt fra siden, og gå tilbage den anden vej. På en overskyet dag er der mindre blænding, men også mindre skygge ved de små kanter. Hvis det hele glimter, så stop og skift vinkel. Gå langsomt nok til, at du kan skelne de enkelte ting.</p>
+  <p>Til en skumringstur kan du vælge en kort, tør rute, du kender fra dagslys. Brug hvidt lys, når du går, og tag et ekstra hvidt lys med til hjemturen. Stå stille med UV-lygten, og kig på lidt af jorden foran dig ad gangen. Sluk UV-lygten, når du ser op, taler med andre eller går videre. Hvis du har svært ved at se vejen tilbage eller hvor langt bølgerne når, så tag turen i dagslys.</p>
+  <p>Giv øjnene tid til at vænne sig til mørket. En lys telefonskærm eller kraftig lygte kan gøre det svært at se svage detaljer lige efter. Farverne er også sværere at bedømme i svagt lys. Hjemme kan du prøve at lægge det samme ravstykke på en lys og en mørk baggrund og se, hvor tydeligt det træder frem.</p>
+  <p>Før ravlygten hen over en lille stribe ad gangen. Hvis skaller, fibre og andet giver mange lyspunkter, så prøv med et mindre område eller skift vinkel. Flere materialer kan lyse op. Brug gløden til at få øje på stykket, og skift til hvidt lys for at se nærmere på overfladen.</p>
+  <p class="field-references"><a href="https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2018.00008/full">Forskning i synets tilpasning til svagt lys</a> · <a href="https://www.gia.edu/gems-gemology/wn13-gni-composite-amber">GIA om fluorescens i rav og efterligninger</a></p>
+
+  <h3 id="feltmetoder-logbog">Hvis du vil huske et godt sted</h3>
+  <p>En klit, en stor sten eller en strandtrappe er tit nok til at finde tilbage. Bruger du turloggen i RavRadar, kan du også gemme turen dér.</p>
+
+  <h3 id="feltmetoder-klubraad">Et tip fra Den Danske Ravklub</h3>
+  <p>To medlemmer af klubben fortæller, at de på Nordkysten gør mange af deres fund på de korte stykker med småt opskyl, også når tangbræmmen er lang. <strong>Kig efter ravpindelaget.</strong> De fortæller også, at rav kan sidde fast i våd tang og blive lettere at finde, når tangen tørrer.</p>
+  <p class="field-references"><a href="https://www.bricksite.com/ravklubben/ole-og-tina">Ole og Tinas offentlige medlemsindlæg om ravjagt og udstyr</a></p>
+
+  <h3 id="feltmetoder-bovbjerg">Ravfundene ved Bovbjerg i 1963</h3>
+  <p>I <em>Hardsyssels Aarbog 1966</em> fortæller N. Jensen Dam, hvad en strandfoged huskede fra 1963. Efter flere dages storm blev der en dag samlet usædvanligt meget rav under Bovbjerg. Jensen Dam beskriver også et forløb, man kendte lokalt, hvor en vestenstorm blev fulgt af vinddrejning og faldende vandstand. Beretningen angiver hverken en præcis dato eller sammenhængende målinger af vind og vandstand fra dagene omkring fundet.</p>
+  <p>Se selv efter, hvor opskyllet ender, når blæsevejret har lagt sig på en åben vestkyst. Kig langs en tynd kant og en plet lidt højere oppe, begge steder med god adgang fra land.</p>
+  <p class="field-references"><a href="https://hardsyssel.org/bogarkiv/pluginAppObj_64_01/1966.pdf#page=185">N. Jensen Dam, Ravsamlere og ravslibere, Hardsyssels Aarbog 1966</a></p>
+</section>
+<section id="lokal-erfaring" class="learning-section section-card field-chapter" aria-labelledby="lokal-titel">
+  <div class="section-heading">
+    <h2 id="lokal-titel">Lær din strand at kende</h2>
+    <p>På en strand, du kommer tilbage til, kan du se, hvor opskyllet plejer at ligge, og hvor det ender, når vejret eller vandstanden skifter.</p>
+  </div>
+  <div class="field-grid">
+    <article><h3>Tag den gamle stribe med</h3><p>Se på både den friske, lave stribe og den ældre stribe længere oppe. Brug fx ti minutter ved hver i det samme lys og tempo. Hvis den ældre stribe giver mere den dag, har du en grund til at bruge den næste halve time dér.</p></article>
+    <article><h3>Brug det samme kendemærke</h3><p>Tag udgangspunkt i den samme sten, sti eller klit næste gang. Ligger opskyllet højere eller lavere, eller er striben væk? Læg mærke til, om ravpindene samler sig samme sted, når vandet falder.</p></article>
+    <article><h3>Begynd dér, hvor du før har fundet rav</h3><p>Se først, om der er kommet nyt opskyl. Er pladsen blevet gået igennem, eller er striben væk, så følg stranden et stykke for at se, om det lette materiale er endt et andet sted.</p></article>
+    <article><h3>Find den rigtige kystdel i RavRadar</h3><p>Vælg din søgemåde, åbn zonen, og tjek, hvilken kystdel og time prognosen gælder for. Gå nogle timer frem og tilbage for at se, hvordan det ændrer sig. En høj score i zonen kan gælde en anden strækning end den, du står på. Brug prognosen til at vælge, hvor du vil kigge først.</p></article>
+  </div>
+  <p class="field-references"><a href="https://forum.steinkern.de/viewtopic.php?t=3209">Steinkern om små søgefelter på Fanø</a></p>
+</section>
+<section id="ravmyter" class="learning-section section-card field-chapter" aria-labelledby="myter-titel">
+  <div class="section-heading"><h2 id="myter-titel">Det hører man tit om ravjagt</h2><p>Se, hvad der ligger bag de råd, du ofte hører på stranden.</p></div>
+  <dl class="field-glossary">
+    <div><dt>»Rav flyder i havet.«</dt><dd>Det meste almindelige rav synker. Mange stykker er lettere end sten, så bølger og strøm kan flytte dem. Enkelte stykker med mange luftbobler kan opføre sig anderledes.</dd></div>
+    <div><dt>»En bestemt vindretning virker overalt.«</dt><dd>Den samme vind rammer kysterne fra forskellige vinkler. Se på, hvordan stranden vender, hvordan bølgerne kommer ind, og hvor dagens opskyl ligger.</dd></div>
+    <div><dt>»Lavvande betyder, at ravet kommer ind.«</dt><dd>Når vandet falder, kan en stribe opskyl, der allerede ligger der, komme til syne. Strømmen, der førte materialet dertil, kan have gået i en anden retning tidligere.</dd></div>
+    <div><dt>»Mågerne viser, hvor ravet ligger.«</dt><dd>Måger, der søger føde i opskyllet, kan vise dig, hvor der er tang og smådyr. Giv fuglene plads, og kig selv efter småt opskyl, når du leder.</dd></div>
+    <div><dt>»Alt, der lyser i UV, er rav.«</dt><dd>Flere andre materialer kan også lyse op. Se på stykket i hvidt lys, og se efter flere kendetegn. Hvis du har brug for at få vished, så spørg en, der kan bestemme det.</dd></div>
+  </dl>
+  <p class="field-references"><a href="https://lex.dk/rav">Lex om rav</a> · <a href="https://www.dmi.dk/hav-og-is/temaforside-tidevand/tidevandstabeller/">DMI om tidevand og faktisk vandstand</a> · <a href="https://fanonatur.dk/naturhistorier/ravsamler/">Fanø Natur om opskyl og ravsamling</a> · <a href="https://www.gia.edu/gems-gemology/wn13-gni-composite-amber">GIA om lysende efterligninger</a></p>
+</section>
+
+<section id="laes-en-ukendt-kyst" class="learning-section section-card field-chapter" aria-labelledby="laes-en-ukendt-kyst-titel">
+  <div class="section-heading">
+    <h2 id="laes-en-ukendt-kyst-titel">Første tur på en ny strand</h2>
+    <p>Vælg to korte strækninger, du let kan komme til fra land. De kan sagtens ligge i samme bugt. Prøv et sted, hvor kysten vender lidt anderledes, eller hvor der er mere plads bag vandkanten, og se, hvordan opskyllet ligger de to steder.</p>
+  </div>
+  <ol>
+    <li><strong>Se, hvordan stranden vender.</strong> Følg kystlinjen på et luftfoto, og zoom ind på det stykke, du vil gå. Et lille knæk, en odde eller et sving i bugten er let at overse på et kort over hele området. Se efter stien og pladsen på tør strand ved adgangen. Tjek, hvornår billedet er taget, og læs skiltene, når du kommer frem.</li>
+    <li><strong>Se, hvor bølgerne kom fra.</strong> Kig på de seneste timers vejr og bølgeretning. Bølger, der kommer skråt ind, kan flytte vand og sand langs stranden. Omkring et knæk kan kysten ligge mere i læ eller være mere åben for bølgerne. Sammenlign de to stykker strand og se, hvad der faktisk er skyllet op. Rav og sand kan tage forskellige veje.</li>
+    <li><strong>Find ud af, hvor du kan gå.</strong> Brug DMI’s varsler og vandstandsprognosen, når du vælger tidspunkt og adgang. En havnemåler kan vise, om vandet er på vej op i havnen. På stranden kan du se fra land, hvor langt skyllet når, og vende om, hvis vejen tilbage bliver smal. Se på revlerne fra land. Der kan strømme vand ud gennem et hul, selv om det ser roligere ud, fordi færre bølger bryder dér.</li>
+    <li><strong>Undersøg opskyllet på begge strækninger.</strong> Se efter et ravpindelag langs tangbræmmen, og læg mærke til, hvor det forsvinder under sandet. En strandtrappe, en stor sten eller et knæk på kysten er som regel nok til at finde stedet igen.</li>
+  </ol>
+  <p class="field-references"><a href="https://support.miljoeportal.dk/hc/da/articles/13657656600861-Danmarks-Arealinformation-Se-din-ejendom-fra-luften-gennem-tiden">Danmarks Miljøportal om luftfotos fra flere år</a> · <a href="https://mst.dk/erhverv/kyster-og-klimatilpasning/klimatilpasning/kyster-og-kystbeskyttelse/kystdynamik/sedimenttransport">Miljøstyrelsen om kystens sedimenttransport</a> · <a href="https://www.dmi.dk/dmis-vejrprodukter/om-vandstand">DMI om vandstand</a> · <a href="https://respektforvand.dk/bad-sikkert/en-sikker-strandtur/laer-at-tackle-et-revlehul">TrygFonden om revlehuller</a></p>
+</section>
+<section id="tre-kystscenarier" class="learning-section section-card field-chapter" aria-labelledby="tre-kystscenarier-titel">
+  <div class="section-heading">
+    <h2 id="tre-kystscenarier-titel">Se, hvad vandet gør med opskyllet</h2>
+    <p>Se, hvad et enkelt skyl flytter, hvad der sker over flere skyl, og hvordan stranden ændrer sig fra tur til tur.</p>
+  </div>
+  <details>
+    <summary>En mørk stribe kommer til syne, mens vandet falder</summary>
+    <p><strong>Kig, lige efter skyllet trækker sig tilbage.</strong> Læg mærke til, om mørkt opskyl kommer til syne og bliver liggende, når vandet trækker sig.</p>
+    <p><strong>Vent på et lidt større skyl.</strong> Fra land kan du se, om det flytter striben igen. Det kan være længe siden, opskyllet blev afleveret. Led på den del af striben, der er kommet frem.</p>
+  </details>
+  <details>
+    <summary>Opskyllet flytter sig langs stranden</summary>
+    <p><strong>Følg det løse opskyl gennem flere skyl.</strong> Se, om det bliver på samme stykke strand eller flytter sig hen mod et knæk.</p>
+    <p><strong>Kig på begge sider af knækket.</strong> Læg mærke til, hvad der samler sig på hver side. Tang, træ og rav kan ende forskellige steder, selv om bølgerne rammer dem samtidig.</p>
+  </details>
+  <details>
+    <summary>Der ligger en ny stribe, hvor der før var sand</summary>
+    <p>På vej ned ad den samme sti ser du en frisk stribe af små skaller og træ. Sidst var der sand her.</p>
+    <p><strong>Se også efter den gamle stribe.</strong> Måske er materialet skyllet op længere henne. Kig efter, om der ligger noget af det samme i striberne, og gå efter den, der ligger stille og er nem at komme til.</p>
+  </details>
+  <p class="field-references"><a href="https://mst.dk/erhverv/kyster-og-klimatilpasning/klimatilpasning/kyster-og-kystbeskyttelse/kystdynamik/sedimenttransport/boelger-og-stroem-flytter-sand">Miljøstyrelsen om, hvordan bølger og strøm flytter sand</a> · <a href="https://www.dmi.dk/hav-og-is/temaforside-tidevand/tidevandstabeller/">DMI om tidevand og faktisk vandstand</a></p>
+</section>
+<figure class="field-photo"><img src="assets/grundbog/grundbog-f81f93e88d8b2b92.jpg" srcset="assets/grundbog/grundbog-f81f93e88d8b2b92.jpg 640w, assets/grundbog/grundbog-b26c47d21b11b5d0.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Illustreret dr&#229;be frisk harpiks p&#229; en tr&#230;stamme"><figcaption><span class="figure-kind">Illustration</span>Sådan kan frisk harpiks se ud på en træstamme.</figcaption></figure>
+<section id="ravets-vej-gennem-tiden" class="learning-section section-card field-chapter" aria-labelledby="ravets-vej-gennem-tiden-titel">
+  <div class="section-heading">
+    <h2 id="ravets-vej-gennem-tiden-titel">Fra harpiks til rav på stranden</h2>
+    <p>På vejen fra træ til strand kan det samme stykke rav være blevet begravet og vasket fri flere gange. Det hjælper med at forklare, hvorfor et løst strandfund er svært at datere.</p>
+  </div>
+  <div class="field-grid">
+    <article>
+      <h3>Da ravet var harpiks</h3>
+      <p>Frisk harpiks kan lukke små dyr og plantedele inde. Bliver harpiksen begravet, kan den langsomt forandre sig til rav, altså fossil harpiks. Et insekt i ravet kan fortælle noget om det miljø, det levede i.</p>
+      <p class="field-references"><a href="https://lex.dk/rav">Lex om ravets dannelse</a> · <a href="https://www.nps.gov/subjects/museums/upload/11-17_508.pdf">National Park Service om ravets dannelse og egenskaber</a></p>
+    </article>
+    <article>
+      <h3>Fra ét jordlag til et andet</h3>
+      <p>Rav kan blive vasket fri af et gammelt jordlag og senere ende begravet i yngre sand, grus eller planterester. Det kaldes genaflejring. I Danmark er der fundet rav både i ældre sandlag og i aflejringer fra istiden. Is og smeltevand kunne flytte rav, der allerede var gammelt. Langt senere kunne bølgerne vaske et stykke fri igen og skylle det op på stranden.</p>
+      <p class="field-references"><a href="https://www.museumsalling.dk/wp-content/uploads/2024/11/rav-og-flint.pdf#page=4">Museum Salling om danske ravførende lag og istidsaflejringer</a> · <a href="https://lex.dk/rav">Lex om forekomster og transport</a></p>
+    </article>
+    <article>
+      <h3>Sådan satte forskerne alder på et ravlag</h3>
+      <p>På Samland-halvøen ligger et ravrigt jordlag, der kaldes Upper Blue Earth. Ud fra mikrofossiler vurderer forskerne, at laget blev aflejret for mellem 35 og 36 millioner år siden. Ved et løst strandfund ved man sjældent, hvilket jordlag ravet stammer fra. En præcis datering kræver derfor mere end stykkets farve, gennemsigtighed og findested.</p>
+      <p class="field-references"><a href="https://doi.org/10.1017/S1755691025100960">Forskningsgennemgang og datering af lagene ved Samland</a></p>
+    </article>
+    <article>
+      <h3>Farven kan sidde i overfladen</h3>
+      <p>Mange små bobler inde i ravet spreder lyset. Det kan gøre et stykke uklart eller mælkehvidt helt igennem. Mørk vejrhud sidder i selve overfladen. I et stykke med vejrhud kan lyset stadig slippe igennem en tynd kant.</p>
+      <p class="field-references"><a href="https://www.getty.edu/publications/ambers/intro/6/">Getty Museum om bobler, gennemsigtighed og vejrhud</a></p>
+    </article>
+  </div>
+</section>
+<section id="fund-i-felthaandbogen" class="learning-section section-card field-chapter" aria-labelledby="fund-i-felt-titel">
+  <div class="section-heading">
+    <h2 id="fund-i-felt-titel">Undersøg dit fund</h2>
+    <p>Har du et stykke, du er i tvivl om, så begynd med det tegn, du kan se eller mærke. Find det kendetegn, der ligner dit fund, og se, hvad du kan undersøge bagefter.</p>
+  </div>
+  <figure class="field-photo"><img src="assets/grundbog/grundbog-92901a0b5d7b3ef5.jpg" srcset="assets/grundbog/grundbog-92901a0b5d7b3ef5.jpg 640w, assets/grundbog/grundbog-813ea435f6c5b038.jpg 1152w" sizes="(max-width: 780px) 94vw, 780px" width="1152" height="768" loading="lazy" decoding="async" alt="Samme ravstykke med mat vejrhud i frontlys og en gylden kant i gennemlys"><figcaption><span class="figure-kind">Illustration</span>Et stykke rav vist med lys forfra og bagfra. Tegningen fremhæver, hvordan en tynd kant kan slippe lys igennem.</figcaption></figure>
+  <h3 id="billedguide-til-fund">Billedguide til fund</h3>
+  <p>Vend fundet i hvidt lys og se på både overfladen og den tyndeste kant. Fotos er taget under forskellige forhold. Se især på form og struktur, når du sammenligner, og bedøm farve og vægt på det stykke, du har i hånden.</p>
+  <div class="field-gallery">
+    <figure><img src="assets/grundbog/grundbog-c1dec52c8b64f7af.jpg" alt="Et uregelmæssigt, gulbrunt stykke østersørav med mat overflade ved siden af en firemillimeters målestreg." width="665" height="625" loading="lazy" decoding="async"><figcaption><span class="figure-kind">Foto</span><strong>Rav med gulbrun skal</strong>Den matte, gulbrune skal på forskernes prøve nr. 9 er værd at kende. Et stykke rav kan se grumset ud hele vejen rundt, når du samler det op.<span class="field-credit"><a href="https://www.mdpi.com/1996-1944/19/10/1978">Yue Luo, Xiangyu Zhang og Guanghai Shi, Materials, figur 1, udsnit</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></span></figcaption></figure>
+    <figure><img src="assets/grundbog/grundbog-0ddbfe6ab918940e.jpg" alt="Et stykke østersørav fra Science History Institute med en blank, gylden og gennemskinnelig flade." width="672" height="705" loading="lazy" decoding="async"><figcaption><span class="figure-kind">Foto</span><strong>Rav med en klar flade</strong>Den gyldne flade på museets stykke lader noget lys slippe igennem. Nogle ravstykker er næsten uigennemsigtige, så kig også på overfladen og de tynde kanter.<span class="field-credit"><a href="https://digital.sciencehistory.org/works/g4s0yxr">Courtesy of Science History Institute, skaleret</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></span></figcaption></figure>
+    <figure><img src="assets/grundbog/grundbog-7be7356774672c14.jpg" alt="Brune stykker strandglas med afrundede kanter og ru flader." width="514" height="548" loading="lazy" decoding="async"><figcaption><span class="figure-kind">Foto</span><strong>Brunt strandglas</strong>Brunt strandglas kan have både ravfarve og en mat, slidt overflade. Når du vender stykket, kan et gammelt brud, en flaskeform eller tyngden give et fingerpeg. Fundene på billedet er fra en skotsk strand.<span class="field-credit"><a href="https://commons.wikimedia.org/wiki/File:Amber_sea_glass.jpg">Rachel C, via Wikimedia Commons, komprimeret</a> · <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a></span></figcaption></figure>
+    <figure><img src="assets/grundbog/grundbog-f4efa0c0ee7c8510.jpg" alt="Små hårde plaststykker i gul, hvid, blå og rød med brudkanter." width="735" height="491" loading="lazy" decoding="async"><figcaption><span class="figure-kind">Foto</span><strong>Slidte plaststykker</strong>Små plaststykker kan også være lette og gullige. Kig efter ensartet tykkelse, et skarpt knæk eller en rest af en støbt kant. Disse eksempler er fra Maas i Nederlandene.<span class="field-credit"><a href="https://commons.wikimedia.org/wiki/File:River_litter_plastic_fragments_1.jpg">Alf Mertens og Provincie Limburg, skaleret</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></span></figcaption></figure>
+    <figure><img src="assets/grundbog/grundbog-91834ff26611122c.jpg" alt="Mange små stykker rav fra Fanø i brune, orange og gullige nuancer, nogle med ru overflade." width="735" height="463" loading="lazy" decoding="async"><figcaption><span class="figure-kind">Foto</span><strong>Strandfund fra Fanø</strong>Fotografens fund fra Fanø viser, hvor forskellige små stykker kan se ud. Læg mærke til, hvor mange der har en mat eller ujævn overflade, selv om nogle også har en blank side.<span class="field-credit"><a href="https://commons.wikimedia.org/wiki/File:Rav_fra_stranden_p%C3%A5_Fan%C3%B8._Foto_Hans_Christian_Hansen.jpg">Hans Christian Hansen (XYZA-2400), skaleret</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></span></figcaption></figure>
+  </div>
+  <ol class="field-steps">
+    <li><strong>Læg mærke til findestedet.</strong> Lå stykket i et ravpindelag, mellem skaller, på sandet eller i tang? Se, om der ligger flere stykker, der ligner det. Det kan give dig en idé om, hvor du skal lede videre.</li>
+    <li><strong>Vend stykket i hvidt lys.</strong> Kig efter slagmærker og forskelle fra side til side. Prøv at vippe stykket, hvis du er i tvivl om, hvorvidt et lyst sted er en refleks. Brug en lup eller et nærfoto, hvis detaljerne er svære at se.</li>
+    <li><strong>Se på farven, overfladen og de tynde kanter.</strong> Et stykke kan fx have en mat brun skorpe, en tynd kant der slipper lys igennem, og føles let i hånden. Slå tegnene op hver for sig, og se, om de peger i samme retning.</li>
+  </ol>
+  <div class="field-actions signs">
+    <article class="field-action"><h4>Mat, brun eller grålig overflade</h4><dl><div><dt>Mulig forklaring</dt><dd>Råt rav kan få en mørk, mat overflade, som kaldes vejrhud.</dd></div><div><dt>Sådan kommer du videre</dt><dd>Forvitret plast og sten kan også være matte. Lys gennem en tynd kant, hvor du kan komme til. Lad kniven og slibepapiret ligge.</dd></div></dl></article>
+    <article class="field-action"><h4>Lyst og voksagtigt</h4><dl><div><dt>Mulig forklaring</dt><dd>Små bobler og andre strukturer i ravet kan sprede lyset og få stykket til at se uklart ud.</dd></div><div><dt>Sådan kommer du videre</dt><dd>Voks og plast kan se sådan ud. Sammenlign form og overflade i hvidt lys.</dd></div></dl></article>
+    <article class="field-action"><h4>Blank kant, og stykket føles tungt</h4><dl><div><dt>Mulig forklaring</dt><dd>Glas og sten kan være tungere end et tilsvarende stykke rav. Strandglas kan også have afrundede, matte kanter.</dd></div><div><dt>Sådan kommer du videre</dt><dd>Sammenlign med noget af samme størrelse. Vægten i hånden kan snyde, især hvis du ikke kan se, hvad der er inde i stykket.</dd></div></dl></article>
+    <article class="field-action"><h4>Meget jævn form eller tydelig støbesøm</h4><dl><div><dt>Mulig forklaring</dt><dd>Stykket kan være forarbejdet eller støbt.</dd></div><div><dt>Sådan kommer du videre</dt><dd>Rav kan også være bearbejdet eller sat sammen med andre materialer. Kig på hele stykket, og tag findestedet med i vurderingen.</dd></div></dl></article>
+    <article class="field-action"><h4>Lyser under UV</h4><dl><div><dt>Mulig forklaring</dt><dd>Fluorescensen kan gøre små stykker lettere at få øje på.</dd></div><div><dt>Sådan kommer du videre</dt><dd>Rav lyser forskelligt fra stykke til stykke. Nogle efterligninger lyser også.</dd></div></dl></article>
+    <article class="field-action"><h4>Noget, der ligner et insekt</h4><dl><div><dt>Mulig forklaring</dt><dd>Et insekt, der naturligt er fanget i ravet, kan være interessant for et museum.</dd></div><div><dt>Sådan kommer du videre</dt><dd>Insekter kan være sat ind senere, og der findes stykker af både rav og kunstharpiks. Lad stykket være helt, hvis du vil have det vurderet.</dd></div></dl></article>
+  </div>
+  <p class="field-references"><a href="https://www.getty.edu/publications/ambers/intro/6/">Getty om overflade og gennemsigtighed</a> · <a href="https://www.nps.gov/subjects/museums/upload/11-17_508.pdf">National Park Service om kendemærker og bevaring</a> · <a href="https://www.gia.edu/gems-gemology/wn13-gni-composite-amber">GIA om kompositter</a> · <a href="https://files.nms.ac.uk/production/Documents/Collections/fake-amber-necklaces-key.pdf?dm=1718695079#page=2">National Museums Scotland om efterligninger</a></p>
+  <details>
+    <summary>Hvad fortæller en flydeprøve eller UV-lygte?</summary>
+    <p>En flydeprøve fortæller kun, om stykket er lettere eller tungere end vandet i prøven. Med en UV-ravlygte kan du se, om stykket lyser op. I hvidt lys kan du se form og overflade. Hver prøve siger noget forskelligt om stykket. Et laboratorium kan undersøge, hvad stykket består af, ved at se, hvordan det optager infrarødt lys ved forskellige bølgelængder. De kan også undersøge, om overfladen er behandlet.</p>
+  </details>
+  <details>
+    <summary>Sammenlign med rav, du kender</summary>
+    <p>Har du allerede nogle almindelige ravstykker, kan du lægge dem ved siden af et par sten og for eksempel en plastperle. Vælg gerne rav i forskellige farver og former. Vend stykkerne under samme lys, og se efter mat overflade, gennemsigtige kanter og jævne flader. Mærk også, hvor let hvert stykke er.</p>
+  </details>
+  <details>
+    <summary>Hvis du vil spørge et museum</summary>
+    <p>Ser du et usædvanligt dyr eller en plante i ravet, kan du spørge et naturhistorisk museum. Hvis stykket ligner en gammel perle eller figur, så spørg det lokale kulturhistoriske museum. Send gerne et billede og fortæl, hvor det er fundet.</p>
+    <p class="field-references"><a href="https://samlinger.snm.ku.dk/danekrae/">Statens Naturhistoriske Museum om danekræ</a> · <a href="https://natmus.dk/salg-og-ydelser/museumsfaglige-ydelser/danefae/hvad-kan-vaere-danefae/">Nationalmuseet om danefæ</a></p>
+  </details>
+</section>
+
+<section id="selvtest-ravjagt" class="learning-section section-card field-chapter" aria-labelledby="selvtest-titel">
+  <div class="section-heading">
+    <h2 id="selvtest-titel">Seks spørgsmål om ravjagt</h2>
+  </div>
+  <details><summary>Kortet viser en høj RavScore. Hvad kigger du på, før du tager af sted?</summary><p>Se, hvilken kyststrækning, time og søgemåde scoren gælder. Tjek DMI’s varsler og vandstanden for hele turen. Når du kommer frem, så kig efter, hvor du kan komme ned til stranden og tilbage igen, og hvor opskyllet ligger. En god strækning kan ligge midt i en zone med flere stille strækninger.</p></details>
+  <details><summary>Der ligger et bredt bånd af gammelt tang og en tynd stribe frisk opskyl. Hvor starter du?</summary><p>Kig først på et lille, tilgængeligt stykke af den friske stribe, hvor materialet ligger sorteret. Sammenlign med det, du ser langs kanten af det gamle opskyl. Den tynde stribe er lagt for nylig. Ravet, træet og skallerne i den kan være langt ældre.</p></details>
+  <details><summary>Det er lavvande, men bølgerne vokser. Hvor kan du lede?</summary><p>Lavvande kan blotlægge en stribe, som bølgerne stadig kan løbe op over. Kig et stykke tid på, hvor langt vandet når op. Vælg en stribe længere oppe på stranden, eller skift strand, hvis bølgerne når ind, hvor du vil lede.</p></details>
+  <details><summary>Et stykke lyser kraftigt under UV-lygten. Er det rav?</summary><p>Du ved, at stykket fluorescerer i lyset fra din lygte. Andre materialer kan også lyse. Skift til hvidt lys, og se nærmere på kanten og overfladen.</p></details>
+  <details><summary>Du er kommet tomhændet hjem fra samme strand to gange. Er stranden værd at prøve igen?</summary><p>Måske. Hvis du fx gik længere oppe på stranden anden gang, har du set to forskellige søgestriber. Gå den samme strækning igen, og læg mærke til, hvordan lys, opskyl og vandstand adskiller sig fra sidst. Søg lige længe, hvis du vil sammenligne, hvad de to striber giver.</p></details>
+  <details><summary>En ven siger, at vinden skal vende, før man finder rav. Hvad vil du kigge efter?</summary><p>Se først, hvor vinden kommer fra i forhold til netop den strand, før og efter at den vender. Læg mærke til bølgerne, vandstanden og det friske opskyl. Vinden kan ændre, hvor noget lander, og om du kan komme til det.</p></details>
+  <p class="field-references"><a href="#laes-vejret">Vejr og vandstand</a> · <a href="#opskyl-i-felten">Læs opskyllet</a> · <a href="#fund-i-felthaandbogen">Vurder et fund</a> · <a href="#lokal-erfaring">Sammenlign dine ture</a></p>
+</section>
+
+<section id="viden" class="learning-section section-card">
+  <div class="section-heading">
+    <h2>Hvad får ravet ind på stranden?</h2>
+    <p>Forskere har undersøgt, hvordan rav kan flytte sig langs bunden. Der er stadig få direkte forsøg med rav i vand. Undersøgelser af andet let materiale kan hjælpe med at forklare, hvad der sker, når bølgerne rammer en revle eller skyller materiale op på stranden.</p>
+  </div>
+  <div class="limits-grid">
+    <article>
+      <h3>Hvad undersøgelserne viser</h3>
+      <ul>
+        <li>Ravstykker varierer i massefylde, størrelse og form. Et kompakt stykke kan synke, mens stykker med mange små luftbobler kan flyde.</li>
+        <li>Bølger og strøm påvirker, hvordan ravet bliver løsnet og flyttet. Det betyder også noget, hvordan vandet hvirvler, og om ravet rammer bunden.</li>
+        <li>Strandens form, revlerne og området med brydende bølger er med til at afgøre, hvor lette stykker bliver fanget, og hvor de bliver ført videre.</li>
+        <li>Se på bølger, strøm og vandstand i timerne før turen. Opskyllet kan flytte sig i almindeligt blæsevejr, og når vandet falder, kan en stribe komme frem i det våde sand.</li>
+      </ul>
+    </article>
+    <article>
+      <h3>Hvad vi sjældent ved om den enkelte strand</h3>
+      <ul>
+        <li>Hvor meget rav der ligger inden for rækkevidde af bølger og strøm.</li>
+        <li>Præcis hvilken vej et stykke rav tager langs bunden.</li>
+        <li>Hvilke revler og render der samler materiale i dag.</li>
+        <li>Hvor kraftige bølger og strøm der skal til for at flytte ravet.</li>
+      </ul>
+    </article>
+  </div>
+  <details class="source-list">
+    <summary>Faglige kilder</summary>
+    <ul>
+      <li><a href="https://publikationen.bibliothek.kit.edu/1000162246/151345622" rel="noopener">Forsøg med rav, der flyttes langs bunden</a></li>
+      <li><a href="https://open.metu.edu.tr/bitstream/handle/11511/109330/1-s2.0-S0025326X22005847-main.pdf" rel="noopener">Forsøg med lette partikler, en revle og brydende bølger</a></li>
+      <li><a href="https://www.sciencedirect.com/science/article/pii/S0272771423000094" rel="noopener">Stormforløb og strandopskyl ved Østersøen</a></li>
+      <li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12196071/" rel="noopener">Undersøgelse af baltisk rav i UV-lys</a></li>
+      <li><a href="https://kyst.dk/klimatilpasning/kystdynamik" rel="noopener">Kystdirektoratet om, hvordan kysten ændrer sig</a></li>
+      <li><a href="https://www.dmi.dk/friedata/dokumentation/data/forecast-data-wave-model-wam" rel="noopener">DMI om bølgemodellen WAM</a></li>
+      <li><a href="https://www.dmi.dk/friedata/dokumentation/data/forecast-data-storm-surge-model-dkss" rel="noopener">DMI om strøm og vandstand i DKSS</a></li>
+    </ul>
+  </details>
+  <article class="coast-note"><div><h3>Når du kommer frem</h3><p>Med RavRadar kan du vælge, hvor og hvornår du vil kigge efter rav. På selve stranden kan du se, hvad du kan komme til fra land. Vandet i en smal rende kan løbe anderledes end strømmen på kortet, og bund og dybde varierer.</p></div></article>
+</section>
+
+<section id="sikkerhed-ved-kysten" class="learning-section section-card field-chapter" aria-labelledby="sikker-titel">
+  <div class="section-heading"><h2 id="sikker-titel">Sikkerhed og hensyn ved kysten</h2><p>Tjek DMI’s varsler, og se på forholdene, når du kommer frem.</p></div>
+  <div class="field-grid">
+    <article><h3>Ved vandet</h3><p>Vælg en vej tilbage, før du begynder at lede. Det er en god idé at have en makker med, når du går i vandet. Bliv på land, hvis du er i tvivl om bund, dybde, bølger, vind eller strøm. En mørk eller rolig stribe mellem brydende bølger kan være et revlehul med strøm udad. På vej over en lav revle kan du se, hvor bunden falder igen. Kig især efter dybden og strømmen i renderne.</p></article>
+    <article><h3>Adgang og indsamling</h3><p>Brug åbne adgangsveje, følg skiltningen, og respekter afspærringer og fuglebeskyttelse. Tjek de lokale regler for både ophold og indsamling. Lad klitplanter og store tangdynger være.</p></article>
+  </div>
+  <details class="field-find-note">
+    <summary id="mistanke-titel">Fosfor eller ammunition i opskyllet</summary>
+    <p>Hvidt fosfor kan ligne rav. Lad genstanden ligge, hold afstand, og gør andre i nærheden opmærksomme på den. Ring <a href="https://politi.dk/kontakt-politiet/alarm-112">112</a> ved akut fare eller <a href="https://politi.dk/kontakt-politiet/service-114">114</a> ved en ikke-akut henvendelse.</p>
+    <p class="field-references"><a href="https://www.forsvaret.dk/da/nyheder/2007/pas-pa-fosfor-i-naturen/">Forsvaret om fosfor</a> · <a href="https://www.forsvaret.dk/da/opgaver/nationale-opgaver/Ammunitionsrydning/">Forsvaret om ammunition</a></p>
+  </details>
+  <p class="field-references"><a href="https://respektforvand.dk/bad-sikkert/en-sikker-strandtur/laer-at-tackle-et-revlehul">TrygFonden om revlehuller</a> · <a href="https://nationalparkvadehavet.dk/oplev-vadehavet/aktiv-og-sund-ved-vadehavet/oplev-tidevandet">Nationalpark Vadehavet</a> · <a href="https://sgavmst.dk/natur-og-jagt/regler-for-faerdsel-i-naturen/hvad-maa-jeg-samle">Styrelsens vejledning om indsamling</a></p>
+</section>
+
+<section class="glossary learning-section">
+  <div class="section-heading"><h2>Miniordbog</h2></div>
+  <dl>
+    <div><dt>Mobilisering</dt><dd>Når rav eller andet materiale løsner sig og begynder at bevæge sig.</dd></div>
+    <div><dt>Transport</dt><dd>Når rav eller andet materiale bliver ført videre mod, langs med eller væk fra kysten.</dd></div>
+    <div><dt>Brændingszone</dt><dd>Området, hvor bølgerne bryder og får vandet til at hvirvle og strømme.</dd></div>
+    <div><dt>Opskyl</dt><dd>Tang, småtræ, skaller, frø og andet, som vandet har lagt på stranden.</dd></div>
+    <div><dt>Tilbageskyl</dt><dd>Vandet, der løber ned ad stranden igen efter en bølge. I engelske kilder er <em>swash</em> vandets skyl op ad stranden, og <em>backwash</em> er tilbageskyllet.</dd></div>
+    <div><dt>Ravpinde</dt><dd>Sorte, kulagtige kviste og træstykker i forskellige størrelser, fra fint smuld til større pinde.</dd></div>
+    <div><dt>Ravpindelag</dt><dd>En samling af ravpinde og smuld fra dem. Den kan ligge på bunden, drive som et bånd i vandet eller ende i opskyllet på stranden.</dd></div>
+    <div><dt>Tangbræmme</dt><dd>Et bånd af tang langs stranden. Langs kanten kan der ligge fint opskyl. Våd tang kan også holde på rav mellem bladene.</dd></div>
+    <div><dt>Returstrøm under bølgerne (undertow)</dt><dd>Vand, der løber udad under bølgerne, mens de fører vand ind mod land.</dd></div>
+    <div><dt>Opskylslinje</dt><dd>En synlig stribe af tang eller andet, som vandet har lagt fra sig på stranden, fx efter høj vandstand eller kraftige bølger.</dd></div>
+  </dl>
+</section>
+
+<section id="om-kilderne" class="learning-section section-card field-chapter" aria-labelledby="kilder-titel">
+  <div class="section-heading"><h2 id="kilder-titel">Kilder og illustrationer</h2></div>
+  <dl class="field-glossary">
+    <div><dt>Forskning, myndigheder og museer</dt><dd>DMI, Kystdirektoratet, museer og forskningsartikler ligger bag forklaringerne om tidevand, revler, rav og lys. Forsøg med plast i vand eller undersøgelser af tangopskyl kan give fingerpeg om, hvordan rav flytter sig. De beskriver de materialer og kyster, forskerne har undersøgt.</dd></div>
+    <div><dt>Ravjægernes erfaringer</dt><dd>Samlere deler deres erfaringer i åbne fora. Det kan give idéer til en tur, især hvis indlægget fortæller, hvilken strand, vind og vandstand det drejer sig om. Prøv rådene af ved den kyst, du selv bruger.</dd></div>
+    <div><dt>Illustrationerne</dt><dd>Diagrammet fra havbunden til stranden er bearbejdet efter skitser fra Rav Jagt. De øvrige skitser og fotolignende illustrationer fremhæver eksempler fra kysten. Billedguidens fotos viser konkrete stykker af de angivne materialer, med kilde og licens ved hvert billede.</dd></div>
+  </dl>
+  <p class="field-references"><a href="#viden">Faglige kilder i grundbogen</a> · <a href="https://forum.steinkern.de/viewtopic.php?t=3209">Åben samlertråd om Fanø</a></p>
+</section>
+<section id="kort-til-turen" class="field-print learning-section section-card field-chapter" aria-labelledby="kort-titel">
+      <div class="section-heading">
+        <h2 id="kort-titel">Huskeseddel til ravturen</h2>
+        <p>Gem den som et skærmbillede, hvis du vil have den med på stranden.</p>
       </div>
-      <details class="source-list"><summary>Se de vigtigste faglige kilder bag grundbogen</summary><ul><li><a href="https://publikationen.bibliothek.kit.edu/1000162246/151345622" rel="noopener">Kontrollerede forsøg med ravs bundtransport</a></li><li><a href="https://open.metu.edu.tr/bitstream/handle/11511/109330/1-s2.0-S0025326X22005847-main.pdf" rel="noopener">Forsøg med lavdensitetspartikler, revle og brændingszone</a></li><li><a href="https://www.sciencedirect.com/science/article/pii/S0272771423000094" rel="noopener">Stormforløb og baltisk strandopskyl</a></li><li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12196071/" rel="noopener">Optiske studier af baltisk rav og UV-fluorescens</a></li><li><a href="https://kyst.dk/klimatilpasning/kystdynamik" rel="noopener">Kystdirektoratet om dansk kystdynamik</a></li><li><a href="https://www.dmi.dk/friedata/dokumentation/data/forecast-data-wave-model-wam" rel="noopener">DMI om bølgemodellen WAM</a></li><li><a href="https://www.dmi.dk/friedata/dokumentation/data/forecast-data-storm-surge-model-dkss" rel="noopener">DMI om strøm og vandstand i DKSS</a></li></ul></details>
-      <article class="coast-note"><span class="lesson-number">!</span><div><h3>Én samlet grænse</h3><p>RavRadar beskriver rav- og søgeforhold, ikke om en tur er sikker. Lokale dybder, bundforhold, adgang og smalle strømme kan være anderledes end de modellerede forhold.</p></div></article>
+      <ul>
+        <li><strong>Inden turen.</strong> Vælg et sted, du kan komme til og fra. Tjek varsler, bølger og vandstand.</li>
+        <li><strong>På stranden.</strong> Kig i ravpindelag, mellem skaller og på sandet ved vandkanten.</li>
+        <li><strong>I waders.</strong> Kig efter ravpindelag ved ålegræsset, bag revlerne og ved revlegennembrud. Hold også øje med mørke bånd, der driver med strømmen.</li>
+        <li><strong>Når det bliver mørkt.</strong> Brug hvidt lys til at finde vej og ravlygten til at lede med.</li>
+      </ul>
     </section>
-
-    <section class="glossary learning-section" data-i18n-html="learn.glossary">
-      <div class="section-heading"><p class="eyebrow dark">Miniordbog</p><h2>De vigtigste ord</h2></div>
-      <dl><div><dt>Mobilisering</dt><dd>At rav eller ledsagemateriale løsnes og sættes i bevægelse.</dd></div><div><dt>Transport</dt><dd>Den mere vedvarende flytning mod, langs eller væk fra kysten.</dd></div><div><dt>Brændingszone</dt><dd>Området, hvor bølger bryder og skaber stærk lokal blanding og strøm.</dd></div><div><dt>Swash og backwash</dt><dd>Vandet, der løber op ad stranden, og vandet, der løber tilbage.</dd></div><div><dt>Undertow</dt><dd>Den udadgående returbevægelse under bølgernes indgående vandtransport.</dd></div><div><dt>Opskylslinje</dt><dd>En synlig linje af materiale afleveret ved en bestemt vandstand eller hændelse.</dd></div></dl>
-    </section>
-
-    <section class="finish-card" data-i18n-html="learn.finish">
-      <div><p class="eyebrow">Tag viden med ud</p><h2>Læs forløbet — og læs derefter stranden</h2><p>Brug RavRadar til at vælge lovende sted og tid. Brug felttegnene til at finde den konkrete linje, lomme eller kyststrækning, hvor materialet faktisk er samlet.</p></div>
+    <section class="finish-card">
+      <div><h2>Find vejret til din næste ravtur</h2><p>Se vind, bølger og vandstand for de kyster, du overvejer.</p></div>
       <a class="primary-link light" href="./index.html">Tilbage til kortet</a>
     </section>
   </main>
 
-  <footer><p data-i18n="learn.footer">Grundbogen samler RavRadars aktuelle faglige viden. Den skelner mellem dokumenteret viden, fysiske analogier og regler, som fortsat skal læres af ture.</p></footer>
-  <script type="module" src="js/ui/learn-i18n.js?v=4.0.606"></script>
+  <footer>
+    <p>Grundbog i ravjagt fra RavRadar</p>
+    <p><a href="./learn-international.html?lang=de" lang="de" hreflang="de">Deutsch</a> · <a href="./learn-international.html?lang=en" lang="en" hreflang="en">English</a></p>
+  </footer>
+
+<script type="module" src="js/ui/learn-guide.js?v=20261215"></script>
 </body>
 </html>

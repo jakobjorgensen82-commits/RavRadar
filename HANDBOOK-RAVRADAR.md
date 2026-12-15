@@ -1,3 +1,7 @@
+## Grundbog i ravjagt — udvidet dansk udgave
+
+Forsidens læringslink åbner grundbogen med emnesøgning, danske kystguider, ravpindelag, metoder til vand og strand, billedguide og udstyr. Illustrationerne hentes på grundbogens egen side. Deutsch og English åbner den eksisterende oversatte udgave.
+
 ## 89.363 — Navne på kystdele i zoneprognosen
 
 Når en kystdel har zonekoden som gemt navn, viser zonepanelet det kendte områdenavn. Ved Nibe Bredning vest står områdenavnet også ud for den lokale kystdel. Kystdele med egne navne vises fortsat med deres egne navne.

@@ -1,3 +1,7 @@
+## 15. december — den udvidede danske grundbog
+
+Forsidens læringslink åbner grundbogen med emnesøgning, danske kystguider, ravpindelag, metoder til vand og strand, billedguide og udstyr. Illustrationerne hentes på grundbogens egen side. Deutsch og English åbner den eksisterende oversatte udgave.
+
 ## 15. december — mindre data til de første strømpile
 
 Prognoseudgivelsen kan medtage kystkontrollen for de præcise strømpunkter i det manifest, kortet allerede henter. Det sparer browseren en separat kystfil, når alle de viste punkter er dækket. Ved ældre prognoser eller manglende punkter bruger kortet den almindelige kystfil.
