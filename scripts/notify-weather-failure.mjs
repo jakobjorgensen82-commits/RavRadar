@@ -212,7 +212,7 @@ async function main() {
   if (nativeFreshnessCheck || externalFreshnessCheck) {
     const { fetchBoundedPublicManifest } = await import('./lib/pages-generation-order.mjs');
     const readManifest = async () => {
-      try { return JSON.parse(await fetchBoundedPublicManifest(publicManifestUrl)); }
+      try { return JSON.parse(await fetchBoundedPublicManifest(publicManifestUrl, { retryTransientStatus: true })); }
       catch { fail('PUBLIC_FORECAST_REFERENCE_UNVERIFIED'); }
     };
     console.log(JSON.stringify(await notifyStalePublicForecast({ sourceHead, get, post, readManifest })));
