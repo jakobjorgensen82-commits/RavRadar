@@ -142,5 +142,13 @@ gyldighed. En ældre korttests data-URL-adapter kræver en fil-URL til den nye
 maskemodul; den rigtige modul indlæses, og de gamle kortmål bevares. Kandidatens
 samlede præcise kildekontrol og offentlig effekt er fortsat særskilte gates.
 
+## 15. december — kortere beregning af strømpilene
+
+Punkter uden for tolerancen omkring en kant springer beregningen af kantens længde og afstand over. Kontrollen af, om punktet er inde i polygonen, kører som før. Den nøjagtige kystgrænse og usikkerheden ved pakning behandles stadig som ukendt.
+
+Den uændrede kystfil med samme SHA-256 gav samme resultat for 619 punkter fra den offentlige prognose og kortet samt 2.880 punkter fra et regulært prøvefelt. Tre parrede Chrome-prøver af hver kode på samme lokale kopi af den offentlige prognose målte tiden fra maskens svar til færdige pile til 358 → 208 ms ved kold start og 329 → 206 ms ved varm start. Kortets 210 zoner, vindpile og strømpile var de samme i prøven. Målingen omfatter behandling og tegning efter hentning. Kortets programfiler får en ny cacheadresse. Browseren kan genbruge den samme kontrolsumbundne kystfil.
+
+En tom eller beskadiget fil fra browsercachen udløser én frisk læsning af samme adresse inden for de eksisterende 30 sekunder. Den friske kopi erstatter den cachede kopi, og browseren kræver stadig den samme SHA-256 og et gyldigt format, før den tegner en strømpil. Efter en endelig fejl kan næste normale kald prøve igen.
+
 Kilde: https://osmdata.openstreetmap.de/data/land-polygons.html
 Licens: https://osmdata.openstreetmap.de/info/license.html

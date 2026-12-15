@@ -17,12 +17,14 @@ function ringLocation(ring, point, epsilon) {
   const [x,y]=point;
   for(let i=2;i<ring.length;i+=2) {
     const ax=ring[i-2],ay=ring[i-1],bx=ring[i],by=ring[i+1];
-    const dx=bx-ax,dy=by-ay,length=Math.hypot(dx,dy);
-    // The exact coastline and numerical/packing boundary remain unknown,
-    // not claimed as sea. No offset or coastal buffer is applied to model points.
-    if(length>0&&Math.abs(dx*(y-ay)-dy*(x-ax))<=epsilon*length
-        &&x>=Math.min(ax,bx)-epsilon&&x<=Math.max(ax,bx)+epsilon
-        &&y>=Math.min(ay,by)-epsilon&&y<=Math.max(ay,by)+epsilon) return 'boundary';
+    const dx=bx-ax,dy=by-ay;
+    // A point outside the segment's tolerance box cannot be on its boundary.
+    // The exact coastline and packing uncertainty still count as unknown.
+    if(x>=Math.min(ax,bx)-epsilon&&x<=Math.max(ax,bx)+epsilon
+        &&y>=Math.min(ay,by)-epsilon&&y<=Math.max(ay,by)+epsilon) {
+      const length=Math.hypot(dx,dy);
+      if(length>0&&Math.abs(dx*(y-ay)-dy*(x-ax))<=epsilon*length) return 'boundary';
+    }
     if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
   }
   return inside?'inside':'outside';
@@ -136,9 +138,19 @@ export async function readCurrentArrowLandMaskResponse(response, expectedSha256,
 
 export function loadCurrentArrowLandMask() {
   if(!loading) loading=(async()=>{
-    const response=await fetch(new URL(`../../data/map/current-arrow-land-mask.json?sha256=${CURRENT_ARROW_LAND_MASK_SHA256}`,import.meta.url),
-      {cache:'force-cache',redirect:'error',signal:AbortSignal.timeout(30000)});
-    return readCurrentArrowLandMaskResponse(response,CURRENT_ARROW_LAND_MASK_SHA256);
-  })();
+    const url=new URL(`../../data/map/current-arrow-land-mask.json?sha256=${CURRENT_ARROW_LAND_MASK_SHA256}`,import.meta.url);
+    const signal=AbortSignal.timeout(30000);
+    const read=async cache=>readCurrentArrowLandMaskResponse(
+      await fetch(url,{cache,redirect:'error',signal}),CURRENT_ARROW_LAND_MASK_SHA256);
+    try {
+      return await read('force-cache');
+    } catch(error) {
+      if(signal.aborted) throw error;
+      return read('reload');
+    }
+  })().catch(error=>{
+    loading=null;
+    throw error;
+  });
   return loading;
 }

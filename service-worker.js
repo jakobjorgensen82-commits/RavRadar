@@ -4,8 +4,8 @@ const PUBLIC_JSON_TRANSPORT = "public-json-bridge-20261103";
 const COMPACT_MAP = "plain-map-v3-20261104";
 const CACHE = `${CACHE_PREFIX}${APP_VERSION.replaceAll('.', '-')}-${PUBLIC_JSON_TRANSPORT}-${COMPACT_MAP}-owner-notice-20261109-account-report-20261125-assistant-raman-route-trip-test-water-level-card-20261128-trip-hour-20261129-trip-owner-20261129-auth-tabs-20261129-trip-forecast-20261129-points-complete-revision-20261130-trip-statistics-copy-20261130-zone-link-20261201-trip-statistics-confirmation-20261201-top20-zone-day-20261201-own-trip-export-20261203-review-owner-20261203-account-auth-submit-20261203-review-retry-20261203-trip-feedback-20261204-now-current-20261206-landing-parallel-20261214-module-transport-20261214-first-read-20261214`;
 const ACCOUNT_PANEL_ASSET = `./js/ui/account-panel.js?v=${APP_VERSION}&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&trip-statistics-confirmation=20261201&own-trip-export=20261203&account-auth-submit=20261203`;
-const BOOTSTRAP_ASSET = `./bootstrap.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&first-read=20261214&startup=module-transport-20261214`;
-const APP_ASSET = `./app.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&first-read=20261214&startup=module-transport-20261214`;
+const BOOTSTRAP_ASSET = `./bootstrap.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&first-read=20261214&startup=module-transport-20261214&arrow-boundary=20261215`;
+const APP_ASSET = `./app.js?v=${APP_VERSION}&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&first-read=20261214&startup=module-transport-20261214&arrow-boundary=20261215`;
 const AUTH_SESSION_ASSET = `./js/services/auth-service.js?v=${APP_VERSION}&auth-tabs=20261129`;
 const TRIP_OBSERVATION_ASSET = `./js/services/observation-service.js?v=${APP_VERSION}&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203`;
 const I18N_ASSET = `./js/i18n.js?v=${APP_VERSION}`;
@@ -32,7 +32,7 @@ const STATIC = [
   BOOTSTRAP_ASSET,
   APP_ASSET,
   `./js/services/data-service.js?v=${APP_VERSION}&ui=forecast-share-20261024&share=custom-domain-20261102&transport=${PUBLIC_JSON_TRANSPORT}&map=${COMPACT_MAP}&trip-hour=20261129&landing=parallel-20261214&first-read=20261214`,
-  `./js/services/app-update-flow.js?v=${APP_VERSION}&transport=${PUBLIC_JSON_TRANSPORT}&first-read=20261214&startup=module-transport-20261214`,
+  `./js/services/app-update-flow.js?v=${APP_VERSION}&transport=${PUBLIC_JSON_TRANSPORT}&first-read=20261214&arrow-boundary=20261215&startup=module-transport-20261214`,
   `./js/services/public-json-transport.js?v=${APP_VERSION}&transport=${PUBLIC_JSON_TRANSPORT}`,
   `./js/core/public-page-resume.js?v=${APP_VERSION}`,
   ACCOUNT_PANEL_ASSET,
@@ -192,13 +192,26 @@ async function readStartupModule(event, module, versioned) {
   event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
   return response;
 }
+async function replaceCachedCurrentArrowLandMask(event) {
+  const request = event.request;
+  const response = await fetch(request);
+  if (response.ok) {
+    const copy = response.clone();
+    event.waitUntil(caches.open(CACHE).then(cache => cache.put(request,copy)).catch(() => {}));
+  }
+  return response;
+}
+
 self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;const url=new URL(event.request.url);if(url.origin!==self.location.origin)return;
   if(event.request.mode==='navigate'){event.respondWith(networkFirst(event.request));return;}
   if(url.pathname.includes('/data/live/')){event.respondWith(liveData(event.request));return;}
   // Immutable display-only coast evidence: exact content key, no background
   // refetch or installation prefetch. The map still verifies its pinned SHA.
-  if(url.pathname.endsWith('/data/map/current-arrow-land-mask.json')&&/^[a-f0-9]{64}$/.test(url.searchParams.get('sha256')||'')){event.respondWith(cacheFirst(event.request));return;}
+  if(url.pathname.endsWith('/data/map/current-arrow-land-mask.json')&&/^[a-f0-9]{64}$/.test(url.searchParams.get('sha256')||'')){
+    event.respondWith(event.request.cache==='reload' ? replaceCachedCurrentArrowLandMask(event) : cacheFirst(event.request));
+    return;
+  }
   if (url.pathname.endsWith('/data/zones.geojson') && isContentAddressedLiveData(url)) {
     const request = event.request;
     event.respondWith(request.cache === 'reload' ? fetch(request, { cache: 'reload' }) : liveData(request));

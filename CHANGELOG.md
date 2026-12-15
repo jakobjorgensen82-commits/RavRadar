@@ -1,3 +1,9 @@
+## 15. december — hurtigere visning af strømpilene
+
+Kortet springer afstandsberegningen over for kystkanter, der ligger uden for punktets tolerance. De samme kystdata og grænseregler bruges, og browseren kan genbruge den hentede kystfil.
+
+Hvis kystfilen i browsercachen er tom eller beskadiget, henter kortet den frisk én gang inden for den eksisterende tidsgrænse.
+
 ## 15. december — bevar plads til et afbrudt vejrforløb
 
 Når den ældre krypterede mellemfil skal bevares, kan oprydningen frigøre den anden plads efter offentlig udgivelse. Den fjerner kun den nyere kopi, hvis alle dens filer allerede er verificeret i de beskyttede vejrpakker. Tidligere fejlcheckpoint og kopier med ubekræftede filer bevares.

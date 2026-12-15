@@ -207,3 +207,58 @@ try {
   live.destroy();
 } finally {globalThis.L=previousL;globalThis.fetch=previousFetch;}
 console.log('OK: normal async installer shares the mask, preserves immediate wind/latest selection and never revives a destroyed layer.');
+
+{
+  // Exercise the real mask loader and worker together with a poisoned cache.
+  const worker=await fs.readFile('service-worker.js','utf8');
+  const bytes=await fs.readFile('data/map/current-arrow-land-mask.json');
+  const origin='https://coast-mask-fixture.invalid';
+  const address=origin+'/data/map/current-arrow-land-mask.json?sha256='+CURRENT_ARROW_LAND_MASK_SHA256;
+  const cached=new Map([[address,new Response('damaged older body')]]);
+  const handlers=new Map(),reads=[],network=[],writes=[];
+  const cache={
+    match:async request=>cached.get(request.url)?.clone(),
+    put:async (request,response)=>{cached.set(request.url,response.clone());},
+  };
+  vm.runInNewContext(worker,{
+    URL,Request,Response,caches:{open:async()=>cache},
+    self:{location:{origin},addEventListener:(name,handler)=>handlers.set(name,handler)},
+    fetch:async request=>{
+      network.push({url:request.url,cache:request.cache});
+      return new Response(network.length===1 ? '' : bytes);
+    },
+  });
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async (url,options)=>{
+    reads.push({url:url.href,cache:options.cache,signal:options.signal});
+    const request=new Request(origin+'/data/map/current-arrow-land-mask.json'+url.search,{cache:options.cache});
+    let response;
+    handlers.get('fetch')({request,respondWith(value){response=value;},waitUntil(value){writes.push(value);}});
+    return response;
+  };
+  try {
+    const {loadCurrentArrowLandMask:load}=await import('../js/map/current-arrow-land-mask.js?recovery-fixture');
+    await assert.rejects(load(),/Land mask integrity mismatch/);
+    await Promise.all(writes);
+    assert.equal(network.length,1,'A second damaged body gives one bounded network attempt');
+
+    const pending=load();
+    assert.equal(load(),pending,'Overlapping installers still share the recovery');
+    const repaired=await pending;
+    await Promise.all(writes);
+    assert.equal(repaired.classifyPoint([10.2918063,56.875]),'water');
+    assert.equal(repaired.classifyPoint([10.236022,56.9915695]),'land');
+
+    const {loadCurrentArrowLandMask:loadOnNewPage}=await import('../js/map/current-arrow-land-mask.js?recovery-fixture-new-page');
+    assert.equal((await loadOnNewPage()).classifyPoint([10.2918063,56.875]),'water');
+    assert.deepEqual(network,[{url:address,cache:'reload'},{url:address,cache:'reload'}]);
+    assert.deepEqual(reads.map(read=>read.cache),['force-cache','reload','force-cache','reload','force-cache']);
+    assert.ok(reads.every(read=>read.url===reads[0].url));
+    assert.equal(reads[0].signal,reads[1].signal);
+    assert.equal(reads[2].signal,reads[3].signal);
+    assert.notEqual(reads[0].signal,reads[2].signal);
+    assert.equal(writes.length,2,'The worker keeps the event alive while replacing the exact cache entry');
+    assert.equal(cached.size,1,'Recovery does not create another copy under a different key');
+  } finally {globalThis.fetch=originalFetch;}
+  console.log('OK: corrupt coast cache, one same-URL reload per shared deadline, and warm recovery through the real worker.');
+}
