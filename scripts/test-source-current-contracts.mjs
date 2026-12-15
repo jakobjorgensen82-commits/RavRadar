@@ -430,9 +430,11 @@ function assertPlannerAndSharingPlanScope({baselineCommit,baselineTree,rewriteTr
     'node scripts/test-release-contract-metadata.mjs'];
   const tripAudit=['scripts/audit-cloudflare-trip-storage.mjs','scripts/test-hybrid-trip-storage-4.0.287.mjs'];
   const auditCommand='node scripts/test-hybrid-trip-storage-4.0.287.mjs';
+  const styles='style.css';
+  const styleChecks=['node --test scripts/test-map-tile-seams-4.0.305.mjs scripts/test-public-nonblocking-forecast-4.0.83.mjs'];
   const narrow=sourceControlCommandsForChangedInputs(controls.map(modified)),results=[];
   assert.deepEqual(CURRENT_CONTRACT_COMMANDS.sharing,sharing);
-  const tree=rewriteTree(baselineTree,[...pages,...release,...tripAudit,'scripts/validate-release-version.mjs']
+  const tree=rewriteTree(baselineTree,[...pages,...release,...tripAudit,'scripts/validate-release-version.mjs',styles]
     .map(file=>[file,fixtureControlBytes(file)]));
   const prior=makeCommit(tree,[baselineCommit],'synthetic existing Pages controller and current controls');
   const before=file=>git(root,['cat-file','blob',prior+':'+file]);
@@ -451,6 +453,12 @@ function assertPlannerAndSharingPlanScope({baselineCommit,baselineTree,rewriteTr
     const all=select('planner-and-all-Pages-owners',[...controls,...pages]);positive(all);
     assert.deepEqual(all.areas.sourceControls.commands,narrow);assert.deepEqual(all.areas.sharing.commands,sharing);
     assert.deepEqual(all.commands,[...new Set([...CURRENT_CONTRACT_COMMANDS.core,...narrow,...sharing])]);
+    const styling=select('public-stylesheet-only',[styles]);
+    assert.equal(styling.selection,'CURRENT_CONTRACTS',JSON.stringify(styling));
+    assert.deepEqual(styling.areas.publicStyles.changedPaths,[styles]);
+    assert.deepEqual(styling.commands,[...CURRENT_CONTRACT_COMMANDS.core,...styleChecks]);
+    assert.deepEqual(styling.protectedInputs,{postgresUnchanged:true,CUnchanged:true,IUnchanged:true,TUnchanged:true});
+    assert.deepEqual(sourceCommandsForChangedPaths([styles]),styleChecks);
     const monitoring=select('D1-capacity-monitor',tripAudit);positive(monitoring);
     assert.deepEqual(monitoring.areas.tripStorageAudit.changedPaths,tripAudit);
     assert.deepEqual(monitoring.commands,[...CURRENT_CONTRACT_COMMANDS.core,auditCommand]);
