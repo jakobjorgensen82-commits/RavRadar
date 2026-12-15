@@ -2928,8 +2928,8 @@ jobs:
         id: dmi-raw-save-intent
         if: >-
           !cancelled() && inputs.enforce_raw_cache_rotation == true &&
-          steps.dmi-bulk.outcome == 'success' && steps.dmi-producer-closure.outcome == 'success' &&
-          steps.dmi-raw-upload-admission.outcome == 'success' &&
+          (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') &&
+          steps.dmi-producer-closure.outcome == 'success' && steps.dmi-raw-upload-admission.outcome == 'success' &&
           steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes != ''
         continue-on-error: true
         timeout-minutes: 2
@@ -2991,8 +2991,8 @@ jobs:
       - name: Measure the closed DMI RAW retry input
         id: dmi-raw-retry-intent
         if: >-
-          !cancelled() && steps.dmi-bulk.outcome == 'success' && steps.dmi-producer-closure.outcome == 'success' &&
-          steps.dmi-raw-upload-readmission.outcome == 'success' &&
+          !cancelled() && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure') &&
+          steps.dmi-producer-closure.outcome == 'success' && steps.dmi-raw-upload-readmission.outcome == 'success' &&
           steps.dmi-raw-upload-readmission.outputs.raw_upload_budget_bytes != ''
         continue-on-error: true
         timeout-minutes: 2

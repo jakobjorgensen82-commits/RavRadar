@@ -368,6 +368,8 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
 test('normal DMI save uses its measured allowance and must actually finalize before fresh weather', () => {
   const admission = step(actualNormalWorkflow, 'Measure room for the next DMI RAW cache');
   const save = step(actualNormalWorkflow, 'Save progressed DMI GRIB download cache');
+  const intent = step(actualNormalWorkflow, 'Measure the closed DMI RAW save input');
+  const retryIntent = step(actualNormalWorkflow, 'Measure the closed DMI RAW retry input');
   const readmission = step(actualNormalWorkflow, 'Remeasure RAW capacity after a proven local refusal');
   const retrySave = step(actualNormalWorkflow, 'Save the same DMI RAW cache once after capacity recovers');
   const finalization = step(actualNormalWorkflow, 'Require finalized RAW storage before using newly acquired DMI data');
@@ -386,7 +388,7 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
     return Boolean(runInNewContext(expression, context));
   };
   const makeContext = ({ rotating, managed = rotating, closed = 'success',
-    measured = 'success', budget = '3000000000',
+    measured = 'success', budget = '3000000000', dmiOutcome = 'success',
     writer = 'success', completed = false, saved = '', saveOutcome = 'success',
     capacitySkipped = '', retryPair = '', retryBudget = '', retrySaved = '', isCancelled = false } = {}) => ({
     inputs: { enforce_raw_cache_rotation: rotating, completed_private_runtime: completed },
@@ -395,7 +397,7 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
     steps: {
       'ordinary-provider-progress': { outputs: { enabled: managed ? 'true' : 'false' } },
       preflight: { outputs: { should_run: 'true' } },
-      'dmi-bulk': { outcome: 'success' },
+      'dmi-bulk': { outcome: dmiOutcome },
       'dmi-producer-closure': { outcome: closed },
       'dmi-progress-write-authority': { outcome: writer },
       'dmi-cache-api-prepare': { outcome: 'success', outputs: { distribution_ready: 'true' } },
@@ -405,6 +407,18 @@ test('normal DMI save uses its measured allowance and must actually finalize bef
       'dmi-raw-save-retry': { outputs: { saved: retrySaved } },
     },
   });
+  for (const dmiOutcome of ['success','failure']) {
+    const closedRaw = { rotating: true, dmiOutcome, retryBudget: '3000000000' };
+    assert.equal(enabled(intent, makeContext(closedRaw)), true, 'A closed and admitted partial cache needs the same proof');
+    assert.equal(enabled(retryIntent, makeContext(closedRaw)), true);
+    for (const denied of [{ closed: 'failure' }, { isCancelled: true }, { dmiOutcome: 'skipped' }, { dmiOutcome: 'cancelled' }]) {
+      assert.equal(enabled(intent, makeContext({ ...closedRaw, ...denied })), false);
+      assert.equal(enabled(retryIntent, makeContext({ ...closedRaw, ...denied })), false);
+    }
+    assert.equal(enabled(intent, makeContext({ ...closedRaw, measured: 'failure' })), false);
+    assert.equal(enabled(intent, makeContext({ ...closedRaw, budget: '' })), false);
+    assert.equal(enabled(retryIntent, makeContext({ ...closedRaw, retryBudget: '' })), false);
+  }
   for (const rotating of [true, false]) {
     const allowed = makeContext({ rotating });
     assert.equal(enabled(admission, allowed), true);
