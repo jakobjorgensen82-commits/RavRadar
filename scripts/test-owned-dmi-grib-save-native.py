@@ -4,7 +4,7 @@ The original process cases use an explicitly synthetic @actions/cache package.
 The additional SDK cases use the installed, locked official 6.1.0 distribution
 unchanged: only its HTTP service is a test-owned loopback protocol fixture.
 Product sources and the claim module are copied byte-for-byte into an own
-temporary checkout. There is no hosted cache or real credential. Only the
+temporary checkout. The SDK fixture reaches only loopback using test credentials. Only the
 terminal lease cases preload a delay in the actual claim file operation in a
 separate fixture-owned systemd service. The staged SDK cases use the actual
 action and its systemd controller. CI must supply an actual Node24 executable with
@@ -13,13 +13,15 @@ The distribution cases run the actual runtime npm against only the fixed own
 offline cache; a missing warm cache is a prerequisite failure, never a skip.
 The owner-SIGKILL case covers action-process loss only, not runner destruction.
 The staged cipher case proves local sealing, SDK transport and normal restore.
-None proves hosted durability, full runner loss or all-writer exclusion.
+The scratch workflow transfers one read-back synthetic v2 cipher between hosted
+runners. Neither path tests random loss of a production runner or all writers.
 """
 from __future__ import annotations
 
 import argparse
 import ctypes
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,7 +44,14 @@ COHORT = Path('scripts/run-owned-dmi-grib-save.py')
 CONTROLLER = Path('scripts/run-ordinary-provider-cgroup.py')
 CLAIM_MODULE = Path('scripts/lib/weather-acquisition-writer.mjs')
 CLAIM = Path('.cache/weather-acquisition-writer.claim')
+CROSS_RUNNER_DIRECTORY = 'ravradar-cross-runner-proof'
+CROSS_RUNNER_CIPHER = 'weather-progress-v2.synthetic.encrypted'
+CROSS_RUNNER_MANIFEST = 'manifest.json'
+CROSS_RUNNER_MAX_BYTES = 64 * 1024
+STAGED_FIXTURE_REPOSITORY = 'owner/stage-fixture'
+CONTROLLED_FIXTURE_MASTER = 'isolated-terminal-chain-fixture-secret-only'
 NODE24 = None
+NODE22 = None
 BODY_SECONDS = 8.0  # Own fixture observer, not a new product deadline.
 CLEANUP_SECONDS = 3.0
 TERMINAL_NEAR_EXPIRY_MS = 25_000
@@ -436,6 +445,115 @@ def runtime_environment():
             if key in {'PATH', 'LD_LIBRARY_PATH', 'LIBRARY_PATH', 'LANG', 'LC_ALL', 'LC_CTYPE'}}
 
 
+def cross_runner_context(directory):
+    if (os.environ.get('GITHUB_ACTIONS'), os.environ.get('RUNNER_ENVIRONMENT'), os.environ.get('ImageOS')) != (
+            'true', 'github-hosted', 'ubuntu24'):
+        raise RuntimeError('CROSS_RUNNER_HOSTED_UBUNTU_REQUIRED')
+    temp = Path(os.environ.get('RUNNER_TEMP', ''))
+    if not temp.is_absolute() or temp.resolve(strict=True) != temp or directory != temp / CROSS_RUNNER_DIRECTORY:
+        raise RuntimeError('CROSS_RUNNER_FIXTURE_DIRECTORY_INVALID')
+    run = os.environ.get('GITHUB_RUN_ID', '')
+    attempt = os.environ.get('GITHUB_RUN_ATTEMPT', '')
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
+    head = subprocess.run(['git', 'rev-parse', 'HEAD^{commit}'], cwd=ROOT, env=runtime_environment(),
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True).stdout.decode('ascii').strip()
+    if not (re.fullmatch(r'[1-9][0-9]{0,18}', run) and re.fullmatch(r'[1-9][0-9]{0,9}', attempt)
+            and re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', boot)
+            and re.fullmatch(r'[0-9a-f]{40}', head)):
+        raise RuntimeError('CROSS_RUNNER_IDENTITY_INVALID')
+    return {'runId': run, 'runAttempt': attempt, 'sourceHead': head,
+            'bootSha256': hashlib.sha256(f'{run}:{boot}'.encode('ascii')).hexdigest()}
+
+
+def cross_runner_manifest(cipher, identity):
+    magic = b'RR-WEATHER-PRIVATE-PROGRESS-2\n'
+    if not (cipher.startswith(magic) and len(magic) + 34 < len(cipher) <= CROSS_RUNNER_MAX_BYTES):
+        raise RuntimeError('CROSS_RUNNER_SYNTHETIC_CIPHER_INVALID')
+    value = {'kind': 'RAVRADAR_CONTROLLED_TERMINAL_PROGRESS_FIXTURE', 'schemaVersion': 1,
+             'snapshotVersion': 2, 'productionAuthority': False, 'sdkLoopbackFinalizeVerified': True,
+             'cipherBytes': len(cipher), 'cipherSha256': hashlib.sha256(cipher).hexdigest(), **identity}
+    return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+
+
+def export_cross_runner_fixture(directory, cipher, identity):
+    manifest = cross_runner_manifest(cipher, identity)
+    directory.mkdir(mode=0o700)
+    for name, payload in ((CROSS_RUNNER_CIPHER, cipher), (CROSS_RUNNER_MANIFEST, manifest)):
+        with (directory / name).open('xb') as output:
+            output.write(payload)
+
+
+def read_cross_runner_fixture(directory, identity):
+    if not stat.S_ISDIR(directory.lstat().st_mode) or {member.name for member in directory.iterdir()} != {
+            CROSS_RUNNER_MANIFEST, CROSS_RUNNER_CIPHER}:
+        raise RuntimeError('CROSS_RUNNER_FIXTURE_MEMBERS_INVALID')
+
+    def bounded_member(name, maximum):
+        member = directory / name
+        file_info = member.lstat()
+        if not stat.S_ISREG(file_info.st_mode) or file_info.st_nlink != 1 or file_info.st_size > maximum:
+            raise RuntimeError('CROSS_RUNNER_FIXTURE_MEMBER_INVALID')
+        with member.open('rb') as stream:
+            actual_info = os.fstat(stream.fileno())
+            data = stream.read(maximum + 1)
+        if not os.path.samestat(file_info, actual_info) or len(data) != file_info.st_size:
+            raise RuntimeError('CROSS_RUNNER_FIXTURE_MEMBER_CHANGED')
+        return data
+
+    manifest = bounded_member(CROSS_RUNNER_MANIFEST, 1024)
+    cipher = bounded_member(CROSS_RUNNER_CIPHER, CROSS_RUNNER_MAX_BYTES)
+    producer_boot = json.loads(manifest)['bootSha256']
+    if not re.fullmatch(r'[0-9a-f]{64}', producer_boot) or producer_boot == identity['bootSha256']:
+        raise RuntimeError('CROSS_RUNNER_DIFFERENT_BOOT_REQUIRED')
+    if manifest != cross_runner_manifest(cipher, {**identity, 'bootSha256': producer_boot}):
+        raise RuntimeError('CROSS_RUNNER_FIXTURE_MANIFEST_MISMATCH')
+    return cipher
+
+
+def verify_cross_runner_restore(directory, identity):
+    cipher = read_cross_runner_fixture(directory, identity)
+    with tempfile.TemporaryDirectory(prefix='rr-cross-runner-v2-', dir=directory.parent) as temp:
+        environment = runtime_environment()
+        environment.update(RUNNER_TEMP=temp, GITHUB_REPOSITORY=STAGED_FIXTURE_REPOSITORY,
+                           WEATHER_PROGRESS_MASTER_SECRET=CONTROLLED_FIXTURE_MASTER, PYTHONDONTWRITEBYTECODE='1')
+        script = ROOT / 'scripts/weather-component-progress-cache.mjs'
+        for matching in (True, False):
+            root = Path(temp) / ('matching' if matching else 'different')
+            conditions = root / 'data/live/conditions.json'
+            conditions.parent.mkdir(parents=True)
+            original = b'{"fixture":true}\n' if matching else b'{"fixture":false}\n'
+            conditions.write_bytes(original)
+            snapshot = root / '.cache/weather-private-progress.encrypted'
+            snapshot.parent.mkdir()
+            snapshot.write_bytes(cipher)
+            base = root / 'base.json'
+
+            def invoke(mode, *args):
+                report = root / f'{mode}.json'
+                subprocess.run([str(NODE22), str(script), mode, '--root', str(root), '--base', str(base),
+                                '--report', str(report), *args], cwd=root, env=environment,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True)
+                return json.loads(report.read_bytes())
+
+            captured = invoke('capture-base', '--protected-bundle-sha256', 'a' * 64)
+            if captured.get('captured') is not True:
+                raise RuntimeError('CROSS_RUNNER_FIXTURE_BASE_CAPTURE_FAILED')
+            result = invoke('restore', '--snapshot-version', '2')
+            expected = ('RESTORED', 'ENCRYPTED_PROGRESS_RESTORED') if matching else ('CACHE_MISS', 'BASELINE_MISMATCH')
+            if ((result.get('status'), result.get('code')) != expected or result.get('restored') is not matching
+                    or any(result.get(flag) is not False for flag in (
+                        'productionAuthority', 'privatePayloadIncluded', 'requiresProtectedRestore'))
+                    or conditions.read_bytes() != original or snapshot.read_bytes() != cipher):
+                raise RuntimeError('CROSS_RUNNER_FIXTURE_RESTORE_RESULT_UNPROVED')
+            cursor = root / '.cache/weather-component-fallback-cursor.json'
+            if matching:
+                if cursor.read_bytes() != b'{"staged":true}':
+                    raise RuntimeError('CROSS_RUNNER_FIXTURE_RESTORED_BYTES_MISMATCH')
+            elif os.path.lexists(cursor):
+                raise RuntimeError('CROSS_RUNNER_FIXTURE_WRONG_BASE_CHANGED_WORKSPACE')
+    return cipher
+
+
 def fixture_control_environment():
     uid = os.geteuid()
     bus = Path(f'/run/user/{uid}/bus')
@@ -744,6 +862,68 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
     def test_official_sdk_staged_cipher_restores_in_normal_workspace(self):
         self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True, snapshot_version=3)
 
+    def controlled_terminal_chain_evidence(self):
+        return self.official_chain(finalize_ok=True, ciphertext=True, staged_roundtrip=True,
+                                   controlled_terminal_chain=True)
+
+    def seal_after_fixture_provider_failure(self, root, restored, environment, source_base, restore_base):
+        progress = Path('scripts/weather-component-progress-cache.mjs')
+        shutil.copyfile(ROOT / progress, root / progress)
+        shutil.copyfile(ROOT / 'scripts/lib/weather_acquisition_writer.py',
+                        root / 'scripts/lib/weather_acquisition_writer.py')
+        for dependency in ('check-production-target-freshness.mjs', 'lib/dmi-bulk-storage.mjs',
+                           'lib/copernicus-offline-environment.mjs', 'lib/private-weather-component-pack.mjs',
+                           'lib/private-weather-component-inventory.mjs', 'lib/private-weather-progress-files.mjs',
+                           'lib/build-operational-weather-progress-pack.mjs', 'lib/compact-weather-progress-pack.mjs',
+                           'lib/verified-protected-progress-components.mjs'):
+            relative = Path('scripts') / dependency
+            (root / relative).symlink_to(ROOT / relative)
+
+        runner_temp = Path(environment['RUNNER_TEMP'])
+        commands = runner_temp / '_runner_file_commands'
+        commands.mkdir()
+        environment['PATH'] = str(NODE22.parent) + os.pathsep + environment['PATH']
+        environment.pop('WEATHER_PROGRESS_ENCRYPTION_KEY')
+        environment['WEATHER_PROGRESS_MASTER_SECRET'] = CONTROLLED_FIXTURE_MASTER
+        for workspace, base in ((root, source_base), (restored, restore_base)):
+            conditions = workspace / 'data/live/conditions.json'
+            conditions.parent.mkdir(parents=True)
+            conditions.write_bytes(b'{"fixture":true}\n')
+            report = base.with_suffix('.capture.json')
+            subprocess.run([str(NODE22), str(root / progress), 'capture-base', '--root', str(workspace),
+                '--base', str(base), '--report', str(report), '--protected-bundle-sha256', 'a' * 64],
+                cwd=root, env=environment, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=5)
+            self.assertTrue(json.loads(report.read_bytes())['captured'])
+
+        provider = root / 'scripts/fill-open-meteo-current-fallback.py'
+        provider.write_text(
+            "from pathlib import Path\n"
+            "Path('.cache/weather-component-fallback-cursor.json').write_bytes(b'{\"staged\":true}')\n"
+            "raise SystemExit(2)\n", encoding='ascii')
+
+        def run_controller(operation, arguments):
+            output = commands / f'set_output_fixture_{operation}'
+            output.touch()
+            result = subprocess.run([sys.executable, '-B', str(root / CONTROLLER), operation, *arguments],
+                cwd=root, env={**environment, 'GITHUB_OUTPUT': str(output)},
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+            self.assertIn('WEATHER_PROVIDER_CGROUP_CLOSED', result.stdout)
+            self.assertFalse((root / CLAIM).exists())
+            lines = output.read_text('ascii').splitlines()
+            self.assertEqual(len(lines), 1, result.stdout)
+            line, = lines
+            return result.returncode, line
+
+        failed, closure = run_controller('open-meteo', ['--', '--at', 'fixture',
+            '--dmi', '.cache/dmi-candidate-progress.json', '--timeout-seconds', '30',
+            '--runtime-seconds', '900', '--critical-only'])
+        self.assertEqual((failed, closure), (2, 'open_meteo_producer_closed=true'))
+        result, receipt = run_controller('terminal-progress-seal', ['240', '--'])
+        self.assertEqual(result, 0)
+        key, value = receipt.split('=', 1)
+        self.assertEqual(key, 'terminal_cipher_handoff')
+        return value
+
     def test_terminal_lease_wait_exits_before_or_after_claim_removal(self):
         for lease_wait in ('acquire', 'release', 'after-unlink'):
             with self.subTest(lease_wait=lease_wait):
@@ -773,8 +953,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
 
     def official_chain(self, *, finalize_ok, ciphertext=False, archive_limit=None,
                        archive_refusal=None, archive_capacity_skipped=False, staged_roundtrip=False,
-                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2):
-        import hashlib
+                       staged_hold_cohort=False, lease_wait=None, snapshot_version=2,
+                       controlled_terminal_chain=False):
         import random
         import resource
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -786,6 +966,8 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         self.assertIn(snapshot_version, (2, 3))
         self.assertTrue(snapshot_version == 2 or staged_roundtrip)
         self.assertFalse(staged_hold_cohort and (not staged_roundtrip or finalize_ok))
+        if controlled_terminal_chain:
+            self.assertTrue(staged_roundtrip and finalize_ok and snapshot_version == 2 and lease_wait is None)
         if lease_wait is not None:
             self.assertIn(lease_wait, ('acquire', 'release', 'after-unlink'))
             self.assertTrue(staged_roundtrip and finalize_ok and not staged_hold_cohort)
@@ -804,7 +986,11 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         self.assertEqual(libc.prctl(37, ctypes.addressof(previous), 0, 0, 0), 0)
         self.assertEqual(libc.prctl(36, 1, 0, 0, 0), 0)
         temp_parent = Path(tempfile.gettempdir()).resolve()
-        root = Path(tempfile.mkdtemp(prefix='rr-owned-sdk-save-', dir=temp_parent)).resolve()
+        fixture_root = Path(tempfile.mkdtemp(prefix='rr-owned-sdk-save-', dir=temp_parent)).resolve()
+        root = fixture_root / 'workspace' if controlled_terminal_chain else fixture_root
+        if controlled_terminal_chain:
+            root.mkdir()
+        sdk_temp = fixture_root / 'sdk-temp'
         parent = server = downloader = None
         fds, observed, logs, calls = {}, {}, [], []
         fixture_unit = None
@@ -826,7 +1012,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
         # authenticated SAVE, GCM result or proof of the upstream seal caller.
         own_cipher = b'own opaque synthetic encrypted-progress transport bytes\\n'
         staged_cipher = None
-        stage_root = root / 'sdk-temp' / 'ravradar-terminal-weather-progress-17-1'
+        stage_root = sdk_temp / 'ravradar-terminal-weather-progress-17-1'
         restore_root = root / 'normal-restore-workspace'
         cipher_identity = None
         stage_identity = None
@@ -871,7 +1057,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                      if arg.startswith(b'--unit='))
             case.assertRegex(unit, r'^rr-weather-provider-[a-z0-9_]{8}\.service$')
             if lease_wait is None:
-                scope = root / 'sdk-temp' / unit.removesuffix('.service')
+                scope = sdk_temp / unit.removesuffix('.service')
                 case.assertEqual(scope.resolve(strict=True), scope)
                 case.assertEqual(stat.S_IMODE(scope.stat().st_mode), 0o700)
             else:
@@ -1203,7 +1389,10 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 self.reply(201)
 
         signal.signal(signal.SIGALRM, deadline)
-        signal.setitimer(signal.ITIMER_REAL, TERMINAL_SDK_OBSERVER_SECONDS if staged_roundtrip else BODY_SECONDS)
+        observer_seconds = TERMINAL_SDK_OBSERVER_SECONDS if staged_roundtrip else BODY_SECONDS
+        if controlled_terminal_chain:
+            observer_seconds += 30  # Also observe the isolated producer and the real seal.
+        signal.setitimer(signal.ITIMER_REAL, observer_seconds)
         try:
             sources = (ENTRY, COHORT, CLAIM_MODULE, ENTRY.parent / 'package.json',
                        ENTRY.parent / 'package-lock.json')
@@ -1237,7 +1426,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 (root / cipher_path).write_bytes(own_cipher)
                 value = (root / cipher_path).lstat()
                 cipher_identity = (value.st_dev, value.st_ino)
-            (root / 'sdk-temp').mkdir()
+            sdk_temp.mkdir()
             output = root / 'action-output'
             output.write_bytes(b'')
             server = Transport(('127.0.0.1', 0), Handler)
@@ -1249,7 +1438,7 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 'GITHUB_REF': 'refs/heads/main', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
                 'GITHUB_RUN_ID': '17', 'GITHUB_RUN_ATTEMPT': '1', 'RUNNER_OS': 'Linux',
                 'GITHUB_SERVER_URL': 'https://github.com', 'ACTIONS_CACHE_SERVICE_V2': '1',
-                'GITHUB_WORKSPACE': str(root), 'RUNNER_TEMP': str(root / 'sdk-temp'),
+                'GITHUB_WORKSPACE': str(root), 'RUNNER_TEMP': str(sdk_temp),
                 'ACTIONS_RESULTS_URL': f'http://127.0.0.1:{server.server_port}',
                 'ACTIONS_RUNTIME_TOKEN': 'own-synthetic-token', 'GITHUB_OUTPUT': str(output)})
             for name in ('stdout', 'stderr'):
@@ -1268,10 +1457,11 @@ class OwnedRawSaveOfficialSdkNative(unittest.TestCase):
                 seal_environment = runtime_environment()
                 seal_environment.update({
                     'RUNNER_TEMP': environment['RUNNER_TEMP'], 'GITHUB_RUN_ID': '17', 'GITHUB_RUN_ATTEMPT': '1',
-                    'GITHUB_REPOSITORY': 'owner/stage-fixture',
+                    'GITHUB_REPOSITORY': STAGED_FIXTURE_REPOSITORY,
                     'WEATHER_PROGRESS_ENCRYPTION_KEY': 'Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M=',
                 })
-                seal_base = root / 'stage-source-base.json'
+                seal_base = (Path(seal_environment['RUNNER_TEMP']) / 'weather-progress-base.json'
+                             if controlled_terminal_chain else root / 'stage-source-base.json')
                 restore_base = root / 'stage-restore-base.json'
                 stage_program = r'''
 import assert from 'node:assert/strict';
@@ -1302,34 +1492,49 @@ assert.equal(result.saved, false);
 assert.equal(result.productionAuthority, false);
 console.log(result.sha256);
 '''
-                started = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
-                boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
-                sealed = subprocess.run([str(NODE24), '--input-type=module', '-e', stage_program,
-                    str(source_root), str(progress_script), str(restore_root), str(seal_base), str(restore_base),
-                    str(snapshot_version), key], cwd=root, env=seal_environment, stdin=subprocess.DEVNULL, capture_output=True,
-                    timeout=2.0, check=True)
+                if controlled_terminal_chain:
+                    seal_environment.update({name: environment[name] for name in ('RUNNER_ENVIRONMENT', 'ImageOS')})
+                    handoff_json = self.seal_after_fixture_provider_failure(root, restore_root, seal_environment,
+                                                                         seal_base, restore_base)
+                    environment['RAVRADAR_TERMINAL_CIPHER_HANDOFF'] = handoff_json
+                    actual_handoff = json.loads(handoff_json)
+                    started = actual_handoff['startedAt']
+                    terminal_deadline = actual_handoff['deadline']
+                    self.assertEqual(terminal_deadline - started, 240_000)
+                    self.assertNotIn('snapshotVersion', actual_handoff)
+                else:
+                    started = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
+                    boot = Path('/proc/sys/kernel/random/boot_id').read_text('ascii').strip()
+                    sealed = subprocess.run([str(NODE24), '--input-type=module', '-e', stage_program,
+                        str(source_root), str(progress_script), str(restore_root), str(seal_base), str(restore_base),
+                        str(snapshot_version), key], cwd=root, env=seal_environment, stdin=subprocess.DEVNULL,
+                        capture_output=True, timeout=2.0, check=True)
                 staged_cipher = (stage_root / cipher_path).read_bytes()
                 digest = hashlib.sha256(staged_cipher).hexdigest()
-                self.assertEqual(sealed.stdout.decode('ascii').strip(), digest)
-                self.assertEqual(sealed.stderr, b'')
                 member_stat, root_stat, cache_stat = [(stage_root / leaf).lstat()
                     for leaf in (cipher_path, '.', '.cache')]
                 stage_identity = (member_stat.st_dev, member_stat.st_ino)
-                if not finalize_ok:
-                    # This fixture represents a seal following earlier elapsed
-                    # work. No clock or production deadline is substituted.
-                    started -= 240_000 - TERMINAL_NEAR_EXPIRY_MS
-                terminal_deadline = started + 240_000
-                environment['RAVRADAR_TERMINAL_CIPHER_HANDOFF'] = json.dumps({
-                    'schemaVersion': 1, 'runId': '17', 'runAttempt': '1', 'bootId': boot,
-                    'startedAt': started, 'deadline': terminal_deadline,
-                    'bytes': len(staged_cipher), 'sha256': digest,
-                    'device': str(member_stat.st_dev), 'inode': str(member_stat.st_ino),
-                    'mtimeNs': str(member_stat.st_mtime_ns), 'ctimeNs': str(member_stat.st_ctime_ns),
-                    'stageDevice': str(root_stat.st_dev), 'stageInode': str(root_stat.st_ino),
-                    'cacheDevice': str(cache_stat.st_dev), 'cacheInode': str(cache_stat.st_ino),
-                    **({'snapshotVersion': 3} if snapshot_version == 3 else {}),
-                })
+                if controlled_terminal_chain:
+                    self.assertEqual(actual_handoff['sha256'], digest)
+                    self.assertEqual(actual_handoff['bytes'], len(staged_cipher))
+                else:
+                    self.assertEqual(sealed.stdout.decode('ascii').strip(), digest)
+                    self.assertEqual(sealed.stderr, b'')
+                    if not finalize_ok:
+                        # The fixture represents a seal following elapsed work.
+                        # The real kernel clock and deadline still apply.
+                        started -= 240_000 - TERMINAL_NEAR_EXPIRY_MS
+                    terminal_deadline = started + 240_000
+                    environment['RAVRADAR_TERMINAL_CIPHER_HANDOFF'] = json.dumps({
+                        'schemaVersion': 1, 'runId': '17', 'runAttempt': '1', 'bootId': boot,
+                        'startedAt': started, 'deadline': terminal_deadline,
+                        'bytes': len(staged_cipher), 'sha256': digest,
+                        'device': str(member_stat.st_dev), 'inode': str(member_stat.st_ino),
+                        'mtimeNs': str(member_stat.st_mtime_ns), 'ctimeNs': str(member_stat.st_ctime_ns),
+                        'stageDevice': str(root_stat.st_dev), 'stageInode': str(root_stat.st_ino),
+                        'cacheDevice': str(cache_stat.st_dev), 'cacheInode': str(cache_stat.st_ino),
+                        **({'snapshotVersion': 3} if snapshot_version == 3 else {}),
+                    })
             action_command = [str(NODE24), str(root / ENTRY)]
             if lease_wait is not None:
                 lease_marker = root / 'lease-waiting'
@@ -1389,7 +1594,7 @@ console.log(result.sha256);
                 self.assertEqual(diagnostics, b'' if archive_capacity_skipped else (
                     b'DMI_RAW_SAVE_REFUSED\nDMI_RAW_SAVE_DIAGNOSTIC ' + archive_refusal))
                 self.assertFalse((root / CLAIM).exists())
-                self.assertFalse(any((root / 'sdk-temp').glob('rr-dmi-raw-archive-*')))
+                self.assertFalse(any(sdk_temp.glob('rr-dmi-raw-archive-*')))
                 self.assertEqual(raw.read_bytes(), own_raw)
                 no_children()
                 return
@@ -1432,6 +1637,8 @@ console.log(result.sha256);
             if staged_roundtrip:
                 self.assertEqual(parent.wait(timeout=8.0), 0 if finalize_ok else 1,
                                  small(root / 'stderr').decode('utf-8'))
+                if controlled_terminal_chain:
+                    self.assertLess(time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000, terminal_deadline)
                 for role, fd in fds.items():
                     self.assertTrue(exited(fd), f'{role} actual exit required')
                 assert_managed_closed()
@@ -1474,18 +1681,28 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                         raise server_failure[0]
                 self.assertEqual(downloader.wait(timeout=2.0), 0, small(root / 'stderr').decode('utf-8'))
                 self.assertEqual(calls, ['create', 'put', 'finalize', 'lookup', 'download'])
-                self.assertEqual((restore_root / cipher_path).read_bytes(), staged_cipher)
+                finalized_cipher = (restore_root / cipher_path).read_bytes()
+                self.assertEqual(finalized_cipher, staged_cipher)
                 self.assertEqual((stage_root / cipher_path).read_bytes(), staged_cipher)
                 report = root / 'stage-restore-report.json'
                 restore_arguments = ['--snapshot-version', '3', '--snapshot-key', key] if snapshot_version == 3 else []
-                restored = subprocess.run([str(NODE24), str(progress_script), 'restore', '--root', str(restore_root),
+                restore_node = NODE22 if controlled_terminal_chain else NODE24
+                restored = subprocess.run([str(restore_node), str(progress_script), 'restore', '--root', str(restore_root),
                     '--base', str(restore_base), '--report', str(report), *restore_arguments],
                     cwd=root, env=seal_environment,
                     stdin=subprocess.DEVNULL, capture_output=True, timeout=2.0, check=True)
                 self.assertEqual(restored.stderr, b'')
-                self.assertTrue(json.loads(report.read_bytes())['restored'])
+                restore_proof = json.loads(report.read_bytes())
+                self.assertTrue(restore_proof['restored'])
                 self.assertEqual((restore_root / '.cache/weather-component-fallback-cursor.json').read_bytes(),
                                  b'{"staged":true}')
+                if controlled_terminal_chain:
+                    self.assertEqual(restore_proof['code'], 'ENCRYPTED_PROGRESS_RESTORED')
+                    for flag in ('productionAuthority', 'privatePayloadIncluded', 'requiresProtectedRestore'):
+                        self.assertIs(restore_proof[flag], False)
+                    self.assertEqual((restore_root / 'data/live/conditions.json').read_bytes(), b'{"fixture":true}\n')
+                    self.assertEqual((restore_root / cipher_path).read_bytes(), finalized_cipher)
+                    return finalized_cipher
                 if snapshot_version == 3:
                     candidate = '.cache/dmi-candidate-progress.json'
                     self.assertEqual((restore_root / candidate).read_bytes(), (source_root / candidate).read_bytes())
@@ -1515,8 +1732,8 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                 b'DMI_RAW_SAVE_DIAGNOSTIC stage=API reason=DMI_RAW_SAVE_API_FAILED\n'))
             self.assertEqual(raw.read_bytes(), own_raw)
             self.assertFalse(any(p.name in {'cache.tgz', 'cache.tzst'}
-                                 for p in (root / 'sdk-temp').rglob('*')), 'SDK archive still present')
-            self.assertFalse(any((root / 'sdk-temp').glob('rr-dmi-raw-archive-*')))
+                                 for p in sdk_temp.rglob('*')), 'SDK archive still present')
+            self.assertFalse(any(sdk_temp.glob('rr-dmi-raw-archive-*')))
         finally:
             primary = sys.exc_info()[1]
             signal.setitimer(signal.ITIMER_REAL, CLEANUP_SECONDS)
@@ -1553,10 +1770,10 @@ assert.equal(await restoreCache(['.cache/weather-private-progress.encrypted'], k
                 self.assertEqual(libc.prctl(36, previous.value, 0, 0, 0), 0)
                 if staged_roundtrip and parent is not None:
                     assert_managed_closed()
-                self.assertEqual(root.parent, temp_parent)
-                self.assertTrue(root.name.startswith('rr-owned-sdk-save-'))
-                shutil.rmtree(root)
-                self.assertFalse(root.exists())
+                self.assertEqual(fixture_root.parent, temp_parent)
+                self.assertTrue(fixture_root.name.startswith('rr-owned-sdk-save-'))
+                shutil.rmtree(fixture_root)
+                self.assertFalse(fixture_root.exists())
             except BaseException as cleanup_error:
                 if primary is None:
                     raise
@@ -1873,28 +2090,57 @@ class OwnedRawDistributionNative(unittest.TestCase):
                 signal.signal(signal.SIGALRM, old_alarm)
 
 
+def require_node_runtime(value, major):
+    runtime = Path(value).resolve(strict=True)
+    if runtime.name != 'node' or not runtime.is_file():
+        raise SystemExit(f'EXPLICIT_NODE{major}_EXECUTABLE_REQUIRED')
+    version = subprocess.run([str(runtime), '--version'], env=runtime_environment(),
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+    if not version.stdout.startswith(f'v{major}.'.encode('ascii')) or version.stderr:
+        raise SystemExit(f'ACTUAL_NODE{major}_REQUIRED')
+    return runtime
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--node24-path', required=True,
-                        help='Actual Node24 executable supplied by normal CI setup')
-    parser.add_argument('--official-sdk-only', action='store_true',
-                        help='Only real-SDK raw/cipher loopback cases; default runs all native cases')
-    parser.add_argument('--distribution-only', action='store_true',
-                        help='Only real npm prepare cases; requires the fixed warm offline cache')
-    parser.add_argument('--terminal-deadline-only', action='store_true',
-                        help='Only the held-Finalize deadline case on a genuinely aged Linux boot')
+    parser.add_argument('--node24-path', help='Actual Node24 executable supplied by normal CI setup')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--official-sdk-only', action='store_true',
+                       help='Only real-SDK raw/cipher loopback cases; default runs all native cases')
+    modes.add_argument('--distribution-only', action='store_true',
+                       help='Only real npm prepare cases; requires the fixed warm offline cache')
+    modes.add_argument('--terminal-deadline-only', action='store_true',
+                       help='Only the held-Finalize deadline case on a genuinely aged Linux boot')
+    modes.add_argument('--export-cross-runner-fixture', type=Path,
+                       help='Seal and finalize one synthetic terminal v2 fixture, then export its exact cipher')
+    modes.add_argument('--read-cross-runner-fixture', type=Path,
+                       help='Restore and reject the synthetic terminal v2 fixture on a different hosted boot')
+    parser.add_argument('--node22-path', help='Actual Node22 executable for cross-runner fixture modes')
     args = parser.parse_args()
-    if sum((args.official_sdk_only, args.distribution_only, args.terminal_deadline_only)) > 1:
-        parser.error('Select at most one native class')
+    directory = args.export_cross_runner_fixture or args.read_cross_runner_fixture
+    if bool(directory) != bool(args.node22_path):
+        parser.error('Cross-runner fixture modes require --node22-path')
+    if not args.read_cross_runner_fixture and not args.node24_path:
+        parser.error('The producer and existing native modes require --node24-path')
     if sys.platform != 'linux':
         raise SystemExit('NATIVE_LINUX_REQUIRED; syntax-only on other platforms, never PASS')
-    NODE24 = Path(args.node24_path).resolve(strict=True)
-    if NODE24.name != 'node' or not NODE24.is_file():
-        raise SystemExit('EXPLICIT_NODE24_EXECUTABLE_REQUIRED')
-    version = subprocess.run([str(NODE24), '--version'], env=runtime_environment(),
-        stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
-    if not version.stdout.startswith(b'v24.') or version.stderr:
-        raise SystemExit('ACTUAL_NODE24_REQUIRED; PATH Node22 is not evidence')
+    if args.node24_path:
+        NODE24 = require_node_runtime(args.node24_path, 24)
+    if directory is not None:
+        NODE22 = require_node_runtime(args.node22_path, 22)
+        identity = cross_runner_context(directory)
+        if args.export_cross_runner_fixture:
+            if os.path.lexists(directory):
+                raise SystemExit('CROSS_RUNNER_EXPORT_DIRECTORY_ALREADY_PRESENT')
+            case = OwnedRawSaveOfficialSdkNative('controlled_terminal_chain_evidence')
+            cipher = case.controlled_terminal_chain_evidence()
+            export_cross_runner_fixture(directory, cipher, identity)
+            result = 'CONTROLLED_TERMINAL_V2_FINALIZED_AND_EXPORTED'
+        else:
+            cipher = verify_cross_runner_restore(directory, identity)
+            result = 'CONTROLLED_TERMINAL_V2_DIFFERENT_BOOT_RESTORED_AND_WRONG_BASE_REFUSED'
+        print(f'{result} sha256={hashlib.sha256(cipher).hexdigest()} bytes={len(cipher)}')
+        raise SystemExit(0)
     selected = ['OwnedRawDistributionNative'] if args.distribution_only else (
         ['OwnedRawSaveOfficialSdkNative'] if args.official_sdk_only else (
             ['OwnedRawSaveOfficialSdkNative.terminal_deadline_evidence'] if args.terminal_deadline_only else []))

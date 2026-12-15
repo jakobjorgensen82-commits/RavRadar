@@ -1,0 +1,100 @@
+name: Prove one terminal weather cipher across runners
+
+on:
+  push:
+    branches:
+      - codex/terminal-samme-cipher-to-runners-dec15
+
+# This scratch branch transfers a synthetic fixture only.
+cache-mode: none
+permissions:
+  contents: read
+
+jobs:
+  produce:
+    name: Seal and finalize the controlled v2 fixture
+    cache-mode: write-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install only the locked cache client used by the fixture
+        working-directory: .github/actions/save-owned-dmi-grib
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Retain the actual Node24 cache runtime
+        run: printf 'RAVRADAR_PROOF_NODE24=%s\n' "$(node -p 'process.execPath')" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Stop the synthetic provider and export the finalized cipher
+        id: export
+        run: |
+          set -euo pipefail
+          started=$(python -B -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000)')
+          printf 'started_ms=%s\n' "$started" >> "$GITHUB_OUTPUT"
+          python -B scripts/test-owned-dmi-grib-save-native.py \
+            --node24-path "$RAVRADAR_PROOF_NODE24" --node22-path "$(command -v node)" \
+            --export-cross-runner-fixture "$RUNNER_TEMP/ravradar-cross-runner-proof"
+      - name: Save only the finalized fixture to the scratch cache
+        uses: actions/cache/save@v6
+        with:
+          key: terminal-progress-isolated-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ravradar-cross-runner-proof
+      - name: Confirm the scratch save returned within the terminal window
+        env:
+          PROOF_STARTED_MS: ${{ steps.export.outputs.started_ms }}
+        run: |
+          python -B - <<'PY'
+          import os
+          import time
+          elapsed = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000 - int(os.environ['PROOF_STARTED_MS'])
+          if not 0 <= elapsed < 240_000:
+              raise SystemExit('CONTROLLED_TERMINAL_CACHE_DEADLINE_UNPROVED')
+          print(f'CONTROLLED_TERMINAL_SCRATCH_CACHE_CONFIRMED elapsedMs={elapsed} limitMs=240000')
+          PY
+
+  consume:
+    name: Authenticate the same cipher on a different runner
+    cache-mode: read
+    needs: produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Restore exactly the synthetic checkpoint from the first runner
+        id: restore-proof-cache
+        uses: actions/cache/restore@v6
+        with:
+          key: terminal-progress-isolated-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ravradar-cross-runner-proof
+          fail-on-cache-miss: true
+      - name: Check different boot, matching restore and wrong baseline refusal
+        env:
+          PROOF_CACHE_HIT: ${{ steps.restore-proof-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          test "$PROOF_CACHE_HIT" = true
+          python -B scripts/test-owned-dmi-grib-save-native.py \
+            --node22-path "$(command -v node)" \
+            --read-cross-runner-fixture "$RUNNER_TEMP/ravradar-cross-runner-proof"
