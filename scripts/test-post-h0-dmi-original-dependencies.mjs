@@ -1550,7 +1550,7 @@ test('accepted direct current audit rejects empty, stale, changed grid and chang
 test('accepted direct current audit classifies only the two exact native bitmap bits', async () => {
   const { execFileSync } = await import('node:child_process');
   const source = String.raw`
-import io, runpy, time
+import io, runpy, sys, time
 from types import SimpleNamespace
 
 module = runpy.run_path('scripts/decode-coherent-current-originals.py')
@@ -1605,6 +1605,32 @@ assert probe([u, message('current-v', edition=2, bitmapPresent=0, bitMapIndicato
 assert probe([u, message('current-v', edition=2, bitmapPresent=None, bitMapIndicator=255)])['current-v'] == 'UNRESOLVED'
 assert probe([u, message('current-v', edition=2, bitMapIndicator=0)])['current-v'] == 'PRESENT_VALUE'
 assert bit_status(SimpleNamespace(safe_get=lambda f, key: f[key]), u, 3, None) == 'UNRESOLVED'
+
+if sys.platform == 'linux':
+    from eccodes import (codes_get, codes_get_elements, codes_get_message, codes_get_size,
+        codes_grib_new_from_samples, codes_new_from_message, codes_release, codes_set, codes_set_values)
+    host = SimpleNamespace(safe_get=codes_get, codes_get_elements=codes_get_elements)
+    for edition in ('grib1', 'grib2'):
+        gid = codes_grib_new_from_samples('regular_ll_sfc_' + edition)
+        try:
+            count = codes_get(gid, 'numberOfPoints')
+            assert 2 < count <= 10000
+            codes_set(gid, 'bitmapPresent', 0)
+            codes_set_values(gid, [6] * count)
+            assert bit_status(host, gid, 1, codes_get_size) == 'ABSENT'
+            codes_set(gid, 'missingValue', 9999)
+            codes_set(gid, 'bitmapPresent', 1)
+            values = [6] * count
+            values[1] = 9999
+            codes_set_values(gid, values)
+            read_back = codes_new_from_message(codes_get_message(gid))
+            try:
+                assert bit_status(host, read_back, 0, codes_get_size) == 'PRESENT_VALUE'
+                assert bit_status(host, read_back, 1, codes_get_size) == 'PRESENT_MISSING'
+            finally:
+                codes_release(read_back)
+        finally:
+            codes_release(gid)
 `;
   execFileSync(process.env.PYTHON || 'python', ['-B', '-c', source], { timeout: 10_000 });
 });
