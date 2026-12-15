@@ -385,7 +385,9 @@ const safeCode = new Set(['MODE_INVALID', 'PRIVATE_ROOT_INVALID', 'PRIVATE_PATH_
   'CURRENT_ORIGINAL_NO_CACHED_SELECTION', 'CURRENT_ORIGINAL_SELECTION_REFUSED', 'CURRENT_ORIGINAL_DECODE_REFUSED',
   'CURRENT_ORIGINAL_RAW_MISSING', 'CURRENT_ORIGINAL_CAPTURE_METADATA_MISSING',
   'CURRENT_ORIGINAL_RAW_ASSET_ABSENT', 'CURRENT_ORIGINAL_RAW_REVISION_MISMATCH',
-  'CURRENT_ORIGINAL_RAW_MATCH_AMBIGUOUS']);
+  'CURRENT_ORIGINAL_RAW_MATCH_AMBIGUOUS', 'CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED',
+  'CURRENT_ORIGINAL_OFFICIAL_METADATA_UNAVAILABLE', 'CURRENT_ORIGINAL_OFFICIAL_REVISION_MISMATCH',
+  'CURRENT_ORIGINAL_OFFICIAL_CONTENT_MISMATCH']);
 const safeProgressAuthenticationCodes = new Set(['SIZE_BUDGET_INVALID', 'REPOSITORY_INVALID', 'ROOT_INVALID',
   'BASE_INVALID', 'ENCRYPTION_KEY_UNAVAILABLE', 'ENCRYPTION_KEY_INVALID', 'BASELINE_MISMATCH',
   'PATH_INVALID', 'SYMLINK_REJECTED', 'FILE_INVALID', 'SNAPSHOT_ABSENT', 'SNAPSHOT_INVALID',
@@ -1423,8 +1425,33 @@ export async function prepareSavedAuditProgressBaseline({ privateRoot, workRoot 
   return { repositoryRoot: outputRoot, normalProgressBaselineUsed: true };
 }
 
+async function restoreAcceptedOfficialCurrentOriginal(predecessor, target) {
+  const requests = target.metadata.privateRequests;
+  if (requests.length !== 1 || !requests[0].capture) fail('CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED');
+  const bytes = Buffer.from(JSON.stringify(requests[0].capture) + '\n');
+  if (bytes.length > 4096) fail('CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED');
+  const scratchCache = path.join(predecessor, '.cache');
+  await fs.mkdir(scratchCache, { mode: 0o700 });
+  await fs.writeFile(path.join(scratchCache, 'accepted-current-original-capture.json'), bytes, { flag: 'wx', mode: 0o600 });
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  const receipt = await runLocalReader('python3', ['-I', '-B', '-u',
+    path.join(REPOSITORY, 'scripts/audit-accepted-dmi-original-restore.py'), predecessor, sha256], {
+    cwd: predecessor, maxBuffer: 4096,
+    env: { PATH: process.env.PATH, RUNNER_TEMP: process.env.RUNNER_TEMP, RUNNER_ENVIRONMENT: 'github-hosted',
+      DMI_BULK_MAX_RUNTIME_SECONDS: '120', DMI_BULK_MAX_DOWNLOAD_MB: '32' },
+  }).then(({ stdout, stderr }) => stderr ? null : JSON.parse(stdout)).catch(() => null);
+  if (receipt?.physicalGroupClosed !== true) fail('CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED');
+  if (receipt.code === 'CURRENT_ORIGINAL_OFFICIAL_RESTORE_VERIFIED') return;
+  if (receipt.code === 'DMI_EXACT_ORIGINAL_METADATA_UNAVAILABLE') fail('CURRENT_ORIGINAL_OFFICIAL_METADATA_UNAVAILABLE');
+  if (receipt.code === 'DMI_EXACT_ORIGINAL_REVISION_MISMATCH') fail('CURRENT_ORIGINAL_OFFICIAL_REVISION_MISMATCH');
+  if (['DMI_EXACT_ORIGINAL_CONTENT_MISMATCH', 'DMI_EXACT_ORIGINAL_LENGTH_MISMATCH'].includes(receipt.code)) {
+    fail('CURRENT_ORIGINAL_OFFICIAL_CONTENT_MISMATCH');
+  }
+  fail('CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED');
+}
+
 async function measureAcceptedCurrentOriginal({ source, manifest, conditions, payloadRoot, work,
-  predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot, expectedPartId }) {
+  predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot, expectedPartId, officialOriginal }) {
   const parts = originalParts(conditions);
   const [producer, protectedCheckpoint] = await Promise.all([
     importOld('scripts/ravscore-continuation-checkpoint.mjs'),
@@ -1457,7 +1484,7 @@ async function measureAcceptedCurrentOriginal({ source, manifest, conditions, pa
   if (!file || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) fail('BUNDLE_IDENTITY_MISMATCH');
   const modelPartIds = sourceRunId === undefined ? [] : await readPublishedModelInputParts({
     runId: Number(sourceRunId), head: source.sourceHead, productionReferenceAt: source.productionReferenceAt,
-    expectedPartId,
+    expectedPartId, officialOriginal: officialOriginal === 'true',
   });
   if ((expectedPartId !== undefined && (modelPartIds.length !== 1 || modelPartIds[0] !== expectedPartId))
     || modelPartIds.some(partId => !parts.has(partId))) fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
@@ -1470,7 +1497,7 @@ async function measureAcceptedCurrentOriginal({ source, manifest, conditions, pa
     parts, checkpoint, modelInputParts: modelPartIds.length ? new Set(modelPartIds) : null,
     hasCachedCapture: capture => {
       captureFailure = acceptedCurrentRawCaptureFailure(rawIndex, capture);
-      return captureFailure === null;
+      return captureFailure === null || officialOriginal === 'true' && captureFailure === 'CURRENT_ORIGINAL_RAW_ASSET_ABSENT';
     },
     onCaptureMetadataMissing: () => { captureFailure = acceptedCurrentRawCaptureFailure(rawIndex, null); },
     boundary: { datasetId: source.datasetId, productionReferenceAt: source.productionReferenceAt,
@@ -1478,7 +1505,17 @@ async function measureAcceptedCurrentOriginal({ source, manifest, conditions, pa
       checkpointGenerationSha256: checkpoint.generationSha256 },
   }).catch(() => fail('CURRENT_ORIGINAL_SELECTION_REFUSED'));
   if (!target) fail((expectedPartId === undefined ? null : captureFailure) ?? 'CURRENT_ORIGINAL_NO_CACHED_SELECTION');
-  const proof = await withoutSavedAuditSecrets(() => auditCachedAcceptedDirectCurrent({
+  const officialOriginalRead = officialOriginal === 'true' && captureFailure === 'CURRENT_ORIGINAL_RAW_ASSET_ABSENT';
+  let decode = auditCachedAcceptedDirectCurrent;
+  if (officialOriginalRead) {
+    // Import the unchanged decoder rooted in the already verified producer archive.
+    const archived = await importOld('scripts/lib/audit-accepted-dmi-current-original.mjs')
+      .catch(() => fail('CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED'));
+    decode = archived.auditCachedAcceptedDirectCurrent;
+    if (typeof decode !== 'function') fail('CURRENT_ORIGINAL_OFFICIAL_RESTORE_REFUSED');
+    await withoutSavedAuditSecrets(() => restoreAcceptedOfficialCurrentOriginal(predecessor, target));
+  }
+  const proof = await withoutSavedAuditSecrets(() => decode({
     ...target, pythonExecutable: 'python3', captureMode: COHERENT_DISTINCT_READ_CAPTURE_MODE,
   })).catch(error => {
     const reason = cachedCoherentOriginalFailureCode(error);
@@ -1490,11 +1527,12 @@ async function measureAcceptedCurrentOriginal({ source, manifest, conditions, pa
   });
   if (!same(readback, await clients.request(query))) fail('CURRENT_GENERATION_CHANGED');
   return { proof, remoteCheckpointReadbackVerified: true, rawFileCompared: true,
-    ravscoreInputVerified: modelPartIds.length > 0 };
+    ravscoreInputVerified: modelPartIds.length > 0,
+    ...(officialOriginalRead ? { providerRequestsPerformed: true, officialOriginalVerified: true } : {}) };
 }
 
-// Both callers observe the exact currently protected B. Neither acquires weather
-// or writes remotely. The original audit also verifies S and reads one RAW file.
+// Both callers observe the exact currently protected B. The explicit original
+// audit can read one DMI original, and neither caller writes remotely.
 async function auditCurrentProtectedWeather(options, currentOriginal) {
   let work = null, safeOutput = null, phase = 'SETUP', cleanupAttempted = false;
   const readScope = currentOriginal ? 'PROTECTED_ACCEPTED_DMI_CURRENT_ORIGINAL'
@@ -1503,7 +1541,7 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
     const allowed = new Set(['privateRoot', 'descriptorPath', 'predecessorRoot', 'outputPath',
       'repositoryRoot', 'expectedDatasetId', 'expectedProductionReferenceAt',
       'supabaseUrl', 'serviceRoleKey', 'accountId', 'accessKeyId', 'secretAccessKey', 'fetchImpl']);
-    if (currentOriginal) for (const key of ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId', 'expectedPartId']) allowed.add(key);
+    if (currentOriginal) for (const key of ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId', 'expectedPartId', 'officialOriginal']) allowed.add(key);
     if (!object(options) || Object.keys(options).some(key => !allowed.has(key))) fail('MODE_INVALID');
     let { privateRoot, descriptorPath, predecessorRoot, outputPath,
       repositoryRoot = REPOSITORY, expectedDatasetId, expectedProductionReferenceAt } = options;
@@ -1512,12 +1550,21 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(expectedProductionReferenceAt)
       || !Number.isFinite(Date.parse(expectedProductionReferenceAt))
       || new Date(expectedProductionReferenceAt).toISOString() !== expectedProductionReferenceAt) fail('MODE_INVALID');
-    const { expectedSourceHead, expectedPairSha256, sourceRunId, expectedPartId } = options;
+    const { expectedSourceHead, expectedPairSha256, sourceRunId, expectedPartId, officialOriginal } = options;
     if (currentOriginal && (!/^[a-f0-9]{40}$/.test(expectedSourceHead ?? '')
       || !/^[a-f0-9]{64}$/.test(expectedPairSha256 ?? '')
       || sourceRunId !== undefined && (typeof sourceRunId !== 'string' || !/^[1-9][0-9]{0,14}$/.test(sourceRunId))
       || expectedPartId !== undefined && (sourceRunId === undefined || typeof expectedPartId !== 'string'
         || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(expectedPartId)))) fail('MODE_INVALID');
+    if (officialOriginal !== undefined && (officialOriginal !== 'true' || expectedPartId === undefined
+      || process.platform !== 'linux' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
+      || process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
+      || process.env.GITHUB_RUN_ATTEMPT !== '1'
+      || process.env.GITHUB_WORKFLOW_REF !== 'jakobjorgensen82-commits/RavRadar/.github/workflows/audit-saved-weather-inputs.yml@refs/heads/main'
+      || !process.env.RUNNER_TEMP || typeof predecessorRoot !== 'string'
+      || path.resolve(predecessorRoot) !== path.join(process.env.RUNNER_TEMP, 'ravradar-saved-input-predecessor'))) {
+      fail('MODE_INVALID');
+    }
     const ctx = await context(privateRoot, repositoryRoot);
     const resolvePrivate = value => typeof value === 'string' && inside(path.resolve(privateRoot), path.resolve(value))
       ? path.join(ctx.root, path.relative(path.resolve(privateRoot), path.resolve(value))) : value;
@@ -1580,7 +1627,8 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
     let report;
     if (currentOriginal) {
       const result = await measureAcceptedCurrentOriginal({ source, manifest, conditions, payloadRoot, work,
-        predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, expectedPartId, repositoryRoot: ctx.repository });
+        predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, expectedPartId, officialOriginal,
+        repositoryRoot: ctx.repository });
       report = { ...baseReport('AUDIT_COMPLETED'), readScope, ...result,
         protectedGenerationReadbackVerified: true, exactArchivedSourceContractsVerified: true };
     } else {
@@ -1617,7 +1665,8 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
       try { await fs.rm(work, { recursive: true, force: true }); work = null; }
       catch { /* Failed cleanup never becomes a successful observation. */ }
     }
-    const report = { ...baseReport('AUDIT_FAILED_CLOSED'), readScope, phase, code };
+    const report = { ...baseReport('AUDIT_FAILED_CLOSED'), readScope, phase, code,
+      ...(options?.officialOriginal === 'true' && phase === 'ACCEPTED_CURRENT_ORIGINAL' ? { providerRequestsPerformed: null } : {}) };
     if (safeOutput !== null) await fs.writeFile(safeOutput, `${JSON.stringify(report)}\n`, { flag: 'wx', mode: 0o600 });
     return report;
   }
@@ -3403,7 +3452,7 @@ async function runSavedAuditCli(requestedMode, args) {
       '--progress-baseline-target-hour': 'progressBaselineTargetHour',
       '--expected-dataset': 'expectedDatasetId', '--expected-reference': 'expectedProductionReferenceAt',
       '--expected-source-head': 'expectedSourceHead', '--expected-pair-sha256': 'expectedPairSha256',
-      '--source-run-id': 'sourceRunId', '--expected-current-part-id': 'expectedPartId' };
+      '--source-run-id': 'sourceRunId', '--expected-current-part-id': 'expectedPartId', '--official-original': 'officialOriginal' };
     while (args.length) { const key = args.shift(), value = args.shift();
       if (!names[key] || !value || value.startsWith('--') || Object.hasOwn(options, names[key])) fail('MODE_INVALID'); options[names[key]] = value; }
     for (const key of ['includeRawManifest', 'includeRawFilePresence', 'includeSelectedCurrentPreflight', 'includeCurrentWindowDiagnostic', 'includeCurrent586Endpoints', 'includeCurrent586CachedOriginals', 'prepareCurrentForwardOriginals', 'prepareCurrent586Originals']) {
@@ -3423,11 +3472,11 @@ async function runSavedAuditCli(requestedMode, args) {
       ['privateRoot','descriptorPath','predecessorRoot','outputPath','expectedDatasetId','expectedProductionReferenceAt'].sort())) fail('MODE_INVALID');
     const currentOriginalOnly = mode === 'accepted-current-original';
     const originalKeys = ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId'];
-    const { expectedPartId, ...requiredReadbackOptions } = readbackOptions;
+    const { expectedPartId, officialOriginal, ...requiredReadbackOptions } = readbackOptions;
     if (currentOriginalOnly && !same(Object.keys(requiredReadbackOptions).sort(),
       ['privateRoot', 'descriptorPath', 'predecessorRoot', 'outputPath', 'expectedDatasetId',
         'expectedProductionReferenceAt', ...originalKeys].sort())) fail('MODE_INVALID');
-    if (!currentOriginalOnly && (expectedPartId !== undefined
+    if (!currentOriginalOnly && (expectedPartId !== undefined || officialOriginal !== undefined
       || originalKeys.some(key => Object.hasOwn(readbackOptions, key)))) fail('MODE_INVALID');
     if (!componentSummaryOnly && !currentOriginalOnly && (Object.hasOwn(readbackOptions, 'expectedDatasetId')
       || Object.hasOwn(readbackOptions, 'expectedProductionReferenceAt'))) fail('MODE_INVALID');

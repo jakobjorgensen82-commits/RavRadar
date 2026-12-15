@@ -731,6 +731,7 @@ const PATH_AREAS=freeze({
     'scripts/test-audit-saved-weather-inputs.mjs',
     'scripts/audit-b358-water-level-trend.mjs',
     'scripts/lib/audit-accepted-dmi-current-original.mjs',
+    'scripts/audit-accepted-dmi-original-restore.py',
     'scripts/lib/historical-paired-weather-epoch-restore.mjs',
     'scripts/lib/historical-paired-weather-epoch-keeper.mjs',
     'scripts/lib/historical-paired-weather-epoch-snapshot.mjs',

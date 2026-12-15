@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { downloadRawRotationReceipt, findRawRotationArtifact, readRawRotationArtifactOnce,
-  readTerminalWeatherArtifactOnce, readModelInputTraceParts, readAcceptedDmiCurrentAuditConfirmation } from './find-raw-rotation-artifact.mjs';
+  readTerminalWeatherArtifactOnce, readModelInputTraceParts, readAcceptedDmiCurrentAuditConfirmation,
+  readPublishedModelInputParts } from './find-raw-rotation-artifact.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 
 const repository = 'jakobjorgensen82-commits/RavRadar';
@@ -12,15 +16,16 @@ const digest = 'sha256:' + 'b'.repeat(64);
 const time = seconds => `2026-11-19T08:00:${String(seconds).padStart(2, '0')}Z`;
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
-function receiptArchive(names) {
+function receiptArchive(names, body = '{}') {
   const program = [
     'import io, sys, zipfile',
     'output = io.BytesIO()',
+    'contents = sys.stdin.buffer.read()',
     'with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:',
-    '    for name in sys.argv[1:]: archive.writestr(name, b"{}")',
+    '    for name in sys.argv[1:]: archive.writestr(name, contents)',
     'sys.stdout.buffer.write(output.getvalue())',
   ].join('\n');
-  return execFileSync(python, ['-I', '-c', program, ...names], { timeout: 3000, maxBuffer: 4096 });
+  return execFileSync(python, ['-I', '-c', program, ...names], { input: body, timeout: 3000, maxBuffer: 4096 });
 }
 
 function directReceipt(archive, { location = 'https://test.blob.core.windows.net/receipt?synthetic=1',
@@ -522,7 +527,7 @@ test('an exact pre-write recheck never substitutes another artifact or waits for
   assert.equal(subject.calls.length, 7);
 });
 
-test('model input trace requires its successful same-run publish before the RAW receipt', async () => {
+test('model input trace requires its successful same-run publish before the RAW receipt', async t => {
   const subject = fixture('model-input-trace');
   Object.assign(subject.run, { status: 'completed', conclusion: 'success' });
   Object.assign(subject.job, { status: 'completed', conclusion: 'success', steps: [
@@ -534,6 +539,53 @@ test('model input trace requires its successful same-run publish before the RAW 
     steps: [successful('Summarize and require the complete normal production path', 2, 12, 15)] });
   subject.jobs.total_count = 2;
   assert.deepEqual(await subject.recheckTerminal(), { status: 'FOUND', artifactId: 14, digest });
+
+  const member = 'ravscore-current-input-stage-trace.json';
+  const productionReferenceAt = '2026-11-19T08:00:00.000Z';
+  const partId = 'target-part.01';
+  const archive = receiptArchive([member], JSON.stringify({ kind: 'RAVSCORE_CURRENT_INPUT_STAGE_TRACE',
+    schemaVersion: 1, productionReferenceAt, rawVectorsIncluded: false, coordinatesIncluded: false,
+    requestedPartCount: 1, tracedPartCount: 1, rows: [{ partId, archiveModelInputMatch: true,
+      model: { currentVerified: true, currentTransition: 'VERIFIED_REPLAY' }, sanitized: { stateOnlyHoldPresent: false } }] }));
+  const originalArtifact = { ...subject.artifact };
+  Object.assign(subject.artifact, { digest: 'sha256:' + createHash('sha256').update(archive).digest('hex'),
+    size_in_bytes: archive.length, expires_at: new Date(Date.now() + 60_000).toISOString() });
+  const directory = await mkdtemp(path.join(tmpdir(), 'rr-official-model-trace-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const event = path.join(directory, 'event.json');
+  const env = { GH_TOKEN: 'synthetic-token', GITHUB_EVENT_PATH: event, GITHUB_SHA: head,
+    GITHUB_REPOSITORY: repository, GITHUB_REPOSITORY_ID: '11', GITHUB_REF: 'refs/heads/main',
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1', GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_WORKFLOW_REF: repository + '/.github/workflows/audit-saved-weather-inputs.yml@refs/heads/main' };
+  const publishInputs = confirmation => writeFile(event, JSON.stringify({ inputs: { confirmation,
+    expected_main_head: head, progress_source_run_id: '12', progress_source_attempt: '1',
+    component_summary_reference_at: productionReferenceAt } }));
+  const runUrl = 'https://api.github.com/repos/' + repository + '/actions/runs/12';
+  const archiveUrl = 'https://test.blob.core.windows.net/receipt?synthetic=1';
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    if (url === runUrl + '/attempts/1') return Response.json(subject.run);
+    if (url === runUrl + '/attempts/1/jobs?per_page=100') return Response.json(subject.jobs);
+    if (url === runUrl + '/artifacts?name=' + subject.artifact.name + '&per_page=2') return Response.json(subject.listing);
+    if (url === 'https://api.github.com/repos/' + repository + '/actions/artifacts/14/zip') {
+      return new Response(null, { status: 302, headers: { location: archiveUrl } });
+    }
+    assert.equal(url, archiveUrl);
+    return new Response(archive, { headers: { 'content-length': String(archive.length) } });
+  });
+  const base = 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL';
+  const query = { runId: 12, head, productionReferenceAt, expectedPartId: partId, officialOriginal: true };
+  await publishInputs(base + ':' + partId + ':OFFICIAL-ORIGINAL');
+  assert.deepEqual(await readPublishedModelInputParts(query, env), [partId]);
+  const validRequests = fetch.mock.callCount();
+  for (const invalid of [base + ':OFFICIAL-ORIGINAL', base + ':' + partId, base + ':' + partId + ':OFFICIAL-ORIGINAL:extra']) {
+    await publishInputs(invalid);
+    assert.deepEqual(await readPublishedModelInputParts(query, env), []);
+  }
+  assert.equal(fetch.mock.callCount(), validRequests);
+  fetch.mock.restore();
+  Object.assign(subject.artifact, originalArtifact);
+
   subject.artifact.updated_at = time(10);
   assert.deepEqual(await subject.recheckTerminal(), { status: 'FOUND', artifactId: 14, digest }); // bounded upload clock skew
   subject.artifact.updated_at = time(12);
@@ -541,7 +593,6 @@ test('model input trace requires its successful same-run publish before the RAW 
   subject.artifact.updated_at = time(7);
   subject.job.steps.pop();
   assert.deepEqual(await subject.recheckTerminal(), { status: 'HOLD', reason: 'trace-before-raw-unproved' });
-  const member = 'ravscore-current-input-stage-trace.json';
   const downloaded = await directReceipt(receiptArchive([member])).download('model-input-trace');
   assert.equal(downloaded.name, member);
 });
@@ -571,7 +622,10 @@ test('current audit confirmation accepts the exact old mode or one scoped part w
   const base = 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL';
   assert.deepEqual(readAcceptedDmiCurrentAuditConfirmation(base), { partId: null });
   assert.deepEqual(readAcceptedDmiCurrentAuditConfirmation(base + ':target-part.01'), { partId: 'target-part.01' });
-  for (const suffix of [':', ':part' + String.fromCharCode(10), ':part:second', ':part with space', ':$(id)', ':../escape', ':' + 'p'.repeat(129)]) {
+  assert.deepEqual(readAcceptedDmiCurrentAuditConfirmation(base + ':target-part.01:OFFICIAL-ORIGINAL'),
+    { partId: 'target-part.01', officialOriginal: true });
+  for (const suffix of [':', ':part' + String.fromCharCode(10), ':part:second', ':part with space', ':$(id)',
+    ':../escape', ':' + 'p'.repeat(129), ':OFFICIAL-ORIGINAL', '::OFFICIAL-ORIGINAL', ':part:OFFICIAL-ORIGINAL:other']) {
     assert.equal(readAcceptedDmiCurrentAuditConfirmation(base + suffix), null);
   }
   assert.equal(readAcceptedDmiCurrentAuditConfirmation(base.toLowerCase()), null);
