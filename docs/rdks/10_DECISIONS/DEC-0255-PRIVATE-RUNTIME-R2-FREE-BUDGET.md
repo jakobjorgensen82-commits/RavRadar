@@ -87,6 +87,8 @@ Den næste kørsel skal genlæse præcis den cache, kontrollere dens bytes og be
 
 Beviserne fylder højst få kilobyte og udløber efter syv dage. En kopi fra før ændringen kan mangle det nødvendige bevis. En afbrudt produktionsrunner er endnu ikke observeret med denne kandidat. Lokal afprøvning, præcis GitHub-kvalifikation og faktisk driftseffekt dokumenteres særskilt.
 
+I #531 blev en DMI-råkopi gemt efter fysisk stop og godkendt lagerkontrol, selv om målingen før gemning blev sprunget over. Den afgrænsede kandidat måler nu også den eksisterende råkopi, når den lukkede DMI-proces returnerer en fejl. Det gælder både første gemning og det særskilt godkendte genforsøg. Genlæsning kræver fortsat samme afsluttede proces, uploader, lagerkontrol og filidentitet. Virkningen på drift afventer kildekvalifikation og en almindelig kørsel. [Vejrkørsel #531](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49638255758)
+
 ## Genoptagelig oprydning efter en central opdatering
 
 Før den normale udgiver ændrer den centrale peger, gemmer og genlæser den et autentificeret R2-bevis for den eksisterende version. Oprydningen kan genoptages ud fra det bevis. Den kontrollerer den nye centrale version og beholder både den aktuelle vejrpakke og den officielle tilbagefaldspakke. Kun dele fra den bevisligt udgåede ældste pakke med en strengt tidligere prognosereference kan fjernes. Et ukendt skriveudfald kan efterlade kandidatdele, som kræver særskilt proveniens, før de kan ryddes op.
