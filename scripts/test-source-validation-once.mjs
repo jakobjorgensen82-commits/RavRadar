@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import {buildSourceValidationPlan,expandSourceCommands,runSourceValidation,
-  sourceCommandsForChangedPaths,isOnlyReleaseVersionChange,SOURCE_BINDING_PREFLIGHT} from './validate-source-once.mjs';
+  localSourceControlCommands,sourceCommandsForChangedPaths,isOnlyReleaseVersionChange,
+  SOURCE_BINDING_PREFLIGHT} from './validate-source-once.mjs';
 import {ACTIVE_ASSISTANT_SUCCESSOR,INACTIVE_BALTIC_TEMPERATURE_SUCCESSOR,INACTIVE_BALTIC_CURRENT_SUCCESSOR}
   from './lib/assistant-later-h0-successor-source.mjs';
 const scripts=JSON.parse(fs.readFileSync('package.json','utf8')).scripts;
@@ -34,6 +35,54 @@ assert.equal(runSourceValidation(handbookPlan, { execute(command) {
   return command === handbookCommands[0] ? 1 : 0;
 }, log() {} }), 1);
 assert.deepEqual(handbookFailedCalls, handbookPlan.preflight);
+const alarmChanges=['docs/rdks/90_INDEX/IMPLEMENTATION_STATUS.md','scripts/notify-weather-failure.mjs',
+  'scripts/test-weather-cadence-watchdog.mjs'];
+const alarmBase='a'.repeat(40),alarmHead='b'.repeat(40);
+const cadenceCommand='node scripts/test-weather-cadence-watchdog.mjs';
+const alarmPlan={status:'PLANNED',selection:'CURRENT_CONTRACTS',
+  areas:{sourceControls:{status:'SELECTED',commands:[cadenceCommand]}}};
+function selectAlarmControls({mergeBase=alarmBase,worktree='',selection=alarmPlan}={}){
+  const reads=new Map([
+    ['rev-parse --verify HEAD^1',alarmBase+'\n'],
+    ['merge-base --all refs/remotes/origin/main '+alarmHead,mergeBase+'\n'],
+    ['status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none',worktree],
+    ['rev-parse HEAD',alarmHead+'\n'],
+  ]);
+  return localSourceControlCommands({base:'HEAD^1',head:alarmHead,paths:alarmChanges},{
+    git(args){
+      assert(reads.has(args.join(' ')));
+      return reads.get(args.join(' '));
+    },
+    plan(input){
+      assert.deepEqual(input,{baselineCommit:alarmBase,candidateCommit:alarmHead,expectedHead:alarmHead});
+      return selection;
+    },
+  });
+}
+const wideAlarmCommands=sourceCommandsForChangedPaths(alarmChanges);
+const alarmControls=selectAlarmControls();
+assert.deepEqual(alarmControls,[cadenceCommand]);
+assert.equal(localSourceControlCommands({base:'HEAD^1',head:alarmHead,
+  paths:['scripts/test-source-targeted-consumer.mjs']},{git:()=>assert.fail('The existing single target is sufficient')}),undefined);
+const localAlarmPlan=buildSourceValidationPlan(scripts,sourceCommandsForChangedPaths(alarmChanges,{
+  sourceControlCommands:alarmControls,
+}));
+assert.deepEqual(localAlarmPlan.preflight,handbookPlan.preflight);
+assert.deepEqual(localAlarmPlan.remaining,[...expected,'node scripts/test-handbook-review-archive-4.0.91.mjs',
+  cadenceCommand]);
+assert.equal(localAlarmPlan.gate,plan.gate);
+assert(wideAlarmCommands.includes('node scripts/test-source-targeted-consumer.mjs'));
+for(const options of [
+  {mergeBase:alarmBase+'\n'+'c'.repeat(40)},{mergeBase:'c'.repeat(40)},
+  {worktree:' M scripts/notify-weather-failure.mjs\0'},
+  {selection:{status:'REFUSED',selection:'FULL',areas:{}}},
+]){
+  const sourceControlCommands=selectAlarmControls(options);
+  assert.equal(sourceControlCommands,undefined);
+  assert.deepEqual(sourceCommandsForChangedPaths(alarmChanges,{
+    sourceControlCommands,
+  }),wideAlarmCommands);
+}
 const sourcePlannerFiles=[
   'scripts/source-current-contract-plan.mjs',
   'scripts/source-impact-domain-inputs.mjs',

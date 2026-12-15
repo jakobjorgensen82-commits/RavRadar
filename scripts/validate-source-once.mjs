@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import {currentSourceTargets} from './source-current-contract-plan.mjs';
+import * as sourceContracts from './source-current-contract-plan.mjs';
+
+const {currentSourceTargets}=sourceContracts;
 
 // Check release prerequisites before running the affected source contracts.
 export const SOURCE_BINDING_PREFLIGHT = Object.freeze([
@@ -77,7 +79,7 @@ export function buildSourceValidationPlan(scripts, changedCommands = []) {
   return { preflight, gate, remaining };
 }
 
-export function sourceCommandsForChangedPaths(paths,{includeNativeEvidenceFixture=false}={}){
+export function sourceCommandsForChangedPaths(paths,{includeNativeEvidenceFixture=false,sourceControlCommands}={}){
   assert(Array.isArray(paths)&&paths.every(relative=>typeof relative==='string'));
   const commands=new Set();
   for(const relative of paths){
@@ -87,7 +89,10 @@ export function sourceCommandsForChangedPaths(paths,{includeNativeEvidenceFixtur
     }
     const target=currentSourceTargets(relative);
     assert(target,'SOURCE_CHANGED_OWNER_REQUIRED: '+relative);
-    for(const owner of target.owners)for(const command of owner.commands)commands.add(command);
+    for(const owner of target.owners){
+      const selected=owner.area==='sourceControls' ? sourceControlCommands??owner.commands : owner.commands;
+      for(const command of selected)commands.add(command);
+    }
   }
   if(includeNativeEvidenceFixture)commands.add('node --test scripts/test-native-postgres-evidence.mjs');
   return [...commands];
@@ -135,13 +140,40 @@ function sourceBaseForPullRequest(event,head,verifiedMainParent,git){
   return eventBase;
 }
 
+function readSourceGit(args,extraEnvironment={}){
+  const result=spawnSync('git',args,{cwd:process.cwd(),encoding:'utf8',shell:false,
+    env:{...sourceChildEnvironment('git'),GIT_NO_REPLACE_OBJECTS:'1',...extraEnvironment},
+    timeout:30000,maxBuffer:8*1024*1024});
+  assert(result.status===0&&!result.error&&!result.signal,'SOURCE_DIFF_UNAVAILABLE');
+  return result.stdout;
+}
+
+export function localSourceControlCommands({base,head,paths},{
+  git=args=>readSourceGit(args,{GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',
+    GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'protocol.allow',GIT_CONFIG_VALUE_0:'never'}),
+  plan=sourceContracts.planSourceCurrentContractsFromGit,
+}={}){
+  const broadCommands=new Set(paths.flatMap(relative=>currentSourceTargets(relative)?.owners
+    .filter(owner=>owner.area==='sourceControls').flatMap(owner=>owner.commands)??[]));
+  if(broadCommands.size<2)return;
+  const clean=()=>git(['status','--porcelain=v1','-z','--untracked-files=all','--ignore-submodules=none'])==='';
+  try{
+    const baselineCommit=git(['rev-parse','--verify',base]).trim();
+    // Narrow only the same diff the local driver already checks.
+    if(!isGitSha(baselineCommit)
+      ||git(['merge-base','--all','refs/remotes/origin/main',head]).trim()!==baselineCommit
+      ||!clean())return;
+    const selection=plan({baselineCommit,candidateCommit:head,expectedHead:head});
+    const controls=selection.areas.sourceControls;
+    if(selection.status==='PLANNED'&&selection.selection==='CURRENT_CONTRACTS'
+      &&controls?.status==='SELECTED'&&controls.commands.length
+      &&controls.commands.length<broadCommands.size&&controls.commands.every(command=>broadCommands.has(command))
+      &&git(['rev-parse','HEAD']).trim()===head&&clean())return controls.commands;
+  }catch{/* An unavailable exact comparison keeps the existing local owner checks. */}
+}
+
 function changedSourcePaths(){
-  const git=args=>{
-    const result=spawnSync('git',args,{cwd:process.cwd(),encoding:'utf8',shell:false,
-      env:{...sourceChildEnvironment('git'),GIT_NO_REPLACE_OBJECTS:'1'},timeout:30000,maxBuffer:8*1024*1024});
-    assert(result.status===0&&!result.error&&!result.signal,'SOURCE_DIFF_UNAVAILABLE');
-    return result.stdout;
-  };
+  const git=readSourceGit;
   const head=git(['rev-parse','HEAD']).trim();
   let base='HEAD^1';
   if(process.env.GITHUB_EVENT_NAME==='pull_request'){
@@ -172,7 +204,7 @@ function changedSourcePaths(){
     }catch{/* Added/deleted/non-text remains an actual changed owner. */}
     return true;
   });
-  return {paths:selected,versionOnly};
+  return {paths:selected,versionOnly,base,head};
 }
 
 // Source checks run synthetic fixtures, not the hydrated production runtime.
@@ -252,8 +284,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     assert.ok(process.argv.length===2 || (process.argv.length===3
       && ['--plan','--with-native-evidence-fixture'].includes(option)), 'Unsupported source option');
     const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
-    const diff=changedSourcePaths(),changed=sourceCommandsForChangedPaths(diff.paths,{
-      includeNativeEvidenceFixture:option==='--with-native-evidence-fixture',
+    const diff=changedSourcePaths();
+    const includeNativeEvidenceFixture=option==='--with-native-evidence-fixture';
+    const sourceControlCommands=!includeNativeEvidenceFixture&&!process.env.GITHUB_ACTIONS&&!process.env.GITHUB_EVENT_NAME
+      ? localSourceControlCommands(diff) : undefined;
+    const changed=sourceCommandsForChangedPaths(diff.paths,{
+      includeNativeEvidenceFixture,sourceControlCommands,
     });
     const plan = buildSourceValidationPlan(scripts, changed);
     if (option === '--plan') {
