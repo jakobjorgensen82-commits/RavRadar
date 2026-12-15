@@ -55,7 +55,7 @@ function selectLocalControls({mergeBase=alarmBase,worktree='',selection=alarmPla
       return reads.get(args.join(' '));
     },
     plan(input){
-      assert.deepEqual(input,{baselineCommit:alarmBase,candidateCommit:alarmHead,expectedHead:alarmHead});
+      assert.deepEqual(input,{baselineCommit:mergeBase,candidateCommit:alarmHead,expectedHead:alarmHead});
       return selection;
     },
   });
@@ -72,6 +72,10 @@ assert.equal(selectLocalControls({...waterPlanOptions,worktree:' M scripts/lib/w
 assert.equal(reportedWaterPlan,undefined);
 assert.equal(selectLocalControls(waterPlanOptions),undefined);
 assert.equal(reportedWaterPlan,waterReviewPlan);
+let reportedMergedPlan;
+assert.equal(selectLocalControls({mergeBase:'c'.repeat(40),
+  onCurrentPlan(selection){ reportedMergedPlan=selection; }}),undefined);
+assert.equal(reportedMergedPlan,alarmPlan,'Report the hosted plan without narrowing a different local diff.');
 assert.equal(localSourceControlCommands({base:'HEAD^1',head:alarmHead,
   paths:['scripts/test-source-targeted-consumer.mjs']},{git:()=>assert.fail('The existing single target is sufficient')}),undefined);
 const localAlarmPlan=buildSourceValidationPlan(scripts,sourceCommandsForChangedPaths(alarmChanges,{

@@ -159,14 +159,15 @@ export function localSourceControlCommands({base,head,paths},{
   if(broadCommands.size<2&&!onCurrentPlan)return;
   const clean=()=>git(['status','--porcelain=v1','-z','--untracked-files=all','--ignore-submodules=none'])==='';
   try{
-    const baselineCommit=git(['rev-parse','--verify',base]).trim();
-    // Narrow only the same diff the local driver already checks.
-    if(!isGitSha(baselineCommit)
-      ||git(['merge-base','--all','refs/remotes/origin/main',head]).trim()!==baselineCommit
-      ||!clean())return;
+    const localBase=git(['rev-parse','--verify',base]).trim();
+    const baselineCommit=git(['merge-base','--all','refs/remotes/origin/main',head]).trim();
+    const sameLocalDiff=baselineCommit===localBase;
+    if(!isGitSha(localBase)||!isGitSha(baselineCommit)||baselineCommit===head
+      ||(!sameLocalDiff&&!onCurrentPlan)||!clean())return;
     const selection=plan({baselineCommit,candidateCommit:head,expectedHead:head});
     const controls=selection.areas.sourceControls;
-    const narrowsControls=selection.status==='PLANNED'&&selection.selection==='CURRENT_CONTRACTS'
+    // The local test driver still narrows only the diff it actually executes.
+    const narrowsControls=sameLocalDiff&&selection.status==='PLANNED'&&selection.selection==='CURRENT_CONTRACTS'
       &&controls?.status==='SELECTED'&&controls.commands.length
       &&controls.commands.length<broadCommands.size&&controls.commands.every(command=>broadCommands.has(command));
     if((narrowsControls||onCurrentPlan)&&git(['rev-parse','HEAD']).trim()===head&&clean()){
@@ -304,6 +305,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         changedOwnerPaths:diff.paths.length,versionOnlyPaths:diff.versionOnly.length,
         historicalBlanketExecuted:false,nativePostgresScope:'SEPARATE_WORKFLOW_PHASE',
         hostedPlan:currentPlan ? {selection:currentPlan.selection,reasonCodes:currentPlan.reasonCodes,
+          ...(currentPlan.unclassifiedPaths?.length ? {unclassifiedPaths:currentPlan.unclassifiedPaths} : {}),
           controlQualificationRequired:currentPlan.selection==='CURRENT_CONTRACTS'
             ? currentPlan.controlQualificationRequired : null} : null }));
     } else {
