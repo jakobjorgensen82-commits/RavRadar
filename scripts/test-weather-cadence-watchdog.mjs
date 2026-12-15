@@ -1154,6 +1154,7 @@ globalThis.fetch=async (url,options={})=> {
     assert.equal(new Headers(options.headers).has('Authorization'), false);
     assert.equal(options.cache, 'no-store');
     manifestReads++;
+    if (scenario === 'native-fresh' && manifestReads === 1) return new Response(null, {status:503});
     const manifest = ${JSON.stringify(staleManifest)};
     if (scenario === 'native-fresh') manifest.productionReferenceAt = new Date().toISOString().slice(0,13) + ':00:00Z';
     return new Response(JSON.stringify(manifest), {status:200});
@@ -1223,7 +1224,7 @@ process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,read
       const fixture = result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
         .find(row=>row.offlineFixture);
       assert.equal(fixture.writes, expectedWrites, scenario);
-      assert.equal(fixture.manifestReads, scenario === 'native-fresh' ? 1 : scenario === 'external-stale' ? 2 : 0, scenario);
+      assert.equal(fixture.manifestReads, ['native-fresh','external-stale'].includes(scenario) ? 2 : 0, scenario);
       assert.ok(fixture.reads<=4);
       if (scenario === 'failure' && expectedStatus === 0) assert.equal(fixture.waits, 2);
       if (scenario.startsWith('bot-event')) {
