@@ -41,6 +41,8 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(producer)
 
 HREF = "https://opendataapi.dmi.dk/v1/forecastdata/assets/exact-original.grib"
+S3_IDW_ITEM = "DKSS_IDW_SF_2026-10-09T000000Z_2026-10-14T000000Z.grib"
+S3_IDW_HREF = "https://dmi-opendata.s3.eu-north-1.amazonaws.com/forecastdata/DKSS_IDW_SF/" + S3_IDW_ITEM
 BODY = b"synthetic exact bytes, not GRIB/provider data\n"
 HEAD = "a" * 40
 
@@ -58,6 +60,11 @@ def item(expected=None):
                 properties={"forecast:reference_datetime": expected["modelRun"], "datetime": expected["validTime"],
                             "created": expected["itemCreatedAt"]},
                 assets={"data": {"href": HREF, "type": "application/x-grib", "file:size": expected["assetSizeBytes"]}})
+
+
+def s3_idw_capture():
+    return {**capture(), "collection": "dkss_idw", "itemId": S3_IDW_ITEM, "assetSizeBytes": None,
+            "assetIdentitySha256": hashlib.sha256(S3_IDW_HREF.encode()).hexdigest()}
 
 
 class Response:
@@ -192,6 +199,62 @@ class ExactOriginalTests(unittest.TestCase):
                 pass
             self.assertIsNone(producer.DOWNLOAD_SESSION.get.call_args.kwargs["params"])
         producer.DOWNLOAD_SESSION.get.assert_called_once()
+
+    def test_exact_original_restores_direct_dmi_s3_asset_without_credentials(self):
+        expected = s3_idw_capture()
+        document = item(expected)
+        del document["assets"]
+        document["asset"] = {"data": {"href": S3_IDW_HREF, "type": "application/x-grib", "roles": ["data"]}}
+        producer.STAC_SESSION.get.side_effect = [metadata_response(document)]
+        producer.DOWNLOAD_SESSION.get.side_effect = [Response(BODY)]
+        with patch.object(producer, "API_KEY", "synthetic-metadata-only-key"), \
+             patch.object(producer, "_verify_exact_original_file", side_effect=self.portable_locator_verification):
+            report = producer.restore_exact_original_assets([expected])
+        self.assertEqual(report["downloadedAssetCount"], 1)
+        self.assertEqual(report["downloadedBytes"], len(BODY))
+        self.assertEqual(producer.cached_asset_path(S3_IDW_HREF).read_bytes(), BODY)
+        self.assertEqual(producer.STAC_SESSION.get.call_args.args, (
+            "https://opendataapi.dmi.dk/v1/forecastdata/collections/dkss_idw/items/" + S3_IDW_ITEM,
+        ))
+        self.assertEqual(producer.STAC_SESSION.get.call_args.kwargs["params"], {"api-key": "synthetic-metadata-only-key"})
+        self.assertEqual(producer.DOWNLOAD_SESSION.get.call_args.args, (S3_IDW_HREF,))
+        self.assertIsNone(producer.DOWNLOAD_SESSION.get.call_args.kwargs["params"])
+        self.assertFalse(producer.DOWNLOAD_SESSION.get.call_args.kwargs["allow_redirects"])
+
+    def test_s3_direct_asset_policy_requires_the_captured_dkss_path(self):
+        expected = s3_idw_capture()
+        self.assertEqual(producer._exact_official_https(S3_IDW_HREF, expected_capture=expected), S3_IDW_HREF)
+        for url in (S3_IDW_HREF.replace("https:", "http:"),
+                    S3_IDW_HREF.replace("dmi-opendata.", "another-bucket."),
+                    S3_IDW_HREF.replace("amazonaws.com/", "amazonaws.com.invalid/"),
+                    S3_IDW_HREF.replace("amazonaws.com/", "amazonaws.com:444/"),
+                    S3_IDW_HREF.replace("/forecastdata/", "/another-prefix/"),
+                    S3_IDW_HREF.replace("/DKSS_IDW_SF/", "/DKSS_NSBS_SF/"),
+                    S3_IDW_HREF.replace("2026-10-14T000000Z", "2026-10-14T010000Z"),
+                    S3_IDW_HREF.replace("/DKSS_IDW_SF/", "/DKSS_IDW_SF%2F"),
+                    S3_IDW_HREF + ".index", S3_IDW_HREF + "?versionId=other", S3_IDW_HREF + "#fragment"):
+            with self.subTest(url=url), self.expect_refusal("URL_REJECTED"):
+                producer._exact_official_https(url, expected_capture=expected)
+        with self.expect_refusal("URL_REJECTED"):
+            producer._exact_official_https(S3_IDW_HREF)
+        with self.expect_refusal("URL_REJECTED"):
+            producer._exact_official_https(S3_IDW_HREF, metadata_path="/forecastdata/DKSS_IDW_SF/" + S3_IDW_ITEM,
+                                           expected_capture=expected)
+
+    def test_s3_access_never_follows_a_redirect_from_either_origin(self):
+        expected = s3_idw_capture()
+        for url, destination, selected_capture, code in (
+                (HREF, S3_IDW_HREF, None, "URL_REJECTED"),
+                (S3_IDW_HREF, HREF, expected, "REDIRECT_REJECTED"),
+                (S3_IDW_HREF, S3_IDW_HREF, expected, "REDIRECT_REJECTED")):
+            response = Response(status=302, location=destination)
+            producer.DOWNLOAD_SESSION.get.reset_mock()
+            producer.DOWNLOAD_SESSION.get.side_effect = [response]
+            with self.subTest(url=url, destination=destination), self.expect_refusal(code):
+                with producer._exact_original_response(url, expected_capture=selected_capture):
+                    self.fail("redirect followed")
+            producer.DOWNLOAD_SESSION.get.assert_called_once()
+            self.assertTrue(response.closed)
 
     def test_each_original_revision_field_is_required_before_asset_transport(self):
         mutations = [("id", "different"), ("collection", "dkss_nsbs"), ("modelRun", "2026-10-09T06:00:00Z"),
