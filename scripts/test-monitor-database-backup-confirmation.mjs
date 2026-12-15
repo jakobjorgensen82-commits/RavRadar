@@ -92,7 +92,7 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
 const d1Slot = Date.parse('2026-12-02T06:37:00Z');
 const d1Run = {...run, id: 46793760915, path: '.github/workflows/monitor-trip-storage.yml'};
 const d1Audit = {
-  ...passed(5, 'Check aggregate and largest-shard headroom', '2026-12-02T06:37:05Z'),
+  ...passed(5, 'Check D1 capacity and six-day recovery points', '2026-12-02T06:37:05Z'),
   started_at: '2026-12-02T06:37:00Z',
 };
 const d1Job = {
@@ -102,10 +102,11 @@ const d1Job = {
 
 function checkDailyCadence({
   jobId = 'monitor-trip-storage', runs = [d1Run], jobs = [d1Job], runCount = runs.length,
+  jobsByRun = new Map(),
 } = {}) {
   return dailyMeasurementDue({
     jobId, now: Date.parse('2026-12-02T08:21:00Z'),
-    currentRunId: d1Run.id + 1,
+    currentRunId: d1Run.id + 2,
     fetchMetadata: async route => {
       if (route.includes('/workflows/')) {
         const endpoint = new URL(route, 'https://api.github.com');
@@ -115,8 +116,10 @@ function checkDailyCadence({
         assert.equal(endpoint.searchParams.get('created'), '>=2026-12-02T00:00:00.000Z');
         return {total_count: runCount, workflow_runs: runs};
       }
-      assert.match(route, /\/runs\/46793760915\/attempts\/1\/jobs\?per_page=100$/);
-      return {total_count: jobs.length, jobs};
+      const requestRun = route.match(/\/runs\/(\d+)\/attempts\/1\/jobs\?per_page=100$/);
+      assert.ok(requestRun);
+      const selectedJobs = jobsByRun.get(Number(requestRun[1])) ?? jobs;
+      return {total_count: selectedJobs.length, jobs: selectedJobs};
     },
   });
 }
@@ -128,18 +131,37 @@ test('the first ordinary weather tick after the daily threshold runs a missing m
   }), false);
   assert.equal(await checkDailyCadence({runs: []}), true);
   assert.equal(await checkDailyCadence({jobs: [job]}), true);
+  const oldCapacityOnly = {...d1Audit, name: 'Check aggregate and largest-shard headroom'};
+  assert.equal(await checkDailyCadence({jobs: [{...d1Job, steps: [oldCapacityOnly]}]}), true);
+  const missingRecoveryPoint = {...d1Audit, conclusion: 'failure'};
+  assert.equal(await checkDailyCadence({jobs: [{...d1Job, conclusion: 'failure', steps: [missingRecoveryPoint]}]}), true);
   assert.equal(await checkDailyCadence({jobs: [{...d1Job, steps: [{...d1Audit, conclusion: 'skipped'}]}]}), true);
   const earlyAudit = {...d1Audit, started_at: '2026-12-02T02:16:33Z', completed_at: '2026-12-02T02:16:38Z'};
   assert.equal(await checkDailyCadence({jobs: [{...d1Job, steps: [earlyAudit]}]}), true);
 });
 
-test('completed historical schedules and current starts count as measurement proof', async () => {
+test('completed full D1 recovery-point measurements count as daily proof', async () => {
   for (const event of ['schedule', 'workflow_dispatch', 'workflow_run']) {
     assert.equal(await checkDailyCadence({runs: [{...d1Run, event}]}), false);
   }
   await assert.rejects(checkDailyCadence({runCount: 2}), /INVENTORY_INCOMPLETE/);
   await assert.rejects(checkDailyCadence({jobs: [{...d1Job, run_id: d1Run.id + 1}]}), /JOB_IDENTITY/);
   await assert.rejects(checkDailyCadence({jobs: [{...d1Job, completed_at: d1Audit.started_at}]}), /STEP_TIME/);
+});
+
+test('a later failed D1 measurement invalidates an earlier positive receipt', async () => {
+  const laterRun = {...d1Run, id: d1Run.id + 1, event: 'workflow_dispatch'};
+  const laterAudit = {...d1Audit, started_at: '2026-12-02T07:15:00Z', completed_at: '2026-12-02T07:15:05Z'};
+  const laterJob = {...d1Job, run_id: laterRun.id, completed_at: '2026-12-02T07:15:06Z'};
+  const failedLater = {...laterJob, conclusion: 'failure', steps: [{...laterAudit, conclusion: 'failure'}]};
+  const positiveLater = {...laterJob, steps: [laterAudit]};
+  for (const runs of [[d1Run, laterRun], [laterRun, d1Run]]) {
+    assert.equal(await checkDailyCadence({runs, jobsByRun: new Map([[laterRun.id, [failedLater]]])}), true);
+    assert.equal(await checkDailyCadence({
+      runs, jobs: [{...d1Job, conclusion: 'failure', steps: [{...d1Audit, conclusion: 'failure'}]}],
+      jobsByRun: new Map([[laterRun.id, [positiveLater]]]),
+    }), false);
+  }
 });
 
 test('completed historical schedules and current starts count as backup proof', async () => {
@@ -165,6 +187,6 @@ test('the external trigger uses trusted source and passes Cloudflare access only
   assert.match(d1, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
   assert.match(d1, /ref: \$\{\{ github\.sha \}\}\s+persist-credentials: false/);
   assert.doesNotMatch(d1, /workflow_run\.head_sha|download-artifact|actions\/cache|: write/);
-  assert.match(d1, /id: cadence[\s\S]+GITHUB_TOKEN:[^\r\n]+\s+- name: Check aggregate and largest-shard headroom\s+if: github\.event_name == 'workflow_dispatch' \|\| steps\.cadence\.outputs\.due == 'true'\s+run: node scripts\/audit-cloudflare-trip-storage\.mjs/);
+  assert.match(d1, /id: cadence[\s\S]+GITHUB_TOKEN:[^\r\n]+\s+- name: Check D1 capacity and six-day recovery points\s+if: github\.event_name == 'workflow_dispatch' \|\| steps\.cadence\.outputs\.due == 'true'\s+run: node scripts\/audit-cloudflare-trip-storage\.mjs --require-recovery-points/);
   assert.match(d1, /CLOUDFLARE_AUDIT_API_TOKEN/g);
 });

@@ -47,9 +47,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Check aggregate and largest-shard headroom
+      - name: Check D1 capacity and six-day recovery points
         if: github.event_name == 'workflow_dispatch' || steps.cadence.outputs.due == 'true'
-        run: node scripts/audit-cloudflare-trip-storage.mjs
+        run: node scripts/audit-cloudflare-trip-storage.mjs --require-recovery-points
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_AUDIT_API_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_API_TOKEN }}

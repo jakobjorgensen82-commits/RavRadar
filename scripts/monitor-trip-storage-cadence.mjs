@@ -8,7 +8,7 @@ const WORKFLOW = 'monitor-trip-storage.yml';
 const MEASUREMENTS = new Map([
   ['monitor-trip-storage', {
     jobName: 'Audit D1 capacity without reading trips',
-    stepName: 'Check aggregate and largest-shard headroom',
+    stepName: 'Check D1 capacity and six-day recovery points',
   }],
   ['monitor-database-backup-confirmation', {
     jobName: 'Check recent database backup confirmation',
@@ -36,6 +36,8 @@ export async function dailyMeasurementDue({jobId, fetchMetadata, currentRunId, n
   const query = new URLSearchParams({branch: 'main', status: 'completed', created: '>=' + created, per_page: '100'});
   const runs = await fetchMetadata(ACTIONS + '/workflows/' + WORKFLOW + '/runs?' + query);
   completeInventory(runs, runs?.workflow_runs);
+  const usesLatestOutcome = jobId === 'monitor-trip-storage';
+  let latestMeasurement;
   for (const run of runs.workflow_runs) {
     if (run.id === currentRunId) continue;
     if (!positiveId(run.id) || !positiveId(run.run_attempt) || run.path !== '.github/workflows/' + WORKFLOW
@@ -52,21 +54,29 @@ export async function dailyMeasurementDue({jobId, fetchMetadata, currentRunId, n
     if (auditJobs.length !== 1 || job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha) {
       throw new Error('DAILY_MONITOR_JOB_IDENTITY');
     }
-    if (job.status !== 'completed' || job.conclusion !== 'success') continue;
+    if (job.status !== 'completed' || (!usesLatestOutcome && job.conclusion !== 'success')) continue;
     if (!Array.isArray(job.steps)) throw new Error('DAILY_MONITOR_STEP_INVENTORY');
     const auditSteps = job.steps.filter(step => step.name === measurement.stepName);
     if (auditSteps.length > 1) throw new Error('DAILY_MONITOR_STEP_IDENTITY');
     const [audit] = auditSteps;
-    if (audit?.status !== 'completed' || audit.conclusion !== 'success') continue;
+    if (audit?.status !== 'completed') continue;
+    const unsuccessful = ['failure', 'cancelled', 'timed_out'].includes(audit.conclusion);
+    if (audit.conclusion !== 'success' && !(usesLatestOutcome && unsuccessful)) continue;
     const start = Date.parse(audit.started_at);
     const end = Date.parse(audit.completed_at);
     const jobEnd = Date.parse(job.completed_at);
     if (![start, end, jobEnd].every(Number.isFinite) || start > end || end > jobEnd || jobEnd > now) {
       throw new Error('DAILY_MONITOR_STEP_TIME');
     }
-    if (start >= slot) return false;
+    if (start < slot) continue;
+    if (!usesLatestOutcome) return false;
+    const confirmed = job.conclusion === 'success' && audit.conclusion === 'success';
+    // The jobs are serialized, but the list is ordered by run creation, not measurement completion.
+    if (!latestMeasurement || end > latestMeasurement.end || (end === latestMeasurement.end && !confirmed)) {
+      latestMeasurement = {end, confirmed};
+    }
   }
-  return true;
+  return !latestMeasurement?.confirmed;
 }
 
 async function main() {

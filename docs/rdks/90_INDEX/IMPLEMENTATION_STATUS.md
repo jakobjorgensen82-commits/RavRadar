@@ -18,6 +18,10 @@ Efter #525 var begge pladser til krypterede mellemcheckpoint fyldt. Sammenlignin
 
 Når den ældre kopi er læst, men skal bevares, kan kandidaten genlæse den nyere normale kopi. Den kræver fuld identitet med de beskyttede filer og bruger den samme normale terminale oprydning efter kontrolleret offentlig udgivelse. Begge lageridentiteter, ejerskab og fravær af aktive læsere kontrolleres før sletning. Loftet på to kopier og den samlede lagerreserve består. Faktisk genlæsning og oprydning afventer en ordinær kørsel. [Sammenligningen i #525](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49383729841/job/151989977537#step:249:1)
 
+## 15. december — daglig genkontrol af D1-gendannelsespunkter
+
+Den daglige D1-kontrol kunne kvittere for hele målingen, selv om Cloudflare ikke havde bekræftet gendannelsespunkterne. Den almindelige vagt sprang derefter de resterende målinger for dagen over. Kandidaten beholder kvoterapporten og kræver en bekræftelse for hver af de ti databaser i det daglige trin. Når et punkt er ukendt, prøver næste ordinære vagt igen inden for den eksisterende tidsplan. Installations- og udgivelsesjobbenes kapacitetskontrol har fortsat deres egne formål. Faktisk drift af den nye genkontrol afventer levering.
+
 ## 14. december — kortets første start og genindlæsning
 
 Kandidaten giver det indledende appkald den allerede startede, friske manifestlæsning. Den bevarer den eksisterende rækkefølge fra manifestvalidering til store prognosefiler. Zoneregistret med datasæt og SHA kan ved genindlæsning genbruges fra browsercachen uden en ekstra workerkopi. Kold og varm offentlig effekt afventer levering. [Opstartsbeslutningen](../10_DECISIONS/DEC-0099-FIRST-INSTALL-AND-MOBILE-STARTUP.md)

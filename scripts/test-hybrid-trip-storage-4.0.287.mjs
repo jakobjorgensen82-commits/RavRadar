@@ -2041,7 +2041,10 @@ assert.match(activationMarker, /d1_activation_attempted=true/);
 assert.doesNotMatch(activationMarker, /payload_json|weather_snapshot|owner_subject|user_id|anonymous_id/);
 assert.doesNotMatch(capacityAudit, /file_size\s*\|\|\s*0/);
 const { spawnSync: runCapacityAuditProcess } = await import('node:child_process');
-function checkCapacityAudit({ pagination, size = 100_000, firstPageSize = 10, nextPage, stopBeforeDetails = false }) {
+function checkCapacityAudit({
+  pagination, size = 100_000, firstPageSize = 10, nextPage, stopBeforeDetails = false,
+  requireRecoveryPoints = false, missingRecoveryPoint = false,
+}) {
   const fixtureDatabases = Array.from({ length: 10 }, (_, index) => ({
     name: 'ravradar-trips-' + index, jurisdiction: 'eu',
     uuid: '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'),
@@ -2071,6 +2074,9 @@ function checkCapacityAudit({ pagination, size = 100_000, firstPageSize = 10, ne
       if (!databases.some(row => url.pathname.startsWith(prefix + '/' + row.uuid))) {
         throw Error('Unexpected database in D1 monitor fixture');
       }
+      if (${missingRecoveryPoint} && url.pathname === prefix + '/' + databases[0].uuid + '/time_travel/bookmark') {
+        return Response.json({ success: false }, { status: 503 });
+      }
       const result = url.pathname.endsWith('/time_travel/bookmark')
         ? { bookmark: 'synthetic-recovery-point' } : { file_size: ${JSON.stringify(size)} };
       return Response.json({ success: true, result });
@@ -2079,6 +2085,7 @@ function checkCapacityAudit({ pagination, size = 100_000, firstPageSize = 10, ne
   return runCapacityAuditProcess(process.execPath, [
     '--import', 'data:text/javascript;base64,' + Buffer.from(mock).toString('base64'),
     'scripts/audit-cloudflare-trip-storage.mjs',
+    ...(requireRecoveryPoints ? ['--require-recovery-points'] : []),
   ], {
     encoding: 'utf8', timeout: 5_000,
     env: { SystemRoot: process.env.SystemRoot, CLOUDFLARE_ACCOUNT_ID: 'fixture', CLOUDFLARE_AUDIT_API_TOKEN: 'fixture' },
@@ -2092,6 +2099,21 @@ assert.equal(actualD1Capacity.account_database_count, 10);
 assert.equal(actualD1Capacity.account_database_limit, 10);
 assert.equal(actualD1Capacity.total_megabytes, 1);
 assert.deepEqual(JSON.parse(recoveryLine.slice('D1-gendannelsespunkter: '.length)), { available: 10, unknown: 0 });
+const d1DailyOptions = {
+  pagination: { count: 10, page: 1, per_page: 100, total_count: 10 },
+  requireRecoveryPoints: true,
+};
+const d1DailyReady = checkCapacityAudit(d1DailyOptions);
+assert.equal(d1DailyReady.status, 0, d1DailyReady.stderr);
+assert.equal(d1DailyReady.stdout, d1Audit.stdout);
+const d1DailyUnknown = checkCapacityAudit({ ...d1DailyOptions, missingRecoveryPoint: true });
+assert.equal(d1DailyUnknown.status, 1, d1DailyUnknown.stderr);
+assert.match(d1DailyUnknown.stdout, /D1-kapacitet: /);
+assert.match(d1DailyUnknown.stdout, /D1-gendannelsespunkter: \{"available":9,"unknown":1\}/);
+assert.match(d1DailyUnknown.stderr, /kunne ikke bekræftes for 1 af 10 databaser/);
+const d1CapacityOnly = checkCapacityAudit({ ...d1DailyOptions, missingRecoveryPoint: true, requireRecoveryPoints: false });
+assert.equal(d1CapacityOnly.status, 0, d1CapacityOnly.stderr);
+assert.equal(d1CapacityOnly.stdout, d1DailyUnknown.stdout);
 const shortFirstPage = checkCapacityAudit({ pagination: { count: 10, page: 1, per_page: 100 } });
 assert.equal(shortFirstPage.status, 0, shortFirstPage.stderr);
 assert.equal(shortFirstPage.stdout, d1Audit.stdout);
