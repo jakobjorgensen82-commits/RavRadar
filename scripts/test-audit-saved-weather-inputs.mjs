@@ -11,6 +11,7 @@ import { auditSavedWeatherInputs, auditProtectedBaselineComponentFallback, audit
   auditVoersaaWaterLevelTrace, createReadOnlySavedWeatherClients,
   measureSavedCurrentContexts, measureSavedNativeProofAvailability, withoutSavedAuditSecrets,
   indexSavedRawManifest, measureSavedRawCaptureMatches, inspectSavedRawFileInventory,
+  canonicalSavedDmiOriginalCapture, acceptedCurrentRawCaptureFailure,
   savedAuditProgressAuthenticationCode, CURRENT586_ENDPOINT_AUDIT,
   CURRENT586_CACHED_ORIGINAL_AUDIT, COMPACT_429_ARCHIVE_428, compactArchiveMemberCounts,
   verifyCompact429ArchiveSource, inspectCompactArchiveBucket, auditHistoricalPairedEpochCatalogs,
@@ -1278,6 +1279,15 @@ test('RAW manifest counts distinguish exact, acquisition-only and revision/conte
   const document = f.donor(f.native), manifest = syntheticRawManifest(f.native);
   const before = JSON.stringify({ document, manifest });
   const measure = value => measureSavedRawCaptureMatches(document, parts, indexSavedRawManifest(value));
+  const capture = canonicalSavedDmiOriginalCapture(f.native[0].sources.current);
+  assert(capture);
+  const index = indexSavedRawManifest(manifest);
+  assert.equal(acceptedCurrentRawCaptureFailure(index, capture), null);
+  assert.equal(acceptedCurrentRawCaptureFailure(index, null), 'CURRENT_ORIGINAL_CAPTURE_METADATA_MISSING');
+  const ambiguous = indexSavedRawManifest(manifest);
+  const [captureKey] = ambiguous.withoutAcquired.keys();
+  ambiguous.withoutAcquired.set(captureKey, 2);
+  assert.equal(acceptedCurrentRawCaptureFailure(ambiguous, capture), 'CURRENT_ORIGINAL_RAW_MATCH_AMBIGUOUS');
   const positive = measure(manifest);
   assert.equal(positive.counts.nativeCurrentRows, 2);
   assert.equal(positive.counts.exactCaptureMatchRows, 2);
@@ -1293,11 +1303,14 @@ test('RAW manifest counts distinguish exact, acquisition-only and revision/conte
     const changed = structuredClone(manifest); changed.assets[first][key] = value;
     const result = measure(changed);
     assert.equal(result.counts[category], 1, key);
+    assert.equal(acceptedCurrentRawCaptureFailure(indexSavedRawManifest(changed), capture),
+      key === 'acquiredAt' ? null : 'CURRENT_ORIGINAL_RAW_REVISION_MISMATCH', key);
     assert.equal(result.counts.exactCaptureMatchRows, 1, key);
     safeReport(result, 'secret-error-canary');
   }
   const absent = structuredClone(manifest); delete absent.assets[first];
   assert.equal(measure(absent).counts.assetIdentityAbsentRows, 1);
+  assert.equal(acceptedCurrentRawCaptureFailure(indexSavedRawManifest(absent), capture), 'CURRENT_ORIGINAL_RAW_ASSET_ABSENT');
   for (const mutation of [
     row => { row.assetIdentitySha256 = 'f'.repeat(64); },
     row => { row.contentLengthBytes = true; },

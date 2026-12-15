@@ -104,9 +104,11 @@ export function prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, bo
 // The RAW manifest selects the candidate. Only the decoder can prove the file.
 export async function prepareAcceptedDirectCurrentAuditFromForecast({
   forecastPath, parts, checkpoint, boundary, hasCachedCapture, modelInputParts = null,
+  onCaptureMetadataMissing,
 } = {}) {
   if (!(parts instanceof Map) || parts.size < 1 || parts.size > LIMIT.parts
     || typeof hasCachedCapture !== 'function'
+    || onCaptureMetadataMissing !== undefined && typeof onCaptureMetadataMissing !== 'function'
     || modelInputParts !== null && !(modelInputParts instanceof Set)) refuse('AUDIT_FORECAST_DOMAIN');
   const forecast = await inspectDmiForecastFile(forecastPath);
   const continuity = forecast.continuity;
@@ -143,7 +145,11 @@ export async function prepareAcceptedDirectCurrentAuditFromForecast({
         || original.time !== row.time || row.currentStateOnlyHold != null
         || source?.temporalResolution !== 'native' || source.nativeSteps?.length !== 1) continue;
       const capture = canonicalSavedDmiOriginalCapture(source);
-      if (!capture || hasCachedCapture(capture) !== true) continue;
+      if (!capture) {
+        onCaptureMetadataMissing?.();
+        continue;
+      }
+      if (hasCachedCapture(capture) !== true) continue;
       selected = prepareAcceptedDirectCurrentAudit({ part, record, checkpoint, boundary, rowTime: row.time });
       break;
     }
