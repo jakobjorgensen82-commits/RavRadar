@@ -2183,6 +2183,13 @@ test('accepted current original audit requires the exact archived B and matching
   const missingRun = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, expectedPartId: 'target-part' });
   assert.equal(missingRun.code, 'MODE_INVALID');
   assert.equal(f.calls.length, readsBefore);
+  const officialWithoutPart = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, sourceRunId: '42',
+    officialOriginal: 'true' });
+  assert.equal(officialWithoutPart.code, 'MODE_INVALID');
+  const officialOutsideHostedArchive = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, sourceRunId: '42',
+    officialOriginal: 'true', expectedPartId: 'target-part' });
+  assert.equal(officialOutsideHostedArchive.code, 'MODE_INVALID');
+  assert.equal(f.calls.length, readsBefore);
   const invalidPart = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, sourceRunId: '42', expectedPartId: './target' });
   assert.equal(invalidPart.code, 'MODE_INVALID');
   assert.equal(f.calls.length, readsBefore);

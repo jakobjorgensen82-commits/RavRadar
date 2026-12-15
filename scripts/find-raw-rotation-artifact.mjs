@@ -410,7 +410,7 @@ async function readRawRotationZip({ artifactId, digest, token, fetchImpl }, sign
 // The finder already proved the artifact identity. Retry only a temporary
 // read of that same immutable ZIP. Begin at GitHub again for a fresh signed URL.
 export async function downloadRawRotationReceipt({ kind, artifactId, digest, token,
-  fetchImpl = fetch, pause = wait, python = 'python3' } = {}) {
+  fetchImpl = fetch, pause = wait, python = process.platform === 'win32' ? 'python' : 'python3' } = {}) {
   if (!Object.hasOwn(RECEIPT_FILES, kind) || !positive(artifactId) || !ARTIFACT_DIGEST.test(digest ?? '')
     || typeof token !== 'string' || !/^\S{1,4096}$/.test(token)) throw new Error('RAW_RECEIPT_IDENTITY');
 
@@ -483,13 +483,16 @@ export function readAcceptedDmiCurrentAuditConfirmation(value) {
   if (value === ACCEPTED_CURRENT_CONFIRMATION) return { partId: null };
   const prefix = ACCEPTED_CURRENT_CONFIRMATION + ':';
   if (typeof value !== 'string' || !value.startsWith(prefix)) return null;
-  const partId = value.slice(prefix.length);
-  return CURRENT_TRACE_PART_ID.test(partId) ? { partId } : null;
+  const [partId, mode, ...extra] = value.slice(prefix.length).split(':');
+  if (!CURRENT_TRACE_PART_ID.test(partId) || partId === 'OFFICIAL-ORIGINAL' || extra.length
+    || mode !== undefined && mode !== 'OFFICIAL-ORIGINAL') return null;
+  return mode === undefined ? { partId } : { partId, officialOriginal: true };
 }
 
 // Only the source run of the already qualified saved generation is eligible.
 // Transport failure leaves the original archive-only comparison available.
-export async function readPublishedModelInputParts({ runId, head, productionReferenceAt, expectedPartId = null }, env = process.env) {
+export async function readPublishedModelInputParts({ runId, head, productionReferenceAt, expectedPartId = null,
+  officialOriginal = false }, env = process.env) {
   const token = env.GH_TOKEN;
   if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
     || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
@@ -499,7 +502,7 @@ export async function readPublishedModelInputParts({ runId, head, productionRefe
   try {
     const { inputs } = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
     const requested = readAcceptedDmiCurrentAuditConfirmation(inputs?.confirmation);
-    if (!requested || requested.partId !== expectedPartId
+    if (!requested || requested.partId !== expectedPartId || (requested.officialOriginal === true) !== officialOriginal
       || inputs.expected_main_head !== env.GITHUB_SHA || !SHA40.test(env.GITHUB_SHA ?? '')
       || inputs.progress_source_run_id !== String(runId) || inputs.progress_source_attempt !== '1'
       || inputs.component_summary_reference_at !== productionReferenceAt) return [];

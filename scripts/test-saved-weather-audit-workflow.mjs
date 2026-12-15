@@ -1504,6 +1504,9 @@ test('accepted DMI original audit only publishes after its final live main check
   const rawRestore = job.indexOf('id: saved-raw');
   assert.ok(trace > 0 && rawRestore > trace);
   assert.match(job, /--expected-current-part-id "\$EXPECTED_PART_ID"/);
+  assert.match(job, /officialOriginal \|\| audit\.partId !== null/);
+  assert.match(job, /test -n "\$EXPECTED_PART_ID"\s+confirmation\+=":OFFICIAL-ORIGINAL"\s+target_args\+=\(--official-original true\)/);
+  assert.doesNotMatch(job, /actions\/cache\/save|run-current-weather-once|deploy-pages/);
   assert.match(job, /REQUESTED_CONFIRMATION: \$\{\{ inputs\.confirmation \}\}/);
   assert.match(job, /\[\[ "\$REQUESTED_CONFIRMATION" != "\$confirmation" \]\]; then\s+echo 'AUDIT_PART_SELECTION_MISMATCH' >&2\s+exit 1\s+fi\s+node scripts\/audit-saved-weather-inputs\.mjs accepted-current-original/);
   const check = job.indexOf('id: main-current');
