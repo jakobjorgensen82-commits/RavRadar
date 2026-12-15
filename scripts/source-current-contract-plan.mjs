@@ -134,6 +134,9 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-ravscore-public-browser-closure.mjs',
   ],
   publicI18n:['node scripts/test-public-cold-start-4.0.303.mjs'],
+  publicStyles:[
+    'node --test scripts/test-map-tile-seams-4.0.305.mjs scripts/test-public-nonblocking-forecast-4.0.83.mjs',
+  ],
   zoneInfoPanel:[MAP_FORECAST_PANEL_SOURCE_TEST],
   mapArrows:['node scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
   publicUI:[
@@ -425,6 +428,11 @@ const PATH_AREAS=freeze({
     'scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
   ],
   publicI18n:['js/i18n.js'],
+  publicStyles:[
+    'style.css',
+    'scripts/test-map-tile-seams-4.0.305.mjs',
+    'scripts/test-public-nonblocking-forecast-4.0.83.mjs',
+  ],
   zoneInfoPanel:['js/ui/info-panel.js','scripts/test-map-forecast-panel.mjs'],
   mapArrows:['scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
   publicUI:[

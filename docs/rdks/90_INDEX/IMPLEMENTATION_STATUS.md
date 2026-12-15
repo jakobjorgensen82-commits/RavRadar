@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — kort kildekontrol for forsidens stylesheet
+
+I layoutrettelsen #1340 var de beskyttede database- og modelinput uændrede. En genafspilning af den præcise ændring viser, at `style.css` manglede en ejer i den korte plan. Stylesheetet vælger nu de eksisterende prøver af Top 20-layoutet og kortflisernes visning sammen med den faste sikkerhedskerne. Rettelser, som også ændrer andre filer, vælger fortsat deres egne prøver. [Kildekontrollen i #1340](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49179326279)
+
 ## 15. december — en ledig plads til fejlgemning
 
 Efter #525 var begge pladser til krypterede mellemcheckpoint fyldt. Sammenligningen af #506 fandt 54 filer, som ikke var verificeret i det aktuelle eller foregående beskyttede vejrgrundlag. Den almindelige #525-kopis 7.877 filer lå allerede byteidentisk i den beskyttede vejrpakke. Hidtil kunne oprydningen kun fjerne den ældre kopi.
