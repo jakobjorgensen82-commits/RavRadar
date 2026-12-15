@@ -79,6 +79,14 @@ Den normale syntetiske restore med den uændrede fixture har faktisk bestået al
 
 # DEC-0255 – Privat produktionscache til R2 med målt Free-budget
 
+## Kandidat 15. december — genlæsning efter afbrudt afslutning af en RAW-upload
+
+GitHub kan have færdiggjort en råkopi, selv om kørslen stopper, før gemmetrinnet bliver registreret som gennemført. Ved normalt gennemført gemning bruges den eksisterende kvittering. Ved afbrydelse kan næste ordinære kørsel bruge et lille, uforanderligt bevis fra før uploaden. Beviset bindes til lukket DMI-proces, det konkrete workflowforsøg, cachenøglen, de forventede filbytes og det godkendte lagerbudget.
+
+Den næste kørsel skal genlæse præcis den cache, kontrollere dens bytes og bestå den almindelige kontrol mod det beskyttede vejrgrundlag. Efter gennemført genlæsning udsteder den en særskilt kvittering, før kopien kan tælle med i den normale rotation. Kommende kørsler kan genbruge den kvittering, når samme kopi ligger som nummer to. Hvis runneren derefter tabes under upload af kvitteringen, kræves den fulde ZIP-fil med matchende hash fra GitHub, de forudgående grønne kontroller og bevis for, at netop uploadtrinnet startede, før jobbet lukkede. Ukendt eller modstridende udfald, en manglende kvittering eller ændrede bytes holder fortsat oprydningen tilbage. Der ændres ingen grænse for lager, samtidige kopier, DMI, scoring eller offentlig udgivelse.
+
+Beviserne fylder højst få kilobyte og udløber efter syv dage. En kopi fra før ændringen kan mangle det nødvendige bevis. En afbrudt produktionsrunner er endnu ikke observeret med denne kandidat. Lokal afprøvning, præcis GitHub-kvalifikation og faktisk driftseffekt dokumenteres særskilt.
+
 ## Genoptagelig oprydning efter en central opdatering
 
 Før den normale udgiver ændrer den centrale peger, gemmer og genlæser den et autentificeret R2-bevis for den eksisterende version. Oprydningen kan genoptages ud fra det bevis. Den kontrollerer den nye centrale version og beholder både den aktuelle vejrpakke og den officielle tilbagefaldspakke. Kun dele fra den bevisligt udgåede ældste pakke med en strengt tidligere prognosereference kan fjernes. Et ukendt skriveudfald kan efterlade kandidatdele, som kræver særskilt proveniens, før de kan ryddes op.

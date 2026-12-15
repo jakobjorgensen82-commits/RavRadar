@@ -5,7 +5,7 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readBoundedPublicManifest } from './lib/pages-generation-order.mjs';
-import { DMI_PRODUCER_JOB, successfulStep } from './lib/terminal-dmi-cache.mjs';
+import { DMI_PRODUCER_JOB, DMI_PRODUCER_STEP, successfulStep } from './lib/terminal-dmi-cache.mjs';
 
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const WORKFLOW = '.github/workflows/run-current-weather-once.yml';
@@ -20,6 +20,18 @@ const RESULT_JOB = 'Retire verified older DMI RAW archives';
 const RESULT_UPLOAD = 'Publish the RAW rotation decision';
 const SAVED_OBSERVATION = 'Prove that this run saved the required DMI originals';
 const SAVED_UPLOAD = 'Publish same-run DMI RAW coverage receipt';
+const RAW_SAVE_CLOSURE = 'Require physically stopped ordinary DMI before reading or saving its result';
+const RAW_SAVE_ADMISSION = 'Measure room for the next DMI RAW cache';
+const RAW_SAVE_MEASUREMENT = 'Measure the closed DMI RAW save input';
+const RAW_SAVE_INTENT_UPLOAD = 'Publish the DMI RAW save intent';
+const RAW_SAVE_STEP = 'Save progressed DMI GRIB download cache';
+const RAW_SAVE_READMISSION = 'Remeasure RAW capacity after a proven local refusal';
+const RAW_RETRY_MEASUREMENT = 'Measure the closed DMI RAW retry input';
+const RAW_RETRY_INTENT_UPLOAD = 'Publish the DMI RAW retry intent';
+const RAW_SAVE_RETRY = 'Save the same DMI RAW cache once after capacity recovers';
+const RAW_READBACK_CONFIRMATION = 'Confirm the two existing RAW copies with read access';
+const RAW_READBACK_UPLOAD = 'Publish the verified DMI RAW save readback';
+const RAW_INTERRUPTION = new Set(['cancelled', 'failure', 'timed_out']);
 const TRACE_OBSERVATION = 'Update central weather cache';
 const TRACE_UPLOAD = 'Upload the payload-free current input-stage trace for every weather build';
 const TERMINAL_JOB = 'Require a verified current-weather deployment';
@@ -32,6 +44,7 @@ const MODEL_TRACE_MAX_BYTES = 64 * 1024;
 const ACCEPTED_CURRENT_CONFIRMATION = 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL';
 const CURRENT_TRACE_PART_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const RECEIPT_FILES = Object.freeze({ proof: 'handoff.json', result: 'decision.json', 'saved-coverage': 'coverage.json',
+  'save-intent': 'intent.json', 'save-readback': 'readback.json',
   'model-input-trace': 'ravscore-current-input-stage-trace.json' });
 const POLL_MS = 3000;
 const RESULT_FAST_POLL_WINDOW_MS = 3 * 60_000;
@@ -303,6 +316,172 @@ export async function readTerminalWeatherArtifactOnce({ repositoryId, runId, att
       return hold('artifact-outside-upload-step');
     }
     return { status: 'FOUND', artifactId: artifact.id, digest: artifact.digest };
+  } catch {
+    return hold('metadata-unavailable');
+  }
+}
+
+function completedRawSaveRun(run, { repositoryId, runId, attempt, head }) {
+  return run?.status === 'completed' && run.id === runId && run.run_attempt === attempt && run.head_sha === head
+    && run.head_branch === 'main' && run.repository?.id === repositoryId && run.repository.full_name === REPOSITORY
+    && run.head_repository?.id === repositoryId && run.path === WORKFLOW && run.event === 'workflow_dispatch'
+    && run.actor?.login === 'github-actions[bot]' && run.triggering_actor?.login === 'github-actions[bot]';
+}
+
+function rawSavePublisher(response, { runId, attempt, head }) {
+  if (!Array.isArray(response?.jobs) || response.total_count !== response.jobs.length
+      || response.jobs.length > 100) return null;
+  const jobs = response.jobs.filter(job => job?.name === DMI_PRODUCER_JOB);
+  const [job] = jobs;
+  return jobs.length === 1 && positive(job.id) && job.run_id === runId && job.run_attempt === attempt
+    && job.head_sha === head && job.head_branch === 'main' && Array.isArray(job.steps) ? job : null;
+}
+
+function orderedRawSaveSteps(job, names, lower, upper) {
+  const steps = names.map(name => successfulStep(job, name));
+  if (steps.some((step, index) => !step || !(step.startedAt >= lower && step.completedAt <= upper)
+    || (index > 0 && (steps[index - 1].number >= step.number || steps[index - 1].completedAt > step.startedAt)))) {
+    return null;
+  }
+  return steps;
+}
+
+function rawSaveArtifactInUpload(artifact, upload) {
+  const created = timestamp(artifact.created_at), updated = timestamp(artifact.updated_at);
+  return created >= upload.startedAt - 1000 && updated >= created && updated <= upload.completedAt + 2000;
+}
+
+function interruptedRawStep(job, name, predecessor, jobEndedAt) {
+  const rows = job.steps.filter(step => step?.name === name);
+  const [step] = rows;
+  const startedAt = timestamp(step?.started_at);
+  const completedAt = step?.status === 'completed' && RAW_INTERRUPTION.has(step.conclusion)
+    ? timestamp(step.completed_at)
+    : step?.status === 'in_progress' && step.conclusion === null && step.completed_at == null ? jobEndedAt : NaN;
+  return rows.length === 1 && positive(step.number) && step.number > predecessor.number
+    && predecessor.completedAt <= startedAt && startedAt <= completedAt && completedAt <= jobEndedAt
+    ? {number: step.number, startedAt, completedAt} : null;
+}
+
+// Admission of the intent alone does not establish that the GitHub cache was
+// finalized. The receiver must also check cache creation and restored bytes.
+export async function readInterruptedRawSaveIntentOnce({ repositoryId, runId, attempt, head, getJson,
+  now = Date.now } = {}) {
+  if (!positive(repositoryId) || !positive(runId) || attempt !== 1 || typeof head !== 'string' || !SHA40.test(head)
+      || typeof getJson !== 'function' || typeof now !== 'function') return hold('invalid-context');
+  const context = { repositoryId, runId, attempt, head };
+  const runPath = '/repos/' + REPOSITORY + '/actions/runs/' + runId;
+  const attemptPath = runPath + '/attempts/' + attempt;
+  try {
+    const observedAt = now();
+    if (!Number.isFinite(observedAt)) return hold('invalid-context');
+    const run = await getJson(attemptPath);
+    if (!completedRawSaveRun(run, context) || !RAW_INTERRUPTION.has(run.conclusion)) {
+      return hold('interrupted-run-unproved');
+    }
+
+    const job = rawSavePublisher(await getJson(attemptPath + '/jobs?per_page=100'), context);
+    const started = timestamp(job?.started_at), ended = timestamp(job?.completed_at), runEnded = timestamp(run.updated_at);
+    if (job?.status !== 'completed' || !RAW_INTERRUPTION.has(job.conclusion)
+        || !(timestamp(run.run_started_at) <= started && started <= ended && ended <= runEnded && runEnded <= observedAt)) {
+      return hold('interrupted-publisher-unproved');
+    }
+    const firstSave = successfulStep(job, RAW_SAVE_STEP);
+    const preparation = firstSave
+      ? [RAW_SAVE_STEP, RAW_SAVE_READMISSION, RAW_RETRY_MEASUREMENT, RAW_RETRY_INTENT_UPLOAD]
+      : [RAW_SAVE_MEASUREMENT, RAW_SAVE_INTENT_UPLOAD];
+    const prerequisites = orderedRawSaveSteps(job, [
+      DMI_PRODUCER_STEP, RAW_SAVE_CLOSURE, RAW_SAVE_ADMISSION, ...preparation,
+    ], started, ended);
+    if (!prerequisites) return hold(firstSave ? 'raw-save-retry-intent-upload-unproved' : 'raw-save-intent-upload-unproved');
+    const upload = prerequisites.at(-1);
+
+    const save = interruptedRawStep(job, firstSave ? RAW_SAVE_RETRY : RAW_SAVE_STEP, upload, ended);
+    if (!save) return hold('interrupted-save-step-unproved');
+    const {startedAt: saveStartedAt, completedAt: saveEndedAt} = save;
+    if (firstSave) {
+      // The receiver admits one second before and two seconds after the save
+      // timestamps. The expanded retry window must exclude the initial save.
+      if (saveStartedAt - 1000 <= firstSave.completedAt + 2000) return hold('save-windows-overlap');
+    } else {
+      for (const stepName of [RAW_SAVE_READMISSION, RAW_RETRY_MEASUREMENT, RAW_RETRY_INTENT_UPLOAD, RAW_SAVE_RETRY]) {
+        const retries = job.steps.filter(step => step?.name === stepName);
+        const [retry] = retries;
+        if (retries.length > 1 || (retry && (!positive(retry.number) || retry.number <= save.number
+            || retry.status !== 'completed' || retry.conclusion !== 'skipped'))) {
+          return hold('save-retry-not-excluded');
+        }
+      }
+    }
+    const name = 'raw-save-intent-' + runId + '-' + attempt + (firstSave ? '-retry' : '');
+    const listing = await getJson(runPath + '/artifacts?name=' + name + '&per_page=2');
+    if (listing?.total_count !== 1 || !Array.isArray(listing.artifacts) || listing.artifacts.length !== 1) {
+      return hold('artifact-not-unique');
+    }
+    const [artifact] = listing.artifacts;
+    if (!exactArtifact(artifact, { ...context, name }, observedAt)) return hold('artifact-identity-unproved');
+    if (!rawSaveArtifactInUpload(artifact, upload)) return hold('artifact-outside-upload-step');
+    return { status: 'FOUND', artifactId: artifact.id, digest: artifact.digest, jobId: job.id,
+      runEndedAt: runEnded, saveStartedAt, saveEndedAt };
+  } catch {
+    return hold('metadata-unavailable');
+  }
+}
+
+// The adopter publishes this receipt after its normal coverage observation.
+// The positively witnessed upload can survive a later weather failure.
+export async function readRecoveredRawReadbackOnce({ repositoryId, cacheId, getJson, now = Date.now } = {}) {
+  if (!positive(repositoryId) || !positive(cacheId) || typeof getJson !== 'function' || typeof now !== 'function') {
+    return hold('invalid-context');
+  }
+  const name = 'raw-save-readback-' + cacheId;
+  const base = '/repos/' + REPOSITORY + '/actions';
+  try {
+    const observedAt = now();
+    if (!Number.isFinite(observedAt)) return hold('invalid-context');
+    const listing = await getJson(base + '/artifacts?name=' + name + '&per_page=2');
+    if (listing?.total_count === 0 && Array.isArray(listing.artifacts) && listing.artifacts.length === 0) {
+      return { status: 'ABSENT' };
+    }
+    if (listing?.total_count !== 1 || !Array.isArray(listing.artifacts) || listing.artifacts.length !== 1) {
+      return hold('artifact-not-unique');
+    }
+    const [artifact] = listing.artifacts;
+    const runId = artifact?.workflow_run?.id, head = artifact?.workflow_run?.head_sha, attempt = 1;
+    const context = { repositoryId, runId, attempt, head, name };
+    if (!positive(runId) || typeof head !== 'string' || !SHA40.test(head) || !exactArtifact(artifact, context, observedAt)) {
+      return hold('artifact-identity-unproved');
+    }
+
+    const attemptPath = base + '/runs/' + runId + '/attempts/1';
+    const run = await getJson(attemptPath);
+    const active = normalRun(run, context);
+    const terminal = completedRawSaveRun(run, context)
+      && (run.conclusion === 'success' || RAW_INTERRUPTION.has(run.conclusion));
+    if (!active && !terminal) return hold('readback-run-unproved');
+
+    const job = rawSavePublisher(await getJson(attemptPath + '/jobs?per_page=100'), context);
+    const started = timestamp(job?.started_at), runStartedAt = timestamp(run.run_started_at);
+    const runEnded = timestamp(run.updated_at);
+    const closed = job?.status === 'completed' && (job.conclusion === 'success' || RAW_INTERRUPTION.has(job.conclusion));
+    const ended = closed ? timestamp(job.completed_at) : observedAt;
+    if ((!closed && !(active && job?.status === 'in_progress' && job.conclusion === null && job.completed_at == null))
+        || !(runStartedAt <= started && started <= ended && ended <= observedAt)
+        || (terminal && !(ended <= runEnded && runEnded <= observedAt))) {
+      return hold('readback-publisher-unproved');
+    }
+    const names = [OBSERVE, RAW_READBACK_CONFIRMATION];
+    const steps = orderedRawSaveSteps(job, [...names, RAW_READBACK_UPLOAD], started, ended);
+    let upload = steps?.at(-1);
+    if (!upload && terminal && RAW_INTERRUPTION.has(run.conclusion) && RAW_INTERRUPTION.has(job.conclusion)) {
+      const readback = orderedRawSaveSteps(job, names, started, ended);
+      if (readback) upload = interruptedRawStep(job, RAW_READBACK_UPLOAD, readback.at(-1), ended);
+    }
+    // A terminal runner may have finalized the artifact before recording a
+    // green step. The caller must still download and authenticate the full ZIP.
+    if (!upload) return hold('readback-upload-unproved');
+    if (!rawSaveArtifactInUpload(artifact, upload)) return hold('artifact-outside-upload-step');
+    return { status: 'FOUND', artifactId: artifact.id, digest: artifact.digest, runId, head, jobId: job.id, runStartedAt };
   } catch {
     return hold('metadata-unavailable');
   }

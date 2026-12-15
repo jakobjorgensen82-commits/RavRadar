@@ -64,7 +64,7 @@ const LOCAL_RESTORE_INVENTORY_DISPATCH=[
 
 
 // Rækkefølgen er også den normale kommandorækkefølge. Ingen imports-/ressourcelexer.
-const RAW_CACHE_ROTATION_SOURCE_COMMAND = 'node --test scripts/test-terminal-dmi-cache.mjs scripts/test-find-raw-rotation-artifact.mjs scripts/test-github-actions-cache-stock.mjs scripts/test-weather-acquisition-workflows.mjs scripts/test-committed-raw-current-capture-union.mjs';
+const RAW_CACHE_ROTATION_SOURCE_COMMAND = 'node --test scripts/test-terminal-dmi-cache.mjs scripts/test-find-raw-rotation-artifact.mjs scripts/test-github-actions-cache-stock.mjs scripts/test-weather-acquisition-workflows.mjs scripts/test-committed-raw-current-capture-union.mjs scripts/test-raw-cache-content-identity.mjs scripts/test-raw-cache-save-intent.mjs';
 const WEATHER_CADENCE_SOURCE_COMMAND = 'node scripts/test-weather-cadence-watchdog.mjs';
 const RAVSCORE_CONTINUITY_SOURCE_COMMAND='node --test scripts/test-ravscore-integrated-generator.mjs scripts/test-ravscore-recovery-replay.mjs scripts/test-score-prognosis-plain-copy.mjs scripts/test-ravscore-initial-current-window-audit.mjs scripts/test-saved-current-window-scratch.mjs scripts/test-saved-current-forward-original-plan.mjs';
 const DMI_ORIGINAL_DEPENDENCIES_TEST='scripts/test-post-h0-dmi-original-dependencies.mjs';
@@ -490,11 +490,14 @@ const PATH_AREAS=freeze({
     'scripts/lib/committed-raw-current-capture-union.mjs',
     'scripts/lib/github-actions-cache-stock.mjs',
     'scripts/lib/legacy-compact-weather-progress.mjs',
+    'scripts/lib/raw-cache-content-identity.mjs',
+    'scripts/lib/raw-cache-save-intent.mjs',
     'scripts/lib/raw-rotation-handoff.mjs',
     'scripts/lib/terminal-dmi-cache.mjs',
     'scripts/lib/verify-saved-raw-capture-coverage.mjs',
     'scripts/lib/verified-compact-progress-rotation.mjs',
     'scripts/lib/verified-raw-cache-rotation.mjs',
+    'scripts/measure-raw-cache-save-intent.mjs',
     'scripts/observe-github-raw-cache-stock.mjs',
     'scripts/prove-post-publish-saved-raw.mjs',
     'scripts/prove-pre-dmi-restored-raw-successor.mjs',
@@ -503,11 +506,14 @@ const PATH_AREAS=freeze({
     'scripts/publish-checkpoint-with-raw-receipt.mjs',
     'scripts/read-published-raw-rotation-runtime.mjs',
     'scripts/reconcile-private-runtime-checkpoint.mjs',
+    'scripts/recover-interrupted-dmi-raw-save.mjs',
     'scripts/retire-verified-raw-caches.mjs',
     'scripts/test-committed-raw-current-capture-union.mjs',
     'scripts/test-find-raw-rotation-artifact.mjs',
     'scripts/test-github-actions-cache-stock.mjs',
     'scripts/test-prove-restored-raw-successor.py',
+    'scripts/test-raw-cache-content-identity.mjs',
+    'scripts/test-raw-cache-save-intent.mjs',
     'scripts/test-terminal-dmi-cache.mjs',
     'scripts/test-weather-acquisition-workflows.mjs',
     'scripts/weather-state-epoch-budget.mjs',

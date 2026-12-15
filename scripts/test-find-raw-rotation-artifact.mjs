@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { downloadRawRotationReceipt, findRawRotationArtifact, readRawRotationArtifactOnce,
-  readTerminalWeatherArtifactOnce, readModelInputTraceParts, readAcceptedDmiCurrentAuditConfirmation,
-  readPublishedModelInputParts } from './find-raw-rotation-artifact.mjs';
+  readTerminalWeatherArtifactOnce, readInterruptedRawSaveIntentOnce, readRecoveredRawReadbackOnce,
+  readModelInputTraceParts, readAcceptedDmiCurrentAuditConfirmation, readPublishedModelInputParts }
+  from './find-raw-rotation-artifact.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
+import { readRawCacheContentIdentity } from './lib/raw-cache-content-identity.mjs';
+import { makeRawCacheSaveIntent } from './lib/raw-cache-save-intent.mjs';
+import { createInterruptedRawSaveReader } from './recover-interrupted-dmi-raw-save.mjs';
 
 const repository = 'jakobjorgensen82-commits/RavRadar';
 const head = 'a'.repeat(40);
@@ -50,7 +54,8 @@ function directReceipt(archive, { location = 'https://test.blob.core.windows.net
 }
 
 test('RAW receipts use their exact artifact endpoint and leave credentials at GitHub', async () => {
-  for (const [kind, name] of [['proof', 'handoff.json'], ['result', 'decision.json'], ['saved-coverage', 'coverage.json']]) {
+  for (const [kind, name] of [['proof', 'handoff.json'], ['result', 'decision.json'], ['saved-coverage', 'coverage.json'],
+    ['save-intent', 'intent.json'], ['save-readback', 'readback.json']]) {
     const client = directReceipt(receiptArchive([name]));
     const downloaded = await client.download(kind);
     assert.deepEqual(downloaded, { name, bytes: Buffer.from('{}') });
@@ -100,6 +105,7 @@ test('RAW receipt refuses a wrong digest, extra member or untrusted redirect', a
   const archive = receiptArchive(['handoff.json']);
   await assert.rejects(directReceipt(archive, { expectedDigest: digest }).download('proof'), /RAW_RECEIPT_DIGEST/);
   await assert.rejects(directReceipt(receiptArchive(['handoff.json', 'extra.json'])).download('proof'), /RAW_RECEIPT_ZIP/);
+  await assert.rejects(directReceipt(receiptArchive(['readback.json'])).download('save-intent'), /RAW_RECEIPT_ZIP/);
   const invalid = directReceipt(archive, { location: 'https://invalid.example/receipt' });
   await assert.rejects(invalid.download('proof'), /RAW_RECEIPT_REDIRECT/);
   assert.equal(invalid.requests(), 1);
@@ -253,6 +259,281 @@ test('terminal saved RAW audit rechecks pinned artifact ID and digest before exp
   for (const expected of [{ expectedArtifactId: 15 }, { expectedDigest: 'sha256:' + 'f'.repeat(64) }]) {
     const subject = terminalSavedCoverageFixture();
     assert.deepEqual(await subject.recheckTerminal(expected), { status: 'HOLD', reason: 'artifact-identity-unproved' });
+  }
+});
+
+function rawSaveFixture(kind) {
+  const subject = fixture('proof');
+  const { run, job, artifact, listing, jobs, calls } = subject;
+  const isRetry = kind === 'retry-intent';
+  const isIntent = kind === 'save-intent' || isRetry;
+  const name = isIntent ? 'raw-save-intent-12-1' + (isRetry ? '-retry' : '') : 'raw-save-readback-16';
+  const api = '/repos/' + repository + '/actions';
+  const attemptPath = api + '/runs/12/attempts/1';
+  const listingPath = (isIntent ? api + '/runs/12' : api) + '/artifacts?name=' + name + '&per_page=2';
+  Object.assign(run, { run_started_at: time(0), updated_at: time(19) });
+  Object.assign(job, { started_at: time(1), completed_at: null });
+  Object.assign(artifact, { name, created_at: time(7), updated_at: time(8) });
+  if (isIntent) {
+    Object.assign(run, { status: 'completed', conclusion: 'cancelled' });
+    Object.assign(job, { status: 'completed', conclusion: 'cancelled', completed_at: time(16), steps: [
+      successful('Update DMI bulk model cache', 1, 1, 2),
+      successful('Require physically stopped ordinary DMI before reading or saving its result', 2, 2, 3),
+      successful('Measure room for the next DMI RAW cache', 3, 3, 4),
+      successful('Measure the closed DMI RAW save input', 4, 4, 6),
+      successful('Publish the DMI RAW save intent', 5, 6, 9),
+      { ...successful('Save progressed DMI GRIB download cache', 6, 10, 15), conclusion: 'cancelled' },
+      { ...successful('Remeasure RAW capacity after a proven local refusal', 7, 15, 15), conclusion: 'skipped' },
+      { ...successful('Save the same DMI RAW cache once after capacity recovers', 8, 15, 15), conclusion: 'skipped' },
+    ] });
+    if (isRetry) {
+      run.updated_at = time(29);
+      job.completed_at = time(27);
+      Object.assign(artifact, { created_at: time(18), updated_at: time(20) });
+      job.steps.splice(5, 3,
+        successful('Save progressed DMI GRIB download cache', 6, 10, 12),
+        successful('Remeasure RAW capacity after a proven local refusal', 7, 12, 15),
+        successful('Measure the closed DMI RAW retry input', 8, 15, 17),
+        successful('Publish the DMI RAW retry intent', 9, 17, 20),
+        { ...successful('Save the same DMI RAW cache once after capacity recovers', 10, 21, 26),
+          conclusion: 'cancelled' });
+    }
+  } else {
+    job.steps = [
+      successful('Observe exact restored RAW coverage for the locked successor before DMI', 1, 1, 3),
+      successful('Confirm the two existing RAW copies with read access', 2, 3, 6),
+      successful('Publish the verified DMI RAW save readback', 3, 6, 9),
+    ];
+  }
+  const getJson = async path => {
+    calls.push(path);
+    if (path === listingPath) return listing;
+    if (path === attemptPath) return run;
+    assert.equal(path, attemptPath + '/jobs?per_page=100');
+    return jobs;
+  };
+  const context = { repositoryId: 11, runId: 12, attempt: 1, head, cacheId: 16, getJson,
+    now: () => Date.parse(time(isRetry ? 30 : 20)) };
+  const read = isIntent ? readInterruptedRawSaveIntentOnce : readRecoveredRawReadbackOnce;
+  return { ...subject, read: options => read({ ...context, ...options }) };
+}
+
+test('interrupted RAW save exposes only the exact intent and the scope of its observed save', async () => {
+  const subject = rawSaveFixture('save-intent');
+  const found = { status: 'FOUND', artifactId: 14, digest, jobId: 13,
+    runEndedAt: Date.parse(time(19)), saveStartedAt: Date.parse(time(10)), saveEndedAt: Date.parse(time(15)) };
+  assert.deepEqual(await subject.read(), found);
+  assert.equal(subject.calls.length, 3);
+
+  // A terminated runner may leave the started step open in GitHub's metadata.
+  const lostRunner = rawSaveFixture('save-intent');
+  lostRunner.run.conclusion = 'timed_out';
+  lostRunner.job.conclusion = 'timed_out';
+  Object.assign(lostRunner.job.steps[5], { status: 'in_progress', conclusion: null, completed_at: null });
+  lostRunner.job.steps.length = 6;
+  assert.deepEqual(await lostRunner.read(), { ...found, saveEndedAt: Date.parse(time(16)) });
+  assert.deepEqual(await lostRunner.read({ attempt: 2 }), { status: 'HOLD', reason: 'invalid-context' });
+});
+
+test('interrupted RAW save refuses foreign, unordered, successful or retried evidence', async () => {
+  for (const [mutate, reason] of [
+    [f => { f.run.conclusion = 'success'; }, 'interrupted-run-unproved'],
+    [f => { f.run.conclusion = 'startup_failure'; }, 'interrupted-run-unproved'],
+    [f => { f.run.triggering_actor.login = 'manual'; }, 'interrupted-run-unproved'],
+    [f => { f.run.head_sha = 'c'.repeat(40); }, 'interrupted-run-unproved'],
+    [f => { f.job.run_attempt = 2; }, 'interrupted-publisher-unproved'],
+    [f => { f.jobs.total_count++; }, 'interrupted-publisher-unproved'],
+    [f => { f.job.steps[0].conclusion = 'failure'; }, 'raw-save-intent-upload-unproved'],
+    [f => { f.job.steps[1].conclusion = 'skipped'; }, 'raw-save-intent-upload-unproved'],
+    [f => { f.job.steps[2].completed_at = time(5); }, 'raw-save-intent-upload-unproved'],
+    [f => { f.job.steps[3].number = 5; }, 'raw-save-intent-upload-unproved'],
+    [f => { f.job.steps[4].conclusion = 'failure'; }, 'raw-save-intent-upload-unproved'],
+    [f => { f.job.steps[5].conclusion = 'success'; }, 'raw-save-retry-intent-upload-unproved'],
+    [f => { f.job.steps[5].started_at = null; }, 'interrupted-save-step-unproved'],
+    [f => { f.job.steps[5].completed_at = time(17); }, 'interrupted-save-step-unproved'],
+    [f => { f.job.steps.push(f.job.steps[5]); }, 'interrupted-save-step-unproved'],
+    [f => { f.job.steps[6].conclusion = 'failure'; }, 'save-retry-not-excluded'],
+    [f => { f.job.steps[7].status = 'in_progress'; }, 'save-retry-not-excluded'],
+    [f => { f.job.steps.push(successful('Publish the DMI RAW retry intent', 9, 15, 15)); }, 'save-retry-not-excluded'],
+    [f => { f.artifact.updated_at = time(12); }, 'artifact-outside-upload-step'],
+    [f => { f.artifact.workflow_run.repository_id = 17; }, 'artifact-identity-unproved'],
+    [f => { f.listing.total_count++; }, 'artifact-not-unique'],
+  ]) {
+    const subject = rawSaveFixture('save-intent');
+    mutate(subject);
+    assert.deepEqual(await subject.read(), { status: 'HOLD', reason });
+  }
+});
+
+test('interrupted RAW capacity retry binds only the retry upload and its own save window', async () => {
+  const subject = rawSaveFixture('retry-intent');
+  const found = { status: 'FOUND', artifactId: 14, digest, jobId: 13,
+    runEndedAt: Date.parse(time(29)), saveStartedAt: Date.parse(time(21)), saveEndedAt: Date.parse(time(26)) };
+  assert.deepEqual(await subject.read(), found);
+  assert.deepEqual(subject.calls.filter(route => route.includes('/artifacts?name=')),
+    ['/repos/' + repository + '/actions/runs/12/artifacts?name=raw-save-intent-12-1-retry&per_page=2']);
+
+  const lostRunner = rawSaveFixture('retry-intent');
+  Object.assign(lostRunner.job.steps.at(-1), { status: 'in_progress', conclusion: null, completed_at: null });
+  assert.deepEqual(await lostRunner.read(), { ...found, saveEndedAt: Date.parse(time(27)) });
+});
+
+test('RAW capacity retry refuses an unproved local refusal, a competing save interval or the initial receipt', async () => {
+  for (const [mutate, reason] of [
+    [f => { f.job.steps[5].conclusion = 'failure'; }, 'save-retry-not-excluded'],
+    [f => { f.job.steps[6].conclusion = 'skipped'; }, 'raw-save-retry-intent-upload-unproved'],
+    [f => { f.job.steps[7].conclusion = 'failure'; }, 'raw-save-retry-intent-upload-unproved'],
+    [f => { f.job.steps[8].number = 8; }, 'raw-save-retry-intent-upload-unproved'],
+    [f => { f.job.steps[8].conclusion = 'skipped'; }, 'raw-save-retry-intent-upload-unproved'],
+    [f => { f.job.steps[9].conclusion = 'success'; }, 'interrupted-save-step-unproved'],
+    [f => { f.job.steps[9].started_at = time(15); }, 'interrupted-save-step-unproved'],
+    [f => { f.job.steps.push(f.job.steps[9]); }, 'interrupted-save-step-unproved'],
+    [f => {
+      f.job.steps[5].completed_at = time(15);
+      f.job.steps[6].started_at = time(15);
+      f.job.steps[9].started_at = time(18);
+      f.job.steps[8].completed_at = time(18);
+    }, 'save-windows-overlap'],
+    [f => { f.artifact.name = 'raw-save-intent-12-1'; }, 'artifact-identity-unproved'],
+    [f => { f.artifact.created_at = time(7); }, 'artifact-outside-upload-step'],
+    [f => { Object.assign(f.listing, { total_count: 0, artifacts: [] }); }, 'artifact-not-unique'],
+  ]) {
+    const subject = rawSaveFixture('retry-intent');
+    mutate(subject);
+    assert.deepEqual(await subject.read(), { status: 'HOLD', reason });
+  }
+});
+
+test('RAW readback proves the adopter on a witnessed active or terminal upload', async () => {
+  const found = { status: 'FOUND', artifactId: 14, digest, runId: 12, head, jobId: 13,
+    runStartedAt: Date.parse(time(0)) };
+  const subject = rawSaveFixture('save-readback');
+  assert.deepEqual(await subject.read(), found);
+  assert.equal(subject.calls.length, 3);
+  Object.assign(subject.run, { status: 'completed', conclusion: 'cancelled' });
+  Object.assign(subject.job, { status: 'completed', conclusion: 'cancelled', completed_at: time(16) });
+  assert.deepEqual(await subject.read(), found);
+
+  const absent = rawSaveFixture('save-readback');
+  Object.assign(absent.listing, { total_count: 0, artifacts: [] });
+  assert.deepEqual(await absent.read(), { status: 'ABSENT' });
+  assert.equal(absent.calls.length, 1);
+});
+
+test('RAW readback keeps ambiguous, expired, failed, and unordered evidence on hold', async () => {
+  for (const [mutate, reason] of [
+    [f => { f.listing.total_count = 0; }, 'artifact-not-unique'],
+    [f => { f.listing.total_count = 2; f.listing.artifacts.push(f.artifact); }, 'artifact-not-unique'],
+    [f => { f.artifact.expired = true; }, 'artifact-identity-unproved'],
+    [f => { f.artifact.workflow_run.id = 0; }, 'artifact-identity-unproved'],
+    [f => { f.run.triggering_actor.login = 'manual'; }, 'readback-run-unproved'],
+    [f => { f.run.run_attempt = 2; }, 'readback-run-unproved'],
+    [f => { f.run.run_started_at = time(2); }, 'readback-publisher-unproved'],
+    [f => { f.job.head_sha = 'c'.repeat(40); }, 'readback-publisher-unproved'],
+    [f => { f.job.steps[0].completed_at = time(5); }, 'readback-upload-unproved'],
+    [f => { f.job.steps[1].conclusion = 'skipped'; }, 'readback-upload-unproved'],
+    [f => { f.job.steps[2].status = 'in_progress'; }, 'readback-upload-unproved'],
+    [f => { f.artifact.created_at = time(3); }, 'artifact-outside-upload-step'],
+  ]) {
+    const subject = rawSaveFixture('save-readback');
+    mutate(subject);
+    assert.deepEqual(await subject.read(), { status: 'HOLD', reason });
+  }
+  const unavailable = rawSaveFixture('save-readback');
+  assert.deepEqual(await unavailable.read({ getJson: async () => { throw new Error('unavailable'); } }),
+    { status: 'HOLD', reason: 'metadata-unavailable' });
+});
+
+test('the ordinary RAW recovery reads actual restored bytes and reuses the authenticated readback', async () => {
+  const scratch = await mkdtemp(path.join(await realpath(tmpdir()), 'rr-raw-recovery-'));
+  try {
+    const cachePath = path.join(scratch, 'raw');
+    await mkdir(cachePath);
+    await writeFile(path.join(cachePath, 'asset-manifest.json'), '{"fixture":true}');
+    const member = path.join(cachePath, 'fixture.grib');
+    await writeFile(member, Buffer.from('synthetic-original'));
+    const identity = await readRawCacheContentIdentity(cachePath);
+    const cache = {id: 16, key: 'dmi-grib-v4-Linux-2026-W47-12-1', ref: 'refs/heads/main',
+      version: 'a'.repeat(64), size_in_bytes: 4096, created_at: time(12)};
+    const intent = makeRawCacheSaveIntent({runId: 12, head, key: cache.key, budget: 6500, identity});
+    const save = rawSaveFixture('save-intent');
+    const adopter = rawSaveFixture('save-readback');
+    Object.assign(adopter.run, {id: 22, run_started_at: time(20), updated_at: time(40)});
+    Object.assign(adopter.job, {id: 23, run_id: 22, started_at: time(21)});
+    for (const step of adopter.job.steps) {
+      for (const field of ['started_at', 'completed_at']) {
+        step[field] = new Date(Date.parse(step[field]) + 20_000).toISOString();
+      }
+    }
+    Object.assign(adopter.artifact, {id: 24, created_at: time(27), updated_at: time(28)});
+    adopter.artifact.workflow_run.id = 22;
+    const heldArchives = new Map();
+    const store = (artifact, name, contents) => {
+      const archive = receiptArchive([name], contents);
+      artifact.digest = 'sha256:' + createHash('sha256').update(archive).digest('hex');
+      artifact.size_in_bytes = archive.length;
+      heldArchives.set(String(artifact.id), archive);
+    };
+    store(save.artifact, 'intent.json', JSON.stringify(intent));
+    const root = `/repos/${repository}/actions`;
+    const getJson = async route => {
+      if (route === root + '/runs/12/attempts/1') return save.run;
+      if (route === root + '/runs/12/attempts/1/jobs?per_page=100') return save.jobs;
+      if (route === root + '/runs/12/artifacts?name=raw-save-intent-12-1&per_page=2') return save.listing;
+      if (route === root + '/runs/22/attempts/1') return adopter.run;
+      if (route === root + '/runs/22/attempts/1/jobs?per_page=100') return adopter.jobs;
+      assert.equal(route, root + '/artifacts?name=raw-save-readback-16&per_page=2');
+      return heldArchives.has('24') ? adopter.listing : {total_count: 0, artifacts: []};
+    };
+    const fetchImpl = async (url, options) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'api.github.com') {
+        const id = parsed.pathname.split('/').at(-2);
+        assert.ok(heldArchives.has(id));
+        assert.equal(options.headers.Authorization, 'Bearer synthetic-token');
+        return new Response(null, {status: 302, headers: {location: 'https://test.blob.core.windows.net/' + id}});
+      }
+      assert.equal(parsed.hostname, 'test.blob.core.windows.net');
+      assert.equal(options.headers, undefined);
+      return new Response(heldArchives.get(parsed.pathname.slice(1)));
+    };
+    const options = {repositoryId: 11, getJson, token: 'synthetic-token', fetchImpl, python,
+      now: () => Date.parse(time(43))};
+    const localCoverage = {privateProofSha256: 'b'.repeat(64)};
+    const projected = {id: cache.id, key: cache.key, ref: cache.ref, version: cache.version};
+    let recoveredId;
+    const restore = createInterruptedRawSaveReader({...options, local: {
+      temp: scratch, cachePath, matchedKey: cache.key, scope: {runId: '22', sourceHead: head},
+      onNewReadback: id => { recoveredId = id; },
+    }});
+    await writeFile(member, Buffer.from('wrong-original'));
+    assert.equal(await restore(cache, localCoverage), null);
+    assert.equal(recoveredId, undefined);
+    await writeFile(member, Buffer.from('synthetic-original'));
+    assert.deepEqual(await restore(cache, localCoverage), projected);
+    assert.equal(recoveredId, cache.id);
+    const receipt = await readFile(path.join(scratch, 'ravradar-dmi-raw-save-readback', 'readback.json'), 'utf8');
+    store(adopter.artifact, 'readback.json', receipt);
+
+    // A subsequent worker need not materialize the now-older keeper again.
+    const readKeeper = createInterruptedRawSaveReader(options);
+    assert.deepEqual(await readKeeper(cache, null), projected);
+    Object.assign(adopter.run, {status: 'completed', conclusion: 'timed_out'});
+    Object.assign(adopter.job, {status: 'completed', conclusion: 'timed_out', completed_at: time(35)});
+    Object.assign(adopter.job.steps[2], {status: 'in_progress', conclusion: null, completed_at: null});
+    assert.deepEqual(await readKeeper(cache, null), projected);
+    const completeZip = heldArchives.get('24');
+    heldArchives.set('24', completeZip.subarray(0, completeZip.length - 1));
+    await assert.rejects(() => readKeeper(cache, null), /RAW_RECEIPT_DIGEST/);
+    heldArchives.set('24', completeZip);
+    adopter.job.steps[1].conclusion = 'failure';
+    assert.equal(await readKeeper(cache, null), null);
+    adopter.job.steps[1].conclusion = 'success';
+    assert.equal(await readKeeper({...cache, version: 'e'.repeat(64)}, null), null);
+    adopter.run.run_started_at = time(18);
+    assert.equal(await readKeeper(cache, null), null);
+  } finally {
+    await rm(scratch, {recursive: true, force: true});
   }
 });
 

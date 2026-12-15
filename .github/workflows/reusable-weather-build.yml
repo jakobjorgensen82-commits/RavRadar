@@ -2602,14 +2602,27 @@ jobs:
         id: raw-local-pair
         if: inputs.enforce_raw_cache_rotation == true && steps.raw-bootstrap-pre-dmi-proof.outcome == 'success' && steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 != ''
         continue-on-error: true
-        timeout-minutes: 1
+        timeout-minutes: 2
         env:
           RAVRADAR_RAW_BOOTSTRAP_PROOF: enforce
           RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256: ${{ steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 }}
+          RAW_MATCHED_CACHE_KEY: ${{ steps.dmi-grib-cache-restore.outputs.cache-matched-key }}
           GITHUB_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/retire-verified-raw-caches.mjs --confirm-local-pair
+
+      - name: Publish the verified DMI RAW save readback
+        id: dmi-raw-save-readback
+        if: steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.raw_recovery_cache_id != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-save-readback-${{ steps.raw-local-pair.outputs.raw_recovery_cache_id }}
+          path: ${{ runner.temp }}/ravradar-dmi-raw-save-readback/readback.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Publish the bounded RAW rotation handoff before DMI
         id: raw-bootstrap-handoff-upload
@@ -2654,6 +2667,8 @@ jobs:
           RAVRADAR_RAW_BOOTSTRAP_PROOF: enforce
           RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256: ${{ steps.raw-bootstrap-pre-dmi-proof.outputs.raw_bootstrap_coverage_sha256 }}
           RAW_ROTATION_LOCAL_PAIR: ${{ steps.raw-local-pair.outcome == 'success' && steps.raw-local-pair.outputs.local_pair == 'true' }}
+          RAW_LOCAL_RECOVERY_RECEIPT_REQUIRED: ${{ steps.raw-local-pair.outputs.raw_recovery_cache_id != '' }}
+          RAW_LOCAL_RECOVERY_RECEIPT_PUBLISHED: ${{ steps.dmi-raw-save-readback.outcome == 'success' }}
         run: node scripts/retire-verified-raw-caches.mjs --require-decision
 
       - name: Bind causal OLD current reconstruction to the materialized saved inputs
@@ -2909,6 +2924,32 @@ jobs:
           RAVRADAR_EXPECTED_RAW_SAVE_KEY: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: node scripts/observe-github-raw-cache-stock.mjs --admit-upload
 
+      - name: Measure the closed DMI RAW save input
+        id: dmi-raw-save-intent
+        if: >-
+          !cancelled() && inputs.enforce_raw_cache_rotation == true &&
+          steps.dmi-bulk.outcome == 'success' && steps.dmi-producer-closure.outcome == 'success' &&
+          steps.dmi-raw-upload-admission.outcome == 'success' &&
+          steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RAW_SAVE_PHASE: initial
+          RAW_SAVE_BUDGET: ${{ steps.dmi-raw-upload-admission.outputs.raw_upload_budget_bytes }}
+          RAW_SAVE_KEY: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/measure-raw-cache-save-intent.mjs
+
+      - name: Publish the DMI RAW save intent
+        if: ${{ !cancelled() && steps.dmi-raw-save-intent.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-save-intent-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ravradar-dmi-raw-save-intent-initial/intent.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Save progressed DMI GRIB download cache
         id: dmi-raw-save
         if: >-
@@ -2946,6 +2987,31 @@ jobs:
           test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
           node scripts/observe-github-raw-cache-stock.mjs --readmit-upload
+
+      - name: Measure the closed DMI RAW retry input
+        id: dmi-raw-retry-intent
+        if: >-
+          !cancelled() && steps.dmi-bulk.outcome == 'success' && steps.dmi-producer-closure.outcome == 'success' &&
+          steps.dmi-raw-upload-readmission.outcome == 'success' &&
+          steps.dmi-raw-upload-readmission.outputs.raw_upload_budget_bytes != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RAW_SAVE_PHASE: retry
+          RAW_SAVE_BUDGET: ${{ steps.dmi-raw-upload-readmission.outputs.raw_upload_budget_bytes }}
+          RAW_SAVE_KEY: dmi-grib-v4-${{ runner.os }}-${{ steps.dmi-cache-generation.outputs.generation }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/measure-raw-cache-save-intent.mjs
+
+      - name: Publish the DMI RAW retry intent
+        if: ${{ !cancelled() && steps.dmi-raw-retry-intent.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-save-intent-${{ github.run_id }}-${{ github.run_attempt }}-retry
+          path: ${{ runner.temp }}/ravradar-dmi-raw-save-intent-retry/intent.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Save the same DMI RAW cache once after capacity recovers
         id: dmi-raw-save-retry

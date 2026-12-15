@@ -3,6 +3,7 @@ import {appendFile, lstat, readFile, realpath, writeFile} from 'node:fs/promises
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readRawRotationArtifactOnce} from './find-raw-rotation-artifact.mjs';
+import {createInterruptedRawSaveReader} from './recover-interrupted-dmi-raw-save.mjs';
 import {authenticateSavedRawRotationHandoff, projectPublicRawRotationProof, projectRawRotationDecision,
   requireRawRotationDecision} from './lib/raw-rotation-handoff.mjs';
 import {closeRawCacheOverlapFromHandoff, confirmRestoredRawRotationPair,
@@ -170,6 +171,8 @@ async function main(mode, env) {
     && execFileSync('git', ['rev-parse', 'HEAD^{commit}'], {cwd: ROOT, encoding: 'utf8'}).trim() === scope.sourceHead);
   if (requireDecision) {
     const local = env.RAW_ROTATION_LOCAL_PAIR === 'true';
+    requireScope(!local || env.RAW_LOCAL_RECOVERY_RECEIPT_REQUIRED !== 'true'
+      || env.RAW_LOCAL_RECOVERY_RECEIPT_PUBLISHED === 'true');
     const bytes = await readRunnerFile(env.RUNNER_TEMP, 'decision.json', {local});
     const decision = requireRawRotationDecision(bytes, scope, env.RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256);
     requireScope(!local || decision.retiredCount === 0);
@@ -180,6 +183,7 @@ async function main(mode, env) {
   const githubToken = env.GITHUB_TOKEN;
   requireScope(githubToken && env.GITHUB_API_URL === 'https://api.github.com');
   const getJson = route => readRawRotationGithubMetadata(route, githubToken);
+  const recoveredReadback = {repositoryId: Number(env.GITHUB_REPOSITORY_ID), getJson, token: githubToken};
   if (confirmLocalPair) {
     const proofDigest = env.RAW_BOOTSTRAP_PRIVATE_PROOF_SHA256;
     const readLocalProof = async () => {
@@ -187,9 +191,19 @@ async function main(mode, env) {
       return Buffer.from(JSON.stringify(projectPublicRawRotationProof(proof, proofDigest)));
     };
     const bytes = await readLocalProof();
+    let recoveredCacheId;
+    const readRecoveredRawCache = createInterruptedRawSaveReader({...recoveredReadback, local: {
+      matchedKey: env.RAW_MATCHED_CACHE_KEY,
+      cachePath: path.join(ROOT, '.cache', 'dmi-grib'),
+      temp: env.RUNNER_TEMP,
+      scope,
+      onNewReadback: id => { recoveredCacheId = id; },
+    }});
     const decision = await confirmRestoredRawRotationPair({bytes, scope, getJson,
       verifyArtifactProducer: async () => requireScope(bytes.equals(await readLocalProof())),
+      readRecoveredRawCache,
       ...createRawRotationProtectedMetadataReaders()});
+    if (recoveredCacheId) await appendFile(env.GITHUB_OUTPUT, `raw_recovery_cache_id=${recoveredCacheId}\n`);
     if (decision.status !== 'READY') {
       console.log('RAW_CACHE_LOCAL_PAIR_HELD ' + decision.reason);
       return;
@@ -240,7 +254,8 @@ async function main(mode, env) {
   const decision = await closeWeatherCacheCopies({
     closeCompact,
     closeRaw: () => closeRawCacheOverlapFromHandoff({ bytes, scope, githubToken, getJson,
-      verifyArtifactProducer, savedCoverage, ...protectedReaders }),
+      verifyArtifactProducer, savedCoverage, readRecoveredRawCache: createInterruptedRawSaveReader(recoveredReadback),
+      ...protectedReaders }),
   });
   if (writeDecision) {
     const untrusted = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
