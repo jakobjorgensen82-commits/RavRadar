@@ -8,7 +8,7 @@ import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.
 import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
 import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.606&auth-tabs=20261129";
-import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.606";
+import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.606&arrow-boundary=20261215";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.606";
 import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.606&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128&top20-zone-day=20261201";
 import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.606&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&trip-statistics-confirmation=20261201&own-trip-export=20261203&account-auth-submit=20261203";

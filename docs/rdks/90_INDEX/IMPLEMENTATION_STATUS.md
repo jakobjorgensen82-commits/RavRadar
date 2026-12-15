@@ -12,6 +12,12 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 I layoutrettelsen #1340 var de beskyttede database- og modelinput uændrede. En genafspilning af den præcise ændring viser, at `style.css` manglede en ejer i den korte plan. Stylesheetet vælger nu de eksisterende prøver af Top 20-layoutet og kortflisernes visning sammen med den faste sikkerhedskerne. Rettelser, som også ændrer andre filer, vælger fortsat deres egne prøver. [Kildekontrollen i #1340](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49179326279)
 
+## 15. december — beregning af strømpile
+
+Ved én kold måling på ravradar.dk tog overførsel af kystfilen cirka 0,80 sekunder, og der gik derefter 0,33 sekunder til pilene var færdige. Den lokale kandidat springer unødvendig beregning over ved kystens kanter. På samme prognose faldt den samlede tid til færdig forside fra 1,42 til 1,25 sekunder koldt og fra 0,86 til 0,74 sekunder varmt i tre parrede Chrome-prøver. En separat genindlæsning oven på den tidligere webapp hentede den nye moduladresse og bevarede kystfilen i cachen. Offentlig udgivelse og tid på den offentlige side afventer. [Beslutningen om strømpilenes visning](../10_DECISIONS/DEC-0293-NATIONAL-CURRENT-ARROW-DISPLAY-LAND-MASK.md)
+
+I en isoleret prøve holdt et tomt HTTP 200-svar strømpilene væk efter genindlæsning. Kandidaten erstatter den beskadigede browserkopi ved en frisk læsning af den samme kystfil. Prøven afviser også et andet ugyldigt svar. Chrome med den tidligere aktive service worker genfandt strømpilene efter opdateringen med ét frisk opslag på den samme adresse. Efterfølgende genindlæsning brugte den gyldige browserkopi. Offentlig udgivelse afventer.
+
 ## 15. december — en ledig plads til fejlgemning
 
 Efter #525 var begge pladser til krypterede mellemcheckpoint fyldt. Sammenligningen af #506 fandt 54 filer, som ikke var verificeret i det aktuelle eller foregående beskyttede vejrgrundlag. Den almindelige #525-kopis 7.877 filer lå allerede byteidentisk i den beskyttede vejrpakke. Hidtil kunne oprydningen kun fjerne den ældre kopi.

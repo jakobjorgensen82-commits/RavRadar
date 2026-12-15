@@ -138,7 +138,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node --test scripts/test-map-tile-seams-4.0.305.mjs scripts/test-public-nonblocking-forecast-4.0.83.mjs',
   ],
   zoneInfoPanel:[MAP_FORECAST_PANEL_SOURCE_TEST],
-  mapArrows:['node scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
+  mapArrows:['node scripts/test-current-arrow-land-mask.mjs','node scripts/test-map-arrow-zoom-density-4.0.228.mjs','node scripts/test-map-zoom-refresh-4.0.88.mjs'],
   publicUI:[
     'node --test scripts/test-assistant-ui-error-boundary.mjs',
     'node scripts/test-pages-module-closure-4.0.68.mjs',
@@ -434,7 +434,7 @@ const PATH_AREAS=freeze({
     'scripts/test-public-nonblocking-forecast-4.0.83.mjs',
   ],
   zoneInfoPanel:['js/ui/info-panel.js','scripts/test-map-forecast-panel.mjs'],
-  mapArrows:['scripts/test-map-arrow-zoom-density-4.0.228.mjs'],
+  mapArrows:['js/map/current-arrow-land-mask.js','js/map/map-view.js','scripts/test-current-arrow-land-mask.mjs','scripts/test-map-arrow-zoom-density-4.0.228.mjs','scripts/test-map-zoom-refresh-4.0.88.mjs'],
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
     'js/services/data-service.js','js/services/app-update-flow.js',

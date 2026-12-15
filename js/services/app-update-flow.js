@@ -11,7 +11,7 @@ export function installPublicAppUpdateFlow({ version, translate, host = globalTh
   if (installed.has(host)) return installed.get(host);
   const doc = host.document;
   const workers = host.navigator?.serviceWorker;
-  const workerPath = `./service-worker.js?v=${version}&transport=public-json-bridge-20261103&first-read=20261214&startup=module-transport-20261214`;
+  const workerPath = `./service-worker.js?v=${version}&transport=public-json-bridge-20261103&first-read=20261214&arrow-boundary=20261215&startup=module-transport-20261214`;
   const workerUrl = workers ? new URL(workerPath, host.location.href).href : null;
   const hasRecoveryController = () => Boolean(workers?.controller?.scriptURL === workerUrl);
   const recoveryControllerAtStart = hasRecoveryController();
