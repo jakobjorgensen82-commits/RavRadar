@@ -29,6 +29,7 @@ SAVED_MAX_REFERENCES = 2 * 673 * 121
 HISTORY_SCOPE = "BEFORE_RETENTION_COHERENT_MISSING_ENDPOINT_METADATA_ONLY"
 SAVED_SCOPE = "BEFORE_RETENTION_AND_EXACT_SAVED_PART_FORECAST_121_METADATA_ONLY"
 SAVED_ROLE = "saved-private-part-forecast-121-proof-only"
+BITMAP_AUDIT_PURPOSE = "VERIFY_ALREADY_ACCEPTED_DIRECT_CURRENT"
 DISTINCT_READ_CAPTURE_MODE = "AUTHENTICATED_ORIGINAL_WITH_DISTINCT_MEASURED_READ_CAPTURE"
 MAX_CAPTURES = 4096
 MAX_SECONDS = 600
@@ -125,6 +126,9 @@ def read_inputs(producer, expected_sha):
             and isinstance(requests, list) and 0 < len(requests) <= maximum_references
             and summary.get("requestCount") == len(requests)):
         refuse("REQUEST_INVALID")
+    audit_bitmap = summary.get("purpose") == BITMAP_AUDIT_PURPOSE
+    if audit_bitmap and (not saved_scope or len(requests) != 1):
+        refuse("REQUEST_INVALID")
     # These supplied bindings are carried unchanged, not authenticated/issued here.
     for key in ("bundleContentSha256", "conditionsSha256", "checkpointGenerationSha256"):
         if not SHA.fullmatch(binding[key].removeprefix("sha256:")):
@@ -180,6 +184,8 @@ def read_inputs(producer, expected_sha):
         selections = request["selectionReferences"]
         if not isinstance(selections, list) or not 0 < len(selections) <= (121 if saved_request else 124):
             refuse("REFERENCE_BOUND")
+        if audit_bitmap and (not saved_request or len(selections) != 1):
+            refuse("REQUEST_INVALID")
         references += len(selections)
         category = "saved" if saved_request else "history"
         reference_buckets[category] += len(selections)
@@ -197,6 +203,8 @@ def read_inputs(producer, expected_sha):
         job = jobs.setdefault(key, {"capture": capture, "requests": [], "zones": {}})
         if capture_mode is not None:
             job["captureMode"] = capture_mode
+        if audit_bitmap:
+            job["auditBitmap"] = True
         job["requests"].append(request)
         job["zones"][part_id] = zone
         if len(jobs) > MAX_CAPTURES:
@@ -339,6 +347,86 @@ def distinct_read_original_row(producer, request, point, row, transport_capture)
     return original
 
 
+def native_bitmap_status(producer, gid, index, get_size):
+    points = producer.safe_get(gid, "numberOfPoints")
+    if type(points) is not int or type(index) is not int or not 0 <= index < points:
+        return "UNRESOLVED"
+    edition = producer.safe_get(gid, "edition")
+    present = producer.safe_get(gid, "bitmapPresent")
+    if edition == 1:
+        if type(present) is int and present == 0:
+            return "ABSENT"
+        indicator = producer.safe_get(gid, "tableReference")
+    elif edition == 2:
+        indicator = producer.safe_get(gid, "bitMapIndicator")
+        if type(indicator) is int and indicator == 255 and type(present) is int and present == 0:
+            return "ABSENT"
+    else:
+        return "UNRESOLVED"
+    if type(indicator) is not int or indicator != 0 or type(present) is not int or present != 1:
+        return "UNRESOLVED"
+    if get_size(gid, "bitmap") != points:
+        return "UNRESOLVED"
+    bits = producer.codes_get_elements(gid, "bitmap", [index])
+    if len(bits) != 1 or bits[0] not in (0, 1):
+        return "UNRESOLVED"
+    return "PRESENT_VALUE" if bits[0] == 1 else "PRESENT_MISSING"
+
+
+def audit_native_bitmaps(producer, reader, collection, row, content_length, started, get_size):
+    """Re-read the two exact native fields inside the existing authenticated read lease."""
+    source = row["sources"]["current"]
+    sampling = source["nativeGridSampling"]
+    index = sampling["elementIndex"]
+    candidates = {key: [] for key in ("current-u", "current-v")}
+    reader.handle.seek(0)
+    messages = 0
+    while True:
+        check_budget(started)
+        reader.check()
+        gid = producer.codes_grib_new_from_file(reader.handle)
+        if gid is None:
+            break
+        messages += 1
+        try:
+            if messages > 4096:
+                refuse("HEADER_BOUND")
+            parameter = producer.classify_parameter(gid, collection)
+            if parameter not in candidates:
+                continue
+            layer, rank = producer.vector_vertical_layer("current", producer.safe_get(gid, "typeOfLevel"),
+                                                        producer.safe_get(gid, "level"))
+            if layer != source["verticalLayer"] or round(rank, 3) != source["verticalLayerRankM"]:
+                continue
+            try:
+                signature = producer.grid_cache_signature(gid)
+                if (producer.grid_index_identity_sha256_from_cache(signature) != sampling["gridIndexIdentitySha256"]
+                        or producer.grid_definition_sha256_from_signature(
+                            producer.grid_definition_signature_from_cache(signature)) != sampling["gridDefinitionSha256"]):
+                    continue
+                context = producer._grid_message_context(gid, collection, signature)
+                if context.interpretation != sampling["coordinateInterpretation"]:
+                    continue
+                status = native_bitmap_status(producer, gid, index, get_size)
+                if status in ("ABSENT", "PRESENT_VALUE") and producer.batched_element_values(
+                        gid, [index], "vector") != [row[parameter]]:
+                    status = "UNRESOLVED"
+            except Exception:
+                status = "UNRESOLVED"
+            candidates[parameter].append(status)
+        finally:
+            try:
+                producer.codes_release(gid)
+            except BaseException as exc:
+                reader.native_handles.append(gid)
+                reader.broken = True
+                raise producer.GribReadUnproven("DMI_GRIB_READ_NATIVE_RELEASE_UNPROVED") from exc
+    if not messages or reader.handle.tell() != content_length:
+        refuse("EOF_UNPROVED")
+    reader.check()
+    return {key: states[0] if len(states) == 1 else "UNRESOLVED" for key, states in candidates.items()}
+
+
 def decode(producer, jobs, started):
     header = {"currentVectorSemanticsVersion": producer.CURRENT_VECTOR_SEMANTICS_VERSION,
               "currentVectorSelection": producer.CURRENT_VECTOR_SELECTION,
@@ -402,6 +490,12 @@ def decode(producer, jobs, started):
                 _owned_read=reader)
             if outcome[2] or reader.handle.tell() != transport_capture["contentLengthBytes"]:
                 refuse("EOF_UNPROVED")
+            if job.get("auditBitmap"):
+                from eccodes import codes_get_size
+                request = job["requests"][0]
+                point = document["zones"][request["identity"]["entityId"]]
+                job["nativeBitmaps"] = audit_native_bitmaps(producer, reader, collection,
+                    point["hourly"][valid], transport_capture["contentLengthBytes"], started, codes_get_size)
             reader.check()
         # The outer owner must physically close, not just leave the nested
         # borrowed scope. Its existing COW rollback remains authoritative.
@@ -501,6 +595,8 @@ def main(argv):
     if capture_mode is not None:
         payload["captureMode"] = capture_mode
     summary = publish_private_exclusive(producer, payload)
+    if jobs[0].get("auditBitmap"):
+        summary["nativeBitmaps"] = jobs[0]["nativeBitmaps"]
     print(json.dumps(summary, sort_keys=True))
     return 0
 

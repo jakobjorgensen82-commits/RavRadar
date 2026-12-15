@@ -1547,6 +1547,68 @@ test('accepted direct current audit rejects empty, stale, changed grid and chang
   }
 });
 
+test('accepted direct current audit classifies only the two exact native bitmap bits', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const source = String.raw`
+import io, runpy, time
+from types import SimpleNamespace
+
+module = runpy.run_path('scripts/decode-coherent-current-originals.py')
+bit_status = module['native_bitmap_status']
+audit = module['audit_native_bitmaps']
+gets = []
+
+def get_elements(field, key, indices):
+    gets.append((key, indices))
+    return [field[key][index] for index in indices]
+
+def message(component, **changes):
+    field = dict(parameter=component, typeOfLevel='surface', level=0, edition=1, numberOfPoints=3,
+                 bitmapPresent=1, tableReference=0, bitmap=[0, 1, 0], values=[5, 6, 7], grid='exact-order')
+    return {**field, **changes}
+
+def probe(fields):
+    released = []
+    reader = SimpleNamespace(handle=io.BytesIO(bytes(range(len(fields)))), check=lambda: None)
+    def next_message(handle):
+        value = handle.read(1)
+        return fields[value[0]] if value else None
+    producer = SimpleNamespace(safe_get=lambda field, key: field.get(key), codes_get_elements=get_elements,
+        codes_grib_new_from_file=next_message, codes_release=released.append,
+        classify_parameter=lambda field, _collection: field['parameter'],
+        vector_vertical_layer=lambda _vector, level_type, level: (level_type, level),
+        grid_cache_signature=lambda field: field['grid'],
+        grid_index_identity_sha256_from_cache=lambda signature: signature,
+        grid_definition_signature_from_cache=lambda _signature: 'exact-definition',
+        grid_definition_sha256_from_signature=lambda signature: signature,
+        _grid_message_context=lambda *_args: SimpleNamespace(interpretation='exact-interpretation'),
+        batched_element_values=lambda field, indices, _vector: get_elements(field, 'values', indices))
+    row = {'sources': {'current': {'verticalLayer': 'surface', 'verticalLayerRankM': 0,
+        'nativeGridSampling': {'elementIndex': 1, 'gridIndexIdentitySha256': 'exact-order',
+             'gridDefinitionSha256': 'exact-definition', 'coordinateInterpretation': 'exact-interpretation'}}},
+        'current-u': 6, 'current-v': 6}
+    result = audit(producer, reader, 'dkss_lf', row, len(fields), time.monotonic(), lambda field, key: len(field[key]))
+    assert len(released) == len(fields)
+    return result
+
+u, v = message('current-u'), message('current-v', edition=2, bitmapPresent=0, bitMapIndicator=255)
+assert probe([message('current-u', grid='different-order'), message('current-v', level=5), u, v]) == {
+    'current-u': 'PRESENT_VALUE', 'current-v': 'ABSENT'}
+assert all(indices == [1] for _, indices in gets)
+assert probe([u, u, v])['current-u'] == 'UNRESOLVED'
+assert probe([message('current-u', bitmap=[1, 0, 1]), v])['current-u'] == 'PRESENT_MISSING'
+assert probe([message('current-u', bitmap=[1]), v])['current-u'] == 'UNRESOLVED'
+assert probe([message('current-u', values=[5, 9, 7]), v])['current-u'] == 'UNRESOLVED'
+assert probe([message('current-u', bitmapPresent=0), v])['current-u'] == 'ABSENT'
+assert probe([message('current-u', tableReference=3), v])['current-u'] == 'UNRESOLVED'
+assert probe([u, message('current-v', edition=2, bitmapPresent=0, bitMapIndicator=254)])['current-v'] == 'UNRESOLVED'
+assert probe([u, message('current-v', edition=2, bitmapPresent=None, bitMapIndicator=255)])['current-v'] == 'UNRESOLVED'
+assert probe([u, message('current-v', edition=2, bitMapIndicator=0)])['current-v'] == 'PRESENT_VALUE'
+assert bit_status(SimpleNamespace(safe_get=lambda f, key: f[key]), u, 3, None) == 'UNRESOLVED'
+`;
+  execFileSync(process.env.PYTHON || 'python', ['-B', '-c', source], { timeout: 10_000 });
+});
+
 test('accepted direct current audit refuses an empty request before starting the supervisor', async () => {
   await assert.rejects(auditCachedAcceptedDirectCurrent({ metadata: { privateRequests: [] },
     pythonExecutable: 'unexpected-supervisor' }), /AUDIT_DIRECT_SELECTION/);
