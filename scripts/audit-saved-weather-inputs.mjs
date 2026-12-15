@@ -1412,7 +1412,7 @@ export async function prepareSavedAuditProgressBaseline({ privateRoot, workRoot 
 }
 
 async function measureAcceptedCurrentOriginal({ source, manifest, conditions, payloadRoot, work,
-  predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot }) {
+  predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot, expectedPartId }) {
   const parts = originalParts(conditions);
   const [producer, protectedCheckpoint] = await Promise.all([
     importOld('scripts/ravscore-continuation-checkpoint.mjs'),
@@ -1443,13 +1443,15 @@ async function measureAcceptedCurrentOriginal({ source, manifest, conditions, pa
   if (!same(checkpoint, await readJson(derivedPath, 256 * 1024 * 1024))) fail('CURRENT_ORIGINAL_PAIR_MISMATCH');
   const file = manifest.files.find(item => item.relativePath === 'data/live/conditions.json');
   if (!file || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) fail('BUNDLE_IDENTITY_MISMATCH');
+  const modelPartIds = sourceRunId === undefined ? [] : await readPublishedModelInputParts({
+    runId: Number(sourceRunId), head: source.sourceHead, productionReferenceAt: source.productionReferenceAt,
+    expectedPartId,
+  });
+  if ((expectedPartId !== undefined && (modelPartIds.length !== 1 || modelPartIds[0] !== expectedPartId))
+    || modelPartIds.some(partId => !parts.has(partId))) fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
   const rawIndex = await savedRawManifest(repositoryRoot);
   if (rawIndex.status === 'MISSING') fail('CURRENT_ORIGINAL_RAW_MISSING');
   if (rawIndex.status !== 'MEASURED') fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
-  const modelPartIds = sourceRunId === undefined ? [] : await readPublishedModelInputParts({
-    runId: Number(sourceRunId), head: source.sourceHead, productionReferenceAt: source.productionReferenceAt,
-  });
-  if (modelPartIds.some(partId => !parts.has(partId))) fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
   const target = await prepareAcceptedDirectCurrentAuditFromForecast({
     forecastPath: path.join(payloadRoot, 'data/live/dmi-forecast-cache.json'),
     parts, checkpoint, modelInputParts: modelPartIds.length ? new Set(modelPartIds) : null,
@@ -1484,7 +1486,7 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
     const allowed = new Set(['privateRoot', 'descriptorPath', 'predecessorRoot', 'outputPath',
       'repositoryRoot', 'expectedDatasetId', 'expectedProductionReferenceAt',
       'supabaseUrl', 'serviceRoleKey', 'accountId', 'accessKeyId', 'secretAccessKey', 'fetchImpl']);
-    if (currentOriginal) for (const key of ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId']) allowed.add(key);
+    if (currentOriginal) for (const key of ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId', 'expectedPartId']) allowed.add(key);
     if (!object(options) || Object.keys(options).some(key => !allowed.has(key))) fail('MODE_INVALID');
     let { privateRoot, descriptorPath, predecessorRoot, outputPath,
       repositoryRoot = REPOSITORY, expectedDatasetId, expectedProductionReferenceAt } = options;
@@ -1493,10 +1495,12 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(expectedProductionReferenceAt)
       || !Number.isFinite(Date.parse(expectedProductionReferenceAt))
       || new Date(expectedProductionReferenceAt).toISOString() !== expectedProductionReferenceAt) fail('MODE_INVALID');
-    const { expectedSourceHead, expectedPairSha256, sourceRunId } = options;
+    const { expectedSourceHead, expectedPairSha256, sourceRunId, expectedPartId } = options;
     if (currentOriginal && (!/^[a-f0-9]{40}$/.test(expectedSourceHead ?? '')
       || !/^[a-f0-9]{64}$/.test(expectedPairSha256 ?? '')
-      || sourceRunId !== undefined && (typeof sourceRunId !== 'string' || !/^[1-9][0-9]{0,14}$/.test(sourceRunId)))) fail('MODE_INVALID');
+      || sourceRunId !== undefined && (typeof sourceRunId !== 'string' || !/^[1-9][0-9]{0,14}$/.test(sourceRunId))
+      || expectedPartId !== undefined && (sourceRunId === undefined || typeof expectedPartId !== 'string'
+        || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(expectedPartId)))) fail('MODE_INVALID');
     const ctx = await context(privateRoot, repositoryRoot);
     const resolvePrivate = value => typeof value === 'string' && inside(path.resolve(privateRoot), path.resolve(value))
       ? path.join(ctx.root, path.relative(path.resolve(privateRoot), path.resolve(value))) : value;
@@ -1559,7 +1563,7 @@ async function auditCurrentProtectedWeather(options, currentOriginal) {
     let report;
     if (currentOriginal) {
       const result = await measureAcceptedCurrentOriginal({ source, manifest, conditions, payloadRoot, work,
-        predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, repositoryRoot: ctx.repository });
+        predecessor, importOld, clients, bVersion, expectedPairSha256, sourceRunId, expectedPartId, repositoryRoot: ctx.repository });
       report = { ...baseReport('AUDIT_COMPLETED'), readScope, ...result,
         protectedGenerationReadbackVerified: true, exactArchivedSourceContractsVerified: true };
     } else {
@@ -3382,7 +3386,7 @@ async function runSavedAuditCli(requestedMode, args) {
       '--progress-baseline-target-hour': 'progressBaselineTargetHour',
       '--expected-dataset': 'expectedDatasetId', '--expected-reference': 'expectedProductionReferenceAt',
       '--expected-source-head': 'expectedSourceHead', '--expected-pair-sha256': 'expectedPairSha256',
-      '--source-run-id': 'sourceRunId' };
+      '--source-run-id': 'sourceRunId', '--expected-current-part-id': 'expectedPartId' };
     while (args.length) { const key = args.shift(), value = args.shift();
       if (!names[key] || !value || value.startsWith('--') || Object.hasOwn(options, names[key])) fail('MODE_INVALID'); options[names[key]] = value; }
     for (const key of ['includeRawManifest', 'includeRawFilePresence', 'includeSelectedCurrentPreflight', 'includeCurrentWindowDiagnostic', 'includeCurrent586Endpoints', 'includeCurrent586CachedOriginals', 'prepareCurrentForwardOriginals', 'prepareCurrent586Originals']) {
@@ -3402,10 +3406,12 @@ async function runSavedAuditCli(requestedMode, args) {
       ['privateRoot','descriptorPath','predecessorRoot','outputPath','expectedDatasetId','expectedProductionReferenceAt'].sort())) fail('MODE_INVALID');
     const currentOriginalOnly = mode === 'accepted-current-original';
     const originalKeys = ['expectedSourceHead', 'expectedPairSha256', 'sourceRunId'];
-    if (currentOriginalOnly && !same(Object.keys(readbackOptions).sort(),
+    const { expectedPartId, ...requiredReadbackOptions } = readbackOptions;
+    if (currentOriginalOnly && !same(Object.keys(requiredReadbackOptions).sort(),
       ['privateRoot', 'descriptorPath', 'predecessorRoot', 'outputPath', 'expectedDatasetId',
         'expectedProductionReferenceAt', ...originalKeys].sort())) fail('MODE_INVALID');
-    if (!currentOriginalOnly && originalKeys.some(key => Object.hasOwn(readbackOptions, key))) fail('MODE_INVALID');
+    if (!currentOriginalOnly && (expectedPartId !== undefined
+      || originalKeys.some(key => Object.hasOwn(readbackOptions, key)))) fail('MODE_INVALID');
     if (!componentSummaryOnly && !currentOriginalOnly && (Object.hasOwn(readbackOptions, 'expectedDatasetId')
       || Object.hasOwn(readbackOptions, 'expectedProductionReferenceAt'))) fail('MODE_INVALID');
     if(['verify-current586-plan','verify-current586-closed'].includes(mode)

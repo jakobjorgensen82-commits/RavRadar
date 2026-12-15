@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "AUDIT-SAVED-WEATHER-INPUTS eller READ-COMPACT-429-ARCHIVE-428-OVERLAP"
+        description: "AUDIT-SAVED-WEATHER-INPUTS, READ-COMPACT-429-ARCHIVE-428-OVERLAP eller AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL[:kystdel]"
         required: true
         type: string
       expected_main_head:
@@ -118,7 +118,7 @@ concurrency:
 
 jobs:
   audit:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true)) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
+    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL') == false && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true)) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Authenticate existing packages and report only bounded aggregates
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.include_current_window_diagnostic && 75 || 30 }}
@@ -602,7 +602,7 @@ jobs:
           retention-days: 14
 
   component-summary:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
+    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL') == false && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.component_summary_only == true && inputs.water_level_voersaa_trace_20261101 != true && inputs.wam_raw_manifest_245_only != true) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Read only the authenticated protected component summary
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -731,7 +731,7 @@ jobs:
           retention-days: 14
 
   voersaa-water-trace:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
+    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL') == false && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.water_level_voersaa_trace_20261101 == true && inputs.wam_raw_manifest_245_only != true) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Read two exact original B water traces privately
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -835,7 +835,7 @@ jobs:
 
 
   accepted-current-original:
-    if: inputs.confirmation == 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL'
+    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL')
     name: Compare one saved DMI current measurement
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -871,7 +871,8 @@ jobs:
           node --input-type=module <<'NODE'
           import {appendFile,readFile} from 'node:fs/promises';
           import {execFileSync} from 'node:child_process';
-          import {readTerminalWeatherArtifactOnce,downloadRawRotationReceipt} from './scripts/find-raw-rotation-artifact.mjs';
+          import {readTerminalWeatherArtifactOnce,downloadRawRotationReceipt,readAcceptedDmiCurrentAuditConfirmation,readPublishedModelInputParts}
+            from './scripts/find-raw-rotation-artifact.mjs';
           import {readSavedRawRotationReceipt} from './scripts/lib/raw-rotation-handoff.mjs';
 
           function requireProof(ok,code) {
@@ -895,7 +896,8 @@ jobs:
             const runId=Number(inputs?.progress_source_run_id);
             const cacheKey=inputs?.raw_manifest_cache_key;
             const reference=inputs?.component_summary_reference_at;
-            requireProof(inputs?.confirmation==='AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL'
+            const audit = readAcceptedDmiCurrentAuditConfirmation(inputs?.confirmation);
+            requireProof(audit !== null
               && inputs.expected_main_head===env.GITHUB_SHA && headPattern.test(env.GITHUB_SHA)
               && inputs.progress_source_attempt==='1' && Number.isSafeInteger(runId) && runId>0
               && String(runId)===inputs.progress_source_run_id
@@ -914,6 +916,12 @@ jobs:
             const sourceHead=run?.head_sha;
             requireProof(headPattern.test(sourceHead ?? ''),'AUDIT_SOURCE_HEAD');
             execFileSync('git',['merge-base','--is-ancestor',sourceHead,env.GITHUB_SHA],{stdio:'ignore'});
+            if (audit.partId !== null) {
+              const traced = await readPublishedModelInputParts({
+                runId, head: sourceHead, productionReferenceAt: reference, expectedPartId: audit.partId,
+              });
+              requireProof(traced.length === 1 && traced[0] === audit.partId, 'AUDIT_PART_NOT_TRACED');
+            }
             const artifact=await readTerminalWeatherArtifactOnce({
               repositoryId:Number(env.GITHUB_REPOSITORY_ID),runId,attempt:1,head:sourceHead,getJson:ghJson,
             });
@@ -930,7 +938,8 @@ jobs:
               && cache.version==='9d434ae81d3120176028232ea936fc3f9dc0ed030022ff6d98bec91aa9cf117a'
               && Number.isSafeInteger(cache.size_in_bytes) && cache.size_in_bytes>0,'AUDIT_EXACT_RAW_NOT_AVAILABLE');
             await appendFile(env.GITHUB_OUTPUT,[
-              'raw_key='+cacheKey,'raw_id='+cache.id,'source_head='+sourceHead,'pair_sha='+receipt.protectedPairSha256,'',
+              'raw_key='+cacheKey,'raw_id='+cache.id,'source_head='+sourceHead,'pair_sha='+receipt.protectedPairSha256,
+              'expected_part_id='+(audit.partId ?? ''),'',
             ].join('\n'));
           } catch (error) {
             console.error(/^AUDIT_[A-Z_]+$/.test(error?.message ?? '') ? error.message : 'AUDIT_SAVED_SOURCE_REFUSED');
@@ -997,22 +1006,37 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r requirements-dmi.txt
       - name: Compare one protected current row to the cached GRIB record
         id: original-audit
-        run: >-
-          node scripts/audit-saved-weather-inputs.mjs accepted-current-original
-          --private-root "$RUNNER_TEMP/ravradar-saved-input-audit"
-          --descriptor "$RUNNER_TEMP/ravradar-saved-input-audit/current-source.json"
-          --predecessor-root "$RUNNER_TEMP/ravradar-saved-input-predecessor"
-          --expected-dataset "$EXPECTED_DATASET_ID"
-          --expected-reference "$EXPECTED_REFERENCE_AT"
-          --expected-source-head "$EXPECTED_SOURCE_HEAD"
-          --expected-pair-sha256 "$EXPECTED_PAIR_SHA"
-          --source-run-id "$SOURCE_RUN_ID"
-          --output "$RUNNER_TEMP/ravradar-saved-input-audit/original-safe.json"
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_args=()
+          confirmation=AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL
+          if [[ -n "$EXPECTED_PART_ID" ]]; then
+            confirmation+=":$EXPECTED_PART_ID"
+            target_args+=(--expected-current-part-id "$EXPECTED_PART_ID")
+          fi
+          if [[ "$REQUESTED_CONFIRMATION" != "$confirmation" ]]; then
+            echo 'AUDIT_PART_SELECTION_MISMATCH' >&2
+            exit 1
+          fi
+          node scripts/audit-saved-weather-inputs.mjs accepted-current-original \
+            --private-root "$RUNNER_TEMP/ravradar-saved-input-audit" \
+            --descriptor "$RUNNER_TEMP/ravradar-saved-input-audit/current-source.json" \
+            --predecessor-root "$RUNNER_TEMP/ravradar-saved-input-predecessor" \
+            --expected-dataset "$EXPECTED_DATASET_ID" \
+            --expected-reference "$EXPECTED_REFERENCE_AT" \
+            --expected-source-head "$EXPECTED_SOURCE_HEAD" \
+            --expected-pair-sha256 "$EXPECTED_PAIR_SHA" \
+            --source-run-id "$SOURCE_RUN_ID" \
+            --output "$RUNNER_TEMP/ravradar-saved-input-audit/original-safe.json" \
+            "${target_args[@]}"
         env:
           EXPECTED_DATASET_ID: ${{ inputs.component_summary_dataset_id }}
           EXPECTED_REFERENCE_AT: ${{ inputs.component_summary_reference_at }}
           EXPECTED_SOURCE_HEAD: ${{ steps.saved-source.outputs.source_head }}
           EXPECTED_PAIR_SHA: ${{ steps.saved-source.outputs.pair_sha }}
+          EXPECTED_PART_ID: ${{ steps.saved-source.outputs.expected_part_id }}
+          REQUESTED_CONFIRMATION: ${{ inputs.confirmation }}
           SOURCE_RUN_ID: ${{ inputs.progress_source_run_id }}
           GH_TOKEN: ${{ github.token }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -1196,7 +1220,7 @@ jobs:
           retention-days: 1
 
   water-level-basis-272:
-    if: inputs.confirmation != 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL' && inputs.water_level_basis_272_only == true && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
+    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL') == false && inputs.water_level_basis_272_only == true && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
     name: Read only the fixed authenticated B272 water-level metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 30

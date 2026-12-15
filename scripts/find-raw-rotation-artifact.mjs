@@ -29,6 +29,8 @@ const ARTIFACT_DIGEST = /^sha256:[a-f0-9]{64}$/;
 const MAX_ARTIFACT_BYTES = 16 * 1024;
 const MAX_RECEIPT_BYTES = 1024;
 const MODEL_TRACE_MAX_BYTES = 64 * 1024;
+const ACCEPTED_CURRENT_CONFIRMATION = 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL';
+const CURRENT_TRACE_PART_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const RECEIPT_FILES = Object.freeze({ proof: 'handoff.json', result: 'decision.json', 'saved-coverage': 'coverage.json',
   'model-input-trace': 'ravscore-current-input-stage-trace.json' });
 const POLL_MS = 3000;
@@ -454,7 +456,7 @@ export async function downloadRawRotationReceipt({ kind, artifactId, digest, tok
 
 // The exact terminal artifact was located above and read through the SHA-bound
 // ZIP reader. Older traces without the comparison remain archive-only evidence.
-export function readModelInputTraceParts(bytes, productionReferenceAt) {
+export function readModelInputTraceParts(bytes, productionReferenceAt, expectedPartId = null) {
   if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MODEL_TRACE_MAX_BYTES) return [];
   const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (value?.schemaVersion !== 1 || value.kind !== 'RAVSCORE_CURRENT_INPUT_STAGE_TRACE'
@@ -466,20 +468,28 @@ export function readModelInputTraceParts(bytes, productionReferenceAt) {
   const seen = new Set();
   const matched = [];
   for (const row of value.rows) {
-    if (typeof row?.partId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(row.partId)
+    if (typeof row?.partId !== 'string' || !CURRENT_TRACE_PART_ID.test(row.partId)
       || seen.has(row.partId) || typeof row.archiveModelInputMatch !== 'boolean') return [];
     seen.add(row.partId);
     if (!row.archiveModelInputMatch) continue;
     if (row.model?.currentVerified !== true || row.model.currentTransition === 'NATIVE_CADENCE_HOLD'
       || row.sanitized?.stateOnlyHoldPresent !== false) return [];
-    matched.push(row.partId);
+    if (expectedPartId === null || expectedPartId === row.partId) matched.push(row.partId);
   }
   return matched;
 }
 
+export function readAcceptedDmiCurrentAuditConfirmation(value) {
+  if (value === ACCEPTED_CURRENT_CONFIRMATION) return { partId: null };
+  const prefix = ACCEPTED_CURRENT_CONFIRMATION + ':';
+  if (typeof value !== 'string' || !value.startsWith(prefix)) return null;
+  const partId = value.slice(prefix.length);
+  return CURRENT_TRACE_PART_ID.test(partId) ? { partId } : null;
+}
+
 // Only the source run of the already qualified saved generation is eligible.
 // Transport failure leaves the original archive-only comparison available.
-export async function readPublishedModelInputParts({ runId, head, productionReferenceAt }, env = process.env) {
+export async function readPublishedModelInputParts({ runId, head, productionReferenceAt, expectedPartId = null }, env = process.env) {
   const token = env.GH_TOKEN;
   if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
     || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
@@ -488,7 +498,8 @@ export async function readPublishedModelInputParts({ runId, head, productionRefe
     || !/^\S{1,4096}$/.test(token ?? '')) return [];
   try {
     const { inputs } = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
-    if (inputs?.confirmation !== 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL'
+    const requested = readAcceptedDmiCurrentAuditConfirmation(inputs?.confirmation);
+    if (!requested || requested.partId !== expectedPartId
       || inputs.expected_main_head !== env.GITHUB_SHA || !SHA40.test(env.GITHUB_SHA ?? '')
       || inputs.progress_source_run_id !== String(runId) || inputs.progress_source_attempt !== '1'
       || inputs.component_summary_reference_at !== productionReferenceAt) return [];
@@ -507,7 +518,7 @@ export async function readPublishedModelInputParts({ runId, head, productionRefe
     const { bytes } = await downloadRawRotationReceipt({
       kind: 'model-input-trace', artifactId: artifact.artifactId, digest: artifact.digest, token,
     });
-    return readModelInputTraceParts(bytes, productionReferenceAt);
+    return readModelInputTraceParts(bytes, productionReferenceAt, expectedPartId);
   } catch {
     return [];
   }

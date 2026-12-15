@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { downloadRawRotationReceipt, findRawRotationArtifact, readRawRotationArtifactOnce,
-  readTerminalWeatherArtifactOnce, readModelInputTraceParts } from './find-raw-rotation-artifact.mjs';
+  readTerminalWeatherArtifactOnce, readModelInputTraceParts, readAcceptedDmiCurrentAuditConfirmation } from './find-raw-rotation-artifact.mjs';
 import { DMI_PRODUCER_JOB } from './lib/terminal-dmi-cache.mjs';
 
 const repository = 'jakobjorgensen82-commits/RavRadar';
@@ -552,11 +552,27 @@ test('model input trace projects only coherent part matches from the exact saved
     model: { currentVerified: true, currentTransition: 'DIRECT' }, sanitized: { stateOnlyHoldPresent: false } };
   const value = { kind: 'RAVSCORE_CURRENT_INPUT_STAGE_TRACE', schemaVersion: 1, productionReferenceAt: reference,
     rawVectorsIncluded: false, coordinatesIncluded: false, requestedPartCount: 1, tracedPartCount: 1, rows: [matched] };
-  const read = (input, hour = reference) => readModelInputTraceParts(Buffer.from(JSON.stringify(input)), hour);
+  const read = (input, hour = reference, partId = null) => readModelInputTraceParts(Buffer.from(JSON.stringify(input)), hour, partId);
   assert.deepEqual(read(value), ['actual-part']);
+  const different = { ...matched, partId: 'target-part' };
+  const both = { ...value, requestedPartCount: 2, tracedPartCount: 2, rows: [matched, different] };
+  assert.deepEqual(read(both, reference, 'target-part'), ['target-part']);
+  assert.deepEqual(read(both, reference, 'absent-part'), []);
+  assert.deepEqual(read({ ...both, rows: [{ ...matched, model: { currentVerified: false } }, different] },
+    reference, 'target-part'), []);
   assert.deepEqual(read(value, '2026-11-19T09:00:00.000Z'), []);
   assert.deepEqual(read({ ...value, rows: [{ ...matched, archiveModelInputMatch: undefined }] }), []);
   assert.deepEqual(read({ ...value, rows: [{ ...matched, model: { currentVerified: false } }] }), []);
   assert.deepEqual(read({ ...value, rows: [{ ...matched, sanitized: { stateOnlyHoldPresent: true } }] }), []);
   assert.deepEqual(read({ ...value, requestedPartCount: 2, tracedPartCount: 2, rows: [matched, matched] }), []);
+});
+
+test('current audit confirmation accepts the exact old mode or one scoped part without shell syntax', () => {
+  const base = 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL';
+  assert.deepEqual(readAcceptedDmiCurrentAuditConfirmation(base), { partId: null });
+  assert.deepEqual(readAcceptedDmiCurrentAuditConfirmation(base + ':target-part.01'), { partId: 'target-part.01' });
+  for (const suffix of [':', ':part' + String.fromCharCode(10), ':part:second', ':part with space', ':$(id)', ':../escape', ':' + 'p'.repeat(129)]) {
+    assert.equal(readAcceptedDmiCurrentAuditConfirmation(base + suffix), null);
+  }
+  assert.equal(readAcceptedDmiCurrentAuditConfirmation(base.toLowerCase()), null);
 });
