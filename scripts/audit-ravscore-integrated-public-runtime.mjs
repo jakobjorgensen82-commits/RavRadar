@@ -102,7 +102,7 @@ import {
 import { hydratePrivateConditionsHourly } from './lib/private-conditions-hourly.mjs';
 import { publicManifestWithoutBulkArchive } from './lib/public-bulk-details-archive.mjs';
 import { validFurWaterRoutingDiagnostic } from './lib/fur-water-routing-diagnostic.mjs';
-import { LF7_UNKNOWN_T3_REASONS, LF7_WATER_ROUTING_COUNTERS, lf7WaterOnlyZone, waterRoutingConfigurationSha256 }
+import { LF7_UNKNOWN_T3_REASONS, LF7_T3_DONOR_COUNTERS, LF7_WATER_ROUTING_COUNTERS, lf7WaterOnlyZone, waterRoutingConfigurationSha256 }
   from './lib/water-source-forecast-routing.mjs';
 
 const DEFAULT_INPUT = 'data/live/conditions.json';
@@ -1177,8 +1177,10 @@ function prepareLf7WaterRoutingAcceptance(full, diagnostics, routing) {
   const countKeys = [...LF7_WATER_ROUTING_COUNTERS, 'computedValueMismatchHours'];
   const keys = ['schemaVersion','kind','referenceAt','expectedPartCount','observedPartCount',
     'expectedPartHours','configurationSha256','selectionSha256','computedValuesSha256','counts'];
-  const hasTrendReasons = observation.schemaVersion === 2;
+  const hasDonorCounts = observation.schemaVersion === 3;
+  const hasTrendReasons = observation.schemaVersion === 2 || hasDonorCounts;
   if (hasTrendReasons) keys.push('unknownT3Reasons');
+  if (hasDonorCounts) keys.push('comparableT3DonorHours');
   const exact = (value, names) => value && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).sort().join(',') === [...names].sort().join(',');
   const isPartHourCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 673 * 118;
@@ -1193,6 +1195,11 @@ function prepareLf7WaterRoutingAcceptance(full, diagnostics, routing) {
     || !LF7_UNKNOWN_T3_REASONS.every(key => isPartHourCount(observation.unknownT3Reasons[key]))
     || LF7_UNKNOWN_T3_REASONS.reduce((sum, key) => sum + observation.unknownT3Reasons[key], 0)
       !== observation.counts.unknownT3Hours)) return unknown('TREND_REASON_COUNTS_INVALID');
+  // One comparison can use several banks, but each bank is counted at most once.
+  if (hasDonorCounts && (!exact(observation.comparableT3DonorHours, LF7_T3_DONOR_COUNTERS)
+    || !LF7_T3_DONOR_COUNTERS.every(key => isPartHourCount(observation.comparableT3DonorHours[key])
+      && observation.comparableT3DonorHours[key] <= observation.counts.comparableT3Hours)))
+    return unknown('TREND_DONOR_COUNTS_INVALID');
   if (waterRoutingConfigurationSha256(routing) !== observation.configurationSha256) return unknown('CONFIGURATION_MISMATCH');
   const parts = Object.entries(full.coastalParts?.parts ?? {}).filter(([,part]) => lf7WaterOnlyZone(part?.zoneId));
   const counts = observation.counts;
@@ -1215,7 +1222,8 @@ function finishLf7WaterRoutingAcceptance(values, observation) {
     coverageComplete: counts.missingWaterHours === 0, allRoutedT3Comparable: counts.unknownT3Hours === 0,
     configurationSha256: observation.configurationSha256, selectionSha256: observation.selectionSha256,
     counts: { ...counts },
-    ...(observation.schemaVersion === 2 ? { unknownT3Reasons: { ...observation.unknownT3Reasons } } : {}),
+    ...(observation.schemaVersion >= 2 ? { unknownT3Reasons: { ...observation.unknownT3Reasons } } : {}),
+    ...(observation.schemaVersion === 3 ? { comparableT3DonorHours: { ...observation.comparableT3DonorHours } } : {}),
     rawValuesIncluded: false };
 }
 

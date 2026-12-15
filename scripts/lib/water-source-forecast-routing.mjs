@@ -211,6 +211,8 @@ function sourceRecordFromBulk(source, bulk, generatedAt){
   return record;
 }
 
+const sourceDonorBanksByRecord = new WeakMap();
+
 export function buildWaterSourceForecastIndex(sources,bulk,generatedAt,{
   protectedBulkCache=null,historicalBulkCache=null,retainedSourceIndex=new Map(),
 }={}){
@@ -219,29 +221,40 @@ export function buildWaterSourceForecastIndex(sources,bulk,generatedAt,{
     // Derive and qualify each native bank independently: retaining native
     // timestamps alone can lose valid interpolated hours at a run seam.
     // The active bank keeps priority; donors only fill absent qualified hours.
-    const records=[bulk,protectedBulkCache,historicalBulkCache]
-      .filter(Boolean).map(bank=>sourceRecordFromBulk(source,bank,generatedAt)).filter(Boolean);
+    const records = [[bulk, null], [protectedBulkCache, 'protectedBulkHours'],
+      [historicalBulkCache, 'historicalBulkHours']].filter(([bank]) => bank)
+      .map(([bank, role]) => [sourceRecordFromBulk(source, bank, generatedAt), role])
+      .filter(([record]) => record);
     const retained=retainedSourceIndex.get(sourceKey(source));
     if(retained && validPoint(source?.point)
       && JSON.stringify(retained.point)===JSON.stringify(source.point)){
       // A SOURCE record remains a SOURCE. Requalify at the actual current
       // central point and bounded horizon; it can only fill missing hours.
       const rec=qualifiedContinuityRecord({...retained,point:source.point},canonicalForecastHour(generatedAt));
-      if(rec.hourly.length)records.push(rec);
+      if(rec.hourly.length)records.push([rec, 'retainedSourceHours']);
     }
     if(!records.length)continue;
     const hourlyByTime=new Map();
-    for(const record of records)for(const [time,row] of verifiedDmiSourceRows(record))
-      if(!hourlyByTime.has(time))hourlyByTime.set(time,row);
+    const donorBanks = new Map();
+    for (const [record, role] of records) {
+      for (const [time, row] of verifiedDmiSourceRows(record)) {
+        if (hourlyByTime.has(time)) continue;
+        hourlyByTime.set(time, row);
+        if (role) donorBanks.set(time, role);
+      }
+    }
     // Verification is memoised by record identity. Never append donor rows to
     // a record that has already been qualified; verify the complete fresh union.
-    const rec={...records[0],hourly:[...hourlyByTime.values()].sort((a,b)=>Date.parse(a.time)-Date.parse(b.time))};
+    const rec={...records[0][0],hourly:[...hourlyByTime.values()].sort((a,b)=>Date.parse(a.time)-Date.parse(b.time))};
     const verified=verifiedDmiSourceRows(rec);
     rec.hourly=rec.hourly.filter(row=>verified.has(row.time));
     if(!rec.hourly.length)continue;
     rec.validUntil=rec.hourly.at(-1).time;
     rec.horizonHours=Math.max(0,Math.round((Date.parse(rec.validUntil)-Date.parse(generatedAt))/3600000));
     rec.verifiedForecastHours=rec.hourly.length;
+    // The role records how this run selected the row. It is not native SOURCE
+    // provenance and must stay out of public rows and the persisted bank.
+    sourceDonorBanksByRecord.set(rec, donorBanks);
     index.set(sourceKey(source),rec);
   }
   return index;
@@ -432,6 +445,9 @@ export const LF7_WATER_ROUTING_COUNTERS = Object.freeze([
 export const LF7_UNKNOWN_T3_REASONS = Object.freeze([
   'missingVerifiedFutureEndpointHours', 'nonComparableFutureSeriesHours',
 ]);
+export const LF7_T3_DONOR_COUNTERS = Object.freeze([
+  'protectedBulkHours', 'historicalBulkHours', 'retainedSourceHours',
+]);
 export function lf7WaterOnlyZone(zoneId) {
   return !dmiMarineCollectionAllowedForZone('dkss_lf', zoneId)
     && dmiMarineCollectionAllowedForZone('dkss_lf', zoneId, 'waterLevel');
@@ -445,6 +461,7 @@ function observeLf7Routing({ part, zoneId, hourly, routedHourly, rows, method,
   if (!lf7WaterOnlyZone(zoneId) || !exactHour(referenceAt) || rows.length > 16) return null;
   const counts = Object.fromEntries(LF7_WATER_ROUTING_COUNTERS.map(key => [key, 0]));
   const unknownT3Reasons = Object.fromEntries(LF7_UNKNOWN_T3_REASONS.map(key => [key, 0]));
+  const comparableT3DonorHours = Object.fromEntries(LF7_T3_DONOR_COUNTERS.map(key => [key, 0]));
   const start = Date.parse(referenceAt), seen = new Set();
   for (let i = 0; i < hourly.length; i++) {
     const before = hourly[i], after = routedHourly[i], time = before?.time;
@@ -463,6 +480,9 @@ function observeLf7Routing({ part, zoneId, hourly, routedHourly, rows, method,
           ? 'nonComparableFutureSeriesHours' : 'missingVerifiedFutureEndpointHours';
         unknownT3Reasons[reason]++;
       }
+      if (decision.trendKnown && finite(after.waterLevelTrendCm3h) !== null) {
+        for (const bank of decision.donorBanks) comparableT3DonorHours[bank]++;
+      }
       counts.invalidTrendHours += Number(!decision.trendKnown && finite(after.waterLevelTrendCm3h) !== null);
       counts.lfWaterHours += Number(decision.lfWater);
     } else if (valuePresent) {
@@ -478,7 +498,8 @@ function observeLf7Routing({ part, zoneId, hourly, routedHourly, rows, method,
   }
   return { referenceAt, configurationSha256: waterRoutingConfigurationSha256(routing),
     selectionSha256: sourceDigest(Buffer.from(JSON.stringify([part.partId, zoneId, part.waterPoint,
-      method, rows.map(row => [sourceKey(row), row.point, row.weight])]))), counts, unknownT3Reasons };
+      method, rows.map(row => [sourceKey(row), row.point, row.weight])]))), counts, unknownT3Reasons,
+    comparableT3DonorHours };
 }
 export function summarizeLf7WaterRouting(partRows, contract, referenceAt) {
   const expected = Object.entries(contract?.zones ?? {}).filter(([zone]) => lf7WaterOnlyZone(zone))
@@ -487,16 +508,19 @@ export function summarizeLf7WaterRouting(partRows, contract, referenceAt) {
     || new Set(expected.map(part => part.partId)).size !== expected.length) return null;
   const counts = Object.fromEntries([...LF7_WATER_ROUTING_COUNTERS, 'computedValueMismatchHours'].map(key => [key, 0]));
   const unknownT3Reasons = Object.fromEntries(LF7_UNKNOWN_T3_REASONS.map(key => [key, 0]));
+  const comparableT3DonorHours = Object.fromEntries(LF7_T3_DONOR_COUNTERS.map(key => [key, 0]));
   const selections = [], computedValues = [], configurations = new Set(); let observedPartCount = 0;
   for (const part of expected) {
     const matches = partRows.filter(row => row.partId === part.partId && row.zoneId === part.zoneId);
     if (matches.length !== 1) continue;
     const row = matches[0], observation = row.waterRoutingObservation;
-    if (!observation || observation.referenceAt !== referenceAt || !observation.unknownT3Reasons) continue;
+    if (!observation || observation.referenceAt !== referenceAt || !observation.unknownT3Reasons
+      || !observation.comparableT3DonorHours) continue;
     observedPartCount++; configurations.add(observation.configurationSha256);
     selections.push([part.partId, observation.selectionSha256]);
     for (const key of LF7_WATER_ROUTING_COUNTERS) counts[key] += observation.counts[key];
     for (const key of LF7_UNKNOWN_T3_REASONS) unknownT3Reasons[key] += observation.unknownT3Reasons[key];
+    for (const key of LF7_T3_DONOR_COUNTERS) comparableT3DonorHours[key] += observation.comparableT3DonorHours[key];
     const routed = new Map(row.record.hourly.map(hour => [hour.time, hour]));
     const computed = new Map(row.scores.map(hour => [hour.time, hour.weather]));
     for (let offset = 0; offset < 118; offset++) {
@@ -507,11 +531,12 @@ export function summarizeLf7WaterRouting(partRows, contract, referenceAt) {
         || (left.waterLevelTrendCm3h ?? null) !== (right.waterLevelTrendCm3h ?? null)) counts.computedValueMismatchHours++;
     }
   }
-  return { schemaVersion: 2, kind: 'LF7_WATER_ROUTING_OBSERVATION', referenceAt,
+  return { schemaVersion: 3, kind: 'LF7_WATER_ROUTING_OBSERVATION', referenceAt,
     expectedPartCount: expected.length, observedPartCount, expectedPartHours: expected.length * 118,
     configurationSha256: configurations.size === 1 ? [...configurations][0] : null,
     selectionSha256: sourceDigest(Buffer.from(JSON.stringify(selections.sort((a,b) => a[0].localeCompare(b[0]))))),
-    computedValuesSha256: sourceDigest(Buffer.from(JSON.stringify(computedValues.sort((a,b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))))), counts, unknownT3Reasons };
+    computedValuesSha256: sourceDigest(Buffer.from(JSON.stringify(computedValues.sort((a,b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))))), counts, unknownT3Reasons,
+    comparableT3DonorHours };
 }
 
 function routedWaterLevelSource(sourceRows,rows,method,referenceAt=null){
@@ -573,7 +598,9 @@ export function applyVerifiedWaterSourceRoutingToPartHourly({
     coastLine: parentFeature.properties?.coastLine,
     onshoreDirectionDeg: parentFeature.properties?.onshoreDirectionDeg,
     sources, index, routing, haversineKm });
-  const sourceMaps = rows.map(source => verifiedDmiSourceRows(index.get(sourceKey(source))));
+  const sourceRecords = rows.map(source => index.get(sourceKey(source)));
+  const sourceMaps = sourceRecords.map(verifiedDmiSourceRows);
+  const sourceDonorBanks = sourceRecords.map(record => sourceDonorBanksByRecord.get(record));
   const romoWaterTrendObservation = romoWaterT3Observation(part, zoneId, hourly, diagnosticReferenceAt);
   const diagnostic = routedHourly => part.partId === FUR_WATER_ROUTING_PART_ID
     ? captureFurWaterRoutingDiagnostic({
@@ -606,9 +633,21 @@ export function applyVerifiedWaterSourceRoutingToPartHourly({
     observeRomoSourceDecision(romoWaterTrendObservation, hour.time, sourceRows, futureRows, trendKnown);
     // Classify a missing trend using the same verified endpoint rows, without
     // evaluating a different set of sources or changing the routed result.
-    if (lf7WaterOnlyZone(zoneId)) decisions.set(hour.time, { trendKnown,
-      futureEndpointsVerified: trendKnown || futureRows.every(row => finite(row?.waterLevelCm) !== null),
-      lfWater: sourceRows.some(row => row.sources.waterLevel.collection === 'dkss_lf') });
+    if (lf7WaterOnlyZone(zoneId)) {
+      const donorBanks = new Set();
+      if (trendKnown) {
+        for (const [i, banks] of sourceDonorBanks.entries()) {
+          if (!banks || rows[i].weight === 0) continue;
+          for (const time of [hour.time, futureTime]) {
+            const bank = banks.get(time);
+            if (bank) donorBanks.add(bank);
+          }
+        }
+      }
+      decisions.set(hour.time, { trendKnown, donorBanks,
+        futureEndpointsVerified: trendKnown || futureRows.every(row => finite(row?.waterLevelCm) !== null),
+        lfWater: sourceRows.some(row => row.sources.waterLevel.collection === 'dkss_lf') });
+    }
     const futureValue = trendKnown ? round(futureRows.reduce((sum, sourceRow, i) =>
       sum + sourceRow.waterLevelCm * rows[i].weight, 0), 0) : null;
     const provenance = {
