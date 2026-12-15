@@ -114,8 +114,8 @@ try{
   const compactManifest=structuredClone(manifest),landingManifest=structuredClone(manifest),coldManifest=structuredClone(manifest);
   const compactAssets=new Map(),landingAssets=new Map(),coldAssets=new Map();
   const registry=JSON.parse(zoneRegistryText),coastal=JSON.parse(coastalPartsText);
-  documents.set('./data/live/coastal-parts-v2.json?dataset='+manifest.datasetId+'&sha='+manifest.coastalPartsSha256,coastalPartsText);
-  documents.set('./data/zones.geojson?dataset='+manifest.datasetId+'&sha='+manifest.zoneRegistrySha256,zoneRegistryText);
+  documents.set('./data/live/coastal-parts-v2.json?registry-sha='+manifest.coastalPartsSha256,coastalPartsText);
+  documents.set('./data/zones.geojson?registry-sha='+manifest.zoneRegistrySha256,zoneRegistryText);
   const tempRoot=path.resolve(os.tmpdir());
   const writerRoot=await fs.mkdtemp(path.join(tempRoot,'ravradar-map-timeline-'));
   assert.equal(path.dirname(writerRoot),tempRoot);
@@ -1109,8 +1109,8 @@ try{
       const countBefore=countFull(),landingBefore=countLanding();
       context.activeManifest=landingManifest;context.state.conditions={available:false,zones:{}};context.runtimeGeneration++;
       const waitingInputs = new Set([startupUrl,
-        './data/zones.geojson?dataset='+manifest.datasetId+'&sha='+manifest.zoneRegistrySha256,
-        './data/live/coastal-parts-v2.json?dataset='+manifest.datasetId+'&sha='+manifest.coastalPartsSha256]);
+        './data/zones.geojson?registry-sha='+manifest.zoneRegistrySha256,
+        './data/live/coastal-parts-v2.json?registry-sha='+manifest.coastalPartsSha256]);
       const seenInputs = new Set();
       const firstCompactUrl = [...landingAssets.keys()][0];
       const gate = Promise.withResolvers();

@@ -1,3 +1,7 @@
+## 15. december — hent kortets registre tidligere
+
+Forsiden starter zoneregistret og kystdelspakken, så snart det aktuelle prognosemanifest er kontrolleret. Kortet genbruger den samme læsning og kontrollerer fortsat indholdet mod manifestet. Når en senere prognose peger på præcis samme register, kan browseren genbruge de samme bytes. Hvis første læsning fejler, genlæses den samme adresse én gang med samme kontrol af størrelse og SHA-256.
+
 ## 15. december — hurtigere visning af strømpilene
 
 Kortet springer afstandsberegningen over for kystkanter, der ligger uden for punktets tolerance. De samme kystdata og grænseregler bruges, og browseren kan genbruge den hentede kystfil.

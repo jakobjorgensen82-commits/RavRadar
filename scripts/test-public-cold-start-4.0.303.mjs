@@ -136,8 +136,8 @@ const landingTag = '&landing=parallel-20261214';
 assert.equal(startupCacheParams.get('landing'), 'parallel-20261214');
 assert.equal(startupCacheParams.get('startup'), 'module-transport-20261214');
 const landingDataAsset = app.match(/from "(\.\/js\/services\/data-service\.js\?[^\"]+)"/)?.[1];
-assert.equal(startupCacheParams.get('first-read'), '20261214');
-assert.ok(landingDataAsset?.endsWith(landingTag + '&first-read=20261214'));
+assert.equal(startupCacheParams.get('first-read'), '20261215');
+assert.ok(landingDataAsset?.endsWith(landingTag + '&first-read=20261215'));
 assert.ok(bootstrap.includes(`import("${landingDataAsset}")`));
 assert.ok(bootstrap.includes(`await import("./app.js${suffix}")`));
 const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
@@ -703,6 +703,11 @@ const boundRegistry = `/data/zones.geojson?dataset=rr-20261214183454-210&sha=${m
 for (const [pathname, mode, requestedCache] of [
   [boundRegistry, 'force-cache'],
   [boundRegistry, 'reload', 'reload'],
+  ['/data/zones.geojson?registry-sha=' + maskSha, 'force-cache'],
+  ['/data/zones.geojson?registry-sha=' + maskSha, 'reload', 'reload'],
+  ['/data/live/coastal-parts-v2.json?registry-sha=invalid', 'no-store'],
+  ['/data/live/coastal-parts-v2.json?registry-sha=' + maskSha, 'force-cache'],
+  ['/data/live/coastal-parts-v2.json?registry-sha=' + maskSha, 'reload', 'reload'],
   ['/data/zones.geojson?dataset=rr-20261214183454-210&sha=invalid', 'no-store'],
   ['/data/zones.geojson?sha=' + maskSha, 'no-store'],
   ['/data/zones.geojson', 'no-store'],

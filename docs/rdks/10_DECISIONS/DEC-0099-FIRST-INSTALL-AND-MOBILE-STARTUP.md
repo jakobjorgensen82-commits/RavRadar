@@ -54,3 +54,9 @@ Den kontrolsumbundne reserve omfatter nu seks filer. Andre allerede efterspurgte
 Efter færdig lokal lagerbeskyttelse kan bootstrap begynde én frisk læsning af det offentlige manifest, mens appens moduler indlæses. Appen bruger den samme læsning. Et mislykket forspring lader det ordinære manifestkald prøve som hidtil. Nyt besøg, senere vejrfornyelse og admin har stadig en frisk læsning.
 
 Ingen kort-, kyst- eller prognosefil hentes fra en ubekræftet generation. Kortets eksakte byte-, SHA-, zone- og modelkontroller består. Workeren respekterer den eksisterende browsercache for zoneregisteret, når både datasæt og hash er angivet. Hvis den første læsning af registret fejler, genlæses samme adresse én gang fra netværket med samme kontrol af filstørrelse og hash. Ikke-adresserede registre og manifest læses som hidtil fra netværket. Ingen ny vedvarende cache indføres.
+
+## 15. december — hent kortets registre tidligere
+
+Forsiden starter zoneregistret og kystdelspakken, så snart det aktuelle prognosemanifest er kontrolleret. Kortet genbruger den samme læsning og kontrollerer fortsat indholdet mod manifestet. Når en senere prognose peger på præcis samme register, kan browseren genbruge de samme bytes. Hvis første læsning fejler, genlæses den samme adresse én gang med samme kontrol af størrelse og SHA-256.
+
+Det tidlige registerkald bruges kun til den kompakte offentlige startvisning. Den normale kalder overtager læsningen, når den har det samme manifestobjekt. Der gemmes ingen ekstra workerkopi af registrene. Ny kontrolsum giver en ny cacheadresse. En tidligere aktiv service worker behandler den nye adresse som en frisk læsning og kan derfor også genlæse et forkert eller tomt svar. Et eventuelt datasætfelt i registret og modelbindingen kontrolleres fortsat. Oplysninger fra selve prognosen bruger fortsat dens egen datageneration.

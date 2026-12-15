@@ -189,8 +189,8 @@ export async function checkPublicReaderBridge() {
           .map(part => ({ partId: part.id, sourceZoneId: id }))])),
       });
       const manifest = { ...baseManifest, coastalPartsSha256: coast.expectedSha256, coastalPartsBytes: coast.expectedBytes };
-      const registryUrl = './data/zones.geojson?dataset=' + manifest.datasetId + '&sha=' + manifest.zoneRegistrySha256;
-      const coastalUrl = './data/live/coastal-parts-v2.json?dataset=' + manifest.datasetId + '&sha=' + manifest.coastalPartsSha256;
+      const registryUrl = './data/zones.geojson?registry-sha=' + manifest.zoneRegistrySha256;
+      const coastalUrl = './data/live/coastal-parts-v2.json?registry-sha=' + manifest.coastalPartsSha256;
       for (const reloadBody of [registryBody.text, registryBody.text.replace('Synthetic Z000', 'Synthetic Z999')]) {
         bridgeMemory.clear();
         const modes = [];
@@ -209,6 +209,19 @@ export async function checkPublicReaderBridge() {
         assert.deepEqual(modes, ['force-cache', 'reload']);
         cases++;
       }
+      bridgeMemory.clear();
+      const coastalReads = [];
+      globalThis.fetch = async (url, { cache }) => {
+        if (url === registryUrl) return new Response(registryBody.text);
+        assert.equal(url, coastalUrl);
+        coastalReads.push(cache);
+        return new Response(cache === 'reload' ? coast.text : '');
+      };
+      const first = await loadZones({ manifest });
+      const next = await loadZones({ manifest: { ...manifest, datasetId: 'next-forecast' } });
+      assert.deepEqual(next.features, first.features);
+      assert.deepEqual(coastalReads, ['force-cache', 'reload']);
+      cases++;
     }
     function documentFor(kind) {
       const selectedIds = kind === 'zone' ? [ids[0]] : ids;
@@ -641,13 +654,19 @@ export async function checkPublicReaderBridge() {
       const end = data.indexOf('export async function loadConditions(', start);
       assert.ok(start >= 0 && end > start);
       const firstRead = deferred();
-      const prepared = { datasetId: "prepared" }, fresh = { datasetId: "fresh" };
+      const prepared = { datasetId: "prepared", detailDelivery: { mapHoursLandingSchema: 1 } };
+      const fresh = { datasetId: "fresh" };
       const replies = [firstRead.promise, fresh, null, fresh];
+      const zoneReads = [];
+      const zoneRead = deferred();
       let reads = 0;
       const caller = vm.runInNewContext(
-        'let initialManifestRequest;\n' + data.slice(start, end).replaceAll('export ', '')
-        + '\n({prepareInitialDataManifest, loadInitialDataManifest})',
-        { loadDataManifest: async () => replies[reads++] },
+        'let initialManifestRequest, initialZonesRequest;\n' + data.slice(start, end).replaceAll('export ', '')
+        + '\n({prepareInitialDataManifest, loadInitialDataManifest, preparedZones: () => initialZonesRequest})',
+        { loadDataManifest: async () => replies[reads++], loadZones: ({ manifest }) => {
+          zoneReads.push(manifest);
+          return zoneRead.promise;
+        } },
       );
       caller.prepareInitialDataManifest();
       caller.prepareInitialDataManifest();
@@ -655,6 +674,10 @@ export async function checkPublicReaderBridge() {
       assert.equal(reads, 1);
       firstRead.resolve(prepared);
       assert.equal(await waiting, prepared);
+      assert.deepEqual(zoneReads, [prepared]);
+      assert.equal(caller.preparedZones().manifest, prepared);
+      assert.equal(caller.preparedZones().request, zoneRead.promise);
+      zoneRead.resolve({});
       assert.equal(await caller.loadInitialDataManifest(), fresh);
       caller.prepareInitialDataManifest();
       assert.equal(await caller.loadInitialDataManifest(), fresh);
