@@ -2128,16 +2128,16 @@ if __name__ == '__main__':
         NODE24 = require_node_runtime(args.node24_path, 24)
     if directory is not None:
         NODE22 = require_node_runtime(args.node22_path, 22)
-        identity = cross_runner_context(directory)
+        runner_context = cross_runner_context(directory)
         if args.export_cross_runner_fixture:
             if os.path.lexists(directory):
                 raise SystemExit('CROSS_RUNNER_EXPORT_DIRECTORY_ALREADY_PRESENT')
             case = OwnedRawSaveOfficialSdkNative('controlled_terminal_chain_evidence')
             cipher = case.controlled_terminal_chain_evidence()
-            export_cross_runner_fixture(directory, cipher, identity)
+            export_cross_runner_fixture(directory, cipher, runner_context)
             result = 'CONTROLLED_TERMINAL_V2_FINALIZED_AND_EXPORTED'
         else:
-            cipher = verify_cross_runner_restore(directory, identity)
+            cipher = verify_cross_runner_restore(directory, runner_context)
             result = 'CONTROLLED_TERMINAL_V2_DIFFERENT_BOOT_RESTORED_AND_WRONG_BASE_REFUSED'
         print(f'{result} sha256={hashlib.sha256(cipher).hexdigest()} bytes={len(cipher)}')
         raise SystemExit(0)
