@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — opstart med genbrug af kortets registre
+
+Ved tre kolde besøg på 4.0.606 gik der 105–1.035 ms fra manifestets netværkssvar sluttede, til kystdelspakken blev bestilt. De to registre fra #524 og #526 var byteidentiske. Kandidaten starter de to kontrollerede læsninger tidligere og bruger filens egen kontrolsum til browserens cacheadresse. Den lokale måling af tidligere hentning brugte samme prognose og ens indlagte forsinkelser. Offentlig udgivelse og eftermåling afventer. [Opstartsbeslutningen](../10_DECISIONS/DEC-0099-FIRST-INSTALL-AND-MOBILE-STARTUP.md)
+
 ## 15. december — afbrydelse af vejrets checkpoint
 
 GitHub genberegner et igangværende trins betingelse ved annullering. Rettelsen stopper forseglingen, pladskontrollen og begge uploadtrin ved annullering. Tidsgrænsen på fire minutter for samlet gemning og upload ved en trinfejl gælder fortsat efter bekræftet stop af leverandørprocesserne. Næste kørsel kan genbruge en autentificeret kopi, der passer til dens vejrgrundlag. Hvis en upload var påbegyndt, afgør genlæsning, om kopien blev færdiggjort. Den målrettede kildeprøve dækker annullering både før og efter forsegling samt normal gemning og genopretning efter trinfejl.

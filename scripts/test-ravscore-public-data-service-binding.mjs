@@ -270,6 +270,11 @@ function zoneUrl(manifest) {
 }
 
 const primary = bundle('primary-integrated', 61);
+const registryUrl = (originalUrl, manifest) => originalUrl(manifest)
+  .replace(`dataset=${manifest.datasetId}&sha=`, 'registry-sha=');
+const activeCoastalUrl = manifest => registryUrl(coastalUrl, manifest);
+const activeZoneUrl = manifest => registryUrl(zoneUrl, manifest);
+
 const oldSourceReferenceAt = new Date(Date.parse(generatedAt) - 24 * 3_600_000).toISOString();
 const oldSource = bundle('old-source-integrated', 61, {
   weatherSourceAge: sourceAgeAggregate(oldSourceReferenceAt),
@@ -293,12 +298,12 @@ for (const key of Object.keys(binding)) {
 const documents = new Map([
   [primaryUrl(primary.manifest), primary.startupText],
   [primaryUrl(primary.manifest, true), primary.detailsText],
-  [coastalUrl(primary.manifest), coastalPartsText],
-  [zoneUrl(primary.manifest), zoneRegistryText],
+  [activeCoastalUrl(primary.manifest), coastalPartsText],
+  [activeZoneUrl(primary.manifest), zoneRegistryText],
   [primaryUrl(oldSource.manifest), oldSource.startupText],
   [primaryUrl(oldSource.manifest, true), oldSource.detailsText],
-  [coastalUrl(oldSource.manifest), coastalPartsText],
-  [zoneUrl(oldSource.manifest), zoneRegistryText],
+  [activeCoastalUrl(oldSource.manifest), coastalPartsText],
+  [activeZoneUrl(oldSource.manifest), zoneRegistryText],
 ]);
 const requests = [];
 globalThis.fetch = async (url, options = {}) => {
@@ -391,9 +396,9 @@ for (const [label, mutate] of [
 const loadedZones = await service.loadZones({ manifest: primary.manifest });
 assert.equal(loadedZones.features.length, 210);
 assert.equal(loadedZones.coastalParts.partCount, 673);
-assert.ok(requests.some(request => request.url === coastalUrl(primary.manifest)
+assert.ok(requests.some(request => request.url === activeCoastalUrl(primary.manifest)
   && request.cache === 'force-cache'));
-assert.ok(requests.some(request => request.url === zoneUrl(primary.manifest)
+assert.ok(requests.some(request => request.url === activeZoneUrl(primary.manifest)
   && request.cache === 'force-cache'));
 assert.equal(requests.some(request => request.url === './data/live/coastal-parts-v2.json'), false);
 const inconsistentCachedManifest = {
@@ -408,14 +413,14 @@ await assert.rejects(
 // The exact manifest bytes and hash are both gates. A path-correct but modified
 // file may neither be used nor enter the in-memory cache.
 service.clearDataMemoryCache();
-documents.set(coastalUrl(primary.manifest), `${coastalPartsText.trim()} `);
+documents.set(activeCoastalUrl(primary.manifest), `${coastalPartsText.trim()} `);
 await assert.rejects(() => service.loadZones({ manifest: primary.manifest }), /byteantal|SHA-256/i);
-documents.set(coastalUrl(primary.manifest), coastalPartsText);
+documents.set(activeCoastalUrl(primary.manifest), coastalPartsText);
 
 service.clearDataMemoryCache();
-documents.set(zoneUrl(primary.manifest), `${zoneRegistryText.trim()} `);
+documents.set(activeZoneUrl(primary.manifest), `${zoneRegistryText.trim()} `);
 await assert.rejects(() => service.loadZones({ manifest: primary.manifest }), /byteantal|SHA-256/i);
-documents.set(zoneUrl(primary.manifest), zoneRegistryText);
+documents.set(activeZoneUrl(primary.manifest), zoneRegistryText);
 
 service.clearDataMemoryCache();
 const wrongZoneRegistry = structuredClone(zoneCollection);
@@ -426,7 +431,7 @@ const wrongZoneManifest = {
   zoneRegistrySha256: sha256Text(wrongZoneRegistryText),
   zoneRegistryBytes: Buffer.byteLength(wrongZoneRegistryText),
 };
-documents.set(zoneUrl(wrongZoneManifest), wrongZoneRegistryText);
+documents.set(activeZoneUrl(wrongZoneManifest), wrongZoneRegistryText);
 await assert.rejects(() => service.loadZones({ manifest: wrongZoneManifest }), /210\/673-datasæt/i);
 
 service.clearDataMemoryCache();
@@ -434,7 +439,7 @@ const wrongCoastalBytesManifest = {
   ...structuredClone(primary.manifest),
   coastalPartsBytes: primary.manifest.coastalPartsBytes + 1,
 };
-documents.set(coastalUrl(wrongCoastalBytesManifest), coastalPartsText);
+documents.set(activeCoastalUrl(wrongCoastalBytesManifest), coastalPartsText);
 await assert.rejects(() => service.loadZones({ manifest: wrongCoastalBytesManifest }), /byteantal/i);
 
 // Even consistently rehashed content fails closed when dataset, model binding,
@@ -447,7 +452,7 @@ const wrongDatasetManifest = {
   coastalPartsSha256: sha256Text(wrongDatasetText),
   coastalPartsBytes: Buffer.byteLength(wrongDatasetText),
 };
-documents.set(coastalUrl(wrongDatasetManifest), wrongDatasetText);
+documents.set(activeCoastalUrl(wrongDatasetManifest), wrongDatasetText);
 await assert.rejects(() => service.loadZones({ manifest: wrongDatasetManifest }), /andet datasæt/i);
 
 service.clearDataMemoryCache();
@@ -461,7 +466,7 @@ const wrongModelManifest = {
   coastalPartsSha256: sha256Text(wrongModelText),
   coastalPartsBytes: Buffer.byteLength(wrongModelText),
 };
-documents.set(coastalUrl(wrongModelManifest), wrongModelText);
+documents.set(activeCoastalUrl(wrongModelManifest), wrongModelText);
 await assert.rejects(() => service.loadZones({ manifest: wrongModelManifest }), /anden RavScore-model|profileId/i);
 
 service.clearDataMemoryCache();
@@ -472,7 +477,7 @@ const wrongCoverageManifest = {
   coastalPartsSha256: sha256Text(wrongCoverageText),
   coastalPartsBytes: Buffer.byteLength(wrongCoverageText),
 };
-documents.set(coastalUrl(wrongCoverageManifest), wrongCoverageText);
+documents.set(activeCoastalUrl(wrongCoverageManifest), wrongCoverageText);
 await assert.rejects(() => service.loadZones({ manifest: wrongCoverageManifest }), /210\/673-datasæt/i);
 
 // First schema-4 rollout has no same-model fallback and must load normally.
@@ -579,8 +584,8 @@ const emergencyRequests = requests.slice(emergencyRequestStart).map(request => r
 assert.deepEqual(new Set(emergencyRequests), new Set([
   primaryUrl(primary.manifest),
   primaryUrl(primary.manifest, true),
-  coastalUrl(primary.manifest),
-  zoneUrl(primary.manifest),
+  activeCoastalUrl(primary.manifest),
+  activeZoneUrl(primary.manifest),
 ]), 'Emergency must verify exactly the manifest-bound four-file package.');
 
 // A production-sized details monolith must never block public mobile startup.
@@ -957,8 +962,8 @@ import { buildPublicScoreAvailability } from '../js/core/ravscore-public-runtime
   };
   for (const [url, value] of [
     ['./data/live/manifest.json', compactJson(manifest)],
-    [primaryUrl(manifest), startupText], [coastalUrl(manifest), coastalPartsText],
-    [zoneUrl(manifest), zoneRegistryText],
+    [primaryUrl(manifest), startupText], [activeCoastalUrl(manifest), coastalPartsText],
+    [activeZoneUrl(manifest), zoneRegistryText],
     ['./data/live/forecast/'+hourSha+'.json?dataset='+manifest.datasetId+'&sha='+hourSha, hourText],
   ]) documents.set(url, value);
   service.clearDataMemoryCache();

@@ -69,6 +69,7 @@ const SCORE_BOUND_FIELDS = Object.freeze([
 const memory = createBoundedPublicMemory();
 const inFlight = new Map();
 let initialManifestRequest;
+let initialZonesRequest;
 
 const sha256Text = text => sha256Bytes(new TextEncoder().encode(text));
 async function sha256Bytes(bytes) {
@@ -215,11 +216,13 @@ function coastalPartsUrl(manifest) {
   const path = String(manifest?.coastalPartsPath || '')
     .replace(/^\.\//, './data/live/').replace('./data/live/data/live/', './data/live/');
   const base = path.startsWith('./data/') ? path : `./data/live/${path.replace(/^\.\//, '')}`;
-  return contentAddressedUrl(base, manifest?.datasetId, manifest?.coastalPartsSha256);
+  // Both registries can stay identical while the forecast generation changes.
+  // The actual manifest still supplies and checks the byte count and hash.
+  return `${base}?registry-sha=${manifest.coastalPartsSha256.toLowerCase()}`;
 }
 
 function zoneRegistryUrl(manifest) {
-  return contentAddressedUrl('./data/zones.geojson', manifest?.datasetId, manifest?.zoneRegistrySha256);
+  return `./data/zones.geojson?registry-sha=${manifest.zoneRegistrySha256.toLowerCase()}`;
 }
 
 function contentAddressedCache(url) {
@@ -999,6 +1002,11 @@ function deferOversizedEmergencyDetails(startup, availability) {
 }
 
 export async function loadZones({ manifest = null } = {}) {
+  if (initialZonesRequest?.manifest === manifest) {
+    const { request } = initialZonesRequest;
+    initialZonesRequest = undefined;
+    return request;
+  }
   assertManifest(manifest);
   const canonicalBinding = ravScoreModelBinding();
   if (!sameRavScoreModelBinding(manifest.ravScoreModelBinding, canonicalBinding)) {
@@ -1006,24 +1014,21 @@ export async function loadZones({ manifest = null } = {}) {
   }
   const coastalUrl = coastalPartsUrl(manifest);
   const zonesUrl = zoneRegistryUrl(manifest);
-  if (contentAddressedCache(coastalUrl) !== 'force-cache'
-    || contentAddressedCache(zonesUrl) !== 'force-cache') {
-    throw new Error('Zoneregisteret eller kystdelspakken mangler en content-addressed dataset- og hashbinding.');
-  }
   const readZoneRegistry = cache => fetchJson(zonesUrl, {
     ttlMs: 2 * 60 * 1000,
     cache,
     expectedSha256: manifest.zoneRegistrySha256,
     expectedBytes: manifest.zoneRegistryBytes,
   });
+  const readCoastalParts = cache => fetchJson(coastalUrl, {
+    ttlMs: 2 * 60 * 1000,
+    cache,
+    expectedSha256: manifest.coastalPartsSha256,
+    expectedBytes: manifest.coastalPartsBytes,
+  });
   const [zoneRegistryDocument, coastalParts] = await Promise.all([
     readZoneRegistry('force-cache').catch(() => readZoneRegistry('reload')),
-    fetchJson(coastalUrl, {
-      ttlMs: 2 * 60 * 1000,
-      cache: contentAddressedCache(coastalUrl),
-      expectedSha256: manifest.coastalPartsSha256,
-      expectedBytes: manifest.coastalPartsBytes,
-    }),
+    readCoastalParts('force-cache').catch(() => readCoastalParts('reload')),
   ]);
   const registry = assertZoneRegistryDocument(zoneRegistryDocument, manifest);
   const modelZoneIds = new Set(Object.keys(coastalParts?.zones ?? {}));
@@ -1046,7 +1051,16 @@ export async function loadDataManifest() {
 }
 
 export function prepareInitialDataManifest() {
-  initialManifestRequest ??= loadDataManifest();
+  if (initialManifestRequest) return;
+  initialManifestRequest = loadDataManifest();
+  void initialManifestRequest.then(manifest => {
+    if (manifest?.detailDelivery?.mapHoursLandingSchema !== 1) return;
+    // Fetch the verified registers while the rest of the app loads. The normal
+    // caller takes over this same request only for this exact manifest object.
+    const request = loadZones({ manifest });
+    initialZonesRequest = { manifest, request };
+    void request.catch(() => {});
+  });
 }
 
 export async function loadInitialDataManifest() {
