@@ -383,7 +383,9 @@ const safeCode = new Set(['MODE_INVALID', 'PRIVATE_ROOT_INVALID', 'PRIVATE_PATH_
   'CURRENT586_SCRATCH_INVALID', 'CURRENT586_GENERATION_PREPARE_REJECTED', 'CURRENT586_DIAGNOSTIC_BOUND', 'CURRENT586_REGISTRY_MISMATCH',
   'CURRENT586_CACHED_ORIGINAL_PROOF_REFUSED', 'CURRENT_ORIGINAL_PAIR_MISMATCH',
   'CURRENT_ORIGINAL_NO_CACHED_SELECTION', 'CURRENT_ORIGINAL_SELECTION_REFUSED', 'CURRENT_ORIGINAL_DECODE_REFUSED',
-  'CURRENT_ORIGINAL_RAW_MISSING']);
+  'CURRENT_ORIGINAL_RAW_MISSING', 'CURRENT_ORIGINAL_CAPTURE_METADATA_MISSING',
+  'CURRENT_ORIGINAL_RAW_ASSET_ABSENT', 'CURRENT_ORIGINAL_RAW_REVISION_MISMATCH',
+  'CURRENT_ORIGINAL_RAW_MATCH_AMBIGUOUS']);
 const safeProgressAuthenticationCodes = new Set(['SIZE_BUDGET_INVALID', 'REPOSITORY_INVALID', 'ROOT_INVALID',
   'BASE_INVALID', 'ENCRYPTION_KEY_UNAVAILABLE', 'ENCRYPTION_KEY_INVALID', 'BASELINE_MISMATCH',
   'PATH_INVALID', 'SYMLINK_REJECTED', 'FILE_INVALID', 'SNAPSHOT_ABSENT', 'SNAPSHOT_INVALID',
@@ -822,6 +824,16 @@ export function indexSavedRawManifest(document) {
     index.assets.add(capture.assetIdentitySha256);
   }
   return index;
+}
+
+// Bounded diagnostics for one proved selection. A manifest match is still only metadata.
+export function acceptedCurrentRawCaptureFailure(index, capture) {
+  if (capture === null) return 'CURRENT_ORIGINAL_CAPTURE_METADATA_MISSING';
+  const matches = index.withoutAcquired.get(stable(withoutAcquiredAt(capture))) ?? 0;
+  if (matches === 1) return null;
+  if (matches > 1) return 'CURRENT_ORIGINAL_RAW_MATCH_AMBIGUOUS';
+  return index.assets.has(capture.assetIdentitySha256)
+    ? 'CURRENT_ORIGINAL_RAW_REVISION_MISMATCH' : 'CURRENT_ORIGINAL_RAW_ASSET_ABSENT';
 }
 
 async function savedRawManifest(repositoryRoot) {
@@ -1452,15 +1464,20 @@ async function measureAcceptedCurrentOriginal({ source, manifest, conditions, pa
   const rawIndex = await savedRawManifest(repositoryRoot);
   if (rawIndex.status === 'MISSING') fail('CURRENT_ORIGINAL_RAW_MISSING');
   if (rawIndex.status !== 'MEASURED') fail('CURRENT_ORIGINAL_SELECTION_REFUSED');
+  let captureFailure = null;
   const target = await prepareAcceptedDirectCurrentAuditFromForecast({
     forecastPath: path.join(payloadRoot, 'data/live/dmi-forecast-cache.json'),
     parts, checkpoint, modelInputParts: modelPartIds.length ? new Set(modelPartIds) : null,
-    hasCachedCapture: capture => rawIndex.withoutAcquired.get(stable(withoutAcquiredAt(capture))) === 1,
+    hasCachedCapture: capture => {
+      captureFailure = acceptedCurrentRawCaptureFailure(rawIndex, capture);
+      return captureFailure === null;
+    },
+    onCaptureMetadataMissing: () => { captureFailure = acceptedCurrentRawCaptureFailure(rawIndex, null); },
     boundary: { datasetId: source.datasetId, productionReferenceAt: source.productionReferenceAt,
       conditionsSha256: file.sha256, bundleContentSha256: source.bundleContentSha256,
       checkpointGenerationSha256: checkpoint.generationSha256 },
   }).catch(() => fail('CURRENT_ORIGINAL_SELECTION_REFUSED'));
-  if (!target) fail('CURRENT_ORIGINAL_NO_CACHED_SELECTION');
+  if (!target) fail((expectedPartId === undefined ? null : captureFailure) ?? 'CURRENT_ORIGINAL_NO_CACHED_SELECTION');
   const proof = await withoutSavedAuditSecrets(() => auditCachedAcceptedDirectCurrent({
     ...target, pythonExecutable: 'python3', captureMode: COHERENT_DISTINCT_READ_CAPTURE_MODE,
   })).catch(error => {
