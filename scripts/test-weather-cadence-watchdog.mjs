@@ -9,7 +9,7 @@ import test from 'node:test';
 import { assessWeatherCadenceWatchdog, inspectRawReaderRetry } from './check-weather-cadence-watchdog.mjs';
 import { CADENCE_ACTIVE_STATES, PR_SOURCE_VALIDATION, readWeatherCadenceGithub }
   from './read-weather-cadence-github.mjs';
-import { notifyWeatherFailure, weatherFailureIssue, WEATHER_FAILURE_REPOSITORY,
+import { notifyStalePublicForecast, notifyWeatherFailure, weatherFailureIssue, WEATHER_FAILURE_REPOSITORY,
   WEATHER_FAILURE_OWNER } from './notify-weather-failure.mjs';
 
 const at = value => Date.parse(value);
@@ -812,10 +812,10 @@ const alertRun = {
 };
 function alertApi({ candidate = alertRun, renewed = candidate, rows = [],
   mainHeads = [alertHead, alertHead], createError = false, createdFields = {},
-  verifiedFields = {}, allowScheduledWatchdog = false, cadenceJobs } = {}) {
+  verifiedFields = {}, allowScheduledWatchdog = false, cadenceJobs, expectedIssue } = {}) {
   const calls = [];
   let reads = 0, heads = 0;
-  const issue = weatherFailureIssue(allowScheduledWatchdog ? candidate : alertRun, { allowScheduledWatchdog });
+  const issue = expectedIssue ?? weatherFailureIssue(allowScheduledWatchdog ? candidate : alertRun, { allowScheduledWatchdog });
   const saved = { ...issue, number: 7, user: { login: 'github-actions[bot]' },
     assignees: [{ login: WEATHER_FAILURE_OWNER }] };
   const get = async route => {
@@ -842,6 +842,46 @@ function alertApi({ candidate = alertRun, renewed = candidate, rows = [],
 }
 const alertCode = code => error => error?.alertCode === code && error.message === code;
 const writes = api => api.calls.filter(call => call.method === 'POST');
+
+const staleManifest = { schemaVersion: 4, complete: true, zoneCount: 210, coastalPartCount: 673,
+  datasetId: 'private-test-field', productionReferenceAt: '2021-01-01T04:00:00Z' };
+const staleIssue = {
+  title: 'RavRadars prognose bygger på vejr fra mindst ni timer siden',
+  body: 'Offentlig prognosereference 2021-01-01T04:00:00.000Z.\n\nKontrollér den seneste vejrvagt og den seneste udgivelse.\n\nhttps://ravradar.dk/data/live/manifest.json\n\n<!-- ravradar-public-forecast-stale:2021-01-01T04:00:00.000Z -->',
+  assignees: [WEATHER_FAILURE_OWNER],
+};
+
+test('Freshness alarm rechecks the published weather clock and deduplicates across code-only deployments', async () => {
+  const fresh = { ...staleManifest, productionReferenceAt: '2021-01-01T08:00:00Z' };
+  const codeOnly = { ...staleManifest, datasetId: 'other-test-field', generatedAt: '2021-01-01T12:59:00Z' };
+  for (const [first, second, result, postCount] of [
+    [fresh, fresh, 'PUBLIC_FORECAST_FRESH', 0],
+    [staleManifest, fresh, 'ALERT_EVIDENCE_CHANGED', 0],
+    [staleManifest, codeOnly, 'CREATED', 1],
+  ]) {
+    const api = alertApi({ expectedIssue: staleIssue });
+    const values = [first, second];
+    const receipt = await notifyStalePublicForecast({ sourceHead: alertHead, get: api.get, post: api.post,
+      nowMs: at('2021-01-01T13:00:00Z'), readManifest: async () => values.shift() });
+    assert.equal(receipt.reason ?? receipt.status, result);
+    assert.equal(writes(api).length, postCount);
+    assert.equal(values.length, first === fresh ? 1 : 0);
+  }
+  const storedIssue = { ...staleIssue, number: 7, state: 'closed', user: { login: 'github-actions[bot]' },
+    assignees: [{ login: WEATHER_FAILURE_OWNER }] };
+  const already = alertApi({ expectedIssue: staleIssue, rows: [storedIssue] });
+  const options = { sourceHead: alertHead, get: already.get, post: already.post,
+    nowMs: at('2021-01-01T13:00:00Z'), readManifest: async () => codeOnly };
+  assert.equal((await notifyStalePublicForecast(options)).status, 'EXISTING');
+  assert.equal(writes(already).length, 0);
+  for (const field of [{ productionReferenceAt: '2021-01-02T04:00:00Z' }, { productionReferenceAt: '2020-02-31T04:00:00Z' },
+    { productionReferenceAt: null }, { complete: false }, { coastalPartCount: 672 }, { datasetId: '' }]) {
+    const unverified = alertApi();
+    await assert.rejects(notifyStalePublicForecast({ ...options, get: unverified.get, post: unverified.post,
+      readManifest: async () => ({ ...staleManifest, ...field }) }), alertCode('PUBLIC_FORECAST_REFERENCE_UNVERIFIED'));
+    assert.equal(writes(unverified).length, 0);
+  }
+});
 
 test('Owner alert emits only the approved fixed link/status and assignment', () => {
   const canary = 'SYNTHETIC_PRIVATE_PAYLOAD_MUST_NOT_ESCAPE';
@@ -990,6 +1030,8 @@ test('Owner alarm workflow uses default-branch code without production writes or
   const alarm = await fs.readFile('.github/workflows/notify-weather-failure.yml', 'utf8');
   assert.match(alarm, /workflows: \[Run current RavRadar weather once, Guard external RavRadar weather cadence\]/);
   assert.match(alarm, /types: \[completed\]/);
+  assert.match(alarm, /schedule:\s+- cron: '37 1,5,9,13,17,21 \* \* \*'/);
+  assert.match(alarm, /github\.event_name == 'schedule'/);
   assert.match(alarm, /contents: read\s+actions: read\s+issues: write/);
   assert.match(alarm, /group: ravradar-weather-failure-owner-alert\s+queue: max\s+cancel-in-progress: false/);
   assert.match(alarm, /ref: \$\{\{ github\.sha \}\}/);
@@ -1095,10 +1137,11 @@ test('Normal owner-alert CLI enforces the handoff inputs and completion gates wi
 import assert from 'node:assert/strict';
 const base = ${JSON.stringify(alertBase)}, head = ${JSON.stringify(alertHead)};
 const original = ${JSON.stringify(alertRun)};
-const issue = ${JSON.stringify(weatherFailureIssue(alertRun))};
+const scenario = process.env.RR_ALERT_FIXTURE;
+const issue = scenario === 'external-stale' ? ${JSON.stringify(staleIssue)} : ${JSON.stringify(weatherFailureIssue(alertRun))};
 const stored = {...issue, number:7, user:{login:'github-actions[bot]'},
   assignees:[{login:${JSON.stringify(WEATHER_FAILURE_OWNER)}}]};
-let reads=0,writes=0,waits=0,calls=0;
+let reads=0,writes=0,waits=0,calls=0,manifestReads=0;
 const timer=globalThis.setTimeout;
 globalThis.setTimeout=(callback,milliseconds,...args)=> {
   if(milliseconds!==5000)return timer(callback,milliseconds,...args);
@@ -1106,12 +1149,22 @@ globalThis.setTimeout=(callback,milliseconds,...args)=> {
 };
 globalThis.fetch=async (url,options={})=> {
   calls++;
+  if(url === 'https://ravradar.dk/data/live/manifest.json') {
+    assert.ok(['native-fresh','external-stale'].includes(scenario));
+    assert.equal(new Headers(options.headers).has('Authorization'), false);
+    assert.equal(options.cache, 'no-store');
+    manifestReads++;
+    const manifest = ${JSON.stringify(staleManifest)};
+    if (scenario === 'native-fresh') manifest.productionReferenceAt = new Date().toISOString().slice(0,13) + ':00:00Z';
+    return new Response(JSON.stringify(manifest), {status:200});
+  }
   assert.equal(new URL(url).origin,'https://api.github.com');
   const route=new URL(url).pathname+new URL(url).search;
   let body;
   if(options.method==='POST') {
     assert.equal(route,base+'/issues');
-    assert.ok(reads>=(process.env.RR_ALERT_FIXTURE.startsWith('bot-event')?2:3),
+    if (scenario === 'external-stale') assert.equal(manifestReads, 2);
+    else assert.ok(reads>=(scenario.startsWith('bot-event')?2:3),
       'No issue before actual completion observation and immediate recheck.');
     assert.deepEqual(JSON.parse(options.body),issue);
     assert.equal(writes++,0,'No repeated create.');
@@ -1130,7 +1183,7 @@ globalThis.fetch=async (url,options={})=> {
   else throw new Error('PRIVATE_FIXTURE_CANARY');
   return new Response(JSON.stringify(body),{status:200});
 };
-process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,reads,writes,waits})));
+process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,reads,writes,waits,manifestReads})));
 `);
   try {
     for (const [scenario, fields, expectedStatus, expectedCode, expectedWrites] of [
@@ -1144,9 +1197,18 @@ process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,read
         SOURCE_RUN_ATTEMPT: '' }, 0, 'CREATED', 1],
       ['bot-event-existing', { GITHUB_EVENT_NAME: 'workflow_run', WAIT_FOR_COMPLETION: '',
         SOURCE_RUN_ATTEMPT: '' }, 0, 'EXISTING', 0],
+      ['native-fresh', { GITHUB_EVENT_NAME: 'schedule' }, 0, 'PUBLIC_FORECAST_FRESH', 0],
+      ['native-wrong-schedule', { GITHUB_EVENT_NAME: 'schedule' }, 1, 'EVENT_REJECTED', 0],
+      ['external-stale', { GITHUB_EVENT_NAME: 'workflow_run' }, 0, 'CREATED', 1],
     ]) {
-      await fs.writeFile(eventFile, JSON.stringify(scenario.startsWith('bot-event')
-        ? {action:'completed',workflow_run:{...alertRun,actor:{login:'github-actions[bot]'}}}:{}));
+      let event = {};
+      if (scenario.startsWith('bot-event')) event = {action:'completed',workflow_run:{...alertRun,actor:{login:'github-actions[bot]'}}};
+      if (scenario === 'native-fresh') event = {schedule:'37 1,5,9,13,17,21 * * *'};
+      if (scenario === 'external-stale') event = {action:'completed',workflow_run:{...alertRun,
+        path:'.github/workflows/watch-missed-weather-schedule.yml', workflow_id:368678463, conclusion:'success',
+        display_title:'Guard external RavRadar weather cadence', created_at:'2021-01-01T04:19:00Z',
+        actor:{id:307218967}, triggering_actor:{id:307218967}}};
+      await fs.writeFile(eventFile, JSON.stringify(event));
       const result = spawnSync(process.execPath, ['--import', pathToFileURL(hookFile).href,
         'scripts/notify-weather-failure.mjs'], { encoding:'utf8', timeout:3000,
         env:{...process.env,GITHUB_REPOSITORY:WEATHER_FAILURE_REPOSITORY,GITHUB_REF:'refs/heads/main',
@@ -1161,6 +1223,7 @@ process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,read
       const fixture = result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
         .find(row=>row.offlineFixture);
       assert.equal(fixture.writes, expectedWrites, scenario);
+      assert.equal(fixture.manifestReads, scenario === 'native-fresh' ? 1 : scenario === 'external-stale' ? 2 : 0, scenario);
       assert.ok(fixture.reads<=4);
       if (scenario === 'failure' && expectedStatus === 0) assert.equal(fixture.waits, 2);
       if (scenario.startsWith('bot-event')) {
