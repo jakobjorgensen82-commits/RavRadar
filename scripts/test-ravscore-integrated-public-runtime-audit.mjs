@@ -2035,14 +2035,23 @@ await assertBoundedAuditTextAndFailureReceipt();
 
 // Synthetic parser/producer evidence, never a claim about a real generation.
 {
-  const {buildWaterSourceForecastIndex,applyVerifiedWaterSourceRoutingToPartHourly,summarizeLf7WaterRouting}
+  const {buildWaterSourceForecastIndex,applyVerifiedWaterSourceRoutingToPartHourly,summarizeLf7WaterRouting,
+    packWaterSourceForecastContinuity,unpackWaterSourceForecastContinuity}
     = await import('./lib/water-source-forecast-routing.mjs');
   const {dmiWaterSourceFixture}=await import('./test-helpers/dmi-water-source-fixture.mjs');
   const at='2026-08-05T06:00:00.000Z',zones=['DK-B01-01','DK-B01-02','DK-B02-08','DK-B02-09','DK-B02-11','DK-B03-01','DK-B03-02'];
   const source={sourceKey:'SYNTHETIC_PRIVATE_SENTINEL',stationId:'private',point:[10,56],routingEligible:true};
   const native=Array.from({length:121},(_,i)=>{const time=new Date(Date.parse(at)+i*3600000).toISOString();
-    const row=dmiWaterSourceFixture(source,time,i,at);row.sources.waterLevel.collection='dkss_lf';return row;});
-  const index=buildWaterSourceForecastIndex([source],{generatedAt:at,zones:{['SOURCE::'+source.sourceKey]:{hourly:Object.fromEntries(native.map(row=>[row.time,row]))}}},at);
+    const row=dmiWaterSourceFixture(source,time,5,at);row.sources.waterLevel.collection='dkss_lf';return row;});
+  const bulk = (rows, key = source.sourceKey) => ({generatedAt:at,zones:{['SOURCE::'+key]:{
+    hourly:Object.fromEntries(rows.map(row=>[row.time,row]))}}});
+  const originals = buildWaterSourceForecastIndex([source], bulk(native), at);
+  const pack = await packWaterSourceForecastContinuity(originals, at);
+  const retained = await unpackWaterSourceForecastContinuity(pack, at);
+  const index = buildWaterSourceForecastIndex([source], bulk(native.slice(0, 30)), at, {
+    protectedBulkCache: bulk(native.slice(0, 60)), historicalBulkCache: bulk(native.slice(0, 90)),
+    retainedSourceIndex: retained,
+  });
   const routing={zones:Object.fromEntries(zones.map(zone=>[zone,{enabled:true,requireAll:true,
     method:'manual-weights',stations:[{sourceKey:source.sourceKey,weight:1}]}]))};
   const full={datasetId:'rr-synthetic-lf7',productionReferenceAt:at,generatedAt:at,coastalParts:{parts:{}}};
@@ -2051,6 +2060,7 @@ await assertBoundedAuditTextAndFailureReceipt();
     const result=applyVerifiedWaterSourceRoutingToPartHourly({part,parentFeature:{properties:{id:zoneId}},
       hourly:native.map(row=>({time:row.time,waterLevelCm:null})),sources:[source],index,routing,haversineKm:()=>0,diagnosticReferenceAt:at});
     const scores=result.hourly.slice(0,118).map(hour=>({time:hour.time,weather:{waterLevelCm:hour.waterLevelCm,waterLevelTrendCm3h:hour.waterLevelTrendCm3h}}));
+    assert.ok(scores.every(row => row.weather.waterLevelTrendCm3h === 0));
     rows.push({...part,record:{hourly:result.hourly},scores,waterRoutingObservation:result.waterRoutingObservation});
     full.coastalParts.parts[part.partId]={...part,hourly:scores};
   }
@@ -2062,12 +2072,45 @@ await assertBoundedAuditTextAndFailureReceipt();
   assert.deepEqual(report.unknownT3Reasons, {
     missingVerifiedFutureEndpointHours: 0, nonComparableFutureSeriesHours: 0,
   });
+  assert.ok(report.comparableT3DonorHours.protectedBulkHours > 0);
+  assert.ok(report.comparableT3DonorHours.historicalBulkHours > 0);
+  assert.ok(report.comparableT3DonorHours.retainedSourceHours > 0);
+  assert.ok(Object.values(report.comparableT3DonorHours).every(hours => hours < report.counts.comparableT3Hours));
+  assert.doesNotMatch(JSON.stringify([...index]), /protectedBulkHours|historicalBulkHours|retainedSourceHours/);
+  const activeSource = { ...source, sourceKey: 'OWN_ACTIVE_SOURCE', stationId: 'active' };
+  const activeRows = native.map(({ time }) => {
+    const row = dmiWaterSourceFixture(activeSource, time, 2, at);
+    row.sources.waterLevel.collection = 'dkss_lf';
+    return row;
+  });
+  const active = buildWaterSourceForecastIndex([activeSource], bulk(activeRows, activeSource.sourceKey), at);
+  const zeroWeightRouting = { zones: { [zones[0]]: { enabled: true, requireAll: true, method: 'manual-weights', stations: [
+    { sourceKey: source.sourceKey, weight: 0 }, { sourceKey: activeSource.sourceKey, weight: 1 },
+  ] } } };
+  const zeroWeight = applyVerifiedWaterSourceRoutingToPartHourly({ part: contract.zones[zones[0]][0],
+    parentFeature: { properties: { id: zones[0] } }, hourly: native.map(({ time }) => ({ time })),
+    sources: [source, activeSource], index: new Map([...index, ...active]), routing: zeroWeightRouting,
+    haversineKm: () => 0, diagnosticReferenceAt: at });
+  assert.equal(zeroWeight.waterRoutingObservation.counts.comparableT3Hours, 118);
+  assert.deepEqual(zeroWeight.waterRoutingObservation.comparableT3DonorHours,
+    { protectedBulkHours: 0, historicalBulkHours: 0, retainedSourceHours: 0 });
   const legacy = structuredClone(diagnostics);
   legacy.lf7WaterRouting.schemaVersion = 1;
   delete legacy.lf7WaterRouting.unknownT3Reasons;
+  delete legacy.lf7WaterRouting.comparableT3DonorHours;
   const legacyReport = projectLf7WaterRoutingAcceptance(full, legacy, routing);
   assert.equal(legacyReport.status, 'OBSERVED_CONFORMANT');
   assert.equal(Object.hasOwn(legacyReport, 'unknownT3Reasons'), false);
+  assert.equal(Object.hasOwn(legacyReport, 'comparableT3DonorHours'), false);
+  const prior = structuredClone(diagnostics);
+  prior.lf7WaterRouting.schemaVersion = 2;
+  delete prior.lf7WaterRouting.comparableT3DonorHours;
+  const priorReport = projectLf7WaterRoutingAcceptance(full, prior, routing);
+  assert.equal(priorReport.status, 'OBSERVED_CONFORMANT');
+  assert.deepEqual(priorReport.unknownT3Reasons, report.unknownT3Reasons);
+  const impossibleDonor = structuredClone(diagnostics);
+  impossibleDonor.lf7WaterRouting.comparableT3DonorHours.protectedBulkHours = report.counts.comparableT3Hours + 1;
+  assert.equal(projectLf7WaterRoutingAcceptance(full, impossibleDonor, routing).reason, 'TREND_DONOR_COUNTS_INVALID');
 
   const wrongTotal = structuredClone(diagnostics);
   wrongTotal.lf7WaterRouting.unknownT3Reasons.nonComparableFutureSeriesHours = 1;
