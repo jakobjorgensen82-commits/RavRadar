@@ -198,6 +198,9 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
   const refresh = step(source, 'Reclaim a bounded Copernicus quality slice for the next normal run');
   const refreshStop = step(source, 'Require physically stopped ordinary Copernicus after optional quality work');
   const seal = step(source, 'Encrypt newly saved private weather progress before later production steps');
+  const stock = step(source, 'Measure room for the compact weather checkpoint');
+  const normalUpload = step(source, 'Save only the authenticated encrypted private weather snapshot');
+  const terminalUpload = step(source, 'Upload the physically closed terminal encrypted weather stage');
   const cache = step(source, 'Restore encrypted private weather progress only');
   const restore = step(source, 'Bind optional progress to the exact protected baseline');
   const donor = step(source, 'Classify one-time DMI PART continuity donor');
@@ -255,7 +258,8 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
 
   const evaluate = (expression, steps, ordinaryClosure = 'true', jobStatus = 'success') => runInNewContext(
     expression.replace(/\bsteps\.([a-z][\w-]*)/g, 'steps["$1"]'),
-    { steps, always: () => true, inputs: {}, env: { RAVRADAR_ORDINARY_PROVIDER_CLOSURE: ordinaryClosure },
+    { steps, always: () => true, cancelled: () => jobStatus === 'cancelled', fromJSON: JSON.parse,
+      inputs: {}, env: { RAVRADAR_ORDINARY_PROVIDER_CLOSURE: ordinaryClosure },
       github: { ref: 'refs/heads/main' }, job: { status: jobStatus } },
     { timeout: 250 },
   );
@@ -264,7 +268,8 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
     assert.ok(expression, 'Missing workflow output expression for ' + name);
     return expression.trim();
   };
-  const enabled = (block, steps) => evaluate(/^        if: (.*)$/m.exec(block)[1], steps);
+  const enabled = (block, steps, jobStatus) => evaluate(
+    /^        if: (.*)$/m.exec(block)[1].replace(/^\$\{\{\s*|\s*\}\}$/g, ''), steps, undefined, jobStatus);
   const manages = (steps, ordinaryClosure) => String(evaluate(output(admission, 'MANAGED_PROVIDER_PROGRESS'),
     steps, ordinaryClosure)) === 'true';
   const steps = {
@@ -315,6 +320,24 @@ test('ordinary producer cessation precedes RAW, consumers and encrypted progress
   assert.equal(String(evaluate(output(restore, 'ORDINARY_PROGRESS'), unmanaged)), 'false');
 
   assert.equal(enabled(seal, historical), true);
+  assert.equal(enabled(seal, historical, 'failure'), true);
+  assert.equal(enabled(seal, historical, 'cancelled'), false, 'Closed providers do not reopen an explicitly cancelled job');
+  const ordinarySealed = { ...steps,
+    'component-progress-seal': { outcome: 'success', outputs: { snapshot_version: '3', saved: 'true', terminal_cipher_handoff: '' } },
+    'terminal-progress-stock': { outputs: { progress_upload_allowed: 'true' } },
+  };
+  const terminalSealed = { ...ordinarySealed,
+    'component-progress-seal': { outcome: 'success',
+      outputs: { snapshot_version: '', saved: '', terminal_cipher_handoff: JSON.stringify({ snapshotVersion: 3 }) } },
+  };
+  assert.equal(enabled(stock, ordinarySealed), true);
+  assert.equal(enabled(normalUpload, ordinarySealed), true);
+  assert.equal(enabled(stock, terminalSealed, 'failure'), true);
+  assert.equal(enabled(terminalUpload, terminalSealed, 'failure'), true);
+  assert.equal(enabled(stock, ordinarySealed, 'cancelled'), false);
+  assert.equal(enabled(stock, terminalSealed, 'cancelled'), false);
+  assert.equal(enabled(normalUpload, ordinarySealed, 'cancelled'), false, 'Stop the ordinary write if GitHub cancels after sealing');
+  assert.equal(enabled(terminalUpload, terminalSealed, 'cancelled'), false, 'Stop the terminal write if GitHub cancels after sealing');
   for (const id of ['dmi-bulk', 'copernicus-fill', 'open-meteo-fill', 'copernicus-next-run-refresh']) {
     const closure = id === 'dmi-bulk' ? 'dmi-producer-closure' : id + '-closure';
     const current = { ...historical, [id]: { outcome: 'failure' }, [closure]: { outcome: 'success' } };
