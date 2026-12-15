@@ -142,7 +142,12 @@ const recoveryPoints = await Promise.all(shards.map(async shard => {
   }
 }));
 const availableRecoveryPoints = recoveryPoints.filter(Boolean).length;
+const unknownRecoveryPoints = SHARD_COUNT - availableRecoveryPoints;
 console.log('D1-gendannelsespunkter: ' + JSON.stringify({
   available: availableRecoveryPoints,
-  unknown: SHARD_COUNT - availableRecoveryPoints,
+  unknown: unknownRecoveryPoints,
 }));
+if (process.argv.includes('--require-recovery-points') && unknownRecoveryPoints > 0) {
+  console.error('D1-gendannelsespunkter kunne ikke bekræftes for ' + unknownRecoveryPoints + ' af ' + SHARD_COUNT + ' databaser.');
+  process.exitCode = 1;
+}
