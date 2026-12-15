@@ -9,6 +9,7 @@ import { addNationalRanking, compareNationalRankingRows } from '../../js/core/zo
 import { normalizeZoneRegistry } from '../../js/services/zone-registry.js';
 import { sameRavScoreModelBinding } from '../../js/core/ravscore-public-runtime-contract.js';
 import { PUBLIC_DELIVERY_MAX_BYTES, publicDeliveryEntries } from '../../js/core/public-delivery-contract.js';
+import { CURRENT_ARROW_LAND_MASK_SHA256, readCurrentArrowLandMaskResponse } from '../../js/map/current-arrow-land-mask.js';
 
 const modes = ['waders', 'beach'];
 const sourceTypes = {
@@ -16,6 +17,10 @@ const sourceTypes = {
   wind: ['dmi-atmospheric-grid', 'dmi-marine-wind-grid', 'open-meteo-wind-grid'],
 };
 const hashPattern = /^[a-f0-9]{64}$/;
+const currentArrowCoastPointLimit = 4096;
+// Forecast share readers cap the public manifest at 512 KiB. Leave 1 KiB
+// for the bulk archive descriptor appended after this projection.
+const manifestBytesBeforeBulkLimit = 511 * 1024;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const keys = (value, expected) => object(value) && Object.keys(value).length === expected.length
   && expected.every(key => Object.hasOwn(value, key));
@@ -29,6 +34,66 @@ function ensure(value, reason) {
 function validPoint(point) {
   return Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)
     && Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
+}
+
+// Used with manifest-bound startup/registry values and already validated map
+// frames, both when publishing and when independently reopening the artifact.
+export function createCurrentArrowCoastProjection({ publicDocument, zoneRegistry, productionReferenceAt }) {
+  const { active: features } = normalizeZoneRegistry(zoneRegistry);
+  let points = new Map();
+  function rememberPoint(point) {
+    if (!points || !validPoint(point)) return;
+    const key = point.join(',');
+    if (points.has(key)) return;
+    // JSON and the browser point key both use 0 for negative zero.
+    points.set(key, point.map(coordinate => coordinate + 0));
+    if (points.size > currentArrowCoastPointLimit) points = null;
+  }
+  return {
+    get hasPoints() { return Boolean(points?.size); },
+    includeFrame(frame) {
+      if (!points) return;
+      for (const { current } of Object.values(frame.parts)) rememberPoint(current?.point);
+      if (frame.time !== productionReferenceAt || !frame.landing) return;
+      // H0 uses the compact direction and the matching startup zone's point
+      // or, for a non-DMI non-grid arrow, the public registry request point.
+      for (const { properties: { id, dataPoint } } of features) {
+        const fallback = Array.isArray(dataPoint) ? dataPoint.slice(0, 2) : null;
+        if (!validPoint(fallback) || frame.landing.parentArrows[id].currentDirectionDeg === null) continue;
+        const zone = publicDocument.zones[id];
+        const dmiCurrent = ['dmi', 'dmi-cache'].includes(zone?.currentSource);
+        const gridPoint = sourceTypes.current.includes(zone?.flowPoints?.sources?.current);
+        if (dmiCurrent && !gridPoint) continue;
+        const flowPoint = zone?.flowPoints?.current;
+        const point = Array.isArray(flowPoint) ? flowPoint.slice(0, 2) : null;
+        rememberPoint(validPoint(point) || gridPoint ? point : fallback);
+      }
+    },
+    async classify(maskBytes) {
+      if (!points?.size) return undefined;
+      const landMask = await readCurrentArrowLandMaskResponse(new Response(maskBytes), CURRENT_ARROW_LAND_MASK_SHA256);
+      const classified = [...points.values()]
+        .sort(([x, y], [nextX, nextY]) => x - nextX || y - nextY)
+        .map(point => [...point, landMask.classifyPoint(point)]);
+      return { maskSha256: CURRENT_ARROW_LAND_MASK_SHA256, points: classified };
+    },
+  };
+}
+
+async function readCurrentArrowStartup(liveDirectory, manifest) {
+  const { publicConditionsBytes: size, publicConditionsSha256: digest } = manifest;
+  if (!Number.isSafeInteger(size) || size < 2 || size > 32 * 1024 * 1024 || !hashPattern.test(digest)) return null;
+  const source = path.join(liveDirectory, 'public-conditions.json');
+  try {
+    const stat = await fs.lstat(source);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== size) return null;
+    const bytes = await fs.readFile(source);
+    if (bytes.length !== size || sha(bytes) !== digest) return null;
+    const document = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return object(document?.zones) ? document : null;
+  } catch {
+    return null;
+  }
 }
 
 const metrics = [
@@ -153,7 +218,7 @@ function projectMapHour({ manifest, entry, fullHour, exactMapZoneScore, scope })
   return { frame, bytes };
 }
 
-export function createMapHourWriter({ manifest, coastalParts, zoneIds, liveDirectory, zoneRegistry = null }) {
+export function createMapHourWriter({ manifest, coastalParts, zoneIds, liveDirectory, zoneRegistry = null, publicDocument = null }) {
   const partZones = Object.create(null);
   ensure(keys(coastalParts?.zones, zoneIds), 'REGISTRY_ZONES');
   for (const zoneId of zoneIds) {
@@ -180,9 +245,14 @@ export function createMapHourWriter({ manifest, coastalParts, zoneIds, liveDirec
   const directory = path.join(liveDirectory, 'forecast');
   const descriptors = {};
   const pathFor = descriptor => path.join(directory, descriptor.sha256 + '.json');
+  const startupBytes = landing && publicDocument ? encode(publicDocument) : null;
+  const currentArrowCoast = startupBytes && startupBytes.byteLength === manifest.publicConditionsBytes
+    && sha(startupBytes) === manifest.publicConditionsSha256 ? createCurrentArrowCoastProjection({
+      publicDocument, zoneRegistry, productionReferenceAt: manifest.productionReferenceAt,
+    }) : null;
   async function write(entry, fullHour) {
     ensure(!Object.hasOwn(descriptors, entry.key), 'DUPLICATE_TIME');
-    const { bytes } = projectMapHour({ manifest, entry, fullHour, exactMapZoneScore, scope });
+    const { frame, bytes } = projectMapHour({ manifest, entry, fullHour, exactMapZoneScore, scope });
     const sha256 = sha(bytes);
     const descriptor = { path: './forecast/' + sha256 + '.json', sha256, bytes: bytes.byteLength };
     const target = pathFor(descriptor);
@@ -195,10 +265,24 @@ export function createMapHourWriter({ manifest, coastalParts, zoneIds, liveDirec
         && sha(await fs.readFile(target)) === sha256, 'EXISTING_FRAME_MISMATCH');
     }
     descriptors[entry.key] = descriptor;
+    currentArrowCoast?.includeFrame(frame);
   }
   return {
     descriptors,
     write,
+    async currentArrowCoast() {
+      if (!currentArrowCoast?.hasPoints) return undefined;
+      const source = new URL('../../data/map/current-arrow-land-mask.json', import.meta.url);
+      try {
+        const stat = await fs.lstat(source);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > 32 * 1024 * 1024) return undefined;
+        return await currentArrowCoast.classify(await fs.readFile(source));
+      } catch {
+        // Keep the existing browser path if the optional representation cannot
+        // be produced from the exact published coastline.
+        return undefined;
+      }
+    },
     async writeRestored(entry) {
       ensure(hashPattern.test(entry.sha256) && entry.path === './forecast/' + entry.sha256 + '.json'
         && Number.isSafeInteger(entry.bytes) && entry.bytes > 0 && entry.bytes <= PUBLIC_DELIVERY_MAX_BYTES,
@@ -216,11 +300,13 @@ export function createMapHourWriter({ manifest, coastalParts, zoneIds, liveDirec
 
 // Called after the ordinary unmodified model producer has written its manifest,
 // and before the public sharing index and release seal bind the final bytes.
-export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistryPath = null, encodeColdHours = false, publicationGzipMtime }) {
+export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistryPath = null,
+  encodeColdHours = false, publicationGzipMtime, emitCurrentArrowCoast = true }) {
   const liveDirectory = path.dirname(manifestPath);
   const registryPath = path.join(liveDirectory, 'coastal-parts-v2.json');
   ensure(manifest.detailDelivery?.mapHours === undefined
-    && manifest.detailDelivery?.coldHoursSchema === undefined, 'MANIFEST_ALREADY_EXTENDED');
+    && manifest.detailDelivery?.coldHoursSchema === undefined
+    && manifest.detailDelivery?.currentArrowCoast === undefined, 'MANIFEST_ALREADY_EXTENDED');
   ensure(!encodeColdHours || zoneRegistryPath, 'COLD_HOURS_REQUIRES_LANDING');
   ensure(publicationGzipMtime === undefined || encodeColdHours, 'PUBLICATION_MTIME_REQUIRES_COLD_HOURS');
   const priorManifest = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
@@ -245,7 +331,8 @@ export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistr
   const fullEntries = publicDeliveryEntries(manifest);
   const zoneIds = fullEntries.filter(entry => entry.kind === 'zone').map(entry => entry.key);
   const workingManifest = zoneRegistry ? { ...manifest, detailDelivery: { ...manifest.detailDelivery, mapHoursLandingSchema: 1 } } : manifest;
-  const writer = createMapHourWriter({ manifest: workingManifest, coastalParts, zoneIds, liveDirectory, zoneRegistry });
+  const publicDocument = zoneRegistry && emitCurrentArrowCoast ? await readCurrentArrowStartup(liveDirectory, manifest) : null;
+  const writer = createMapHourWriter({ manifest: workingManifest, coastalParts, zoneIds, liveDirectory, zoneRegistry, publicDocument });
   const hours = { ...workingManifest.detailDelivery.hours };
   let index = 0;
   const transport = encodeColdHours ? await import('./public-cold-hour-transport.mjs') : null;
@@ -262,8 +349,14 @@ export async function appendPublicMapHours({ manifestPath, manifest, zoneRegistr
   const detailDelivery = { ...workingManifest.detailDelivery, hours, mapHours: writer.descriptors,
     ...(transport ? { coldHoursSchema: 1 } : {}) };
   const finalManifest = { ...manifest, detailDelivery };
+  const currentArrowCoast = await writer.currentArrowCoast();
+  if (currentArrowCoast) detailDelivery.currentArrowCoast = currentArrowCoast;
+  let nextManifest = Buffer.from(JSON.stringify(finalManifest, null, 2) + '\n');
+  if (currentArrowCoast && nextManifest.byteLength > manifestBytesBeforeBulkLimit) {
+    delete detailDelivery.currentArrowCoast;
+    nextManifest = Buffer.from(JSON.stringify(finalManifest, null, 2) + '\n');
+  }
   plainMapHourEntries(finalManifest, publicDeliveryTransportEntries(finalManifest));
-  const nextManifest = Buffer.from(JSON.stringify({ ...manifest, detailDelivery }, null, 2) + '\n');
   const temporaryManifest = manifestPath + '.map-hours-' + randomUUID();
   await fs.writeFile(temporaryManifest, nextManifest, { flag: 'wx' });
   ensure((await fs.readFile(manifestPath)).equals(priorManifest), 'MANIFEST_CHANGED');

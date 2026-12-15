@@ -12,7 +12,7 @@ addEventListener('pageshow', event => {
 async function recoverBootstrap() {
   const workers = navigator.serviceWorker;
   if (!workers) return false;
-  const workerUrl = new URL('./service-worker.js?v=4.0.606&transport=public-json-bridge-20261103&first-read=20261215&arrow-boundary=20261215&startup=module-transport-20261214', location.href).href;
+  const workerUrl = new URL('./service-worker.js?v=4.0.606&transport=public-json-bridge-20261103&first-read=20261215&arrow-boundary=20261215-coast&startup=module-transport-20261214', location.href).href;
   const marker = `ravradar:startup-reload:${workerUrl}`;
   const hasController = () => workers.controller?.scriptURL === workerUrl;
   try {
@@ -63,7 +63,7 @@ try {
   const [storage, language, updater] = await Promise.all([
     import("./js/services/storage-safety.js?v=4.0.606"),
     import("./js/i18n.js?v=4.0.606"),
-    import("./js/services/app-update-flow.js?v=4.0.606&transport=public-json-bridge-20261103&first-read=20261215&arrow-boundary=20261215&startup=module-transport-20261214"),
+    import("./js/services/app-update-flow.js?v=4.0.606&transport=public-json-bridge-20261103&first-read=20261215&arrow-boundary=20261215-coast&startup=module-transport-20261214"),
     import("./js/ui/ranking-copy.js?v=4.0.606"),
     import("./js/ui/score-prognosis-copy.js?v=4.0.606"),
     import("./js/ui/site-search-copy.js?v=4.0.606"),
@@ -85,7 +85,7 @@ try {
   void import("./js/services/data-service.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&trip-hour=20261129&landing=parallel-20261214&first-read=20261215")
     .then(({ prepareInitialDataManifest }) => prepareInitialDataManifest())
     .catch(() => {});
-  await import("./app.js?v=4.0.606&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&first-read=20261215&startup=module-transport-20261214&arrow-boundary=20261215");
+  await import("./app.js?v=4.0.606&copy=footer-20261005&ui=zone-panels-20261027&assistant=forecast-followup-20261101&share=custom-domain-20261102&transport=public-json-bridge-20261103&map=plain-map-v3-20261104&assistant-topic=wind-followup-20261110&assistant-find=20261119&assistant-help=20261127-beach-signs&assistant-ready=20261122&assistant-followup=daylight-frame-20261122&assistant-data=ready-20261123&assistant-locale=topic-tab-raman-20261127&trip-test=20261125&water-level-card=20261128&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&zone-link=20261201&trip-statistics-confirmation=20261201&top20-zone-day=20261201&own-trip-export=20261203&account-auth-submit=20261203&trip-feedback=20261204&now-current=20261206&landing=parallel-20261214&first-read=20261215&startup=module-transport-20261214&arrow-boundary=20261215-coast");
   appImported = true;
   performance.mark?.('ravradar:app-imported');
 } catch (error) {

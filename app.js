@@ -8,7 +8,7 @@ import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.
 import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102';
 import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
 import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.606&auth-tabs=20261129";
-import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.606&arrow-boundary=20261215";
+import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.606&arrow-boundary=20261215-coast";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.606";
 import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.606&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128&top20-zone-day=20261201";
 import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.606&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&trip-statistics-confirmation=20261201&own-trip-export=20261203&account-auth-submit=20261203";
@@ -112,6 +112,7 @@ function panelFrame(){return mapFrame()||(activeLandingView?{time:activeLandingV
 function mapConditions(){return mapFrame()?.conditions||(activeLandingView?{zones:activeLandingView.arrowZones}:state.conditions);}
 const liveCoastalPartsForMap=()=>activeLandingView?.arrows||state.conditions.coastalParts||null;
 function coastalPartsForMap(){return mapCoastalPartsForDisplay(mapFrame(),liveCoastalPartsForMap());}
+const currentArrowCoastForMap = () => activeLandingView ? activeManifest?.detailDelivery?.currentArrowCoast : null;
 function mapScoreFor(zone){
   const frame=panelFrame();if(!frame)return currentScoreFor(zone);
   if(frame.compact)return frame.compact.zones[zone.id]?.[state.mode]??{available:false,score:null,level:"unavailable",time:frame.time};
@@ -607,7 +608,7 @@ async function reevaluateConditionRuntime(){
       if(selectionChanged)state.conditions=next;
       else if(!nextLanding)state.conditions={...state.conditions,publicRuntimeAvailability:next.publicRuntimeAvailability};
       configureMapTimeline();
-      if((activeLandingView||next.available)&&!next.emergencyDetailsDeferred&&!state.flowArrows)state.flowArrows=installFlowArrows(map,state.zones,id=>mapConditions().zones?.[id]||{},coastalPartsForMap,{forecastForMap:flowForecastForMap});
+      if((activeLandingView||next.available)&&!next.emergencyDetailsDeferred&&!state.flowArrows)state.flowArrows=installFlowArrows(map,state.zones,id=>mapConditions().zones?.[id]||{},coastalPartsForMap,{forecastForMap:flowForecastForMap,currentArrowCoastForMap});
       conditionDetailsReady=state.conditions.detailsAvailable===true;
       updatePublicDataStatus(next);
       updateTripUi();
@@ -907,14 +908,10 @@ try {
     flowArrowAttempts+=1;
     performance.mark?.('ravradar:flow-arrows-started');
     try{
-      const arrows=installFlowArrows(map,state.zones,id=>mapConditions().zones?.[id]||{},coastalPartsForMap,{forecastForMap:flowForecastForMap});
-      const counts=arrows.counts?.()||{wind:0,current:0};
-      // Current-only data legitimately render nothing while coast evidence is
-      // loading. Keep that layer; a duplicate installer is not a fetch retry.
-      if((counts.wind||0)+(counts.current||0)===0&&arrows.layer?.ravCurrentMaskStatus!=='loading')throw new Error('Pilelaget blev oprettet uden synlige vind- eller strømpile.');
+      const arrows=installFlowArrows(map,state.zones,id=>mapConditions().zones?.[id]||{},coastalPartsForMap,{forecastForMap:flowForecastForMap,currentArrowCoastForMap});
       state.flowArrows=arrows;
-      // Installation and immediate wind are not proof that current admission
-      // completed. Do not block the rest of startup while the static mask loads.
+      // The visible viewport can legitimately contain no admitted arrows.
+      // Current admission is reported by the layer after its coast check.
       arrows.ready.then(verified=>{
         if(state.flowArrows!==arrows)return;
         if(!verified){

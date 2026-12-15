@@ -110,6 +110,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   pagesArtifact:[
     'node --test scripts/test-pages-artifact-metadata.mjs',
   ],
+  pagesPrivacy:['node scripts/test-pages-artifact-privacy.mjs'],
   publicDelivery:['node scripts/test-public-delivery-inventory.mjs'],
   assistantEdge:[
     'node scripts/test-rav-assistant-edge-cloudflare-4.0.290.mjs',
@@ -353,6 +354,7 @@ const PATH_AREAS=freeze({
   workflowSupport:[
     'scripts/write-support-run-metadata.mjs',
   ],
+  pagesPrivacy:['scripts/audit-pages-artifact-privacy.mjs','scripts/test-pages-artifact-privacy.mjs'],
   publicDelivery:[
     'scripts/lib/code-only-public-transport.mjs',
     'scripts/lib/public-bulk-details-archive.mjs',

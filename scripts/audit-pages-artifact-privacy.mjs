@@ -6,6 +6,7 @@ import { readForecastShareProjectionFiles, auditForecastShareProjectionFiles } f
 import { FORECAST_SHARE_ZONE_BUNDLE_DIRECTORY, FORECAST_SHARE_ZONE_BUNDLE_MODULE } from '../js/services/forecast-share-zone-bundle.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { PROFILE_BINDING } from '../js/jordrav/profile-examples.js';
 import { assertPublicDeliveryDocument } from '../js/core/public-delivery-contract.js';
 import { publicDeliveryTransportEntries } from '../js/services/public-delivery-transport-binding.js';
@@ -40,6 +41,7 @@ const EXPECTED_PUBLIC_PATHS = Object.freeze({
   conditionDetailsPath: './public-condition-details.json',
 });
 const ZONE_REGISTRY_FILE = 'data/zones.geojson';
+const CURRENT_ARROW_LAND_MASK_FILE = 'data/map/current-arrow-land-mask.json';
 const PUBLIC_VERSION_FILE = 'version.json';
 const PAGES_PUBLISHED_SITE_LIMIT_BYTES = 1_000_000_000;
 const PAGES_MINIMUM_HEADROOM_BYTES = 150_000_000;
@@ -693,7 +695,16 @@ export async function auditPagesArtifactPrivacy(siteRoot, {
 
   const parsed = new Map();
   const texts = new Map();
-  for (const file of files) {
+  const currentArrowCoast = deliveryManifest?.detailDelivery?.currentArrowCoast;
+  const createCoastProjection = currentArrowCoast === undefined ? null
+    : (await import('./lib/public-map-hour-projection.mjs')).createCurrentArrowCoastProjection;
+  const coastInputs = new Set(['data/live/public-conditions.json', ZONE_REGISTRY_FILE]);
+  // Parse the existing startup inputs before streaming the already-verified map hours.
+  const auditFiles = createCoastProjection
+    ? [...files.filter(file => coastInputs.has(file.relative)), ...files.filter(file => !coastInputs.has(file.relative))]
+    : files;
+  let coastProjection;
+  for (const file of auditFiles) {
     if (privateFingerprints.size > 0) {
       const bytes = await fs.readFile(file.absolute);
       if (privateFingerprints.has(`${bytes.length}:${sha256(bytes)}`)) {
@@ -721,6 +732,14 @@ export async function auditPagesArtifactPrivacy(siteRoot, {
         if (file.size !== mapHour.bytes) throw new Error('size');
         const document = await mapHour.read(await fs.readFile(file.absolute));
         scanJsonPrivacy(document, { file: file.relative, issues, boundMapHour: true });
+        if (createCoastProjection && document.landing) {
+          coastProjection ??= createCoastProjection({
+            publicDocument: parsed.get('data/live/public-conditions.json'),
+            zoneRegistry: parsed.get(ZONE_REGISTRY_FILE),
+            productionReferenceAt: deliveryManifest.productionReferenceAt,
+          });
+          coastProjection.includeFrame(document);
+        }
       } catch { issues.push(`invalid compact map binding at ${safePath(file.relative)}`); }
       continue;
     }
@@ -779,6 +798,16 @@ export async function auditPagesArtifactPrivacy(siteRoot, {
       },
       issues,
     });
+  }
+
+  if (currentArrowCoast !== undefined) {
+    try {
+      const mask = fileByRelative.get(CURRENT_ARROW_LAND_MASK_FILE);
+      if (!requiredParsed || !coastProjection?.hasPoints || !mask
+          || mask.size < 1 || mask.size > 32 * 1024 * 1024) throw new Error('missing or oversized coast inputs');
+      const expected = await coastProjection.classify(await fs.readFile(mask.absolute));
+      if (!expected || !isDeepStrictEqual(currentArrowCoast, expected)) throw new Error('coast projection mismatch');
+    } catch { issues.push('public current-arrow coast differs from packaged public points or mask'); }
   }
 
   if (shareFiles && requiredParsed) {

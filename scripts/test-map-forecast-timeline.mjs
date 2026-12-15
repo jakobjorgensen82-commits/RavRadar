@@ -20,6 +20,7 @@ import { createMapForecastController, exactMapZoneScore, mapCoastalPartsForDispl
 import { bindMapTimeline, mapTimelineDate, mapTimelineDayTicks } from '../js/ui/map-timeline.js';
 import '../js/ui/map-timeline-copy.js?v=4.0.579';
 import { buildSelectedHourFlowArrows } from '../js/map/map-view.js';
+import { CURRENT_ARROW_LAND_MASK_SHA256, readCurrentArrowLandMaskResponse } from '../js/map/current-arrow-land-mask.js';
 import * as service from '../js/services/data-service.js';
 import { openForecastShareSelection, mountForecastShareControl } from '../js/ui/forecast-share.js';
 import { FORECAST_SHARE_BASE_URL, FORECAST_SHARE_WORKER_BASE_URL, FORECAST_SHARE_PAGES_BASE_URL, forecastShareUrl, forecastShareCopy } from '../js/services/forecast-share-contract.js';
@@ -121,6 +122,74 @@ try{
   assert.equal(path.dirname(writerRoot),tempRoot);
   assert.ok(path.basename(writerRoot).startsWith('ravradar-map-timeline-'));
   try{
+    const proofManifest=structuredClone(manifest), proofStartup=structuredClone(startup), proofRegistry=structuredClone(registry);
+    const proofH0=structuredClone(hourDocuments.get(generatedAt).document);
+    const parentGrid=[10.236022,56.9915695], parentFallback=[11.4,57], parentUnknown=[17,55];
+    const parentCases=[
+      {fallback:[8,55], point:[...parentGrid,0], source:'dmi-marine-grid', provider:'dmi-cache'},
+      {fallback:parentFallback, point:null, source:null, provider:'open-meteo'},
+      {fallback:[8,55], point:parentUnknown, source:'copernicus-current-grid', provider:'copernicus'},
+      {fallback:[12,56], point:[12,56], source:null, provider:'dmi'},
+    ];
+    for (const [index,{fallback,point,source:providerGrid,provider}] of parentCases.entries()) {
+      const id=zoneIds[index];
+      proofRegistry.features[index].properties.dataPoint=fallback;
+      proofStartup.zones[id].currentSource=provider;
+      proofStartup.zones[id].flowPoints={current:point,sources:{current:providerGrid}};
+      proofH0.zones[id].forecast.hourly[0].currentDirectionDeg=90;
+    }
+    proofManifest.publicConditionsSha256=sha256Text(compactJson(proofStartup));
+    proofManifest.publicConditionsBytes=Buffer.byteLength(compactJson(proofStartup));
+    proofManifest.detailDelivery.mapHoursLandingSchema=1;
+    const proofDirectory=path.join(writerRoot,'coast-proof');
+    await fs.mkdir(path.join(proofDirectory,'forecast'),{recursive:true});
+    const writerOptions={manifest:proofManifest,coastalParts:coastal,zoneIds,liveDirectory:proofDirectory,zoneRegistry:proofRegistry};
+    const projectionWriter=createMapHourWriter({...writerOptions,publicDocument:proofStartup});
+    const legacyWriter=createMapHourWriter(writerOptions);
+    const wrongStartupWriter=createMapHourWriter({...writerOptions,publicDocument:startup});
+    const expectedArrowPoints=new Map();
+    for (const time of [h2,generatedAt,h1]) {
+      const fullHour=time===generatedAt?proofH0:hourDocuments.get(time).document;
+      const raw=compactJson(fullHour), sha256=sha256Text(raw);
+      const entry={path:`./forecast/${sha256}.json`,sha256,bytes:Buffer.byteLength(raw),kind:'hour',key:time};
+      await fs.writeFile(path.join(proofDirectory,entry.path),raw,{flag:'wx'});
+      await projectionWriter.writeRestored(entry);
+      await legacyWriter.writeRestored(entry);
+      await wrongStartupWriter.writeRestored(entry);
+      const frame=JSON.parse(await fs.readFile(path.join(proofDirectory,projectionWriter.descriptors[time].path),'utf8'));
+      for (const {current} of Object.values(frame.parts)) {
+        if (current) expectedArrowPoints.set(current.point.join(','),current.point);
+      }
+      if (time===generatedAt) {
+        const parents=buildFlowArrowCandidates(proofRegistry,id=>({...proofStartup.zones[id],current:frame.landing.parentArrows[id]}),
+          null,7,{classifyPoint:()=> 'water'}).filter(arrow=>arrow.type==='current');
+        assert.deepEqual(parents.map(arrow=>arrow.point),[parentGrid,parentFallback,parentUnknown]);
+        for (const {point} of parents) expectedArrowPoints.set(point.join(','),point);
+      }
+    }
+    const coast=await projectionWriter.currentArrowCoast();
+    assert.equal(coast.maskSha256,CURRENT_ARROW_LAND_MASK_SHA256);
+    const pinnedMask=await readCurrentArrowLandMaskResponse(new Response(await fs.readFile(
+      new URL('../data/map/current-arrow-land-mask.json',import.meta.url))),CURRENT_ARROW_LAND_MASK_SHA256);
+    assert.deepEqual(coast.points,[...expectedArrowPoints.values()]
+      .sort(([x,y],[nextX,nextY])=>x-nextX||y-nextY).map(point=>[...point,pinnedMask.classifyPoint(point)]));
+    assert(coast.points.some(row=>row[0]===parentGrid[0]&&row[1]===parentGrid[1]&&row[2]==='land'));
+    assert(coast.points.some(row=>row[0]===parentFallback[0]&&row[1]===parentFallback[1]&&row[2]==='water'));
+    assert(coast.points.some(row=>row[0]===parentUnknown[0]&&row[1]===parentUnknown[1]&&row[2]==='unknown'));
+    assert.deepEqual(projectionWriter.descriptors,legacyWriter.descriptors,'Compact frame bytes do not depend on the optional table');
+    assert.equal(await legacyWriter.currentArrowCoast(),undefined);
+    assert.equal(await wrongStartupWriter.currentArrowCoast(),undefined);
+    const overflowWriter=createMapHourWriter({...writerOptions,publicDocument:proofStartup});
+    for (const [hourIndex,time] of horizonTimes.slice(0,7).entries()) {
+      const fullHour=buildPublicDeliveryDocument(source,details,manifest,'hour',time);
+      for (const [partIndex,part] of Object.values(fullHour.coastalParts.parts).entries()) {
+        part.current={...part.current,time,weather:{...part.current?.weather,time,currentDirectionDeg:0}};
+        part.flowPoints={current:[8+partIndex*0.0001,55+hourIndex*0.0001],sources:{current:'dmi-marine-grid'}};
+      }
+      await overflowWriter.write({...manifest.detailDelivery.hours[time],kind:'hour',key:time},fullHour);
+    }
+    assert.equal(await overflowWriter.currentArrowCoast(),undefined,'A projection over 4096 unique points is omitted in full');
+    cases++;
     for(const [target,zoneRegistry,times,assets,directory] of [
       [compactManifest,null,[h1,h2],compactAssets,'v2'],
       [landingManifest,registry,[generatedAt,h1,h2],landingAssets,'v3'],

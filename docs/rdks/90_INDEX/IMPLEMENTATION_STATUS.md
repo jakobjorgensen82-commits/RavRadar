@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — strømpile uden separat læsning af kystfilen
+
+En lokal kandidat bruger kystklassifikationen fra prognosemanifestet, når opslaget dækker de viste punkter. Chrome viste de samme 24 vindpile og 23 strømpile fra den samme prognosetime med og uden feltet. Ny kode med feltet sprang den store kystfil over. Gammel kode med feltet og ny kode med et gammelt manifest brugte den almindelige kystfil. Offentlig udgivelse og måling af indlæsningstid afventer. [Visning af strømpile](../10_DECISIONS/DEC-0293-NATIONAL-CURRENT-ARROW-DISPLAY-LAND-MASK.md)
+
 ## 15. december — opstart med genbrug af kortets registre
 
 Ved tre kolde besøg på 4.0.606 gik der 105–1.035 ms fra manifestets netværkssvar sluttede, til kystdelspakken blev bestilt. De to registre fra #524 og #526 var byteidentiske. Kandidaten starter de to kontrollerede læsninger tidligere og bruger filens egen kontrolsum til browserens cacheadresse. Den lokale måling af tidligere hentning brugte samme prognose og ens indlagte forsinkelser. Offentlig udgivelse og eftermåling afventer. [Opstartsbeslutningen](../10_DECISIONS/DEC-0099-FIRST-INSTALL-AND-MOBILE-STARTUP.md)

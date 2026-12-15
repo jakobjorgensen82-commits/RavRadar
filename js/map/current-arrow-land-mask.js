@@ -2,12 +2,32 @@
 export const CURRENT_ARROW_LAND_MASK_SHA256 = '27ad5fe81a31ca56f51586404f2400a52109cc34b130d95af68157bfa73e22dc';
 const COVERAGE = [7.7,54.4,15.6,57.9];
 const MAX_BYTES = 32 * 1024 * 1024;
+const MAX_PROJECTED_POINTS = 4096;
 let loading = null;
 
 function finitePoint(point) {
   return Array.isArray(point) && point.length === 2
     && typeof point[0] === 'number' && Number.isFinite(point[0]) && Math.abs(point[0]) <= 180
     && typeof point[1] === 'number' && Number.isFinite(point[1]) && Math.abs(point[1]) <= 90;
+}
+
+export function readCurrentArrowCoastLookup(evidence) {
+  if (evidence?.maskSha256 !== CURRENT_ARROW_LAND_MASK_SHA256
+      || !Array.isArray(evidence.points) || evidence.points.length > MAX_PROJECTED_POINTS
+      || Object.keys(evidence).length !== 2) return null;
+
+  const locations = new Map();
+  for (const row of evidence.points) {
+    if (!Array.isArray(row) || row.length !== 3) return null;
+    const [lon, lat, location] = row;
+    const point = [lon, lat];
+    if (!finitePoint(point) || !['water', 'land', 'unknown'].includes(location)
+        || (location !== 'unknown' && !includes(COVERAGE, point))) return null;
+    const key = point.join(',');
+    if (locations.has(key)) return null;
+    locations.set(key, location);
+  }
+  return Object.freeze({ classifyPoint: point => locations.get(point.join(',')) });
 }
 function includes(bbox, point) {
   return point[0]>=bbox[0]&&point[0]<=bbox[2]&&point[1]>=bbox[1]&&point[1]<=bbox[3];

@@ -9,6 +9,8 @@ import {
   auditPagesArtifactPrivacy,
 } from './audit-pages-artifact-privacy.mjs';
 import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
+import { forecastDateKeyInTimeZone } from '../js/core/forecast-calendar.js';
+import { appendPublicMapHours } from './lib/public-map-hour-projection.mjs';
 import { buildReleaseContractMetadata } from './lib/release-contract-metadata.mjs';
 import { ravScoreModelBinding as candidateGRollbackModelBinding } from './rollback-assets/ravscore-model-contract.js';
 import {
@@ -226,6 +228,71 @@ async function expectRejected(name, mutate, pattern, { binding } = {}) {
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+}
+
+const coastRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ravradar-pages-coast-'));
+try {
+  const { manifest, startup, details, coastalParts } = await writeFixture(coastRoot);
+  const live = path.join(coastRoot, 'data', 'live');
+  const manifestPath = path.join(live, 'manifest.json');
+  coastalParts.zones['zone-1'][0].sourceZoneId = 'zone-1';
+  const registryText = jsonText(coastalParts);
+  manifest.coastalPartsSha256 = sha256(registryText);
+  manifest.coastalPartsBytes = Buffer.byteLength(registryText);
+  await fs.writeFile(path.join(live, 'coastal-parts-v2.json'), registryText);
+  await fs.mkdir(path.join(coastRoot, 'data', 'map'));
+  const maskPath = path.join(coastRoot, 'data', 'map', 'current-arrow-land-mask.json');
+  await fs.copyFile('data/map/current-arrow-land-mask.json', maskPath);
+  await fs.mkdir(path.join(live, 'forecast'));
+  const times = Array.from({ length: 118 }, (_, index) => new Date(Date.parse(referenceAt) + index * 3600000).toISOString());
+  const landPoint = [10.236022, 56.9915695];
+  const sourceDetailsSha256 = manifest.publicConditionDetailsSha256;
+  const modelBinding = manifest.ravScoreModelBinding;
+  manifest.detailDelivery = { schemaVersion: 1, sourceDetailsSha256, forecastHours: times.length, hours: {}, zones: {} };
+  async function writeDelivery(kind, key, timesForFile) {
+    const hourly = timesForFile.map(time => ({ time }));
+    const dates = [...new Set(times.filter(time => time >= hourly[0].time).map(time => forecastDateKeyInTimeZone(time)))].slice(0, 5);
+    const days = dates.map(date => ({ date, rows: [] }));
+    const part = { ...details.coastalParts.parts['part-1'] };
+    if (kind === 'hour' && key === referenceAt) {
+      part.flowPoints = { current: landPoint, sources: { current: 'dmi-marine-grid' } };
+      part.current = { time: key, weather: { currentDirectionDeg: 90 } };
+    }
+    const document = { datasetId, generatedAt, productionReferenceAt: referenceAt,
+      delivery: { schemaVersion: 1, kind, key, sourceDetailsSha256, modelBinding },
+      zones: { 'zone-1': { forecast: { hourly } } },
+      coastalParts: { ...details.coastalParts, parts: { 'part-1': part },
+        zones: { 'zone-1': { expectedPartCount: 1, hourly } } },
+      nationalForecast: { schemaVersion: 2, modelBinding, dates, modes: { waders: days, beach: days } } };
+    const bytes = jsonText(document);
+    const sha = sha256(bytes);
+    const relative = `./forecast/${sha}.json`;
+    manifest.detailDelivery[kind === 'hour' ? 'hours' : 'zones'][key] = { path: relative, sha256: sha, bytes: Buffer.byteLength(bytes) };
+    await fs.writeFile(path.join(live, relative), bytes);
+  }
+  for (const time of times) await writeDelivery('hour', time, [time]);
+  await writeDelivery('zone', 'zone-1', times);
+  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  await appendPublicMapHours({ manifestPath, manifest, zoneRegistryPath: path.join(coastRoot, 'data', 'zones.geojson'), publicDocument: startup });
+  const projection = manifest.detailDelivery.currentArrowCoast;
+  assert.deepEqual(projection.points, [[...landPoint, 'land']]);
+  await auditPagesArtifactPrivacy(coastRoot);
+
+  for (const points of [[[...landPoint, 'water']], [...projection.points, [17, 55, 'unknown']]]) {
+    manifest.detailDelivery.currentArrowCoast = { ...projection, points };
+    await fs.writeFile(manifestPath, jsonText(manifest));
+    await assert.rejects(auditPagesArtifactPrivacy(coastRoot), /current-arrow coast differs/);
+  }
+  manifest.detailDelivery.currentArrowCoast = projection;
+  await fs.writeFile(manifestPath, jsonText(manifest));
+  await fs.appendFile(maskPath, ' ');
+  await assert.rejects(auditPagesArtifactPrivacy(coastRoot), /current-arrow coast differs/);
+  await fs.copyFile('data/map/current-arrow-land-mask.json', maskPath);
+  delete manifest.detailDelivery.currentArrowCoast;
+  await fs.writeFile(manifestPath, jsonText(manifest));
+  await auditPagesArtifactPrivacy(coastRoot);
+} finally {
+  await fs.rm(coastRoot, { recursive: true, force: true });
 }
 
 const cleanRoot = await freshFixture();
