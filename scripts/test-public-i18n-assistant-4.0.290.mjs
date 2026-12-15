@@ -207,7 +207,7 @@ await import('../js/ui/about-i18n.js');
 await import('../js/ui/learn-i18n.js');
 const [aboutHtml, learnHtml] = await Promise.all([
   fs.readFile(path.join(ROOT, 'about.html'), 'utf8'),
-  fs.readFile(path.join(ROOT, 'learn.html'), 'utf8'),
+  fs.readFile(path.join(ROOT, 'learn-international.html'), 'utf8'),
 ]);
 for (const html of [aboutHtml, learnHtml]) {
   for (const match of html.matchAll(/data-i18n-html="([^"]+)"/g)) {

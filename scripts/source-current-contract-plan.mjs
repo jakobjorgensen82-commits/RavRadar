@@ -36,6 +36,7 @@ const PUBLIC_RUNTIME_AUDIT_SOURCE_TEST='node scripts/test-ravscore-integrated-pu
 const PAGES_DEPLOYMENT_COMMAND='node scripts/test-ravscore-operational-pages-deployment.mjs';
 const PAGES_PUBLIC_VERIFICATION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --public-verification-only';
 const PAGES_OWNER_COMPLETION_COMMAND=PAGES_DEPLOYMENT_COMMAND+' --owner-completion-only';
+const LEARNING_GUIDE_ASSET=/^assets\/grundbog\/grundbog-[a-f0-9]{16}\.jpg$/;
 const STARTUP_RECOVERY_ASSET=/^js\/services\/ravscore-startup-[0-9a-f]{64}\.bin$/;
 const OPERATIONAL_EVIDENCE_SOURCE_TEST='node --test scripts/test-protected-operational-reentry-evidence.mjs';
 const PRIVATE_R2_RUNTIME_SOURCE_TEST='node scripts/test-r2-private-runtime-storage.mjs';
@@ -135,6 +136,11 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     'node scripts/test-ravscore-public-browser-closure.mjs',
   ],
   publicI18n:['node scripts/test-public-cold-start-4.0.303.mjs'],
+  publicLearning:[
+    'node scripts/test-public-learning-module-4.0.268.mjs',
+    'node scripts/test-huntability-safety-copy-4.0.268.mjs',
+    'node scripts/test-public-search-pages.mjs',
+  ],
   publicStyles:[
     'node --test scripts/test-map-tile-seams-4.0.305.mjs scripts/test-public-nonblocking-forecast-4.0.83.mjs',
   ],
@@ -430,6 +436,13 @@ const PATH_AREAS=freeze({
     'scripts/test-rav-assistant-local-knowledge-4.0.293.mjs',
   ],
   publicI18n:['js/i18n.js'],
+  publicLearning:[
+    'learn.html','learn-guide.css','learn-international.html',
+    'js/ui/learn-guide.js','js/ui/learn-i18n.js',
+    'scripts/test-public-learning-module-4.0.268.mjs',
+    'scripts/test-public-i18n-assistant-4.0.290.mjs',
+    'scripts/test-huntability-safety-copy-4.0.268.mjs',
+  ],
   publicStyles:[
     'style.css',
     'scripts/test-map-tile-seams-4.0.305.mjs',
@@ -999,6 +1012,7 @@ export function currentSourceTargets(relative){
   if(!areas&&/^js\/core\//.test(relative))areas=['runtimeAudit'];
   if(!areas&&/^js\/(?:services|ui)\//.test(relative))areas=['publicUI'];
   if(!areas&&/^js\/(?:map|jordrav)\//.test(relative))areas=['publicUI'];
+  if(!areas&&LEARNING_GUIDE_ASSET.test(relative))areas=['publicLearning'];
   if(!areas&&/^knowledge\//.test(relative))areas=['assistantEdge'];
   if(!areas&&/^scripts\/fixtures\/rav-assistant-/.test(relative))areas=['assistantEdge'];
   if(!areas&&/^data\/admin\/ravscore-/.test(relative))areas=['core'];
@@ -1863,6 +1877,7 @@ export function planSourceCurrentContractsFromGit(input){
         readCommittedText(input.baselineCommit,file),readCommittedText(input.candidateCommit,file));
       let areas=(recoveryAreas??(recoveryScope?['dmiCollectionRecovery']:dmiAreas))??(supportOnly?['workflowSupport']:pagesAndSupportOnly?['pages','workflowSupport']:
         tripWorkerHistoryOnly?['tripStorage']:pathAreas.get(file)??(STARTUP_RECOVERY_ASSET.test(file)?['publicUI']:
+          LEARNING_GUIDE_ASSET.test(file)?['publicLearning']:
           /^docs\/(?:rdks|ai|handbook)\/.+\.md$/.test(file)?['documentation']:null));
       const diagnosticTest=!areas&&registeredSourceDiagnosticTest(file);
       if(diagnosticTest){

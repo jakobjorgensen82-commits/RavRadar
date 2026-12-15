@@ -1,6 +1,6 @@
 import './learn-i18n-de.js?v=4.0.606';
 import './learn-i18n-en.js?v=4.0.606';
-import { initialiseI18n, registerI18nMessages } from '../i18n.js?v=4.0.606';
+import { initialiseI18n, registerI18nMessages, setLanguage } from '../i18n.js?v=4.0.606';
 
 registerI18nMessages({ da:{
   'static.back':'Tilbage til RavRadar', 'learn.meta.title':'Lær ravjagt – RavRadar',
@@ -62,5 +62,21 @@ registerI18nMessages({
     'learn.temperature.video':'To learn more, watch this video from Rav Jagt.'
   }
 });
+
+if (globalThis.location?.pathname.endsWith('/learn-international.html')) {
+  const edition = new URL(location.href);
+  const language = edition.searchParams.get('lang');
+  if (language === 'de' || language === 'en') {
+    setLanguage(language);
+    edition.searchParams.delete('lang');
+    history.replaceState(history.state, '', edition);
+  }
+  document.querySelector('[data-language="da"]')?.addEventListener('click', event => {
+    event.stopImmediatePropagation();
+    const danishGuide = new URL('./learn.html?lang=da', location.href);
+    danishGuide.hash = location.hash;
+    location.assign(danishGuide);
+  });
+}
 
 initialiseI18n();

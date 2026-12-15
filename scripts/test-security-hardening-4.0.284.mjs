@@ -13,7 +13,7 @@ import {
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const read=relative=>readFile(path.join(root,relative),'utf8');
-const htmlFiles=['about.html','admin.html','documentation.html','handbook.html','index.html','kystimport.html','learn.html','supabase-setup.html'];
+const htmlFiles=['about.html','admin.html','documentation.html','handbook.html','index.html','kystimport.html','learn.html','learn-international.html','supabase-setup.html'];
 
 // Restricted block-mapping check for workflow_call.inputs, not a YAML parser.
 // Keep quoted multiline values and literal/folded text out of the mapping keys.
@@ -166,7 +166,11 @@ for(const file of htmlFiles){
   assert.match(policy,/object-src 'none'/,`${file}: object-src skal være lukket`);
   assert.match(policy,/form-action 'self'/,`${file}: form-action skal være lukket`);
   assert.doesNotMatch(policy,/unsafe-eval/,`${file}: unsafe-eval må ikke tillades`);
-  assert.match(policy,/afqhhdrkjfjtpadntdzo\.supabase\.co/,`${file}: Supabase mangler i connect-src`);
+  if(file==='learn.html'){
+    assert.match(policy,/(?:^|; )connect-src 'self';/, 'Den danske grundbog henter kun egne filer');
+  }else{
+    assert.match(policy,/afqhhdrkjfjtpadntdzo\.supabase\.co/,`${file}: Supabase mangler i connect-src`);
+  }
   assert.doesNotMatch(html,/<script(?![^>]*\bsrc=)[^>]*>\s*\S/i,`${file}: inline-script bryder den låste CSP`);
   assert.doesNotMatch(html,/\son[a-z]+\s*=/i,`${file}: inline event-handler må ikke bruges`);
 }
