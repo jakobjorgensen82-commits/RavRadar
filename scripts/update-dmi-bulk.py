@@ -4916,7 +4916,7 @@ def _exact_same_capture(actual, expected):
     )
 
 
-def _exact_official_https(url, *, metadata_path=None):
+def _exact_official_https(url, *, metadata_path=None, expected_capture=None):
     if (not isinstance(url, str) or len(url) > 8192 or "\\" in url
             or any(ord(char) < 33 or ord(char) == 127 for char in url)):
         _exact_original_refuse("URL_REJECTED")
@@ -4927,6 +4927,18 @@ def _exact_official_https(url, *, metadata_path=None):
                  and parts.password is None and not parts.fragment and parts.path
                  and (metadata_path is None or (
                      parts.path == metadata_path and not parts.query and not parts.params)))
+        # DMI STAC serves DKSS files directly from this bucket. Bind its entire
+        # URL to the authenticated collection, item and two forecast times.
+        if (metadata_path is None and expected_capture is not None
+                and parts.hostname == "dmi-opendata.s3.eu-north-1.amazonaws.com"):
+            capture = _exact_capture(expected_capture)
+            if capture["collection"] in ("dkss_idw", "dkss_lf", "dkss_nsbs"):
+                directory = capture["collection"].upper() + "_SF"
+                run = capture["modelRun"].replace(":", "")
+                valid_at = capture["validTime"].replace(":", "")
+                item_id = f"{directory}_{run}_{valid_at}.grib"
+                valid = (capture["itemId"] == item_id and url ==
+                         f"https://dmi-opendata.s3.eu-north-1.amazonaws.com/forecastdata/{directory}/{item_id}")
     except ValueError:
         valid = False
     if not valid:
@@ -4935,18 +4947,19 @@ def _exact_official_https(url, *, metadata_path=None):
 
 
 @contextmanager
-def _exact_original_response(url, *, metadata_path=None):
-    """Only the fixed official HTTPS origin; no automatic credential redirects."""
+def _exact_original_response(url, *, metadata_path=None, expected_capture=None):
+    """Only fixed official HTTPS routes; direct DKSS S3 reads cannot redirect."""
     if CACHE_ONLY:
         _exact_original_refuse("NETWORK_DISABLED")
     session = STAC_SESSION if metadata_path is not None else DOWNLOAD_SESSION
     for hop in range(4):
-        _exact_official_https(url, metadata_path=metadata_path)
+        _exact_official_https(url, metadata_path=metadata_path, expected_capture=expected_capture)
         params = {"api-key": API_KEY} if metadata_path is not None and API_KEY else None
         with session.get(url, params=params, stream=True, timeout=REQUEST_TIMEOUT,
                          allow_redirects=False) as response:
             if response.status_code in (301, 302, 303, 307, 308):
-                if hop == 3 or not response.headers.get("location"):
+                if (hop == 3 or not response.headers.get("location")
+                        or urlparse(url).hostname != "opendataapi.dmi.dk"):
                     _exact_original_refuse("REDIRECT_REJECTED")
                 url = urljoin(url, response.headers["location"])
                 _exact_official_https(url, metadata_path=metadata_path)
@@ -5008,7 +5021,7 @@ def resolve_exact_original_item(expected_capture, *, work_deadline):
             or identity["size"] != expected["assetSizeBytes"]
             or asset_identity_sha256(identity["href"]) != expected["assetIdentitySha256"]):
         _exact_original_refuse("REVISION_MISMATCH")
-    _exact_official_https(identity["href"])
+    _exact_official_https(identity["href"], expected_capture=expected)
     return identity
 
 
@@ -5227,7 +5240,7 @@ def _reuse_exact_original_file(capture, *, work_deadline, observed_names=None):
             continue
         if not _exact_same_capture(row, capture):
             _exact_original_refuse("COLLISION")
-        _exact_official_https(href)
+        _exact_official_https(href, expected_capture=capture)
         path = cached_asset_path(href)
         if (href != href.split("?", 1)[0].split("#", 1)[0]
                 or asset_identity_sha256(href) != capture["assetIdentitySha256"]
@@ -5476,7 +5489,7 @@ def download_asset(
         _raw_cache_protection_refuse("DEPENDENCY_UNPROVED")
     exact = _exact_capture(expected_capture) if expected_capture is not None else None
     if exact is not None:
-        _exact_official_https(href)
+        _exact_official_https(href, expected_capture=exact)
         if (asset_identity_sha256(href) != exact["assetIdentitySha256"]
                 or (collection, canonical_time(model_run), canonical_time(valid_time), item_id,
                     canonical_time(item_created_at), canonical_time(item_updated_at), expected_size)
@@ -5548,7 +5561,7 @@ def download_asset(
     content_digest = hashlib.sha256()
     try:
         with asset_download_work_deadline(work_deadline):
-            response_context = (_exact_original_response(href) if exact is not None
+            response_context = (_exact_original_response(href, expected_capture=exact) if exact is not None
                                 else DOWNLOAD_SESSION.get(href, stream=True, timeout=REQUEST_TIMEOUT))
             response = response_context.__enter__()
             response.raise_for_status()

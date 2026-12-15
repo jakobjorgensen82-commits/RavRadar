@@ -143,6 +143,8 @@ assert.deepEqual(sourceCommandsForChangedPaths(['scripts/test-copernicus-range-r
   ['python -B scripts/test-copernicus-range-runner-v2.py']);
 const dmiFixture='scripts/test-dmi-native-provenance.py';
 assert.deepEqual(sourceCommandsForChangedPaths([dmiFixture]),[pythonContracts]);
+assert.deepEqual(sourceCommandsForChangedPaths(['scripts/test-dmi-exact-original-restore.py']),
+  ['python -B scripts/test-dmi-exact-original-restore.py']);
 const directPythonTests=['scripts/test-dmi-transactional-checkpoint.py',
   'scripts/test_dmi_wave_bootstrap_update_integration.py'];
 assert.deepEqual(sourceCommandsForChangedPaths([...directPythonTests,'scripts/validate-source-once.mjs']),
