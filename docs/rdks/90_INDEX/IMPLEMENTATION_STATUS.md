@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — afbrydelse af vejrets checkpoint
+
+GitHub genberegner et igangværende trins betingelse ved annullering. Rettelsen stopper forseglingen, pladskontrollen og begge uploadtrin ved annullering. Tidsgrænsen på fire minutter for samlet gemning og upload ved en trinfejl gælder fortsat efter bekræftet stop af leverandørprocesserne. Næste kørsel kan genbruge en autentificeret kopi, der passer til dens vejrgrundlag. Hvis en upload var påbegyndt, afgør genlæsning, om kopien blev færdiggjort. Den målrettede kildeprøve dækker annullering både før og efter forsegling samt normal gemning og genopretning efter trinfejl.
+
 ## 15. december — kort kildekontrol for forsidens stylesheet
 
 I layoutrettelsen #1340 var de beskyttede database- og modelinput uændrede. En genafspilning af den præcise ændring viser, at `style.css` manglede en ejer i den korte plan. Stylesheetet vælger nu de eksisterende prøver af Top 20-layoutet og kortflisernes visning sammen med den faste sikkerhedskerne. Rettelser, som også ændrer andre filer, vælger fortsat deres egne prøver. [Kildekontrollen i #1340](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49179326279)

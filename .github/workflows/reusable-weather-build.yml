@@ -3482,7 +3482,8 @@ jobs:
         # An early restore/short-confirmation failure must never publish a new
         # run-id checkpoint that is only a copy of older progress. At least the
         # first real supplier step must have been attempted.
-        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && (steps.ordinary-provider-progress.outputs.enabled != 'true' || ((steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success') && (steps.copernicus-next-run-refresh.outcome == '' || steps.copernicus-next-run-refresh.outcome == 'skipped' || steps.copernicus-next-run-refresh-closure.outcome == 'success'))) && (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-producer-closure.outcome == 'success') && (inputs.current_family_cold_start != true || steps.dmi-bulk.outputs.current_family_cold_producer_closed == 'true') && inputs.completed_private_runtime != true && (always() && github.ref == 'refs/heads/main' && steps.preflight.outputs.should_run == 'true' && steps.component-progress-restore.outcome == 'success' && steps.component-progress-restore.outputs.captured == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure'))
+        # GitHub cancellation relinquishes authority to write new progress.
+        if: (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.open-meteo-fill.outcome == '' || steps.open-meteo-fill.outcome == 'skipped' || steps.open-meteo-fill-closure.outcome == 'success') && (steps.ordinary-provider-progress.outputs.enabled != 'true' || ((steps.copernicus-fill.outcome == '' || steps.copernicus-fill.outcome == 'skipped' || steps.copernicus-fill-closure.outcome == 'success') && (steps.copernicus-next-run-refresh.outcome == '' || steps.copernicus-next-run-refresh.outcome == 'skipped' || steps.copernicus-next-run-refresh-closure.outcome == 'success'))) && (steps.ordinary-provider-progress.outputs.enabled != 'true' || steps.dmi-producer-closure.outcome == 'success') && (inputs.current_family_cold_start != true || steps.dmi-bulk.outputs.current_family_cold_producer_closed == 'true') && inputs.completed_private_runtime != true && (!cancelled() && github.ref == 'refs/heads/main' && steps.preflight.outputs.should_run == 'true' && steps.component-progress-restore.outcome == 'success' && steps.component-progress-restore.outputs.captured == 'true' && (steps.dmi-bulk.outcome == 'success' || steps.dmi-bulk.outcome == 'failure'))
         continue-on-error: true
         timeout-minutes: 4
         shell: bash
@@ -3508,7 +3509,7 @@ jobs:
 
       - name: Measure room for the compact weather checkpoint
         id: terminal-progress-stock
-        if: ${{ always() && steps.component-progress-seal.outcome == 'success' && (steps.component-progress-seal.outputs.snapshot_version == '3' || (steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion == 3)) }}
+        if: ${{ !cancelled() && steps.component-progress-seal.outcome == 'success' && (steps.component-progress-seal.outputs.snapshot_version == '3' || (steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion == 3)) }}
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -3518,7 +3519,7 @@ jobs:
         run: node scripts/observe-github-raw-cache-stock.mjs --admit-progress-upload
 
       - name: Save only the authenticated encrypted private weather snapshot
-        if: ${{ inputs.completed_private_runtime != true && always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.saved == 'true' && (steps.component-progress-seal.outputs.snapshot_version != '3' || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
+        if: ${{ inputs.completed_private_runtime != true && !cancelled() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.saved == 'true' && (steps.component-progress-seal.outputs.snapshot_version != '3' || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
         continue-on-error: true
         uses: ./.github/actions/save-owned-dmi-grib
         with:
@@ -3526,7 +3527,7 @@ jobs:
           key: weather-private-progress-encrypted-v${{ steps.component-progress-seal.outputs.snapshot_version || 2 }}-${{ runner.os }}-main-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload the physically closed terminal encrypted weather stage
-        if: ${{ always() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && (fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion != 3 || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
+        if: ${{ !cancelled() && steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.terminal_cipher_handoff != '' && (fromJSON(steps.component-progress-seal.outputs.terminal_cipher_handoff).snapshotVersion != 3 || steps.terminal-progress-stock.outputs.progress_upload_allowed == 'true') }}
         continue-on-error: true
         uses: ./.github/actions/save-owned-dmi-grib
         env:
