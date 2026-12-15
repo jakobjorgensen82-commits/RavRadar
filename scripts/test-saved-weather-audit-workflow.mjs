@@ -1495,6 +1495,17 @@ test('accepted DMI original audit only publishes after its final live main check
     new URL('../.github/workflows/audit-saved-weather-inputs.yml', import.meta.url), 'utf8');
   const job = source.split(/\r?\n  accepted-current-original:\r?\n/)[1]?.split(/\r?\n  [\w-]+:\r?\n/)[0];
   assert.ok(job);
+  const prefixCheck = "startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL')";
+  assert.ok(job.startsWith('    if: ' + prefixCheck));
+  for (const id of ['audit', 'component-summary', 'voersaa-water-trace', 'water-level-basis-272']) {
+    assert.ok(auditWorkflowJob(source.replace(/\r\n/g, '\n'), id).split('\n')[0].includes(prefixCheck + ' == false'));
+  }
+  const trace = job.indexOf('AUDIT_PART_NOT_TRACED');
+  const rawRestore = job.indexOf('id: saved-raw');
+  assert.ok(trace > 0 && rawRestore > trace);
+  assert.match(job, /--expected-current-part-id "\$EXPECTED_PART_ID"/);
+  assert.match(job, /REQUESTED_CONFIRMATION: \$\{\{ inputs\.confirmation \}\}/);
+  assert.match(job, /\[\[ "\$REQUESTED_CONFIRMATION" != "\$confirmation" \]\]; then\s+echo 'AUDIT_PART_SELECTION_MISMATCH' >&2\s+exit 1\s+fi\s+node scripts\/audit-saved-weather-inputs\.mjs accepted-current-original/);
   const check = job.indexOf('id: main-current');
   const upload = job.indexOf('uses: actions/upload-artifact@v7');
   assert.ok(check > 0 && upload > check);

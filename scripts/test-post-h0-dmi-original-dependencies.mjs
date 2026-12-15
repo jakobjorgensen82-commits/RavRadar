@@ -823,6 +823,7 @@ const POST_H0_FIXED_CLI_SOURCES=[
   'js/services/public-json-transport.js',
   'js/services/vendor/fflate-0.8.2/browser.js',
   'scripts/lib/public-bulk-details-archive.mjs',
+  'scripts/lib/public-cold-hour-transport.mjs',
   // Actual compact-sharing static neighbours of the normal audit CLI.
   'scripts/build-forecast-share-projection.mjs',
   'js/services/forecast-share-projection.js',
@@ -1545,6 +1546,94 @@ test('accepted direct current audit rejects empty, stale, changed grid and chang
     mutate(trial);
     assert.throws(() => verifyDecodedAcceptedDirectCurrent({ ...trial, previousBank: oldBank }), expected);
   }
+});
+
+test('accepted direct current audit classifies only the two exact native bitmap bits', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const source = String.raw`
+import io, runpy, sys, time
+from types import SimpleNamespace
+
+module = runpy.run_path('scripts/decode-coherent-current-originals.py')
+bit_status = module['native_bitmap_status']
+audit = module['audit_native_bitmaps']
+gets = []
+
+def get_elements(field, key, indices):
+    gets.append((key, indices))
+    return [field[key][index] for index in indices]
+
+def message(component, **changes):
+    field = dict(parameter=component, typeOfLevel='surface', level=0, edition=1, numberOfPoints=3,
+                 bitmapPresent=1, tableReference=0, bitmap=[0, 1, 0], values=[5, 6, 7], grid='exact-order')
+    return {**field, **changes}
+
+def probe(fields):
+    released = []
+    reader = SimpleNamespace(handle=io.BytesIO(bytes(range(len(fields)))), check=lambda: None)
+    def next_message(handle):
+        value = handle.read(1)
+        return fields[value[0]] if value else None
+    producer = SimpleNamespace(safe_get=lambda field, key: field.get(key), codes_get_elements=get_elements,
+        codes_grib_new_from_file=next_message, codes_release=released.append,
+        classify_parameter=lambda field, _collection: field['parameter'],
+        vector_vertical_layer=lambda _vector, level_type, level: (level_type, level),
+        grid_cache_signature=lambda field: field['grid'],
+        grid_index_identity_sha256_from_cache=lambda signature: signature,
+        grid_definition_signature_from_cache=lambda _signature: 'exact-definition',
+        grid_definition_sha256_from_signature=lambda signature: signature,
+        _grid_message_context=lambda *_args: SimpleNamespace(interpretation='exact-interpretation'),
+        batched_element_values=lambda field, indices, _vector: get_elements(field, 'values', indices))
+    row = {'sources': {'current': {'verticalLayer': 'surface', 'verticalLayerRankM': 0,
+        'nativeGridSampling': {'elementIndex': 1, 'gridIndexIdentitySha256': 'exact-order',
+             'gridDefinitionSha256': 'exact-definition', 'coordinateInterpretation': 'exact-interpretation'}}},
+        'current-u': 6, 'current-v': 6}
+    result = audit(producer, reader, 'dkss_lf', row, len(fields), time.monotonic(), lambda field, key: len(field[key]))
+    assert len(released) == len(fields)
+    return result
+
+u, v = message('current-u'), message('current-v', edition=2, bitmapPresent=0, bitMapIndicator=255)
+assert probe([message('current-u', grid='different-order'), message('current-v', level=5), u, v]) == {
+    'current-u': 'PRESENT_VALUE', 'current-v': 'ABSENT'}
+assert all(indices == [1] for _, indices in gets)
+assert probe([u, u, v])['current-u'] == 'UNRESOLVED'
+assert probe([message('current-u', bitmap=[1, 0, 1]), v])['current-u'] == 'PRESENT_MISSING'
+assert probe([message('current-u', bitmap=[1]), v])['current-u'] == 'UNRESOLVED'
+assert probe([message('current-u', values=[5, 9, 7]), v])['current-u'] == 'UNRESOLVED'
+assert probe([message('current-u', bitmapPresent=0), v])['current-u'] == 'ABSENT'
+assert probe([message('current-u', tableReference=3), v])['current-u'] == 'UNRESOLVED'
+assert probe([u, message('current-v', edition=2, bitmapPresent=0, bitMapIndicator=254)])['current-v'] == 'UNRESOLVED'
+assert probe([u, message('current-v', edition=2, bitmapPresent=None, bitMapIndicator=255)])['current-v'] == 'UNRESOLVED'
+assert probe([u, message('current-v', edition=2, bitMapIndicator=0)])['current-v'] == 'PRESENT_VALUE'
+assert bit_status(SimpleNamespace(safe_get=lambda f, key: f[key]), u, 3, None) == 'UNRESOLVED'
+
+if sys.platform == 'linux':
+    from eccodes import (codes_get, codes_get_elements, codes_get_message, codes_get_size,
+        codes_grib_new_from_samples, codes_new_from_message, codes_release, codes_set, codes_set_values)
+    host = SimpleNamespace(safe_get=codes_get, codes_get_elements=codes_get_elements)
+    for edition in ('grib1', 'grib2'):
+        gid = codes_grib_new_from_samples('regular_ll_sfc_' + edition)
+        try:
+            count = codes_get(gid, 'numberOfPoints')
+            assert 2 < count <= 10000
+            codes_set(gid, 'bitmapPresent', 0)
+            codes_set_values(gid, [6] * count)
+            assert bit_status(host, gid, 1, codes_get_size) == 'ABSENT'
+            codes_set(gid, 'missingValue', 9999)
+            codes_set(gid, 'bitmapPresent', 1)
+            values = [6] * count
+            values[1] = 9999
+            codes_set_values(gid, values)
+            read_back = codes_new_from_message(codes_get_message(gid))
+            try:
+                assert bit_status(host, read_back, 0, codes_get_size) == 'PRESENT_VALUE'
+                assert bit_status(host, read_back, 1, codes_get_size) == 'PRESENT_MISSING'
+            finally:
+                codes_release(read_back)
+        finally:
+            codes_release(gid)
+`;
+  execFileSync(process.env.PYTHON || 'python', ['-B', '-c', source], { timeout: 10_000 });
 });
 
 test('accepted direct current audit refuses an empty request before starting the supervisor', async () => {

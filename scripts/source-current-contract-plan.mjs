@@ -512,6 +512,10 @@ const PATH_AREAS=freeze({
     'scripts/weather-state-epoch.mjs',
   ],
   weatherEpochArchiveRestore:['scripts/weather-state-epoch.mjs','scripts/test-weather-state-epoch-archive.mjs'],
+  dmiCollectionRecovery:[
+    'scripts/decode-coherent-current-originals.py',
+    'scripts/run-coherent-current-originals-supervised.py',
+  ],
   ownedCacheNative:[
     '.github/actions/save-owned-dmi-grib/action.yml',
     '.github/actions/save-owned-dmi-grib/index.cjs',

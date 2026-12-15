@@ -2167,6 +2167,12 @@ test('accepted current original audit requires the exact archived B and matching
   const scope = { ...bOnlyOptions(f), expectedSourceHead: 'c'.repeat(40),
     expectedPairSha256: 'd'.repeat(64) };
   const readsBefore = f.calls.length;
+  const missingRun = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, expectedPartId: 'target-part' });
+  assert.equal(missingRun.code, 'MODE_INVALID');
+  assert.equal(f.calls.length, readsBefore);
+  const invalidPart = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, sourceRunId: '42', expectedPartId: './target' });
+  assert.equal(invalidPart.code, 'MODE_INVALID');
+  assert.equal(f.calls.length, readsBefore);
   const wrongHead = await auditProtectedAcceptedDmiCurrentOriginal({ ...scope, expectedSourceHead: 'e'.repeat(40),
     outputPath: path.join(f.privateRoot, 'wrong-source.json') });
   assert.equal(wrongHead.code, 'SOURCE_IDENTITY_INVALID');
@@ -2333,6 +2339,7 @@ test('B-only component summary: normal CLI rejects mixed scopes and expected pin
     '--predecessor-root', '/predecessor', '--output', '/report.json', '--expected-dataset', 'rr-synthetic-input',
     '--expected-reference', '2026-09-29T16:00:00.000Z'];
   for (const args of [
+    ['component-summary', ...six, '--expected-current-part-id', 'target-part'],
     ['component-summary', ...six, '--progress-file', '/forbidden'],
     ['component-summary', ...six, '--include-raw-manifest', 'false'],
     ['component-summary', ...six, '--expected-dataset', 'rr-duplicate'],

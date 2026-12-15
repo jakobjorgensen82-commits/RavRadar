@@ -76,7 +76,7 @@ def main(argv):
         receipt = json.loads("".join(output))
     except (TypeError, ValueError):
         raise ValueError(PREFIX + "SUPERVISOR_OUTPUT_INVALID") from None
-    if (not isinstance(receipt, dict) or set(receipt) != {
+    if (not isinstance(receipt, dict) or set(receipt) - {"nativeBitmaps"} != {
             "status", "requestCount", "captureCount", "bytes", "sha256", "nativeAdmissionPerformed"}
             or receipt["status"] != "DECODED_PRIVATE_NOT_ADMITTED"
             or receipt["nativeAdmissionPerformed"] is not False
@@ -85,6 +85,13 @@ def main(argv):
             or receipt["bytes"] > 192 * 1024 * 1024
             or not isinstance(receipt["sha256"], str) or not SHA.fullmatch(receipt["sha256"])):
         raise ValueError(PREFIX + "SUPERVISOR_OUTPUT_INVALID")
+    if "nativeBitmaps" in receipt:
+        bitmaps = receipt["nativeBitmaps"]
+        if (receipt["requestCount"] != 1 or receipt["captureCount"] != 1
+                or not isinstance(bitmaps, dict) or set(bitmaps) != {"current-u", "current-v"}
+                or any(status not in ("ABSENT", "PRESENT_VALUE", "PRESENT_MISSING", "UNRESOLVED")
+                       for status in bitmaps.values())):
+            raise ValueError(PREFIX + "SUPERVISOR_OUTPUT_INVALID")
     print(json.dumps({"schemaVersion": 1, "kind": "COHERENT_CURRENT_ORIGINAL_COHORT_CLOSED",
                       "workerExitCode": 0, "physicalGroupClosed": True,
                       "outputClosed": True, "result": receipt}, separators=(",", ":")), flush=True)

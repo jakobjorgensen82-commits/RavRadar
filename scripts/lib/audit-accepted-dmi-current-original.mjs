@@ -176,5 +176,10 @@ export async function auditCachedAcceptedDirectCurrent({ part, row, metadata, py
   const target = structuredClone({ part, row, metadata });
   const decoded = await decodeCommittedCoherentOriginalRequests({ metadata: target.metadata, pythonExecutable, captureMode });
   if (decoded.decoderReceipt?.requestCount !== 1 || decoded.decoderReceipt?.captureCount !== 1) refuse('WORKER_RECEIPT');
-  return verifyDecodedAcceptedDirectCurrent({ ...target, ...decoded });
+  const proof = verifyDecodedAcceptedDirectCurrent({ ...target, ...decoded });
+  const nativeBitmaps = decoded.decoderReceipt.nativeBitmaps;
+  const validStatus = status => ['ABSENT', 'PRESENT_VALUE', 'PRESENT_MISSING', 'UNRESOLVED'].includes(status);
+  if (!nativeBitmaps || Object.keys(nativeBitmaps).length !== 2
+    || !validStatus(nativeBitmaps['current-u']) || !validStatus(nativeBitmaps['current-v'])) refuse('WORKER_RECEIPT');
+  return { ...proof, nativeBitmaps };
 }
