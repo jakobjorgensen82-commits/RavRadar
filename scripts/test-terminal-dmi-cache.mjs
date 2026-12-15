@@ -1090,6 +1090,36 @@ const stillNeedsRetirement=await confirmRestoredRawRotationPair({
 assert.equal(stillNeedsRetirement.reason,'raw-cache-retirement-required');
 assert.equal(stillNeedsRetirement.retiredCount,0);
 
+// On the normal route an interrupted save is considered only for its exact
+// cache. New readback is offered only for the already authenticated local
+// coverage proof; the other keeper can use only its existing receipt.
+for (const missing of existingPair) {
+  const normalApi = rotationApi(liveOwner, () => existingPair);
+  const interruptedSource = missing.key.split('-').at(-2);
+  const getJson = async route => route.endsWith(`/runs/${interruptedSource}/attempts/1/jobs?per_page=100`)
+    ? {total_count: 0, jobs: []} : normalApi(route);
+  const confirmation = await confirmRestoredRawRotationPair({...authenticateArgs, getJson});
+  assert.equal(confirmation.reason, 'the-newest-two-raw-saves-are-unconfirmed');
+
+  const keepExact = async (cache, localCoverage) => {
+    assert.equal(cache.id, missing.id);
+    assert.equal(localCoverage?.runId, cache === existingPair[1] || cache.id === existingPair[1].id
+      ? nextScope.runId : undefined);
+    return rawIdentity(cache);
+  };
+  const recovered = await confirmRestoredRawRotationPair({
+    ...authenticateArgs, getJson, readRecoveredRawCache: keepExact,
+  });
+  assert.equal(recovered.status, 'READY');
+  assert.equal(recovered.retiredCount, 0);
+
+  const wrongVersion = await confirmRestoredRawRotationPair({
+    ...authenticateArgs, getJson,
+    readRecoveredRawCache: async cache => ({...rawIdentity(cache), version: 'e'.repeat(64)}),
+  });
+  assert.equal(wrongVersion.reason, 'the-newest-two-raw-saves-are-unconfirmed');
+}
+
 const savedScope = {...nextScope, runId: String(sourceRunId)};
 const savedB = {...guardedB, sourceHead: savedScope.sourceHead, productionReferenceAt: savedScope.targetReferenceAt};
 const savedReceipt = {
