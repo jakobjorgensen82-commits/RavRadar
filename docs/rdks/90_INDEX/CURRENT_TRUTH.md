@@ -8,6 +8,10 @@ Ejermålet angiver de aktive krav og seneste beslutninger. Det private checkpoin
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — udvidet dansk grundbog
+
+Den godkendte udvidede danske udgave ligger på den eksisterende grundbogsadresse og indeholder emnesøgning, kystguider og billedguide. De eksisterende engelske og tyske udgaver kan stadig vælges.
+
 ## Tidligere statusnotater og indgange
 
 Disse afsnit er historiske kilder. Brug tidspunkt, kode og kørselsbevis til at vurdere, hvad hvert notat dokumenterer.

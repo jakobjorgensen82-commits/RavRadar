@@ -37,7 +37,7 @@ const STATIC = [
   `./js/core/public-page-resume.js?v=${APP_VERSION}`,
   ACCOUNT_PANEL_ASSET,
   "./js/services/vendor/fflate-0.8.2/browser.js",
-  "./","./index.html","./about.html","./learn.html","./admin.html",`./about.css?v=${APP_VERSION}`,`./learn.css?v=${APP_VERSION}`,`./admin.css?v=${APP_VERSION}`,I18N_ASSET,`./js/ui/about.js?v=${APP_VERSION}`,`./js/ui/about-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-de.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-en.js?v=${APP_VERSION}`,`./js/ui/admin-dashboard.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203&review-owner=20261203&review-retry=20261203`,`./style.css?v=${APP_VERSION}`,`./bootstrap.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,`./app.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,
+  "./","./index.html","./about.html","./learn-international.html","./admin.html",`./about.css?v=${APP_VERSION}`,`./learn.css?v=${APP_VERSION}`,`./admin.css?v=${APP_VERSION}`,I18N_ASSET,`./js/ui/about.js?v=${APP_VERSION}`,`./js/ui/about-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-de.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-en.js?v=${APP_VERSION}`,`./js/ui/admin-dashboard.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203&review-owner=20261203&review-retry=20261203`,`./style.css?v=${APP_VERSION}`,`./bootstrap.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,`./app.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,
   `./about.css?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about-i18n.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
@@ -69,7 +69,22 @@ self.addEventListener('install',event=>{
 });
 self.addEventListener('activate',event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(CACHE_PREFIX)&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));});
 self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING')self.skipWaiting();});
-async function networkFirst(request){const cache=await caches.open(CACHE);try{const response=await fetch(request,{cache:'no-store'});if(response.ok)cache.put(request,response.clone());return response;}catch(error){return (await cache.match(request))||(await cache.match('./index.html'))||Response.error();}}
+async function networkFirst(request) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(request, {cache:'no-store'});
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (error) {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    if (new URL(request.url).pathname.endsWith('/learn.html')) {
+      const guide = await cache.match('./learn-international.html');
+      if (guide) return guide;
+    }
+    return (await cache.match('./index.html')) || Response.error();
+  }
+}
 function isContentAddressedLiveData(url){return Boolean(url.searchParams.get('dataset'))&&/^[a-f0-9]{64}$/i.test(url.searchParams.get('sha')||'');}
 async function liveData(request){
   try{

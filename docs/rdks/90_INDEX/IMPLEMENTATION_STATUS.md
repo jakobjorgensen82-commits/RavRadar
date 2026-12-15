@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — udvidet dansk grundbog
+
+Ejerens godkendte danske grundbog klargøres gennem almindelig kildekontrol og Pages-udgivelse. Udgivelsen verificeres på grundbogens eksisterende adresse ved at kontrollere emnesøgning, billeder og de oversatte udgaver.
+
 ## 15. december — ejervarsel om gammel offentlig prognose
 
 Hvis cron-job.org helt stopper med at kalde GitHub, mangler den fejlede kørsel, som normalt udløser en ejersag. Kandidaten bruger det eksisterende GitHub-workflow til at kontrollere den offentlige vejreference hver fjerde time og efter en gennemført ordinær vejrvagt. Alarmen genlæser referencen, når den er mindst ni timer gammel, og tildeler højst én sag pr. reference til ejeren. En frisk, verificeret reference stopper varslingen. En kodeudgivelse ændrer ikke den tidsreference. Alarmen har adgang til at oprette ejersager og starter ingen vejrhentning. GitHub kan forsinke eller springe planlagte kørsler over og slå dem fra efter 60 dage uden repoaktivitet. Kildekvalifikation og første faktiske planlagte kørsel afventer. [Ejernotifikation](https://github.com/jakobjorgensen82-commits/RavRadar/actions/workflows/notify-weather-failure.yml) · [GitHubs vilkår for planlægning](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
