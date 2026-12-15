@@ -244,6 +244,56 @@ test('compact retirement needs preserved bytes and one verified deletion while R
   }
 });
 
+test('a proved newer duplicate leaves the older unproved copy and restores one upload slot', async () => {
+  const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
+  const older = {...cache(1, 200_000_000), key: prefix + '140-1'};
+  const newer = {...cache(2, 190_000_000), key: prefix + '141-1', created_at: '2026-11-20T01:00:10Z'};
+  const initial = await stockForPlan([older, newer]);
+  const final = await stockForPlan([older]);
+  const plan = planCompactProgressReadback(initial);
+  const scope = {runId: '142', runAttempt: '1', sourceHead: 'a'.repeat(40), targetReferenceAt: '2026-11-27T18:00:00Z'};
+  const pairSha256 = 'b'.repeat(64);
+  const comparison = {snapshotKey: newer.key, originalBaselineBundle: 'c'.repeat(64), cipherBytes: 189_000_000,
+    cipherSha256: 'd'.repeat(64), members: 7877, identical: 7877, different: 0, absent: 0};
+  const project = details => projectCompactProgressPreservation({scope, plan, pairSha256, comparison: details, retireNewer: true});
+  assert.equal(project({...comparison, identical: 7876, different: 1}), null);
+  assert.equal(project({...comparison, snapshotKey: older.key}), null);
+  const receipt = project(comparison);
+  assert.equal(receipt.newerSnapshotKey, newer.key);
+  assert.equal(planCompactProgressUpload(initial, prefix + '142-1', 1_000_000_000).status, 'HOLD');
+  const repository = {full_name: 'jakobjorgensen82-commits/RavRadar'};
+  const run = {path: '.github/workflows/run-current-weather-once.yml', id: 141, run_attempt: 1,
+    event: 'workflow_dispatch', head_branch: 'main', head_sha: scope.sourceHead, repository, head_repository: repository};
+  const wrongKey = await retireVerifiedCompactProgress({receipt: {...receipt, newerSnapshotKey: older.key}, scope,
+    pairSha256, githubToken: 'synthetic', getJson: async () => assert.fail(), request: async () => assert.fail()});
+  assert.equal(wrongKey.reason, 'newer-progress-producer-unproved');
+  for (const terminal of [true, false]) {
+    const step = {name: terminal ? 'Upload the physically closed terminal encrypted weather stage'
+      : 'Save only the authenticated encrypted private weather snapshot', status: 'completed', conclusion: 'success',
+    number: 167, started_at: '2026-11-20T01:00:00Z', completed_at: '2026-11-20T01:00:12Z'};
+    const job = {name: 'Build and prepare weather production through reusable workflow / build-and-prepare',
+      run_id: 141, run_attempt: 1, head_sha: scope.sourceHead, head_branch: 'main', steps: [step]};
+    const writes = [];
+    const result = await retireVerifiedCompactProgress({receipt, scope, pairSha256, githubToken: 'synthetic',
+      getJson: async route => route.endsWith('/jobs?per_page=100') ? {total_count: 1, jobs: [job]} : run,
+      readStock: async () => writes.length ? final : initial,
+      verifyOwner: async () => {}, readActivity: async () => ({status: 'CLEAR'}),
+      request: async uri => {
+        writes.push(uri);
+        return {status: 204, redirected: false};
+      },
+    });
+    if (terminal) {
+      assert.equal(result.reason, 'newer-progress-producer-unproved');
+      assert.deepEqual(writes, []);
+    } else {
+      assert.deepEqual(result, {status: 'RETIRED', cacheId: newer.id});
+      assert.deepEqual(writes, ['https://api.github.com/repos/jakobjorgensen82-commits/RavRadar/actions/caches/2']);
+      assert.equal(planCompactProgressUpload(final, prefix + '142-1', 1_000_000_000).status, 'ADMIT');
+    }
+  }
+});
+
 test('a verified private legacy archive can authorize only the pinned compact cache', () => {
   const plan = {status: 'READ_EXACT', older: {id: LEGACY_COMPACT_PROGRESS_CACHE_ID, key: LEGACY_COMPACT_PROGRESS_KEY,
     ref: 'refs/heads/main'}, keeper: {id: 2}};

@@ -118,23 +118,26 @@ async function preserveHistoricalArchive({ profile, archive, archiveRoot, compar
   return preserved;
 }
 
-async function compareCompactProgress(env) {
+async function compareCompactProgress(env, retireNewer = false) {
   const rawPlan = env.RAVRADAR_COMPACT_READBACK_PLAN ?? '';
   requireProof(Buffer.byteLength(rawPlan) > 0 && Buffer.byteLength(rawPlan) <= 1024
     && path.isAbsolute(env.RUNNER_TEMP ?? '') && await fs.realpath(env.RUNNER_TEMP) === env.RUNNER_TEMP
     && path.isAbsolute(env.GITHUB_OUTPUT ?? ''));
   const plan = JSON.parse(rawPlan);
   requireProof(plan.status === 'READ_EXACT' && typeof plan.older?.key === 'string' && plan.keeper);
+  const copy = retireNewer ? plan.keeper : plan.older;
+  requireProof(/^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$/.test(copy.key ?? ''));
+  const profile = compactProgressArchiveForCopy(copy);
+  if (retireNewer) requireProof(profile === null);
   const view = await readPublishedProgressPreservationInputs();
-  const profile = compactProgressArchiveForCopy(plan.older);
   const legacy = profile === LEGACY_COMPACT_PROGRESS_ARCHIVE;
   const compactArchiveRetentionClear = profile !== null && !legacy
     && env.RAVRADAR_COMPACT_ARCHIVE_PROVEN_KEY === profile.snapshotKey;
   let routes;
-  const archiveRoot = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive');
+  const archiveRoot = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive', copy.key);
   const comparison = await compareAuthenticatedCompactProgress({
-    archiveRoot, snapshotKey: plan.older.key,
-    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY, measureUnproved: !legacy && !compactArchiveRetentionClear,
+    archiveRoot, snapshotKey: copy.key,
+    masterSecret: env.SUPABASE_SERVICE_ROLE_KEY, measureUnproved: !retireNewer && !legacy && !compactArchiveRetentionClear,
   }, async members => {
     let unprovedPaths;
     const counts = await view.compareProgressMembers(members, (summary, paths) => {
@@ -146,7 +149,7 @@ async function compareCompactProgress(env) {
   const scope = { runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
   const pairSha256 = rawRotationPairDigest({ ...view.boundary, ...view.published });
-  let receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256 });
+  let receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, retireNewer });
   if (profile) {
     try {
       const archive = createLegacyCompactProgressR2(undefined, profile);
@@ -164,8 +167,10 @@ async function compareCompactProgress(env) {
       console.log(profile.diagnosticPrefix + '_R2_READBACK_UNCONFIRMED');
     }
   }
-  if (receipt) await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
-  else {
+  if (receipt) {
+    await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
+    if (retireNewer) console.log('NEWER_COMPACT_PROGRESS_ALREADY_PROTECTED ' + comparison.members);
+  } else {
     const { CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles } = routes;
     const { remainder } = comparison;
     console.log('COMPACT_PROGRESS_HAS_UNPROVED_ORIGINALS '
@@ -174,30 +179,12 @@ async function compareCompactProgress(env) {
   }
 }
 
-// When the rotation is held, measure the checkpoint from this runner while
-// its exact B/S still exists. This observation cannot authorize a deletion.
-async function compareOwnCompactProgress(env) {
-  requireProof(RUN.test(env.GITHUB_RUN_ID ?? '') && env.GITHUB_RUN_ATTEMPT === '1'
-    && path.isAbsolute(env.GITHUB_WORKSPACE ?? ''));
-  const snapshotKey = ['weather-private-progress-encrypted-v3-Linux-main', env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT].join('-');
-  const view = await readPublishedProgressPreservationInputs({ comparePredecessor: false });
-  let roles;
-  const comparison = await compareAuthenticatedCompactProgress({
-    archiveRoot: env.GITHUB_WORKSPACE, snapshotKey, masterSecret: env.SUPABASE_SERVICE_ROLE_KEY,
-  }, members => view.compareProgressMembers(members, summary => { roles = summary.unprovedRoles; }));
-  requireProof(roles !== undefined);
-  console.log('COMPACT_PROGRESS_SAME_RUN_PROTECTED_COVERAGE ' + JSON.stringify({
-    members: comparison.members, identical: comparison.identical, different: comparison.different,
-    absent: comparison.absent, cipherBytes: comparison.cipherBytes, unprovedRoles: roles,
-  }));
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.argv.length === 3 && process.argv[2] === '--compare-compact-progress') {
       await compareCompactProgress(process.env);
-    } else if (process.argv.length === 3 && process.argv[2] === '--compare-own-compact-progress') {
-      await compareOwnCompactProgress(process.env);
+    } else if (process.argv.length === 3 && process.argv[2] === '--compare-redundant-compact-progress') {
+      await compareCompactProgress(process.env, true);
     } else {
       requireProof(process.argv.length === 2);
       await main(process.env);

@@ -834,9 +834,9 @@ async function runOwnedCipherUpload() {
   }
 }
 
-// Read the one exact older key into a separate, owned directory. The cache
+// Read the exact key into its separate, owned directory. The cache
 // SDK needs the same relative path for the cache version as at SAVE.
-async function readOlderCompactProgress() {
+async function readCompactProgress(allowSameRun) {
   fixedDistributionInputs();
   const env = process.env;
   const repository = 'jakobjorgensen82-commits/RavRadar';
@@ -845,7 +845,8 @@ async function readOlderCompactProgress() {
       || env.GITHUB_WORKFLOW_REF !== repository + '/.github/workflows/run-current-weather-once.yml@refs/heads/main'
       || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
       || env.GITHUB_ACTOR !== 'github-actions[bot]' || env.GITHUB_TRIGGERING_ACTOR !== 'github-actions[bot]'
-      || !/^[1-9][0-9]{0,18}$/.test(env.GITHUB_RUN_ID ?? '') || BigInt(match[1]) >= BigInt(env.GITHUB_RUN_ID)
+      || !/^[1-9][0-9]{0,18}$/.test(env.GITHUB_RUN_ID ?? '') || BigInt(match[1]) > BigInt(env.GITHUB_RUN_ID)
+      || (match[1] === env.GITHUB_RUN_ID && (!allowSameRun || match[2] !== env.GITHUB_RUN_ATTEMPT))
       || env.GITHUB_WORKSPACE !== ROOT || !env.RUNNER_TEMP || !path.isAbsolute(env.RUNNER_TEMP)
       || fs.realpathSync(env.RUNNER_TEMP) !== env.RUNNER_TEMP || !env.GITHUB_OUTPUT
       || (env.INPUT_PATH || '') !== '' || !env.ACTIONS_CACHE_SERVICE_V2) throw refused('WEATHER_CIPHER_READ_SCOPE');
@@ -857,7 +858,10 @@ async function readOlderCompactProgress() {
   const cache = await import('@actions/cache');
   if (typeof cache.isFeatureAvailable !== 'function' || !cache.isFeatureAvailable()
       || typeof cache.restoreCache !== 'function') throw refused('DMI_RAW_SAVE_API_UNAVAILABLE');
-  const scratch = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive');
+  const root = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive');
+  fs.mkdirSync(root, { mode: 0o700, recursive: true });
+  if (fs.realpathSync(root) !== root) throw refused('WEATHER_CIPHER_READ_SCOPE');
+  const scratch = path.join(root, env.INPUT_KEY);
   fs.mkdirSync(scratch, { mode: 0o700 });
   if (fs.realpathSync(scratch) !== scratch) throw refused('WEATHER_CIPHER_READ_SCOPE');
   process.chdir(scratch);
@@ -879,7 +883,8 @@ async function runManagedTerminalCipherUpload() {
 module.exports = { rawInventorySha256, runApiWorker, runOwnedSave, runOwnedDistribution };
 if (require.main === module) {
   cliPhase = 'INPUT';
-  const selectedSave = process.env.INPUT_OPERATION === 'restore-older-encrypted-progress' ? readOlderCompactProgress
+  const selectedSave = process.env.INPUT_OPERATION === 'restore-older-encrypted-progress' ? () => readCompactProgress(false)
+    : process.env.INPUT_OPERATION === 'restore-redundant-encrypted-progress' ? () => readCompactProgress(true)
     : process.env.INPUT_OPERATION === 'upload-encrypted-progress' ? runOwnedCipherUpload
     : !process.env.INPUT_OPERATION || process.env.INPUT_OPERATION === 'save' ? runOwnedSave : null;
   const operation = process.argv.length === 2 ? selectedSave

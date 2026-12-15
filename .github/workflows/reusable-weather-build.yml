@@ -136,7 +136,7 @@ on:
         description: "A same-run DMI RAW coverage receipt was uploaded"
         value: ${{ jobs.build-and-prepare.outputs.raw_saved_coverage_uploaded }}
       compact_retire_proof:
-        description: "Bound exact-state proof for the older compact weather cache"
+        description: "Bound exact-state proof for one redundant compact weather cache"
         value: ${{ jobs.build-and-prepare.outputs.compact_retire_proof }}
       should_deploy:
         description: "Forwarded build-and-prepare should_deploy contract"
@@ -309,7 +309,7 @@ jobs:
       pages_artifact_seal_outcome: ${{ steps.current-grid-edge-route.outputs.required == 'true' && steps.current-grid-pages-artifact-seal.outcome || steps.pages-artifact-seal.outcome }}
       handoff_upload_outcome: ${{ steps.handoff-upload.outcome }}
       raw_saved_coverage_uploaded: ${{ steps.raw-saved-coverage-upload.outcome == 'success' }}
-      compact_retire_proof: ${{ steps.compact-retirement-readback.outputs.compact_retire_proof }}
+      compact_retire_proof: ${{ steps.compact-retirement-readback.outputs.compact_retire_proof || steps.redundant-compact-readback.outputs.compact_retire_proof }}
       checkpoint_disposition: ${{ steps.checkpoint-disposition.outputs.disposition }}
       checkpoint_disposition_sha256: ${{ steps.checkpoint-disposition.outputs.disposition_sha256 }}
       checkpoint_dataset_id: ${{ steps.checkpoint-disposition.outputs.dataset_id }}
@@ -5380,23 +5380,23 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/prove-post-publish-saved-raw.mjs --compare-compact-progress
 
-      - name: Compare this weather checkpoint with its own published private generation
-        id: own-compact-progress-readback
-        if: >-
-          success() && steps.handoff-upload.outcome == 'success' &&
-          steps.compact-retirement-plan.outputs.compact_readback_key != '' &&
-          steps.private-runtime-publish.outcome == 'success' && steps.checkpoint-publish.outcome == 'success' &&
-          steps.component-progress-seal.outcome == 'success' && steps.component-progress-seal.outputs.saved == 'true' &&
-          steps.component-progress-seal.outputs.snapshot_version == '3' &&
-          steps.operational-action.outputs.action == 'integrated' &&
-          steps.dmi-part-continuity-donor.outputs.continuity_schema == '2' &&
-          steps.checkpoint-publish.outputs.raw_s_central_version != '' &&
-          inputs.enforce_raw_cache_rotation == true && inputs.completed_private_runtime != true &&
-          github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-          github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1'
+      - name: Read the newer compact checkpoint if the older copy must stay
+        id: redundant-compact-archive
+        if: ${{ steps.compact-retirement-readback.outcome == 'success' && steps.compact-retirement-readback.outputs.compact_retire_proof == '' && steps.compact-retirement-plan.outputs.newer_compact_readback_key != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/save-owned-dmi-grib
+        with:
+          operation: restore-redundant-encrypted-progress
+          key: ${{ steps.compact-retirement-plan.outputs.newer_compact_readback_key }}
+
+      - name: Prove the newer compact checkpoint is already protected
+        id: redundant-compact-readback
+        if: ${{ steps.redundant-compact-archive.outcome == 'success' && steps.redundant-compact-archive.outputs.compact_readback == 'true' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
+          RAVRADAR_COMPACT_READBACK_PLAN: ${{ steps.compact-retirement-plan.outputs.compact_readback_plan }}
           RAW_POWERED_BY_ORDINARY_PUBLICATION: 'true'
           RAW_PUBLISHED_S_VERSION: ${{ steps.checkpoint-publish.outputs.raw_s_central_version }}
           RAW_PUBLISHED_S_GENERATION_SHA256: ${{ steps.checkpoint-publish.outputs.raw_s_generation_sha256 }}
@@ -5404,4 +5404,4 @@ jobs:
           RAW_PRIOR_CONTINUITY_SCHEMA: ${{ steps.dmi-part-continuity-donor.outputs.continuity_schema }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: node scripts/prove-post-publish-saved-raw.mjs --compare-own-compact-progress
+        run: node scripts/prove-post-publish-saved-raw.mjs --compare-redundant-compact-progress

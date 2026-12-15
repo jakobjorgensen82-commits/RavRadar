@@ -8,6 +8,12 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 15. december — en ledig plads til fejlgemning
+
+Efter #525 var begge pladser til krypterede mellemcheckpoint fyldt. Sammenligningen af #506 fandt 54 filer, som ikke var verificeret i det aktuelle eller foregående beskyttede vejrgrundlag. Den almindelige #525-kopis 7.877 filer lå allerede byteidentisk i den beskyttede vejrpakke. Hidtil kunne oprydningen kun fjerne den ældre kopi.
+
+Når den ældre kopi er læst, men skal bevares, kan kandidaten genlæse den nyere normale kopi. Den kræver fuld identitet med de beskyttede filer og bruger den samme normale terminale oprydning efter kontrolleret offentlig udgivelse. Begge lageridentiteter, ejerskab og fravær af aktive læsere kontrolleres før sletning. Loftet på to kopier og den samlede lagerreserve består. Faktisk genlæsning og oprydning afventer en ordinær kørsel. [Sammenligningen i #525](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49383729841/job/151989977537#step:249:1)
+
 ## 14. december — kortets første start og genindlæsning
 
 Kandidaten giver det indledende appkald den allerede startede, friske manifestlæsning. Den bevarer den eksisterende rækkefølge fra manifestvalidering til store prognosefiler. Zoneregistret med datasæt og SHA kan ved genindlæsning genbruges fra browsercachen uden en ekstra workerkopi. Kold og varm offentlig effekt afventer levering. [Opstartsbeslutningen](../10_DECISIONS/DEC-0099-FIRST-INSTALL-AND-MOBILE-STARTUP.md)

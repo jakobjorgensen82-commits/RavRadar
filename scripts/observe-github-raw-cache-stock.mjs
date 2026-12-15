@@ -93,8 +93,19 @@ async function main(env, mode) {
       && BigInt(plan.older.key.split('-').at(-2)) < BigInt(runId)
       && await proveCompactProgressProducer(plan.older, getJson)) {
       const profile = compactProgressArchiveForCopy(plan.older);
+      let newerKey = '';
+      try {
+        if (compactProgressArchiveForCopy(plan.keeper) === null
+          && BigInt(plan.keeper.key.split('-').at(-2)) <= BigInt(runId)
+          && await proveCompactProgressProducer(plan.keeper, getJson, { ordinaryOnly: true })) {
+          newerKey = plan.keeper.key;
+        }
+      } catch {
+        console.log('NEWER_COMPACT_PROGRESS_PRODUCER_UNAVAILABLE');
+      }
       await appendFile(env.GITHUB_OUTPUT, 'compact_readback_key=' + plan.older.key + '\n'
         + 'compact_readback_plan=' + JSON.stringify(plan) + '\n'
+        + (newerKey ? 'newer_compact_readback_key=' + newerKey + '\n' : '')
         + (profile && profile !== LEGACY_COMPACT_PROGRESS_ARCHIVE
           ? 'compact_archive_key=' + profile.snapshotKey + '\n' : ''));
     }
