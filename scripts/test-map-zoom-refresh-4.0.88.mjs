@@ -18,8 +18,8 @@ assert.notEqual(translatedSource,source,'Den afgrænsede i18n-testadapter skal m
 // production dependency to its real file; do not mock the mask or map factory.
 const maskModuleUrl=new URL('../js/map/current-arrow-land-mask.js',import.meta.url).href;
 const factorySource=translatedSource.replace(
-  /^import \{ loadCurrentArrowLandMask \} from "\.\/current-arrow-land-mask\.js\?v=[^"\n]+";\r?\n/m,
-  `import { loadCurrentArrowLandMask } from ${JSON.stringify(maskModuleUrl)};\n`
+  /^(import \{ [^{}\n]+ \} from )"\.\/current-arrow-land-mask\.js\?v=[^"\n]+";\r?\n/m,
+  (_match, imports) => `${imports}${JSON.stringify(maskModuleUrl)};\n`
 );
 assert.notEqual(factorySource,translatedSource,'Den faktiske maskemoduls import skal opløses, ikke erstattes.');
 const savedGlobals=new Map(['L','localStorage','ResizeObserver','requestAnimationFrame','cancelAnimationFrame']

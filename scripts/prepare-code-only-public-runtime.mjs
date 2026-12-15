@@ -530,6 +530,9 @@ export async function prepareCodeOnlyPublicRuntime({
     const { appendPublicMapHours } = await import('./lib/public-map-hour-projection.mjs');
     await appendPublicMapHours({
       manifestPath: path.join(repository, 'data/live/manifest.json'), manifest: generated.manifest,
+      // Repacking may change physical transport only. Reproduce a present
+      // classification from exact inputs, and keep an older manifest absent.
+      emitCurrentArrowCoast: !repackPublicTransport || manifest.detailDelivery?.currentArrowCoast !== undefined,
       zoneRegistryPath: path.join(repository, 'data/zones.geojson'), encodeColdHours, publicationGzipMtime,
     });
   }

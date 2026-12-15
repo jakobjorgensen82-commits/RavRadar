@@ -44,6 +44,12 @@ geometri og land-/vandpunkter ændres ikke.
 
 ## Kontrol og grænser
 
+### Kystkontrol i det offentlige manifest – 15. december 2026
+
+Udgivelsen kan lægge land-, vand- og ukendtklassifikation for allerede offentliggjorte pilepunkter i det normale prognosemanifest. Den bruger den samme statiske maskes låste bytes, de præcise koordinater fra korttimerne og de faktiske pilepunkter for hovedzonerne ved referencetimen. Den almindelige pakkekontrol sammenholder projektionen med de offentliggjorte pilepunkter og masken i pakken. Kortet bruger en fuld maskelæsning ved ældre prognoser, ubrugelig klassifikation eller et punkt uden dækning.
+
+I lokal Chrome-genafspilning af den samme offentliggjorte prognose viste begge klienter 24 vindpile og 23 strømpile med identisk placering. Den nye klient læste den store kystfil nul gange med den nye klassifikation og én gang med et gammelt manifest. Offentlig udgivelse og tidsmåling afventer. Den særskilte numeriske diagnose fortsætter.
+
 ### Fast rapportstørrelse for originaldiagnosen – 9. oktober 2026
 
 Det tredje særskilt godkendte forsøg er gennemført efter bestået præcis kildekontrol, 20 native måltests og sikker integration. Begge faste originalfiler blev gennemgået, men diagnosens rapport overskred sin egen grænse på 64 KiB. Rapporten blev derfor ikke publiceret. Dette er en fejl i diagnoseværktøjets rapportering, ikke dokumentation for ugyldige DMI-data. Alle tre tidligere engangstilladelser er forbrugt; numerisk strømgeografi, strømhukommelse og score er fortsat uafklaret.

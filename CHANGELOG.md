@@ -1,3 +1,7 @@
+## 15. december — mindre data til de første strømpile
+
+Prognoseudgivelsen kan medtage kystkontrollen for de præcise strømpunkter i det manifest, kortet allerede henter. Det sparer browseren en separat kystfil, når alle de viste punkter er dækket. Ved ældre prognoser eller manglende punkter bruger kortet den almindelige kystfil.
+
 ## 15. december — hent kortets registre tidligere
 
 Forsiden starter zoneregistret og kystdelspakken, så snart det aktuelle prognosemanifest er kontrolleret. Kortet genbruger den samme læsning og kontrollerer fortsat indholdet mod manifestet. Når en senere prognose peger på præcis samme register, kan browseren genbruge de samme bytes. Hvis første læsning fejler, genlæses den samme adresse én gang med samme kontrol af størrelse og SHA-256.

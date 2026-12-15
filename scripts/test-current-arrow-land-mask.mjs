@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {createHash,webcrypto} from 'node:crypto';
 import vm from 'node:vm';
-import {createCurrentArrowLandMask,readCurrentArrowLandMaskResponse,CURRENT_ARROW_LAND_MASK_SHA256} from '../js/map/current-arrow-land-mask.js';
+import {createCurrentArrowLandMask,readCurrentArrowCoastLookup,readCurrentArrowLandMaskResponse,CURRENT_ARROW_LAND_MASK_SHA256} from '../js/map/current-arrow-land-mask.js';
 import {buildFlowArrowCandidates,installFlowArrows} from '../js/map/map-view.js';
 import {createMapForecastController,mapCoastalPartsForDisplay} from '../js/services/map-forecast-view.js';
 import {polygonRecord,extractPolygons,packRing} from './build-current-arrow-land-mask.mjs';
@@ -145,6 +145,43 @@ const makeMap=()=>({
 try {
   let currentPoint=[10.2918063,56.875];
   const condition=()=>({currentSource:'dmi-cache',flowPoints:{current:currentPoint,wind:currentPoint,sources:{current:'dmi-marine-grid'}},current:{currentDirectionDeg:177,windDirectionDeg:270}});
+  const coastEvidence = {
+    maskSha256: CURRENT_ARROW_LAND_MASK_SHA256,
+    points: [[10.2918063, 56.875, 'water'], [10.236022, 56.9915695, 'land'], [9, 56, 'unknown']],
+  };
+  const projectedLookup = readCurrentArrowCoastLookup(coastEvidence);
+  assert.equal(projectedLookup.classifyPoint([10.2918063, 56.875]), 'water');
+  assert.equal(projectedLookup.classifyPoint([10.29180630001, 56.875]), undefined);
+  assert.equal(projectedLookup.classifyPoint([9, 56]), 'unknown');
+  assert.equal(readCurrentArrowCoastLookup({ ...coastEvidence, maskSha256: '0'.repeat(64) }), null);
+  assert.equal(readCurrentArrowCoastLookup({ ...coastEvidence, points: [[17, 55, 'water']] }), null);
+  assert.equal(readCurrentArrowCoastLookup({ ...coastEvidence, points: [...coastEvidence.points, coastEvidence.points[0]] }), null);
+  assert.equal(readCurrentArrowCoastLookup({ ...coastEvidence, points: Array(4097).fill(null) }), null);
+  const noVisibleArrows = installFlowArrows(makeMap(), features, () => ({
+    current: { currentDirectionDeg: 90 },
+    flowPoints: { current: [10.236022, 56.9915695], sources: { current: 'dmi-marine-grid' } },
+  }), () => null, { currentArrowCoastForMap: () => coastEvidence });
+  assert.equal(await noVisibleArrows.ready, true);
+  assert.deepEqual(noVisibleArrows.counts(), { wind: 0, current: 0 });
+  assert.equal(fetchCount, 0, 'An exact coastline check can validly yield no visible arrows');
+  noVisibleArrows.destroy();
+  const projected = installFlowArrows(makeMap(), features, condition, () => null,
+    { currentArrowCoastForMap: () => coastEvidence });
+  assert.equal(await projected.ready, true);
+  assert.deepEqual(projected.counts(), { wind: 1, current: 1 });
+  currentPoint = [10.236022, 56.9915695];
+  projected.refresh();
+  assert.deepEqual(projected.counts(), { wind: 1, current: 0 });
+  currentPoint = [9, 56];
+  projected.refresh();
+  assert.deepEqual(projected.counts(), { wind: 1, current: 0 });
+  assert.equal(fetchCount, 0, 'Complete display classification needs no full coastline request');
+  currentPoint = [10.29180630001, 56.875];
+  projected.refresh();
+  assert.deepEqual(projected.counts(), { wind: 1, current: 0 });
+  assert.equal(fetchCount, 1, 'An exact point missing after a change uses the normal full coastline fallback');
+  projected.destroy();
+  currentPoint = [10.2918063, 56.875];
   const liveMap=makeMap(),discardedMap=makeMap();
   const live=installFlowArrows(liveMap,features,condition);
   const discarded=installFlowArrows(discardedMap,features,condition);

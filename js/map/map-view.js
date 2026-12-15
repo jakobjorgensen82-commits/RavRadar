@@ -1,5 +1,5 @@
 import { t } from "../i18n.js?v=4.0.606";
-import { loadCurrentArrowLandMask } from "./current-arrow-land-mask.js?v=4.0.606&arrow-boundary=20261215";
+import { loadCurrentArrowLandMask, readCurrentArrowCoastLookup } from "./current-arrow-land-mask.js?v=4.0.606&arrow-boundary=20261215-coast";
 
 const palette = { good: "#168653", fair: "#e6a700", weak: "#d9822b", poor: "#d34a3a", unavailable: "#30383c" };
 
@@ -476,7 +476,8 @@ function canPlaceAt(map, latLng, occupied, minDistance) {
   return true;
 }
 
-export function installFlowArrows(map, featureCollection, conditionForZone, coastalPartsForMap = () => null, { landMask: initialLandMask = null, forecastForMap = () => null } = {}) {
+export function installFlowArrows(map, featureCollection, conditionForZone, coastalPartsForMap = () => null,
+  { landMask: initialLandMask = null, forecastForMap = () => null, currentArrowCoastForMap = () => null } = {}) {
   if (!map.getPane("flowArrowsPane")) {
     const pane = map.createPane("flowArrowsPane");
     pane.style.zIndex = "440";
@@ -487,9 +488,27 @@ export function installFlowArrows(map, featureCollection, conditionForZone, coas
   const layer = L.layerGroup([], { pane:"flowArrowsPane" });
 
   let landMask = initialLandMask;
+  let lastEvidence;
+  let lookup;
+  let awaitingMask = !landMask;
+  let maskAttempt;
+  let maskUnavailable = false;
   let destroyed = false;
   let counts = { wind:0, current:0 };
   const render = () => {
+    const evidence = currentArrowCoastForMap();
+    if (evidence !== lastEvidence) {
+      lastEvidence = evidence;
+      lookup = readCurrentArrowCoastLookup(evidence);
+    }
+    awaitingMask = !landMask && !lookup;
+    const mask = landMask ?? (lookup && {
+      classifyPoint(point) {
+        const location = lookup.classifyPoint(point);
+        if (location === undefined) awaitingMask = true;
+        return location;
+      },
+    });
     counts = { wind:0, current:0 };
     const wasVisible = map.hasLayer(layer);
     if (wasVisible) map.removeLayer(layer);
@@ -499,7 +518,7 @@ export function installFlowArrows(map, featureCollection, conditionForZone, coas
     const minDistance = minArrowSeparationPx(zoom);
     const occupied = { current: [], wind: [] };
 
-    const candidates = buildFlowArrowCandidates(featureCollection, conditionForZone, coastalPartsForMap?.(), zoom, landMask, forecastForMap());
+    const candidates = buildFlowArrowCandidates(featureCollection, conditionForZone, coastalPartsForMap?.(), zoom, mask, forecastForMap());
     for (const candidate of candidates) {
       try {
         const position = latLngFromPoint(candidate.point);
@@ -525,24 +544,30 @@ export function installFlowArrows(map, featureCollection, conditionForZone, coas
     }
     layer.addTo(map);
     layer.ravFlowCounts = { ...counts };
+    layer.ravCurrentMaskStatus = awaitingMask ? (maskUnavailable ? 'unavailable' : 'loading') : 'ready';
     return layer.ravFlowCounts;
   };
 
-  map.on("zoomend moveend resize", render);
-  render();
-  layer.ravCurrentMaskStatus = landMask ? 'ready' : 'loading';
-  const ready = landMask ? Promise.resolve(true) : loadCurrentArrowLandMask().then(mask => {
-    if (destroyed) return false;
-    landMask = mask;
-    layer.ravCurrentMaskStatus = 'ready';
-    render();
-    return true;
-  }).catch(() => {
-    if (!destroyed) layer.ravCurrentMaskStatus = 'unavailable';
-    // Missing map evidence must not become a current arrow. Wind, weather,
-    // scores and the map stay usable; no supplier data are changed or removed.
-    return false;
-  });
-  return { layer, ready, refresh:render, counts:()=>({ ...(layer.ravFlowCounts||counts) }),
-    destroy:()=>{destroyed=true;map.off('zoomend moveend resize',render);map.removeLayer(layer);layer.clearLayers();} };
+  function refresh() {
+    const rendered = render();
+    if (awaitingMask && !maskAttempt) {
+      maskAttempt = loadCurrentArrowLandMask().then(mask => {
+        if (destroyed) return false;
+        landMask = mask;
+        render();
+        return true;
+      }).catch(() => {
+        maskUnavailable = true;
+        if (!destroyed && awaitingMask) layer.ravCurrentMaskStatus = 'unavailable';
+        return false;
+      });
+    }
+    return rendered;
+  }
+
+  map.on("zoomend moveend resize", refresh);
+  refresh();
+  const ready = awaitingMask ? maskAttempt : Promise.resolve(true);
+  return { layer, ready, refresh, counts:()=>({ ...(layer.ravFlowCounts||counts) }),
+    destroy:()=>{destroyed=true;map.off('zoomend moveend resize',refresh);map.removeLayer(layer);layer.clearLayers();} };
 }
