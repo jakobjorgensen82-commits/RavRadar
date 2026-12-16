@@ -3,7 +3,6 @@ import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-productio
 import { sharedWeatherEpochPartPath } from '../weather-state-epoch.mjs';
 import { createOperationalEvidenceR2Slots, hasR2MissingObjectCode,
   PRIVATE_WEATHER_PUBLICATION_POLICY, PRIVATE_WEATHER_UPLOAD_RESERVATION_BYTES } from './operational-evidence-r2-slots.mjs';
-import { COMPACT_PROGRESS_ARCHIVES } from './legacy-compact-weather-progress.mjs';
 import { createR2PrivateReadDenialStorage } from './r2-private-read-denial-storage.mjs';
 import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs';
 
@@ -11,10 +10,7 @@ const policy = PROTECTED_PRIVATE_RUNTIME_POLICY;
 const root = '/' + policy.bucketId;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const refuse = code => { throw new Error('HISTORICAL_EPOCH_KEEPER_' + code); };
-const reservations = new Set([
-  root + '/operational-evidence/weather-archive-upload/v1.json',
-  ...COMPACT_PROGRESS_ARCHIVES.map(({ prefix }) => root + '/' + prefix + '/catalog.json'),
-]);
+const activeUploadReservation = root + '/operational-evidence/weather-archive-upload/v1.json';
 
 export const HISTORICAL_EPOCH_KEEPER_SLOTS = Object.freeze(['smallest', 'largest-1', 'largest-2', 'largest-3']);
 
@@ -79,7 +75,7 @@ export async function storeOneHistoricalEpochKeeper({ archives, keeperSlot = 'sm
           const fields = [...target.searchParams.keys()].sort().join(',');
           if (!signed || target.searchParams.get('list-type') !== '2' || target.searchParams.get('max-keys') !== '1000'
             || !['list-type,max-keys', 'continuation-token,list-type,max-keys'].includes(fields)) refuse('SCOPE');
-        } else if (target.search || (!scopedObjects.has(target.pathname) && !(signed && reservations.has(target.pathname)))
+        } else if (target.search || (!scopedObjects.has(target.pathname) && !(signed && target.pathname === activeUploadReservation))
           || (!signed && headers.get('range') !== 'bytes=0-0')) refuse('SCOPE');
       } else refuse('SCOPE');
     }
@@ -106,7 +102,7 @@ export async function storeOneHistoricalEpochKeeper({ archives, keeperSlot = 'sm
   }
   const body = await verify(primary.path);
   await verify(alternate.path);
-  // Reuse live journal and compact reservations. Retain the normal next
+  // Reuse the live archive upload journal. Retain the normal next
   // archive and the same part/catalog margin as compact preservation.
   const budget = createOperationalEvidenceR2Slots(options);
   const outstanding = await budget.archiveUploadReservationBytes();

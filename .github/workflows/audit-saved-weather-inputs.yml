@@ -117,8 +117,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  retire-historical-compact-progress:
+    if: inputs.confirmation == 'RETIRE-HISTORICAL-COMPACT-428-429-462'
+    name: Remove the three retired weather archives from R2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Require this repository and the current main checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN_HEAD: ${{ inputs.expected_main_head }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = jakobjorgensen82-commits/RavRadar
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_SHA" = "$EXPECTED_MAIN_HEAD"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Verify the exact retired objects, remove them and verify absence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { retireLegacyCompactProgressArchives } from './scripts/lib/operational-evidence-r2-slots.mjs';
+
+          const result = await retireLegacyCompactProgressArchives({
+            requireCurrentMain() {
+              const { GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+              const current = execFileSync('gh', ['api', `repos/${GITHUB_REPOSITORY}/git/ref/heads/main`,
+                '--jq', '.object.sha'], { encoding: 'utf8' }).trim();
+              if (current !== GITHUB_SHA) throw new Error('RETIRED_COMPACT_PROGRESS_MAIN_CHANGED');
+            },
+          });
+          console.log(JSON.stringify(result));
+          JS
+
   audit:
-    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL') == false && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true)) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP'
+    if: startsWith(inputs.confirmation, 'AUDIT-ACCEPTED-DMI-CURRENT-ORIGINAL') == false && inputs.confirmation != 'READ-B358-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B361-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B363-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B365-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B368-WATERLEVEL-TREND-ONLY' && inputs.confirmation != 'READ-B374-ROMO-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B411-DOKKEDAL-WATER-SOURCE-SUPPORT' && inputs.confirmation != 'READ-B412-SST-SOURCE-CATEGORIES' && inputs.water_level_basis_272_only != true && (inputs.wam_raw_manifest_245_only == true || (inputs.component_summary_only != true && inputs.water_level_voersaa_trace_20261101 != true)) && inputs.confirmation != 'READ-COMPACT-429-ARCHIVE-428-OVERLAP' && inputs.confirmation != 'RETIRE-HISTORICAL-COMPACT-428-429-462'
     name: Authenticate existing packages and report only bounded aggregates
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.include_current_window_diagnostic && 75 || 30 }}

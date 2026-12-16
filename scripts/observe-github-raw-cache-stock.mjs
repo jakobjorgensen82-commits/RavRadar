@@ -6,7 +6,7 @@ import {
   planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock,
 } from './lib/github-actions-cache-stock.mjs';
 import { proveCompactProgressProducer } from './lib/verified-compact-progress-rotation.mjs';
-import { compactProgressArchiveForCopy, LEGACY_COMPACT_PROGRESS_ARCHIVE } from './lib/legacy-compact-weather-progress.mjs';
+import { compactProgressArchiveForCopy } from './lib/legacy-compact-weather-progress.mjs';
 
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const WORKFLOW = REPOSITORY + '/.github/workflows/run-current-weather-once.yml@refs/heads/main';
@@ -92,7 +92,6 @@ async function main(env, mode) {
     if (plan.status === 'READ_EXACT' && /^\d+$/.test(runId)
       && BigInt(plan.older.key.split('-').at(-2)) < BigInt(runId)
       && await proveCompactProgressProducer(plan.older, getJson)) {
-      const profile = compactProgressArchiveForCopy(plan.older);
       let newerKey = '';
       try {
         if (compactProgressArchiveForCopy(plan.keeper) === null
@@ -105,9 +104,7 @@ async function main(env, mode) {
       }
       await appendFile(env.GITHUB_OUTPUT, 'compact_readback_key=' + plan.older.key + '\n'
         + 'compact_readback_plan=' + JSON.stringify(plan) + '\n'
-        + (newerKey ? 'newer_compact_readback_key=' + newerKey + '\n' : '')
-        + (profile && profile !== LEGACY_COMPACT_PROGRESS_ARCHIVE
-          ? 'compact_archive_key=' + profile.snapshotKey + '\n' : ''));
+        + (newerKey ? 'newer_compact_readback_key=' + newerKey + '\n' : ''));
     }
   } else if (admitProgress) {
     terminalSignal?.throwIfAborted();

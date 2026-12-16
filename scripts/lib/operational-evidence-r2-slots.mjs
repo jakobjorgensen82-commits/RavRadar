@@ -1,11 +1,12 @@
 // Six operational-evidence slots and one weather archive reservation record.
-// The conditional transports have fixed keys and expose no delete or mutation retry.
+// The conditional transports have fixed keys and use no mutation retries.
 import crypto from 'node:crypto';
 import { createR2PrivateRuntimeStorage } from './r2-private-runtime-storage.mjs';
 import { classifyR2AnonymousReadDenial } from './r2-private-read-denial-storage.mjs';
 import { PROTECTED_PRIVATE_RUNTIME_POLICY } from '../protected-private-production-runtime.mjs';
 import { RETIREMENT_MARKER_BYTES } from './private-weather-runtime-retirement.mjs';
-import { COMPACT_PROGRESS_ARCHIVES, LEGACY_COMPACT_PROGRESS_ARCHIVE, legacyCompactProgressReservedBytes } from './legacy-compact-weather-progress.mjs';
+import { COMPACT_PROGRESS_ARCHIVES, LEGACY_COMPACT_PROGRESS_ARCHIVE, legacyCompactProgressReservedBytes,
+  planRetiredCompactProgressParts } from './legacy-compact-weather-progress.mjs';
 
 export const OPERATIONAL_EVIDENCE_SLOT_LIMIT = 6;
 export const OPERATIONAL_EVIDENCE_SLOT_BYTES = 10 * 1024 * 1024 + 16 * 1024;
@@ -108,7 +109,13 @@ function fixedR2ConditionalObject({
     if (![200, 201, 204].includes(response.status)) throw new Error(response.status === 412
       ? 'OPERATIONAL_SLOT_CAS_LOST' : 'OPERATIONAL_SLOT_WRITE_UNKNOWN');
   }
-  return { read, compareAndSwap };
+  async function removeRetiredObject(object) {
+    const response = await request('DELETE', object);
+    await response.body?.cancel?.();
+    if (response.status !== 204 || await read(object) !== null) throw new Error('RETIRED_COMPACT_PROGRESS_DELETE_UNVERIFIED');
+  }
+
+  return { read, compareAndSwap, removeRetiredObject };
 }
 
 // DEC-0255: internal, weather-only transport budget. No environment/CLI override.
@@ -213,7 +220,7 @@ export function createPrivateWeatherUploadReservationR2({
   return { read: () => record.read(), compareAndSwap: (bytes, etag) => record.compareAndSwap(undefined, bytes, etag) };
 }
 
-export function createLegacyCompactProgressR2({
+function legacyCompactProgressR2({
   accountId = process.env.RAVRADAR_R2_ACCOUNT_ID,
   accessKeyId = process.env.RAVRADAR_R2_ACCESS_KEY_ID,
   secretAccessKey = process.env.RAVRADAR_R2_SECRET_ACCESS_KEY,
@@ -238,8 +245,10 @@ export function createLegacyCompactProgressR2({
   const parts = fixedR2ConditionalObject({ ...options, objectPath: partPath, maximumBytes });
   return {
     readCatalog: () => catalog.read(),
+    removeCatalog: () => catalog.removeRetiredObject(undefined),
     writeCatalog: (bytes, etag) => catalog.compareAndSwap(undefined, bytes, etag),
     readPart: index => parts.read(index),
+    removePart: index => parts.removeRetiredObject(index),
     createPart: (index, bytes) => parts.compareAndSwap(index, bytes, null),
     async anonymousPartDenied(index) {
       const response = await scopedFetch(`https://${accountId}.eu.r2.cloudflarestorage.com${partPath(index)}`,
@@ -252,6 +261,39 @@ export function createLegacyCompactProgressR2({
     },
     bucketUsage: normal.bucketUsage,
   };
+}
+
+export function createLegacyCompactProgressR2(options, profile) {
+  const { readCatalog, writeCatalog, readPart, createPart, anonymousPartDenied, bucketUsage } =
+    legacyCompactProgressR2(options, profile);
+  return { readCatalog, writeCatalog, readPart, createPart, anonymousPartDenied, bucketUsage };
+}
+
+export async function retireLegacyCompactProgressArchives({ requireCurrentMain, ...options }) {
+  const plans = [];
+  for (const profile of COMPACT_PROGRESS_ARCHIVES) {
+    const archive = legacyCompactProgressR2(options, profile);
+    plans.push({ archive, ...await planRetiredCompactProgressParts(archive, profile) });
+  }
+  await requireCurrentMain();
+
+  let removedArchives = 0;
+  let removedObjects = 0;
+  let removedBytes = 0;
+  for (const { archive, parts, catalogBytes } of plans) {
+    for (const { index, bytes } of parts) {
+      await archive.removePart(index);
+      removedObjects += 1;
+      removedBytes += bytes;
+    }
+    if (catalogBytes > 0) {
+      await archive.removeCatalog();
+      removedArchives += 1;
+      removedObjects += 1;
+      removedBytes += catalogBytes;
+    }
+  }
+  return { removedArchives, removedObjects, removedBytes };
 }
 
 // A typed, signed NoSuchKey means no upload has been admitted for that slot.
@@ -292,8 +334,7 @@ export function createOperationalEvidenceR2Slots({
   const reservation = createPrivateWeatherUploadReservationR2({ accountId, accessKeyId, secretAccessKey, fetchImpl, now });
   return Object.freeze({ read, compareAndSwap: transport.compareAndSwap, ensurePrivateBucket: normal.ensurePrivateBucket,
     bucketUsage: normal.bucketUsage,
-    archiveUploadReservationBytes: async () => await readPrivateWeatherArchiveUploadReservationBytes(reservation)
-      + await readCompactProgressArchiveReservationBytes({ accountId, accessKeyId, secretAccessKey, fetchImpl, now }),
+    archiveUploadReservationBytes: () => readPrivateWeatherArchiveUploadReservationBytes(reservation),
     // Preserve the normal next-generation admission, including its marker.
     maximumBucketBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes - PRIVATE_WEATHER_PUBLICATION_POLICY.reserveBytes
       - PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes - RETIREMENT_MARKER_BYTES

@@ -45,27 +45,16 @@ test('a prepared coastal point requires central approval before durable publicat
   assert.ok(actualNormalWorkflow.indexOf(activation) < actualNormalWorkflow.indexOf(pages));
 });
 
-test('fixed archive retention reads only management metadata and gates the exact archive proof', () => {
-  const retention = step(actualNormalWorkflow, 'Check R2 expiry rules for the exact older weather checkpoint');
-  const readback = step(actualNormalWorkflow, 'Confirm every older compact original in the protected checkpoint');
+test('ordinary compact retirement reads the existing cache and compares protected bytes without R2 archive access', () => {
   const restore = step(actualNormalWorkflow, 'Read only the older compact weather checkpoint in scratch');
-  assert.match(retention, /outputs\.compact_archive_key != ''.*outputs\.compact_readback == 'true'/);
-  assert.match(actualNormalWorkflow, /^      CLOUDFLARE_API_TOKEN:\n        required: false$/m);
-  const ordinary = read('.github/workflows/run-current-weather-once.yml');
-  const buildCall = ordinary.split(/\n(?=  [a-z][\w-]*:\n)/)
-    .find(job => job.includes('uses: ./.github/workflows/reusable-weather-build.yml'));
-  assert.ok(buildCall);
-  const rotationGate = buildCall.match(/^      enforce_raw_cache_rotation: \$\{\{ (.+) \}\}$/m);
-  assert.ok(rotationGate);
-  assert.ok(buildCall.includes('      CLOUDFLARE_API_TOKEN: ' +
-    '${{ ' + rotationGate[1] + " && secrets.CLOUDFLARE_API_TOKEN || '' }}"));
-  assert.doesNotMatch(orchestrator, /CLOUDFLARE_API_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
-  assert.match(retention, /CLOUDFLARE_API_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
-  assert.doesNotMatch(retention, /GITHUB_TOKEN|SERVICE_ROLE|RAVRADAR_R2_ACCESS_KEY_ID|RAVRADAR_R2_SECRET_ACCESS_KEY/);
-  assert.doesNotMatch(readback, /CLOUDFLARE_API_TOKEN/);
-  assert.match(readback, /RAVRADAR_COMPACT_ARCHIVE_PROVEN_KEY:.*compact-archive-retention\.outcome == 'success'.*outputs\.proven_key/);
-  assert.ok(actualNormalWorkflow.indexOf(restore) < actualNormalWorkflow.indexOf(retention));
-  assert.ok(actualNormalWorkflow.indexOf(retention) < actualNormalWorkflow.indexOf(readback));
+  const readback = step(actualNormalWorkflow, 'Confirm every older compact original in the protected checkpoint');
+  assert.match(restore, /operation: restore-older-encrypted-progress/);
+  assert.match(readback, /compact-retirement-archive\.outputs\.compact_readback == 'true'/);
+  assert.match(readback, /--compare-compact-progress/);
+  assert.doesNotMatch(readback, /CLOUDFLARE_API_TOKEN|RAVRADAR_R2_|COMPACT_ARCHIVE_PROVEN_KEY/);
+  assert.doesNotMatch(actualNormalWorkflow, /compact-archive-retention|CLOUDFLARE_API_TOKEN/);
+  assert.doesNotMatch(normal, /CLOUDFLARE_API_TOKEN/);
+  assert.ok(actualNormalWorkflow.indexOf(restore) < actualNormalWorkflow.indexOf(readback));
 });
 
 test('newer compact retirement uses the existing receipt after the older proof yields no deletion', () => {

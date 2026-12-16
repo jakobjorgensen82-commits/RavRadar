@@ -1209,13 +1209,10 @@ function slotTransportFixture({operationMs=10_000,primaryMap=new Map(),initialRo
     }
     if (method === 'GET' && [COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE]
       .some(({ prefix }) => u.pathname === '/' + bucket + '/' + prefix + '/catalog.json')) {
-      assert.equal(options.cache,'no-store');
-      return new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
+      assert.fail('The operational replica must not read the retired compact archives');
     }
     if(u.pathname==='/'+bucket+'/'+compactCatalogKey&&method==='GET'){
-      assert.equal(options.cache,'no-store');
-      return compactCatalog ? new Response(compactCatalog,{headers:{etag:etag(compactCatalog)}})
-        : new Response('<Error><Code>NoSuchKey</Code></Error>',{status:404,headers:{'content-type':'application/xml'}});
+      assert.fail('The operational replica must not read the retired compact catalogue');
     }
     if(u.pathname==='/'+bucket&&method==='HEAD')return new Response(null,{status:200});
     if(u.pathname==='/'+bucket&&method==='GET'&&u.searchParams.get('list-type')==='2'){
@@ -1628,7 +1625,7 @@ test('operational replica reserves the exact ordinary next-archive admission thr
       originalBaselineBundle:'c'.repeat(64),members:1,cipherBytes:compactCipher.length,cipherSha256:compactSha256,
       parts:[{bytes:compactCipher.length,sha256:compactSha256}],confirmedParts:0,sealed:false,
     }));
-    const compactBudget=threshold-reserve-compactCatalog.length-compactCipher.length;
+    const compactBudget=threshold-reserve-compactCatalog.length;
     const compactAt=slotTransportFixture({compactCatalog});
     compactAt.setForeignBytes(compactBudget-exactWireBytes);
     const exactWithCompact=await slotPublication(work,compactAt,9001);
@@ -1642,7 +1639,7 @@ test('operational replica reserves the exact ordinary next-archive admission thr
     assert(compactOver.primary.has(heldForCompact.built.descriptor.objectPath));
     assert.equal(compactOver.row().payload.current.deploymentId,'pages-9001-1');
     assert.equal(compactOver.events.filter(event=>event==='r2-PUT').length,0,
-      'One byte over the budget including the pending compact part prevents any replica PUT.');
+      'One byte over the budget including the physical catalogue prevents any replica PUT.');
     const unclear=slotTransportFixture();
     unclear.setArchiveReservation(Buffer.from('[]'));
     const heldForUnknown=await slotPublication(work,unclear,9001);
