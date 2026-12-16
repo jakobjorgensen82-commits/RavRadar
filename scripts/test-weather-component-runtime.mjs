@@ -14,7 +14,7 @@ import { safeWeatherComponentSummary } from './lib/weather-component-safe-summar
 import { recordSelectedWeatherComponents, snapshotWeatherComponentSelectionHistory }
   from './lib/weather-component-selection-history.mjs';
 import { loadCopernicusComponentAuthority } from './lib/copernicus-component-index.mjs';
-import { runCopernicusComponentRuntime } from './lib/copernicus-component-runtime.mjs';
+import { copernicusKollundTemperatureGapTrace, runCopernicusComponentRuntime } from './lib/copernicus-component-runtime.mjs';
 import { runOpenMeteoPartRuntime } from './lib/open-meteo-part-runtime.mjs';
 
 const reference = '2026-09-19T00:00:00.000Z';
@@ -754,4 +754,38 @@ test('PART settlement: actual prepare propagates rejected cancellation without o
   assert.equal(child.error, undefined);
   assert.equal(child.status, 0, child.stderr);
   assert.equal(child.stdout, '');
+});
+
+test('Kollund trace separates a real Copernicus stop from unobserved work and excludes the outer four hours', () => {
+  const partId = 'dk-b12-05-national-part-03';
+  const need = (offset, purpose = 'GAP') => ({ partId, component: 'waterTemperature', validTime: at(offset), purpose });
+  const result = {
+    attempts: [
+      { partId, contractKey: 'nws-temperature', status: 'RETRYABLE_ERROR', reason: 'CP_COMPONENT_STATIC_CELL_INELIGIBLE' },
+      { partId, contractKey: 'baltic-temperature-202611', status: 'PARSED', positiveCount: 2, missingCount: 1,
+        requestSha256: sha('f') },
+      { partId, contractKey: 'baltic-temperature', status: 'RETRYABLE_ERROR', reason: 'do not emit provider text' },
+      { partId: 'OTHER', contractKey: 'nws-temperature', status: 'RETRYABLE_ERROR' },
+    ],
+    candidates: [
+      { partId, component: 'waterTemperature', time: at(93) },
+      { partId, component: 'waterTemperature', time: at(114) },
+    ],
+  };
+  const options = { needs: [need(93), need(94), need(94), need(114), need(103, 'AGED_DMI_CHALLENGE')],
+    productionReferenceAt: reference, result };
+  assert.deepEqual(copernicusKollundTemperatureGapTrace(options), {
+    partId, productionReferenceAt: reference, plannedGapHours: 2, admittedGapHours: 1,
+    attempts: [
+      { contract: 'nws-temperature', state: 'RETRYABLE_ERROR', reason: 'CP_COMPONENT_STATIC_CELL_INELIGIBLE',
+        requestParsedHours: null, requestMissingHours: null },
+      { contract: 'baltic-temperature-202611', state: 'PARSED', reason: null, requestParsedHours: 2, requestMissingHours: 1 },
+      { contract: 'baltic-temperature', state: 'RETRYABLE_ERROR', reason: 'OTHER', requestParsedHours: null, requestMissingHours: null },
+    ],
+  });
+  assert.equal(copernicusKollundTemperatureGapTrace({ ...options, needs: [need(114)] }), null);
+  const offline = copernicusKollundTemperatureGapTrace({ ...options, transportFailure: 'TIMED_OUT' });
+  assert.equal(offline.attempts, null);
+  assert.equal(offline.admittedGapHours, 1);
+  assert.deepEqual(copernicusKollundTemperatureGapTrace({ ...options, result: { ...result, attempts: [] } }).attempts, []);
 });
