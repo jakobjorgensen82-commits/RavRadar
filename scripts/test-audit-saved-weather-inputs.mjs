@@ -2891,7 +2891,7 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   const put = healthy.calls.findIndex(([method]) => method === 'PUT');
   for (const original of healthy.originals) assert.ok(healthy.calls.slice(0, put).some(([m, key, signed]) => m === 'GET' && key === original && signed));
   assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('weather-archive-upload')));
-  assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('compact-progress-preservation')));
+  assert.ok(!healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key.includes('compact-progress-preservation')));
   assert.ok(healthy.calls.slice(0, put).some(([m, key]) => m === 'GET' && key === ''));
   assert.deepEqual(await healthy.store(), { ...smallReceipt, created: false });
   assert.equal(healthy.calls.filter(([method]) => method === 'PUT').length, 1);
