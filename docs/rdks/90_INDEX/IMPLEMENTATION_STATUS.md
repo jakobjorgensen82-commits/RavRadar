@@ -8,6 +8,12 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 16. december — uafsluttet ravtur ved kontoskift
+
+En anonym kladde bliver skjult efter login, men optager stadig pladsen til en igangværende tur i browseren. Den lokale kandidat viser nu en forklaring før prognoselæsning og turformular. Log ud for at færdiggøre en anonym tur, eller skift tilbage til den konto, der startede den. Ved en ældre kladde med ukendt ejer kan man indberette den nye tur manuelt. Kildekvalifikation og offentlig udgivelse afventer.
+
+Den 16. december blev en almindelig prøvekonto og dens markerede testtur slettet via den normale manuelle arbejdsgang i administrationen. Sletningen var udtrykkeligt godkendt. En særskilt genlæsning viste igen afsluttet sletning, og kontoen var væk fra en frisk profilliste.
+
 ## 16. december — udfasning af de to oktoberarkiver
 
 Ejeren har bedt om at fjerne historiske særarkiver uden betydning for driften. Oktoberarkiverne #159 og #160 gemte den samme tilstand før to afbrudte forsøg. Den aktuelle prognose og dens almindelige gendannelse bruger andre arkiver.

@@ -61,6 +61,14 @@ export function readPriorPendingTripEvidence(storage = null) {
   } catch { return []; }
 }
 
+export function readTripEvidenceStartConflict(storage, ownerId) {
+  const active = readJson(resolveStorage(storage), ACTIVE_KEY, null);
+  if (!active || active.localDraftOwnerId === ownerId) return null;
+  if (active.localDraftOwnerId === null) return 'anonymous-draft';
+  if (typeof active.localDraftOwnerId === 'string' && active.localDraftOwnerId) return 'other-account-draft';
+  return 'unknown-owner-draft';
+}
+
 export function beginTripEvidence(input, storage = null, ownerId) {
   const target = resolveStorage(storage);
   const active = readJson(target, ACTIVE_KEY, null);

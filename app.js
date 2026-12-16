@@ -18,15 +18,30 @@ import { publicRavAssistantHelp, publicRavAssistantFindTopic, publicRavAssistant
 import { formatDateTime, formatNumber, getLanguage, getLocale, t, setLanguage, applyDocumentTranslations, registerI18nMessages } from "./js/i18n.js?v=4.0.606";
 import { buildLocalZoneScore, isCurrentForecastHour, selectLocalBestForDay } from "./js/core/local-zone-score.js?v=4.0.606";
 import { addNationalRanking, compareNationalRankingRows } from "./js/core/zone-ranking.js?v=4.0.606";
-import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.606&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
+import { createPublicTripEvidenceRuntime } from './js/services/trip-evidence-runtime.js?v=4.0.606&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204&trip-draft=20261216';
 import { createPublicPageResumeHandler } from './js/core/public-page-resume.js?v=4.0.606';
 import { forecastDateKeyInTimeZone, visibleForecastDays } from './js/core/forecast-calendar.js?v=4.0.606';
 import { assertRavScoreModelBinding } from './js/core/ravscore-model-contract.js?v=4.0.606';
 
 registerI18nMessages({
-  da: { 'trip.status.submitted': 'Tak. RavRadar har modtaget turen.' },
-  de: { 'trip.status.submitted': 'Danke. RavRadar hat die Tour erhalten.' },
-  en: { 'trip.status.submitted': 'Thank you. RavRadar has received your trip.' }
+  da: {
+    'trip.status.submitted': 'Tak. RavRadar har modtaget turen.',
+    'trip.status.anonymous-draft': 'Der er en uafsluttet ravtur, som blev startet uden login. Log ud for at færdiggøre eller kassere den.',
+    'trip.status.other-account-draft': 'Der er en uafsluttet ravtur i denne browser. Skift tilbage til den konto, der startede den, eller indberet din nye tur manuelt under Konto.',
+    'trip.status.unknown-owner-draft': 'Der er en gammel turkladde med ukendt ejer i denne browser. Du kan indberette din nye tur manuelt under Konto.'
+  },
+  de: {
+    'trip.status.submitted': 'Danke. RavRadar hat die Tour erhalten.',
+    'trip.status.anonymous-draft': 'Eine Bernsteintour wurde ohne Anmeldung begonnen. Melde dich ab, um sie abzuschließen oder zu verwerfen.',
+    'trip.status.other-account-draft': 'In diesem Browser gibt es eine offene Bernsteintour. Wechsle zurück zu dem Konto, mit dem sie begonnen wurde, oder trage deine neue Tour manuell unter „Konto“ ein.',
+    'trip.status.unknown-owner-draft': 'In diesem Browser gibt es einen älteren Tourentwurf, der keinem Konto zugeordnet ist. Du kannst deine neue Tour manuell unter „Konto“ eintragen.'
+  },
+  en: {
+    'trip.status.submitted': 'Thank you. RavRadar has received your trip.',
+    'trip.status.anonymous-draft': 'A trip was started while signed out. Sign out to finish or discard it.',
+    'trip.status.other-account-draft': 'There is an unfinished trip in this browser. Switch back to the account that started it, or report your new trip manually under Account.',
+    'trip.status.unknown-owner-draft': 'There is an older trip draft with no known owner in this browser. You can report your new trip manually under Account.'
+  }
 });
 
 const incomingForecastShare=readForecastShare(location.href);
@@ -820,13 +835,18 @@ tripButton.addEventListener('click',async()=>{
   tripButton.disabled = true;
   try {
     const active = publicTripEvidenceRuntime.active();
+    const conflict = active ? null : publicTripEvidenceRuntime.startConflict();
+    if (conflict) {
+      tripFeedback = { identity, key: 'trip.status.' + conflict };
+      return;
+    }
     if (!active || activeManifest?.detailDelivery?.mapHoursLandingSchema !== 1) await ensureFullEvidence();
     if (!isCurrentTripFeedbackIdentity(identity)) return;
     const result = active?.stoppedAt ? await publicTripEvidenceRuntime.resume()
       : active ? await publicTripEvidenceRuntime.stop()
       : await publicTripEvidenceRuntime.startWithPrompt({ observationOrigin: 'self-reported' });
     if (!isCurrentTripFeedbackIdentity(identity)) return;
-    if (['started', 'submitted', 'queued', 'discarded'].includes(result?.status)) {
+    if (['started', 'submitted', 'queued', 'discarded', 'anonymous-draft', 'other-account-draft', 'unknown-owner-draft'].includes(result?.status)) {
       tripFeedback = { identity, key: 'trip.status.' + result.status, tripId: result.tripId };
     } else if (active) {
       tripFeedback = null;

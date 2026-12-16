@@ -1,5 +1,5 @@
 import { observationOriginFields } from './calibration-eligibility.js?v=4.0.606';
-import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.606&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
+import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.606&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204&trip-draft=20261216';
 import { createTripStartFromPublicState } from './trip-evidence-public-adapter.js?v=4.0.606';
 import { openTripEvidenceStartDialog } from '../ui/trip-evidence-dialog.js?v=4.0.606&trip-test=20261125&trip-hour=20261129';
 
@@ -61,8 +61,13 @@ export function createPublicTripEvidenceRuntime({
         dataQualityFlags: prepared.dataQualityFlags
       }, identity);
     },
+    startConflict() {
+      return controller.startConflict();
+    },
     async startWithPrompt({ tripId = createTripId(), startedAt, observationOrigin } = {}) {
       const identity = controller.captureIdentity();
+      const conflict = controller.startConflict(identity);
+      if (conflict) return { status: conflict };
       const context = readContext();
       const selection = await openStartDialog({
         mode: context.mode,
@@ -73,6 +78,8 @@ export function createPublicTripEvidenceRuntime({
       });
       if (!selection) return { status: 'cancelled' };
       const startTime = startedAt === undefined && prepareStart ? await prepareStart() : startedAt;
+      const latestConflict = controller.startConflict(identity);
+      if (latestConflict) return { status: latestConflict };
       const selectedOrigin = selection.observationOrigin === 'synthetic-test' ? 'synthetic-test' : observationOrigin;
       const record = this.start(selection, { tripId, startedAt: startTime, observationOrigin: selectedOrigin }, identity);
       return { status: 'started', tripId: record.tripId };

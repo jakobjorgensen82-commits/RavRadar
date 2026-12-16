@@ -340,6 +340,7 @@ test('owner can resume the original stopped draft after a login changes during t
     form.resolve(answer);
     await assert.rejects(completion, /Kontoen blev ændret/);
     assert.equal(controller.active(), null);
+    assert.equal(controller.startConflict(), 'other-account-draft');
     assert.throws(() => controller.start(start(secondTrip)), /uafsluttet ravtur/);
     assert.equal(h.storage.getItem(tripEvidenceStorageKeys.active), original);
     assert.equal(h.state.submits.length, 0);
@@ -2102,6 +2103,58 @@ for (const prompted of [false, true]) test('origin: actual public runtime/adapte
     assert.equal((await runtime.stop()).status, 'queued');
     assert.equal(JSON.parse(h.state.submits[0]).observation_origin, 'synthetic-test');
     assert.equal(normalAnalysis(h).learning.sampleSize, 0);
+  } finally { h.finish(); }
+});
+for (const [ownerId, status] of [[null, 'anonymous-draft'], [undefined, 'unknown-owner-draft']]) {
+  test('public trip start preserves a stopped draft and returns only ' + status, async () => {
+    const h = harness(null);
+    const activeKey = tripEvidenceStorageKeys.active;
+    try {
+      const originalController = h.createController({ storage: h.storage, openDialog: async () => null });
+      originalController.start(start(firstTrip));
+      assert.equal((await originalController.stop(stop)).status, 'deferred');
+      if (ownerId === undefined) {
+        const { localDraftOwnerId, ...legacyDraft } = JSON.parse(h.storage.getItem(activeKey));
+        assert.equal(localDraftOwnerId, null);
+        h.storage.setItem(activeKey, JSON.stringify(legacyDraft));
+      }
+      const original = h.storage.getItem(activeKey);
+      await h.login(B);
+      const writes = h.state.writes.length;
+      const runtime = publicRuntime(h, {
+        confirm: () => assert.fail('A blocked start must not open the form.'),
+        prepareStart: () => assert.fail('A blocked start must not load forecast details.'),
+      });
+      assert.equal(runtime.active(), null);
+      assert.equal(runtime.startConflict(), status);
+      assert.deepEqual(clean(await runtime.startWithPrompt({ tripId: secondTrip })), { status });
+      assert.equal(h.storage.getItem(activeKey), original);
+      assert.equal(h.state.writes.length, writes);
+      assert.equal(h.state.submits.length, 0);
+      if (ownerId === null) {
+        await h.auth.signOut();
+        assert.equal(runtime.startConflict(), null);
+        assert.equal(runtime.active().tripId, firstTrip);
+        assert.equal(runtime.active().stoppedAt, stop.endedAt);
+      }
+    } finally { h.finish(); }
+  });
+}
+test('public trip start preserves another account draft written while forecast details load', async () => {
+  const h = harness();
+  try {
+    let writtenDraft;
+    const runtime = publicRuntime(h, {
+      prepareStart: async () => {
+        await Promise.resolve();
+        store.beginTripEvidence(start(firstTrip), h.storage, B);
+        writtenDraft = h.storage.getItem(tripEvidenceStorageKeys.active);
+        return '2026-08-21T03:10:00.000Z';
+      },
+    });
+    assert.deepEqual(clean(await runtime.startWithPrompt({ tripId: secondTrip })), { status: 'other-account-draft' });
+    assert.equal(h.storage.getItem(tripEvidenceStorageKeys.active), writtenDraft);
+    assert.equal(h.state.submits.length, 0);
   } finally { h.finish(); }
 });
 test('public trip confirmation prepares the new forecast hour before creating the start record', async () => {

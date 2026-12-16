@@ -1,3 +1,7 @@
+## 16. december — forklaring ved en uafsluttet ravtur
+
+Startknappen forklarer, hvordan man kommer videre, hvis en uafsluttet tur fra en anden konto eller fra før login allerede ligger i browseren. Eksisterende kladder bevares.
+
 ## 15. december — den udvidede danske grundbog
 
 Forsidens læringslink åbner grundbogen med emnesøgning, danske kystguider, ravpindelag, metoder til vand og strand, billedguide og udstyr. Illustrationerne hentes på grundbogens egen side. Deutsch og English åbner den eksisterende oversatte udgave.
