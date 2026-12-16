@@ -291,4 +291,6 @@ Den almindelige vejrlevering standser den særskilte kopiering af gamle kryptere
 
 Ejeren har bedt om at fjerne de historiske særarkiver, når ingen normal eller nødvendig gendannelsesvej afhænger af dem. Det kræver kontrol af de præcise gamle objekter. En arbejdskopi, der stadig leverer nødvendige input, bevares, indtil de input findes på den normale, verificerede vej.
 
+Pladskontrollen for normal publicering og gendannelse bruger fysisk lager og reservationen for den aktive generation. Den henter ikke længere de lukkede historiske kataloger. De gamle objekter tæller som almindeligt fysisk lager indtil sletningen.
+
 Den afgrænsede oprydning omfatter kun de tre særarkiver for #428, #429 og #462. Et manuelt kald af den eksisterende audit med de faste arkiver på aktuel `main` bruger samme driftslås som vejropdateringen. Før første sletning verificeres hvert tilstedeværende arkivkatalog og de tilhørende deles størrelse og hash. Delene slettes enkeltvis før kataloget. Et signeret opslag efter hver sletning bekræfter fravær. Oprydningen kan genoptages efter en delvis sletning.

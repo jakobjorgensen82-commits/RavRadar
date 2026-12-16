@@ -334,8 +334,7 @@ export function createOperationalEvidenceR2Slots({
   const reservation = createPrivateWeatherUploadReservationR2({ accountId, accessKeyId, secretAccessKey, fetchImpl, now });
   return Object.freeze({ read, compareAndSwap: transport.compareAndSwap, ensurePrivateBucket: normal.ensurePrivateBucket,
     bucketUsage: normal.bucketUsage,
-    archiveUploadReservationBytes: async () => await readPrivateWeatherArchiveUploadReservationBytes(reservation)
-      + await readCompactProgressArchiveReservationBytes({ accountId, accessKeyId, secretAccessKey, fetchImpl, now }),
+    archiveUploadReservationBytes: () => readPrivateWeatherArchiveUploadReservationBytes(reservation),
     // Preserve the normal next-generation admission, including its marker.
     maximumBucketBytes: PRIVATE_WEATHER_PUBLICATION_POLICY.bucketCeilingBytes - PRIVATE_WEATHER_PUBLICATION_POLICY.reserveBytes
       - PROTECTED_PRIVATE_RUNTIME_POLICY.maximumArchiveAggregateBytes - RETIREMENT_MARKER_BYTES

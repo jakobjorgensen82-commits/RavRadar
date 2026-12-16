@@ -217,8 +217,7 @@ test('weather publication has one internal weather-only budget and no override r
 });
 
 test('weather publication admits the whole generation before first PUT and keeps idempotent HEAD/readback', async () => {
-  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false, compact429Unavailable = false,
-    compact462Unavailable = false }) => {
+  const make = ({ used, existing = false, loseFirstPut = false }) => {
     const store = new Map(existing ? [[objectPath, object]] : []), observed = [];
     let puts = 0;
     const fetchImpl = async (url, request) => {
@@ -231,15 +230,7 @@ test('weather publication admits the whole generation before first PUT and keeps
         return new Response(`<ListBucketResult><Contents><Key>preserved</Key><Size>${bytes}</Size></Contents><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>`);
       }
       const key = decodeURIComponent(u.pathname.slice(`/${bucketId}/`.length));
-      if (request.method === 'GET' && key === `${legacyPath}/catalog.json`) {
-        return legacyUnavailable ? new Response(null, { status: 503 }) : missingObject();
-      }
-      if (request.method === 'GET' && key === COMPACT_429_ARCHIVE.prefix + '/catalog.json') {
-        return compact429Unavailable ? new Response(null, { status: 404 }) : missingObject();
-      }
-      if (request.method === 'GET' && key === COMPACT_462_ARCHIVE.prefix + '/catalog.json') {
-        return compact462Unavailable ? new Response(null, { status: 404 }) : missingObject();
-      }
+      assert.ok(!key.startsWith(legacyPath), 'Normal publication does not consult retired archive catalogues.');
       if (request.method === 'HEAD') return new Response(null, { status: store.has(key) ? 200 : 404 });
       if (request.method === 'PUT') {
         puts++;
@@ -277,24 +268,6 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.equal(held.puts(), 0);
   assert.equal(held.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, 2,
     'Rejected admission is latched across the frozen adapter retry; no extra scan or PUT.');
-  const unseenLegacy = make({ used: 2_350_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES + 1, legacyUnavailable: true });
-  await assert.rejects(unseenLegacy.storage.uploadImmutable(objectPath, object), error =>
-    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
-  assert.equal(unseenLegacy.puts(), 0);
-  const roomForUnseenLegacy = make({ used: 2_350_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, legacyUnavailable: true });
-  assert.deepEqual(await roomForUnseenLegacy.storage.uploadImmutable(objectPath, object), { created: true });
-  const unseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes + 1, compact429Unavailable: true });
-  await assert.rejects(unseen429.storage.uploadImmutable(objectPath, object), error =>
-    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
-  assert.equal(unseen429.puts(), 0);
-  const roomForUnseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes, compact429Unavailable: true });
-  assert.deepEqual(await roomForUnseen429.storage.uploadImmutable(objectPath, object), { created: true });
-  const unseen462 = make({ used: 2_350_000_000 - COMPACT_462_ARCHIVE.maxCipherBytes + 1, compact462Unavailable: true });
-  await assert.rejects(unseen462.storage.uploadImmutable(objectPath, object), error =>
-    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
-  assert.equal(unseen462.puts(), 0);
-  const roomForUnseen462 = make({ used: 2_350_000_000 - COMPACT_462_ARCHIVE.maxCipherBytes, compact462Unavailable: true });
-  assert.deepEqual(await roomForUnseen462.storage.uploadImmutable(objectPath, object), { created: true });
   const reused = make({ used: 2_490_000_000, existing: true });
   assert.deepEqual(await reused.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });
   assert.deepEqual(await reused.storage.download(objectPath), object);
