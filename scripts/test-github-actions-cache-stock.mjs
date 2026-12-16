@@ -193,6 +193,26 @@ test('RAW retirement follows a settled compact deletion or an explicit pre-write
   }
 });
 
+test('compact retirement rechecks a reader hold once after the verified raw pair is ready', async () => {
+  const pending = { status: 'HOLD', reason: 'possible-progress-reader-active-or-queued', writeOutcome: 'not-sent' };
+  const ready = { status: 'READY', retiredCount: 1 };
+  for (const { raw, finalCompact, expected } of [
+    { raw: ready, finalCompact: { status: 'RETIRED' }, expected: ready },
+    { raw: ready, finalCompact: pending, expected: ready },
+    { raw: ready, finalCompact: { status: 'HOLD', writeOutcome: 'unknown' },
+      expected: { status: 'HOLD', reason: 'compact-progress-delete-outcome-unconfirmed', retiredCount: 1 } },
+    { raw: pending, expected: pending },
+  ]) {
+    const calls = [];
+    const result = await closeWeatherCacheCopies({
+      closeCompact: async () => { calls.push('compact'); return calls.length === 1 ? pending : finalCompact; },
+      closeRaw: async () => { calls.push('raw'); return raw; },
+    });
+    assert.deepEqual(result, expected);
+    assert.deepEqual(calls, raw === ready ? ['compact', 'raw', 'compact'] : ['compact', 'raw']);
+  }
+});
+
 test('compact retirement needs preserved bytes and one verified deletion while RAW overlap remains', async () => {
   const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
   const older = {...cache(1, 40_000), key: prefix + '140-1'};

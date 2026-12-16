@@ -302,3 +302,7 @@ Ejeren har bedt om at fjerne de historiske særarkiver, når ingen normal eller 
 Pladskontrollen for normal publicering og gendannelse bruger fysisk lager og reservationen for den aktive generation. Den henter ikke længere de lukkede historiske kataloger. De gamle objekter tæller som almindeligt fysisk lager indtil sletningen.
 
 Den afgrænsede oprydning omfatter kun de tre særarkiver for #428, #429 og #462. Et manuelt kald af den eksisterende audit med de faste arkiver på aktuel `main` bruger samme driftslås som vejropdateringen. Før første sletning verificeres hvert tilstedeværende arkivkatalog og de tilhørende deles størrelse og hash. Delene slettes enkeltvis før kataloget. Et signeret opslag efter hver sletning bekræfter fravær. Oprydningen kan genoptages efter en delvis sletning.
+
+## 16. december 2026 – Genkontrol efter afsluttet DMI-rotation
+
+I #535 kunne den første kontrol af andre kørsler ikke frigive det autentificerede, udtjente mellemcheckpoint. Den normale DMI-oprydning bekræftede kort efter, at de to nødvendige råkopier var sikret, og at den ældste var væk. Når det sker, prøver samme job én gang at genkontrollere det præcise mellemcheckpoint med frisk lagerliste, beskyttede generationer og aktive læsere. Det sker kun, når første forsøg stoppede før sletning. Et uklart svar på en afsendt sletning udløser aldrig et nyt slettekald.

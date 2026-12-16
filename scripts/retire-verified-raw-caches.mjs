@@ -143,18 +143,26 @@ export function canRequestFreshWeatherAfterRawHold(decision) {
 }
 
 export async function closeWeatherCacheCopies({ closeCompact, closeRaw }) {
-  if (closeCompact) {
-    const held = { status: 'HOLD', reason: 'compact-progress-delete-outcome-unconfirmed', retiredCount: 0 };
+  if (!closeCompact) return closeRaw();
+  const settleCompact = async () => {
     try {
       const result = await closeCompact();
-      const settled = result?.status === 'RETIRED' || result?.status === 'ABSENCE_VERIFIED'
-        || (result?.status === 'HOLD' && result.writeOutcome === 'not-sent');
-      if (!settled) return held;
+      if (result?.status === 'RETIRED' || result?.status === 'ABSENCE_VERIFIED'
+        || (result?.status === 'HOLD' && result.writeOutcome === 'not-sent')) return result;
     } catch {
-      return held;
+      // An uncertain deletion is never retried.
     }
+    return null;
+  };
+  const held = { status: 'HOLD', reason: 'compact-progress-delete-outcome-unconfirmed', retiredCount: 0 };
+  const compact = await settleCompact();
+  if (!compact) return held;
+  const raw = await closeRaw();
+  if (compact.status === 'HOLD' && compact.reason === 'possible-progress-reader-active-or-queued'
+    && raw?.status === 'READY' && !await settleCompact()) {
+    return { ...held, retiredCount: raw.retiredCount };
   }
-  return closeRaw();
+  return raw;
 }
 
 async function main(mode, env) {
