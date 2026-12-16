@@ -41,27 +41,41 @@ const alarmBase='a'.repeat(40),alarmHead='b'.repeat(40);
 const cadenceCommand='node scripts/test-weather-cadence-watchdog.mjs';
 const alarmPlan={status:'PLANNED',selection:'CURRENT_CONTRACTS',
   areas:{sourceControls:{status:'SELECTED',commands:[cadenceCommand]}}};
-function selectAlarmControls({mergeBase=alarmBase,worktree='',selection=alarmPlan}={}){
+function selectLocalControls({mergeBase=alarmBase,worktree='',selection=alarmPlan,paths=alarmChanges,onCurrentPlan}={}){
   const reads=new Map([
     ['rev-parse --verify HEAD^1',alarmBase+'\n'],
     ['merge-base --all refs/remotes/origin/main '+alarmHead,mergeBase+'\n'],
     ['status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none',worktree],
     ['rev-parse HEAD',alarmHead+'\n'],
   ]);
-  return localSourceControlCommands({base:'HEAD^1',head:alarmHead,paths:alarmChanges},{
+  return localSourceControlCommands({base:'HEAD^1',head:alarmHead,paths},{
+    onCurrentPlan,
     git(args){
       assert(reads.has(args.join(' ')));
       return reads.get(args.join(' '));
     },
     plan(input){
-      assert.deepEqual(input,{baselineCommit:alarmBase,candidateCommit:alarmHead,expectedHead:alarmHead});
+      assert.deepEqual(input,{baselineCommit:mergeBase,candidateCommit:alarmHead,expectedHead:alarmHead});
       return selection;
     },
   });
 }
 const wideAlarmCommands=sourceCommandsForChangedPaths(alarmChanges);
-const alarmControls=selectAlarmControls();
+const alarmControls=selectLocalControls();
 assert.deepEqual(alarmControls,[cadenceCommand]);
+const waterReviewPlan={...alarmPlan,areas:{},controlQualificationRequired:true,
+  reasonCodes:['INDEPENDENT_CONTROL_REVIEW_REQUIRED']};
+let reportedWaterPlan;
+const waterPlanOptions={paths:['scripts/lib/water-source-forecast-routing.mjs'],selection:waterReviewPlan,
+  onCurrentPlan(selection){ reportedWaterPlan=selection; }};
+assert.equal(selectLocalControls({...waterPlanOptions,worktree:' M scripts/lib/water-source-forecast-routing.mjs\0'}),undefined);
+assert.equal(reportedWaterPlan,undefined);
+assert.equal(selectLocalControls(waterPlanOptions),undefined);
+assert.equal(reportedWaterPlan,waterReviewPlan);
+let reportedMergedPlan;
+assert.equal(selectLocalControls({mergeBase:'c'.repeat(40),
+  onCurrentPlan(selection){ reportedMergedPlan=selection; }}),undefined);
+assert.equal(reportedMergedPlan,alarmPlan,'Report the hosted plan without narrowing a different local diff.');
 assert.equal(localSourceControlCommands({base:'HEAD^1',head:alarmHead,
   paths:['scripts/test-source-targeted-consumer.mjs']},{git:()=>assert.fail('The existing single target is sufficient')}),undefined);
 const localAlarmPlan=buildSourceValidationPlan(scripts,sourceCommandsForChangedPaths(alarmChanges,{
@@ -77,7 +91,7 @@ for(const options of [
   {worktree:' M scripts/notify-weather-failure.mjs\0'},
   {selection:{status:'REFUSED',selection:'FULL',areas:{}}},
 ]){
-  const sourceControlCommands=selectAlarmControls(options);
+  const sourceControlCommands=selectLocalControls(options);
   assert.equal(sourceControlCommands,undefined);
   assert.deepEqual(sourceCommandsForChangedPaths(alarmChanges,{
     sourceControlCommands,

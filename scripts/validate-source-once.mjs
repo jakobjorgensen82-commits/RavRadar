@@ -152,23 +152,28 @@ export function localSourceControlCommands({base,head,paths},{
   git=args=>readSourceGit(args,{GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',
     GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'protocol.allow',GIT_CONFIG_VALUE_0:'never'}),
   plan=sourceContracts.planSourceCurrentContractsFromGit,
+  onCurrentPlan,
 }={}){
   const broadCommands=new Set(paths.flatMap(relative=>currentSourceTargets(relative)?.owners
     .filter(owner=>owner.area==='sourceControls').flatMap(owner=>owner.commands)??[]));
-  if(broadCommands.size<2)return;
+  if(broadCommands.size<2&&!onCurrentPlan)return;
   const clean=()=>git(['status','--porcelain=v1','-z','--untracked-files=all','--ignore-submodules=none'])==='';
   try{
-    const baselineCommit=git(['rev-parse','--verify',base]).trim();
-    // Narrow only the same diff the local driver already checks.
-    if(!isGitSha(baselineCommit)
-      ||git(['merge-base','--all','refs/remotes/origin/main',head]).trim()!==baselineCommit
-      ||!clean())return;
+    const localBase=git(['rev-parse','--verify',base]).trim();
+    const baselineCommit=git(['merge-base','--all','refs/remotes/origin/main',head]).trim();
+    const sameLocalDiff=baselineCommit===localBase;
+    if(!isGitSha(localBase)||!isGitSha(baselineCommit)||baselineCommit===head
+      ||(!sameLocalDiff&&!onCurrentPlan)||!clean())return;
     const selection=plan({baselineCommit,candidateCommit:head,expectedHead:head});
     const controls=selection.areas.sourceControls;
-    if(selection.status==='PLANNED'&&selection.selection==='CURRENT_CONTRACTS'
+    // The local test driver still narrows only the diff it actually executes.
+    const narrowsControls=sameLocalDiff&&selection.status==='PLANNED'&&selection.selection==='CURRENT_CONTRACTS'
       &&controls?.status==='SELECTED'&&controls.commands.length
-      &&controls.commands.length<broadCommands.size&&controls.commands.every(command=>broadCommands.has(command))
-      &&git(['rev-parse','HEAD']).trim()===head&&clean())return controls.commands;
+      &&controls.commands.length<broadCommands.size&&controls.commands.every(command=>broadCommands.has(command));
+    if((narrowsControls||onCurrentPlan)&&git(['rev-parse','HEAD']).trim()===head&&clean()){
+      onCurrentPlan?.(selection);
+      if(narrowsControls)return controls.commands;
+    }
   }catch{/* An unavailable exact comparison keeps the existing local owner checks. */}
 }
 
@@ -286,8 +291,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
     const diff=changedSourcePaths();
     const includeNativeEvidenceFixture=option==='--with-native-evidence-fixture';
+    let currentPlan;
+    const onCurrentPlan=option==='--plan' ? selection=>{ currentPlan=selection; } : undefined;
     const sourceControlCommands=!includeNativeEvidenceFixture&&!process.env.GITHUB_ACTIONS&&!process.env.GITHUB_EVENT_NAME
-      ? localSourceControlCommands(diff) : undefined;
+      ? localSourceControlCommands(diff,{onCurrentPlan}) : undefined;
     const changed=sourceCommandsForChangedPaths(diff.paths,{
       includeNativeEvidenceFixture,sourceControlCommands,
     });
@@ -296,7 +303,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log(JSON.stringify({ criticalSourceGate: true, bindingPreflight: plan.preflight.length,
         criticalChecks: plan.remaining.length + 1, totalCommands: plan.preflight.length + plan.remaining.length + 1,
         changedOwnerPaths:diff.paths.length,versionOnlyPaths:diff.versionOnly.length,
-        historicalBlanketExecuted:false,nativePostgresScope:'SEPARATE_WORKFLOW_PHASE' }));
+        historicalBlanketExecuted:false,nativePostgresScope:'SEPARATE_WORKFLOW_PHASE',
+        hostedPlan:currentPlan ? {selection:currentPlan.selection,reasonCodes:currentPlan.reasonCodes,
+          ...(currentPlan.unclassifiedPaths?.length ? {unclassifiedPaths:currentPlan.unclassifiedPaths} : {}),
+          controlQualificationRequired:currentPlan.selection==='CURRENT_CONTRACTS'
+            ? currentPlan.controlQualificationRequired : null} : null }));
     } else {
       console.log('SOURCE_SCOPE '+JSON.stringify({fixedCommands:SOURCE_BINDING_PREFLIGHT.length+6,
         changedOwnerPaths:diff.paths.length,versionOnlyPaths:diff.versionOnly.length,

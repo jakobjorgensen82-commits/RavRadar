@@ -8,6 +8,8 @@
 
 GitHubs kildekontrol vælger prøver efter ændringens faktiske påvirkning. En lille app- eller dokumentationsændring kræver kun de relevante mål og den faste sikkerhedskerne. Genbrug de uændrede database- og modelbeviser gennem den almindelige kvalifikation. Brug de normale kontroller af virkelige data, databevarelse og offentlig levering, når en ny prognose går i drift. [Ændringsbaseret levering](../rdks/10_DECISIONS/DEC-0302-CHANGE-BASED-VALIDATION-AND-CONTROL-CLEANUP.md)
 
+Den lokale kildeplan (`npm run validate:source -- --plan`) viser `hostedPlan.controlQualificationRequired` for den rene, committede ændring fra fælles forfader med `origin/main`. Planen viser også filerne, hvis deres testansvar er ukendt. Når feltet er `true`, indhentes den uafhængige gennemgang, før ændringen sendes til GitHub. `null` angiver, at den korte vej eller sammenligningen er uafklaret lokalt. GitHub kvalificerer stadig den faktiske ændring og dens beviser.
+
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
 ## Tidligere statusnotater og indgange
