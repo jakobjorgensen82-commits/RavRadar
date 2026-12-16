@@ -140,6 +140,7 @@ jobs:
         timeout-minutes: 23
         env:
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head }}
+          RR_SYNTHETIC_STATISTICS_RELOGIN: ${{ github.ref == 'refs/heads/codex/rr-statistics-relogin-dec16' }}
         run: node scripts/test-supabase-cli-local-restore.mjs --run-local-fixture
       - name: Materialize the exact authenticated archive and restore only to owned local PostgreSQL
         if: inputs.restore_mode == 'archive'

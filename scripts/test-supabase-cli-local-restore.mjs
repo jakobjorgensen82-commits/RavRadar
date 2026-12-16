@@ -81,15 +81,15 @@ function ownedContainer(info,project,service,archive=false,{stopped=false}={}){
   let published=0;
   for(const values of Object.values(info.NetworkSettings.Ports??{}))for(const v of values??[]){
     need(v.HostIp==='127.0.0.1','CONTAINER_NOT_LOOPBACK_BOUND');
-    need(service!=='auth'&&v.HostPort===(service==='db'?'54322':'54321'),'CONTAINER_UNEXPECTED_HOST_PORT');published++;
+    need(!['auth','rest'].includes(service)&&v.HostPort===(service==='db'?'54322':'54321'),'CONTAINER_UNEXPECTED_HOST_PORT');published++;
   }
-  need(published===(archive||service==='auth'?0:1),'CONTAINER_PORT_COUNT');
+  need(published===(archive||['auth','rest'].includes(service)?0:1),'CONTAINER_PORT_COUNT');
   if(archive)need(info.NetworkSettings.Networks[project.network]?.NetworkID===project.networkId,'ARCHIVE_CONTAINER_NETWORK_ID');
   if(stopped){
     const state=info.State;
     need(archive&&service==='auth'&&state?.Status==='exited'&&state.Running===false&&state.Pid===0
       &&state.Restarting===false&&state.Paused===false&&state.Dead===false,'ARCHIVE_MANAGED_AUTH_NOT_STOPPED');
-  }else need(info.State?.Running===true&&info.State?.Health?.Status==='healthy','CONTAINER_NOT_HEALTHY');
+  }else need(info.State?.Running===true&&(service==='rest'||info.State?.Health?.Status==='healthy'),'CONTAINER_NOT_HEALTHY');
   return info.Id;
 }
 function ownedArchiveNetwork(info,c,p){
@@ -987,7 +987,8 @@ async function startProject(c,p,{nativeActivity=false}={}){
   const relay=c.archive?await openArchiveDbRelay(c,p):null;
   p.startAttempted=true;
   try{
-    await command(c,'START_'+p.side,'supabase',['--network-id',p.network,'start','--exclude',EXCLUDE],{cwd:p.dir});
+    const excluded=c.statisticsRelogin?EXCLUDE.split(',').filter(service=>service!=='postgrest').join(','):EXCLUDE;
+    await command(c,'START_'+p.side,'supabase',['--network-id',p.network,'start','--exclude',excluded],{cwd:p.dir});
   }finally{if(relay)await relay.close();}
   if(nativeActivity)await verifyArchiveVendorBootstrap(c,p,true);
   else if(c.archive===true)await verifyArchiveVendorBootstrap(c,p);
@@ -1009,7 +1010,18 @@ async function readStartedProject(c,p,{archiveHook=false}={}){
     }
   }
   const found=(await command(c,'EXACT_SERVICE_SET','docker',['ps','--no-trunc','-aq','--filter','label=com.supabase.cli.project='+p.id])).toString().trim().split(/\s+/).filter(Boolean);
-  assert.deepEqual(found.sort(),[p.db,p.kong,p.auth].sort());
+  const owned=[p.db,p.kong,p.auth];
+  if(c.statisticsRelogin){
+    const info=(await jsonCommand(c,'INSPECT_SYNTHETIC_REST',['inspect','supabase_rest_'+p.id]))[0];
+    const rest=ownedContainer(info,p,'rest');
+    const image=(await jsonCommand(c,'INSPECT_SYNTHETIC_REST_IMAGE',['image','inspect',info.Image]))[0];
+    need(info.Config?.Image?.split('/').at(-1)==='postgrest:v16.2'
+      &&image.Id===info.Image&&image.RepoDigests?.some(digest=>/\/postgrest@sha256:[a-f0-9]{64}$/.test(digest)),
+      'SYNTHETIC_REST_IMAGE_IDENTITY');
+    actual.rest=info.Config.Image;
+    owned.push(rest);
+  }
+  assert.deepEqual(found.sort(),owned.sort());
   if(c.images)assert.deepEqual(actual,c.images);else c.images=actual;
   const status=JSON.parse((await command(c,'STATUS_'+p.side,'supabase',['status','--output','json'],{cwd:p.dir,maxMs:30_000})).toString());
   p.api=localUrl(status.API_URL,'api');p.dbUrl=localUrl(status.DB_URL,'db');
@@ -3576,6 +3588,9 @@ async function fixture({archive=false,inventoryOnly=false}={}){
   need(process.env.GITHUB_REPOSITORY==='jakobjorgensen82-commits/RavRadar'&&process.env.GITHUB_RUN_ATTEMPT==='1','FIXED_REPOSITORY_ATTEMPT');
   need(/^[a-f0-9]{40}$/.test(process.env.EXPECTED_HEAD_SHA??'')&&process.env.EXPECTED_HEAD_SHA===process.env.GITHUB_SHA,'EXACT_DISPATCHED_HEAD');
   const run=process.env.GITHUB_RUN_ID;need(/^[1-9][0-9]{0,18}$/.test(run??''),'RUN_ID');
+  const statisticsRelogin=process.env.RR_SYNTHETIC_STATISTICS_RELOGIN==='true';
+  need(!statisticsRelogin||!archive&&!inventoryOnly&&process.env.GITHUB_REF==='refs/heads/codex/rr-statistics-relogin-dec16',
+    'SYNTHETIC_STATISTICS_RELOGIN_TARGET');
   const indexCommitmentSha256=archive?archiveSelection(process.env):null;
   if(!archive)need(!process.env.RESTORE_ARCHIVE_INDEX_SHA&&!process.env.RESTORE_ARCHIVE_INDEX_COMMITMENT&&!process.env.RESTORE_ARCHIVE_CONFIRMATION,'SYNTHETIC_ARCHIVE_COLLISION');
   need(['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','CONTAINER_HOST'].every(k=>!process.env[k]),'LOCAL_DOCKER_ENV');
@@ -3584,18 +3599,38 @@ async function fixture({archive=false,inventoryOnly=false}={}){
   const root=await fs.mkdtemp(path.join(temp,'rr-standard-restore-'));need(inside(temp,root),'OWNED_ROOT');await fs.chmod(root,0o700);
   const rootIdentity=await fs.lstat(root,{bigint:true});
   const home=path.join(root,'home');await fs.mkdir(home,{mode:0o700});const owner=run+'-1';
-  const c={root,home,owner,archive,stage:'PREFLIGHT',deadline:Date.now()+P.operationMs,processes:[],authRequests:[],dumps:[],images:null};
+  const c={root,home,owner,archive,statisticsRelogin,stage:'PREFLIGHT',deadline:Date.now()+P.operationMs,processes:[],authRequests:[],dumps:[],images:null};
   if(inventoryOnly)return archiveInventoryFixture(c,indexCommitmentSha256,temp,rootIdentity);
-  const projects=['A','B'].map(side=>({side,id:'rr_restore_'+run+'_1_'+side.toLowerCase(),dir:path.join(root,side),network:'rr-restore-'+owner+'-'+side.toLowerCase()}));
+  const projects=(statisticsRelogin?['B']:['A','B']).map(side=>({side,id:'rr_restore_'+run+'_1_'+side.toLowerCase(),dir:path.join(root,side),network:'rr-restore-'+owner+'-'+side.toLowerCase()}));
   let result,error=null;
   try{
     need((await command(c,'CLI_VERSION','supabase',['--version'],{maxMs:20_000})).toString().trim()===P.cli,'CLI_VERSION');
     need((await command(c,'DOCKER_LINUX','docker',['info','--format','{{.OSType}}'],{maxMs:20_000})).toString().trim()==='linux','DOCKER_LINUX');
     need((await command(c,'LOCAL_DAEMON','docker',['context','inspect','default','--format','{{.Endpoints.docker.Host}}'],{maxMs:20_000})).toString().trim()==='unix:///var/run/docker.sock','LOCAL_DAEMON');
-    const [a,b]=projects;
+    const [a,b]=statisticsRelogin?[null,projects[0]]:projects;
     if(archive){
       await requireArchiveCurrentMain(c);
       result=await restoreArchive(c,b,indexCommitmentSha256,{laterJournalCommitment,replayCommitment,verifyPublicationFiles});
+    }else if(statisticsRelogin){
+      await startProject(c,b,{nativeActivity:true});
+      const { readStatisticsPreferenceProfileShareSql }=await import('./lib/statistics-preference-profile-share-source.mjs');
+      const sql=await readStatisticsPreferenceProfileShareSql();
+      await psql(c,b,'STATISTICS_RELOGIN_INSTALL',
+        Buffer.from(accountErasureNativeFixtureSql(process.cwd(),{nativeAuth:true})+'\n'+sql+"\nnotify pgrst, 'reload schema';\n"));
+      const email='owned-statistics-'+crypto.randomBytes(16).toString('hex')+'@example.invalid';
+      const password=crypto.randomBytes(32).toString('base64url');
+      const created=await auth(c,b,'/admin/users',{token:b.service,body:{email,password,email_confirm:true}});
+      need(uuid(created.id),'STATISTICS_RELOGIN_SYNTHETIC_USER');
+      await psql(c,b,'STATISTICS_RELOGIN_PROFILE',
+        Buffer.from("insert into public.profiles(id,email,role) values('"+created.id+"','owned-statistics@example.invalid','user');\n"));
+      const { exerciseStatisticsChoiceRelogin }=await import('./lib/statistics-preference-relogin-synthetic.mjs');
+      c.stage='STATISTICS_RELOGIN_CLIENT';
+      const client=await exerciseStatisticsChoiceRelogin({email,password,expectedOwner:created.id,origin:b.api.origin,anon:b.anon});
+      const persisted=await query(c,b,'STATISTICS_RELOGIN_READBACK',
+        "select jsonb_build_object('enabled',enabled,'revision',revision::text) from public.account_statistics_preferences where user_id='"+created.id+"';");
+      assert.deepEqual(persisted,{enabled:false,revision:client.revision});
+      result={status:'PASS',scope:'owned-synthetic-statistics-relogin',productionWrites:false,realGoTrue:true,realPostgrest:true,
+        sourceHead:process.env.EXPECTED_HEAD_SHA,canonicalSetterInstalled:true,storedDatabaseReadback:true,...client};
     }else{
     await startProject(c,a);
     const migrations=path.join(a.dir,'supabase/migrations');await fs.mkdir(migrations,{recursive:true,mode:0o700});
