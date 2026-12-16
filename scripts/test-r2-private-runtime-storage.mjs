@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
-import { createLegacyCompactProgressR2, readCompactProgressArchiveReservationBytes } from './lib/operational-evidence-r2-slots.mjs';
+import { createLegacyCompactProgressR2, readCompactProgressArchiveReservationBytes,
+  retireLegacyCompactProgressArchives } from './lib/operational-evidence-r2-slots.mjs';
 import { COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress,
   legacyCompactProgressNeedsCompletion, legacyCompactProgressReservedBytes, preserveLegacyCompactProgress }
@@ -365,6 +366,51 @@ test('exact 429 has a separate durable journal and resumes after lost PUT acknow
   assert.equal((await readSealedLegacyCompactProgress(archive, () => {}, profile)).cipherSha256, comparison.cipherSha256);
   storageClass = 'STANDARD_IA';
   await assert.rejects(readSealedLegacyCompactProgress(archive, () => {}, profile), /STORAGE_CLASS_UNVERIFIED/);
+});
+
+test('historical compact retirement verifies parts, deletes exact keys and safely resumes', async () => {
+  const profile = COMPACT_429_ARCHIVE;
+  const part = Buffer.from('retired weather work in progress');
+  const catalogKey = `/${bucketId}/${profile.prefix}/catalog.json`;
+  const partKey = `/${bucketId}/${profile.prefix}/part-0.bin`;
+  const protectedKey = `/${bucketId}/${objectPath}`;
+  const catalog = Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS',
+    snapshotKey: profile.snapshotKey, originalBaselineBundle: 'c'.repeat(64), members: profile.members,
+    cipherBytes: part.length, cipherSha256: sha256(part), confirmedParts: 1, sealed: true,
+    parts: [{ bytes: part.length, sha256: sha256(part) }] }));
+  const stored = new Map([[catalogKey, catalog], [partKey, Buffer.alloc(part.length)], [protectedKey, object]]);
+  const deletes = [];
+  let rejectCatalogDelete = true;
+  const options = { accountId, accessKeyId: 'synthetic-id', secretAccessKey: 'synthetic-secret',
+    requireCurrentMain: () => { throw new Error('test main moved'); },
+    async fetchImpl(url, request) {
+      assert.ok(new Headers(request.headers).has('authorization'));
+      const key = new URL(url).pathname;
+      const bytes = stored.get(key);
+      if (request.method === 'GET') return bytes ? new Response(bytes, { headers: { etag: '"same"' } }) : missingObject();
+      assert.equal(request.method, 'DELETE');
+      deletes.push(key);
+      if (key === catalogKey && rejectCatalogDelete) return new Response(null, { status: 503 });
+      stored.delete(key);
+      return new Response(null, { status: 204 });
+    } };
+  await assert.rejects(retireLegacyCompactProgressArchives(options), /PRESERVATION_REFUSED/);
+  assert.deepEqual(deletes, []);
+
+  stored.set(partKey, part);
+  await assert.rejects(retireLegacyCompactProgressArchives(options), /test main moved/);
+  assert.deepEqual(deletes, []);
+  options.requireCurrentMain = () => {};
+  await assert.rejects(retireLegacyCompactProgressArchives(options), /DELETE_UNVERIFIED/);
+  assert.deepEqual(deletes, [partKey, catalogKey]);
+  assert.equal(stored.has(catalogKey), true);
+
+  rejectCatalogDelete = false;
+  assert.deepEqual(await retireLegacyCompactProgressArchives(options), {
+    removedArchives: 1, removedObjects: 1, removedBytes: catalog.length,
+  });
+  assert.deepEqual(await retireLegacyCompactProgressArchives(options), { removedArchives: 0, removedObjects: 0, removedBytes: 0 });
+  assert.deepEqual([...stored], [[protectedKey, object]]);
 });
 
 test('confirmed compact parts are rechecked concurrently and hashed in original order', async () => {
