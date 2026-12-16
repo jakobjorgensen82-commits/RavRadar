@@ -639,6 +639,7 @@ const PATH_AREAS=freeze({
   ],
   weatherScalarPlanning:[
     'scripts/lib/weather-component-runtime.mjs',
+    'scripts/lib/copernicus-component-runtime.mjs',
     'scripts/lib/weather-component-safe-summary.mjs',
     'scripts/produce-open-meteo-part-components.mjs',
     'scripts/test-open-meteo-part-runtime.mjs',
