@@ -284,3 +284,9 @@ de fem feltvise vejrgates, DMI-prioritet, score eller offentlig kontrakt.
 Den afgrænsede kandidat genbruger den autentificerede læser til at sammenligne den ordinære kørsels egen krypterede genstartskopi med dens præcise, verificerede B og S. Målingen kører, når to eksakte genstartskopier allerede optager pladserne. Den kan bruge den kopi, den ordinære kørsel har dannet i sin egen arbejdsmappe. Opgørelsen viser byteidentiske, forskellige og manglende medlemmer, samlet krypteret størrelse og de berørte roller.
 
 Opgørelsen bruges til at afgøre, om de normale skrivninger bevarer de data, der er nødvendige for fremtidig automatisk rotation. Samme kørsels verificerede B og S er det eneste sammenligningsgrundlag. Den almindelige genstartskopi gemmes før det senere forløb, så en runnerafbrydelse fortsat kan genoptages. Eksisterende arkivregler, lagergrænser og autorisationer til oprydning består. Den nye måling giver ingen godkendelse af sletning.
+
+## 16. december 2026 – Stop særskilt arkivering af gamle vejrcheckpoint
+
+Den almindelige vejrlevering standser den særskilte kopiering af gamle krypterede arbejdskopier til R2. GitHub-oprydningen sammenligner fortsat den præcise arbejdskopi med de to verificerede vejrgenerationer. Den kan fjerne en byteidentisk arbejdskopi efter kontrol af driftens referencer og aktive læsere.
+
+Ejeren har bedt om at fjerne de historiske særarkiver, når ingen normal eller nødvendig gendannelsesvej afhænger af dem. Det kræver kontrol af de præcise gamle objekter. En arbejdskopi, der stadig leverer nødvendige input, bevares, indtil de input findes på den normale, verificerede vej.

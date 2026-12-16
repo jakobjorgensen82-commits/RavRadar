@@ -2,9 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { planCompactProgressReadback, readGithubActionsCacheStock } from './github-actions-cache-stock.mjs';
 import { readRawCacheReaderActivity } from './verified-raw-cache-rotation.mjs';
 import { DMI_PRODUCER_JOB, successfulStep } from './terminal-dmi-cache.mjs';
-import { compactProgressArchiveForCopy, LEGACY_COMPACT_PROGRESS_ARCHIVE,
-  LEGACY_COMPACT_PROGRESS_CIPHER_BYTES }
-  from './legacy-compact-weather-progress.mjs';
+import { compactProgressArchiveForCopy } from './legacy-compact-weather-progress.mjs';
 
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
 const SHA = /^[a-f0-9]{64}$/;
@@ -47,8 +45,7 @@ export async function proveCompactProgressProducer(copy, getJson, { ordinaryOnly
 }
 // A receipt transfers a private comparison result between the existing
 // builder and the same run's verified-publication cache-write job.
-export function projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, archived,
-  compactArchiveRetentionClear = false, retireNewer = false }) {
+export function projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, retireNewer = false }) {
   const copy = retireNewer ? plan?.keeper : plan?.older;
   if (plan?.status !== 'READ_EXACT' || copy?.key !== comparison?.snapshotKey
     || !SHA.test(pairSha256 ?? '') || !SHA.test(comparison?.cipherSha256 ?? '')
@@ -56,18 +53,8 @@ export function projectCompactProgressPreservation({ scope, plan, comparison, pa
     || !Number.isSafeInteger(comparison?.cipherBytes) || comparison.cipherBytes < 1
     || comparison.cipherBytes > MAX_CIPHER_BYTES || !Number.isSafeInteger(comparison.members)
     || comparison.members < 1 || comparison.members > 65_536) return null;
-  const protectedCopiesMatch = comparison.members === comparison.identical
-    && comparison.different === 0 && comparison.absent === 0;
-  const profile = compactProgressArchiveForCopy(copy);
-  if (retireNewer && (!protectedCopiesMatch || profile !== null)) return null;
-  const archiveAllowed = profile === LEGACY_COMPACT_PROGRESS_ARCHIVE
-    ? comparison.cipherBytes === LEGACY_COMPACT_PROGRESS_CIPHER_BYTES
-    : profile !== null && compactArchiveRetentionClear === true
-      && comparison.cipherBytes <= profile.maxCipherBytes && comparison.members === profile.members;
-  const archiveMatches = archived && archiveAllowed && archived.snapshotKey === comparison.snapshotKey
-    && archived.cipherBytes === comparison.cipherBytes && archived.cipherSha256 === comparison.cipherSha256
-    && archived.originalBaselineBundle === comparison.originalBaselineBundle && archived.members === comparison.members;
-  if (!protectedCopiesMatch && !archiveMatches) return null;
+  if (comparison.members !== comparison.identical || comparison.different !== 0 || comparison.absent !== 0
+    || (retireNewer && compactProgressArchiveForCopy(copy) !== null)) return null;
   const exact = ({ id, key, ref, version, archiveBytes, createdAt }) => ({ id, key, ref, version, archiveBytes, createdAt });
   return {
     schemaVersion: 1, kind: 'COMPACT_WEATHER_PROGRESS_PRESERVED',
