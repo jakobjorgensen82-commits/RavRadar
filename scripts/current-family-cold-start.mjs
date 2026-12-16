@@ -30,7 +30,6 @@ import { inspectDmiForecastFile, readDmiForecastRecord, writeDmiForecastRecords,
   DMI_FORECAST_FILE_MAX_BYTES } from './lib/dmi-forecast-file.mjs';
 import { packDmiPartContinuity, unpackDmiPartContinuity, assertDmiPartContinuityTotalSize }
   from './lib/dmi-part-continuity.mjs';
-import { readCompactProgressArchiveReservationBytes } from './lib/operational-evidence-r2-slots.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CAPABILITIES = new WeakMap(), FAILED_CLOSES = new Map();
@@ -706,9 +705,6 @@ async function prepareCurrentFamilyColdStartOwned({ workRoot, publicRoot, target
   await fs.mkdir(workRoot, { mode: 0o700 });
   const state = await authenticate({ workRoot, publicRoot });
   need(Date.parse(targetReferenceAt) > Date.parse(state.descriptor.productionReferenceAt), 'TARGET_NOT_NEWER');
-  if (expectedExistingArchiveId === null && process.env.RAVRADAR_PRIVATE_RUNTIME_STORAGE_BACKEND === 'r2') {
-    need(await readCompactProgressArchiveReservationBytes() === 0, 'COMPACT_PRESERVATION_PENDING');
-  }
   const archiveRoot = path.join(workRoot, 'archive'), objects = objectsOf(state.descriptor);
   const storage = expectedExistingArchiveId === null ? state.clients.storage
     : readOnlyExistingColdArchiveStorage(objects, expectedExistingArchiveId);

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import {calculateRawCacheUploadBudget, planRawCacheUpload, planRawCacheReadmission, planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
 
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
-import {projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
+import {hasExplicitCompactProgressPin, projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
 import {closeWeatherCacheCopies} from './retire-verified-raw-caches.mjs';
-import {COMPACT_429_SOURCE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY}
+import {LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY}
   from './lib/legacy-compact-weather-progress.mjs';
 
 const repo = 'example/RavRadar';
@@ -294,58 +295,100 @@ test('a proved newer duplicate leaves the older unproved copy and restores one u
   }
 });
 
-test('a verified private legacy archive can authorize only the pinned compact cache', () => {
-  const plan = {status: 'READ_EXACT', older: {id: LEGACY_COMPACT_PROGRESS_CACHE_ID, key: LEGACY_COMPACT_PROGRESS_KEY,
-    ref: 'refs/heads/main'}, keeper: {id: 2}};
-  const scope = {runId: '4', runAttempt: '1', sourceHead: 'b'.repeat(40), targetReferenceAt: '2026-12-05T04:00:00Z'};
-  const archived = {snapshotKey: LEGACY_COMPACT_PROGRESS_KEY, cipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES,
-    cipherSha256: 'c'.repeat(64), originalBaselineBundle: 'd'.repeat(64), members: 7111};
-  const comparison = { ...archived, identical: 7050, different: 27, absent: 34 };
-  const input = {scope, plan, comparison, pairSha256: 'e'.repeat(64)};
-  assert.equal(projectCompactProgressPreservation(input), null);
-  assert.equal(projectCompactProgressPreservation({ ...input, archived }).older.id, LEGACY_COMPACT_PROGRESS_CACHE_ID);
-  for (const change of [{cipherSha256: 'a'.repeat(64)}, {originalBaselineBundle: 'a'.repeat(64)}, {members: 7110}]) {
-    assert.equal(projectCompactProgressPreservation({ ...input, archived: { ...archived, ...change } }), null);
+test('a superseded ordinary checkpoint can retire only after both protected baselines and recovery pins are checked', async () => {
+  const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
+  const older = {...cache(1, 200_000_000), key: prefix + '140-1'};
+  const newer = {...cache(2, 190_000_000), key: prefix + '141-1', created_at: '2026-11-25T01:00:00Z'};
+  const initial = await stockForPlan([older, newer]);
+  const final = await stockForPlan([newer]);
+  const plan = planCompactProgressReadback(initial);
+  const scope = {runId: '142', runAttempt: '1', sourceHead: 'a'.repeat(40), targetReferenceAt: '2026-11-27T18:00:00Z'};
+  const pairSha256 = 'b'.repeat(64), currentBundleContentSha256 = 'c'.repeat(64);
+  const protectedPrevious = {datasetId: 'previous-test', productionReferenceAt: '2026-11-25T00:00:00Z',
+    bundleContentSha256: 'd'.repeat(64)};
+  const comparison = {snapshotKey: older.key, originalBaselineBundle: 'e'.repeat(64), cipherBytes: 195_000_000,
+    cipherSha256: 'f'.repeat(64), members: 3, identical: 2, different: 0, absent: 1};
+  const input = {scope, plan, pairSha256, comparison, currentBundleContentSha256, protectedPrevious};
+  const receipt = projectCompactProgressPreservation(input);
+  assert.equal(receipt.kind, 'COMPACT_WEATHER_PROGRESS_SUPERSEDED');
+  assert.equal(receipt.newerSnapshotKey, undefined);
+  assert.equal(receipt.obsoleteBaseline.originalBundleContentSha256, comparison.originalBaselineBundle);
+  assert.deepEqual(receipt.obsoleteBaseline.protectedPrevious, protectedPrevious);
+  assert.equal(projectCompactProgressPreservation({...input, protectedPrevious: undefined}), null);
+  assert.equal(projectCompactProgressPreservation({...input, protectedPrevious: {
+    ...protectedPrevious, productionReferenceAt: older.created_at,
+  }}), null);
+  for (const workingBaseline of [currentBundleContentSha256, protectedPrevious.bundleContentSha256]) {
+    assert.equal(projectCompactProgressPreservation({...input, comparison: {
+      ...comparison, originalBaselineBundle: workingBaseline,
+    }}), null);
   }
-  assert.equal(projectCompactProgressPreservation({ ...input, archived,
-    plan: { ...plan, older: { ...plan.older, id: 8 } } }), null);
+
+  const repository = {full_name: 'jakobjorgensen82-commits/RavRadar'};
+  const actor = {login: 'github-actions[bot]'};
+  const run = {path: '.github/workflows/run-current-weather-once.yml', id: 140, run_attempt: 1,
+    event: 'workflow_dispatch', head_branch: 'main', head_sha: scope.sourceHead, repository, head_repository: repository,
+    status: 'completed', conclusion: 'failure', actor, triggering_actor: actor};
+  const upload = {name: 'Upload the physically closed terminal encrypted weather stage', status: 'completed',
+    conclusion: 'success', number: 167, started_at: '2026-11-19T01:35:35Z', completed_at: '2026-11-19T01:35:37Z'};
+  const job = {name: 'Build and prepare weather production through reusable workflow / build-and-prepare',
+    run_id: 140, run_attempt: 1, head_sha: scope.sourceHead, head_branch: 'main', steps: [upload]};
+  for (const scenario of ['allowed', 'other-current', 'changed-previous', 'explicit-pin', 'reader', 'moved-stock', 'manual', 'unfinished']) {
+    let checkedPrevious = false;
+    const writes = [];
+    const result = await retireVerifiedCompactProgress({receipt, scope, pairSha256, githubToken: 'synthetic',
+      currentBundleContentSha256: scenario === 'other-current' ? '1'.repeat(64) : currentBundleContentSha256,
+      getJson: async route => route.endsWith('/jobs?per_page=100') ? {total_count: 1, jobs: [job]}
+        : scenario === 'manual' ? {...run, triggering_actor: {login: 'explicit-operator'}}
+        : scenario === 'unfinished' ? {...run, status: 'in_progress'} : run,
+      readStock: async () => writes.length || scenario === 'moved-stock' ? final : initial,
+      readActivity: async () => ({status: scenario === 'reader' ? 'HOLD' : 'CLEAR'}),
+      verifyOwner: async () => {},
+      verifyObsoleteBaseline: async (copy, previous) => {
+        assert.equal(copy.key, older.key);
+        assert.deepEqual(previous, protectedPrevious);
+        if (scenario === 'changed-previous' || scenario === 'explicit-pin') throw Error('synthetic hold');
+        checkedPrevious = true;
+      },
+      request: async uri => {
+        assert.equal(checkedPrevious, true);
+        writes.push(uri);
+        return {status: 204, redirected: false};
+      },
+    });
+    if (scenario === 'allowed') {
+      assert.deepEqual(result, {status: 'RETIRED', cacheId: older.id});
+      assert.deepEqual(writes, ['https://api.github.com/repos/jakobjorgensen82-commits/RavRadar/actions/caches/1']);
+      assert.equal(planCompactProgressUpload(final, prefix + '142-1', 1_000_000_000).status, 'ADMIT');
+    } else {
+      assert.equal(result.status, 'HOLD', scenario);
+      assert.equal(result.writeOutcome, 'not-sent', scenario);
+      assert.deepEqual(writes, [], scenario);
+    }
+  }
 });
 
-test('the exact 429 cache needs current expiry clearance and byte-identical archive readback', () => {
-  const older = { id: COMPACT_429_SOURCE.cacheId, key: COMPACT_429_SOURCE.key, ref: 'refs/heads/main',
-    archiveBytes: COMPACT_429_SOURCE.archiveBytes, createdAt: COMPACT_429_SOURCE.createdAt };
-  const archived = { snapshotKey: older.key, cipherBytes: 195_947_152, cipherSha256: 'c'.repeat(64),
-    originalBaselineBundle: 'd'.repeat(64), members: 7_125 };
-  const scope = { runId: '4', runAttempt: '1', sourceHead: 'b'.repeat(40), targetReferenceAt: '2026-12-08T04:00:00Z' };
-  const plan = { status: 'READ_EXACT', older, keeper: { id: 2 } };
-  const input = { scope, plan, comparison: { ...archived, identical: 6941, different: 32, absent: 152 },
-    pairSha256: 'e'.repeat(64) };
-  assert.equal(projectCompactProgressPreservation({ ...input, archived }), null);
-  const clear = { ...input, compactArchiveRetentionClear: true };
-  assert.equal(projectCompactProgressPreservation(clear), null);
-  assert.equal(projectCompactProgressPreservation({ ...clear, archived }).older.id, older.id);
-  for (const change of [{ id: 8 }, { archiveBytes: archived.cipherBytes }, { createdAt: '2026-12-09T04:00:00Z' }]) {
-    assert.equal(projectCompactProgressPreservation({ ...clear, archived, plan: { ...plan, older: { ...older, ...change } } }), null);
-  }
-  assert.equal(projectCompactProgressPreservation({ ...clear, archived: { ...archived, cipherBytes: older.archiveBytes } }), null);
+test('fixed compact progress pins are checked on the actual committed source', () => {
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+  const absentRun = '987654321' + '123456789';
+  assert.equal(hasExplicitCompactProgressPin({key: LEGACY_COMPACT_PROGRESS_KEY}, head), true);
+  assert.equal(hasExplicitCompactProgressPin({key: 'weather-private-progress-encrypted-v3-Linux-main-' + absentRun + '-1'}, head), false);
+  assert.equal(hasExplicitCompactProgressPin({key: LEGACY_COMPACT_PROGRESS_KEY}, '0'.repeat(40)), true);
 });
 
-test('the 462 cache can retire only after the cleared profile has preserved its exact ciphertext', () => {
-  const older = { id: 11627782199, key: COMPACT_462_ARCHIVE.snapshotKey, ref: 'refs/heads/main',
-    archiveBytes: 193_482_305, createdAt: '2026-12-05T14:54:46.385722Z' };
-  const archived = { snapshotKey: older.key, cipherBytes: 193_000_000, cipherSha256: 'c'.repeat(64),
-    originalBaselineBundle: 'd'.repeat(64), members: 7_132 };
+test('an existing historical archive cannot substitute for matching protected copies', () => {
+  const older = { id: LEGACY_COMPACT_PROGRESS_CACHE_ID, key: LEGACY_COMPACT_PROGRESS_KEY, ref: 'refs/heads/main' };
+  const archived = { snapshotKey: older.key, cipherBytes: LEGACY_COMPACT_PROGRESS_CIPHER_BYTES,
+    cipherSha256: 'c'.repeat(64), originalBaselineBundle: 'd'.repeat(64), members: 7111 };
   const input = {
-    scope: { runId: '4', runAttempt: '1', sourceHead: 'b'.repeat(40), targetReferenceAt: '2026-12-13T16:00:00Z' },
+    scope: { runId: '4', runAttempt: '1', sourceHead: 'b'.repeat(40), targetReferenceAt: '2026-12-05T04:00:00Z' },
     plan: { status: 'READ_EXACT', older, keeper: { id: 2 } },
-    comparison: { ...archived, identical: 6999, different: 25, absent: 108 },
-    pairSha256: 'e'.repeat(64), archived,
+    comparison: { ...archived, identical: 7050, different: 27, absent: 34 },
+    pairSha256: 'e'.repeat(64), archived, compactArchiveRetentionClear: true,
   };
   assert.equal(projectCompactProgressPreservation(input), null);
-  const clear = { ...input, compactArchiveRetentionClear: true };
-  assert.equal(projectCompactProgressPreservation(clear).older.id, older.id);
-  assert.equal(projectCompactProgressPreservation({ ...clear, archived: { ...archived, snapshotKey: COMPACT_429_SOURCE.key } }), null);
-  assert.equal(projectCompactProgressPreservation({ ...clear, plan: { ...input.plan, older: { ...older, id: 11 } } }), null);
+  const comparison = { ...input.comparison, identical: 7111, different: 0, absent: 0 };
+  assert.equal(projectCompactProgressPreservation({ ...input, comparison }).older.id, older.id);
 });
 
 test('older compact readback only admits a bounded cache made by an exact successful upload step', async () => {

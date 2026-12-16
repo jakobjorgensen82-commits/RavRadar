@@ -118,6 +118,25 @@ export async function readSealedLegacyCompactProgress({ readCatalog, readPart },
   return record;
 }
 
+export async function planRetiredCompactProgressParts({ readCatalog, readPart }, profile) {
+  const found = await readCatalog();
+  const record = found && parseCatalog(found.bytes, profile);
+  if (record && (!record.sealed || record.members !== profile.members
+    || (profile === LEGACY_COMPACT_PROGRESS_ARCHIVE && record.cipherBytes !== profile.maxCipherBytes))) refuse();
+  const parts = [];
+  const maximumParts = Math.ceil(profile.maxCipherBytes / PART_BYTES);
+  for (let index = 0; index < maximumParts; index += 1) {
+    const remote = await readPart(index);
+    if (!remote) continue;
+    const expected = record?.parts[index];
+    if (!expected || remote.bytes.length !== expected.bytes || digest(remote.bytes) !== expected.sha256) refuse();
+    parts.push({ index, bytes: expected.bytes });
+  }
+  const latest = await readCatalog();
+  if (latest?.etag !== found?.etag || (latest && !latest.bytes.equals(found.bytes))) refuse();
+  return { parts, catalogBytes: found?.bytes.length ?? 0 };
+}
+
 function describe(cipher, comparison, profile) {
   if (!Buffer.isBuffer(cipher) || !positive(cipher.length, profile.maxCipherBytes)
     || comparison?.snapshotKey !== profile.snapshotKey || comparison.cipherBytes !== cipher.length

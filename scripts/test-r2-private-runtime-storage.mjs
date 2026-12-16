@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createR2PrivateRuntimeStorage } from './lib/r2-private-runtime-storage.mjs';
 import { createR2PrivateReadDenialStorage } from './lib/r2-private-read-denial-storage.mjs';
-import { createLegacyCompactProgressR2, readCompactProgressArchiveReservationBytes } from './lib/operational-evidence-r2-slots.mjs';
+import { createLegacyCompactProgressR2, readCompactProgressArchiveReservationBytes,
+  retireLegacyCompactProgressArchives } from './lib/operational-evidence-r2-slots.mjs';
 import { COMPACT_429_ARCHIVE, COMPACT_462_ARCHIVE, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY,
   readSealedLegacyCompactProgress,
   legacyCompactProgressNeedsCompletion, legacyCompactProgressReservedBytes, preserveLegacyCompactProgress }
@@ -216,8 +217,7 @@ test('weather publication has one internal weather-only budget and no override r
 });
 
 test('weather publication admits the whole generation before first PUT and keeps idempotent HEAD/readback', async () => {
-  const make = ({ used, existing = false, loseFirstPut = false, legacyUnavailable = false, compact429Unavailable = false,
-    compact462Unavailable = false }) => {
+  const make = ({ used, existing = false, loseFirstPut = false }) => {
     const store = new Map(existing ? [[objectPath, object]] : []), observed = [];
     let puts = 0;
     const fetchImpl = async (url, request) => {
@@ -230,15 +230,7 @@ test('weather publication admits the whole generation before first PUT and keeps
         return new Response(`<ListBucketResult><Contents><Key>preserved</Key><Size>${bytes}</Size></Contents><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>`);
       }
       const key = decodeURIComponent(u.pathname.slice(`/${bucketId}/`.length));
-      if (request.method === 'GET' && key === `${legacyPath}/catalog.json`) {
-        return legacyUnavailable ? new Response(null, { status: 503 }) : missingObject();
-      }
-      if (request.method === 'GET' && key === COMPACT_429_ARCHIVE.prefix + '/catalog.json') {
-        return compact429Unavailable ? new Response(null, { status: 404 }) : missingObject();
-      }
-      if (request.method === 'GET' && key === COMPACT_462_ARCHIVE.prefix + '/catalog.json') {
-        return compact462Unavailable ? new Response(null, { status: 404 }) : missingObject();
-      }
+      assert.ok(!key.startsWith(legacyPath), 'Normal publication does not consult retired archive catalogues.');
       if (request.method === 'HEAD') return new Response(null, { status: store.has(key) ? 200 : 404 });
       if (request.method === 'PUT') {
         puts++;
@@ -276,24 +268,6 @@ test('weather publication admits the whole generation before first PUT and keeps
   assert.equal(held.puts(), 0);
   assert.equal(held.observed.filter(row => new URL(row.url).searchParams.has('list-type')).length, 2,
     'Rejected admission is latched across the frozen adapter retry; no extra scan or PUT.');
-  const unseenLegacy = make({ used: 2_350_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES + 1, legacyUnavailable: true });
-  await assert.rejects(unseenLegacy.storage.uploadImmutable(objectPath, object), error =>
-    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
-  assert.equal(unseenLegacy.puts(), 0);
-  const roomForUnseenLegacy = make({ used: 2_350_000_000 - LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, legacyUnavailable: true });
-  assert.deepEqual(await roomForUnseenLegacy.storage.uploadImmutable(objectPath, object), { created: true });
-  const unseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes + 1, compact429Unavailable: true });
-  await assert.rejects(unseen429.storage.uploadImmutable(objectPath, object), error =>
-    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
-  assert.equal(unseen429.puts(), 0);
-  const roomForUnseen429 = make({ used: 2_350_000_000 - COMPACT_429_ARCHIVE.maxCipherBytes, compact429Unavailable: true });
-  assert.deepEqual(await roomForUnseen429.storage.uploadImmutable(objectPath, object), { created: true });
-  const unseen462 = make({ used: 2_350_000_000 - COMPACT_462_ARCHIVE.maxCipherBytes + 1, compact462Unavailable: true });
-  await assert.rejects(unseen462.storage.uploadImmutable(objectPath, object), error =>
-    error.cause?.code === 'PRIVATE_WEATHER_PUBLICATION_GENERATION_CAPACITY');
-  assert.equal(unseen462.puts(), 0);
-  const roomForUnseen462 = make({ used: 2_350_000_000 - COMPACT_462_ARCHIVE.maxCipherBytes, compact462Unavailable: true });
-  assert.deepEqual(await roomForUnseen462.storage.uploadImmutable(objectPath, object), { created: true });
   const reused = make({ used: 2_490_000_000, existing: true });
   assert.deepEqual(await reused.storage.uploadImmutable(objectPath, object), { created: false, alreadyExists: true });
   assert.deepEqual(await reused.storage.download(objectPath), object);
@@ -365,6 +339,51 @@ test('exact 429 has a separate durable journal and resumes after lost PUT acknow
   assert.equal((await readSealedLegacyCompactProgress(archive, () => {}, profile)).cipherSha256, comparison.cipherSha256);
   storageClass = 'STANDARD_IA';
   await assert.rejects(readSealedLegacyCompactProgress(archive, () => {}, profile), /STORAGE_CLASS_UNVERIFIED/);
+});
+
+test('historical compact retirement verifies parts, deletes exact keys and safely resumes', async () => {
+  const profile = COMPACT_429_ARCHIVE;
+  const part = Buffer.from('retired weather work in progress');
+  const catalogKey = `/${bucketId}/${profile.prefix}/catalog.json`;
+  const partKey = `/${bucketId}/${profile.prefix}/part-0.bin`;
+  const protectedKey = `/${bucketId}/${objectPath}`;
+  const catalog = Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'RAVRADAR_LEGACY_COMPACT_WEATHER_PROGRESS',
+    snapshotKey: profile.snapshotKey, originalBaselineBundle: 'c'.repeat(64), members: profile.members,
+    cipherBytes: part.length, cipherSha256: sha256(part), confirmedParts: 1, sealed: true,
+    parts: [{ bytes: part.length, sha256: sha256(part) }] }));
+  const stored = new Map([[catalogKey, catalog], [partKey, Buffer.alloc(part.length)], [protectedKey, object]]);
+  const deletes = [];
+  let rejectCatalogDelete = true;
+  const options = { accountId, accessKeyId: 'synthetic-id', secretAccessKey: 'synthetic-secret',
+    requireCurrentMain: () => { throw new Error('test main moved'); },
+    async fetchImpl(url, request) {
+      assert.ok(new Headers(request.headers).has('authorization'));
+      const key = new URL(url).pathname;
+      const bytes = stored.get(key);
+      if (request.method === 'GET') return bytes ? new Response(bytes, { headers: { etag: '"same"' } }) : missingObject();
+      assert.equal(request.method, 'DELETE');
+      deletes.push(key);
+      if (key === catalogKey && rejectCatalogDelete) return new Response(null, { status: 503 });
+      stored.delete(key);
+      return new Response(null, { status: 204 });
+    } };
+  await assert.rejects(retireLegacyCompactProgressArchives(options), /PRESERVATION_REFUSED/);
+  assert.deepEqual(deletes, []);
+
+  stored.set(partKey, part);
+  await assert.rejects(retireLegacyCompactProgressArchives(options), /test main moved/);
+  assert.deepEqual(deletes, []);
+  options.requireCurrentMain = () => {};
+  await assert.rejects(retireLegacyCompactProgressArchives(options), /DELETE_UNVERIFIED/);
+  assert.deepEqual(deletes, [partKey, catalogKey]);
+  assert.equal(stored.has(catalogKey), true);
+
+  rejectCatalogDelete = false;
+  assert.deepEqual(await retireLegacyCompactProgressArchives(options), {
+    removedArchives: 1, removedObjects: 1, removedBytes: catalog.length,
+  });
+  assert.deepEqual(await retireLegacyCompactProgressArchives(options), { removedArchives: 0, removedObjects: 0, removedBytes: 0 });
+  assert.deepEqual([...stored], [[protectedKey, object]]);
 });
 
 test('confirmed compact parts are rechecked concurrently and hashed in original order', async () => {
