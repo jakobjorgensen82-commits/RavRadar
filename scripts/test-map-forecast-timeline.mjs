@@ -826,7 +826,7 @@ try{
     });
     const tripStatus = tripUiElement();
     tripStatus.classList.toggle('visually-hidden', true);
-    let active=null,weatherReads=0,zoneReads=0,finishFull,loginEpoch=0;
+    let active=null,tripStartConflict=null,weatherReads=0,zoneReads=0,finishFull,loginEpoch=0;
     const ctx=vm.createContext({
       state,coreViewReady:true,activeManifest:{detailDelivery:{mapHoursLandingSchema:1}},activeLandingView:{generation:'g1',time,
         compact:{untrusted:true}},fullEvidencePending:null,runtimeGeneration:1,assistantTurn:0,assistantTopicState:null,
@@ -846,7 +846,8 @@ try{
       ensureLandingZoneDetails:async()=>{zoneReads++;return null;},
       authIdentityEpoch:()=>loginEpoch,currentSession:()=>({user:{id:loginEpoch?'second-owner':'first-owner'}}),
       tripButton,tripStatus,
-      publicTripEvidenceRuntime:{active:()=>active,stop:async()=>{activity.push(['stop',ctx.publicTripEvidenceContext()]);return {status:'submitted',tripId:active.tripId};},
+      publicTripEvidenceRuntime:{active:()=>active,startConflict:()=>tripStartConflict,
+        stop:async()=>{activity.push(['stop',ctx.publicTripEvidenceContext()]);return {status:'submitted',tripId:active.tripId};},
         resume:async()=>{activity.push(['resume',ctx.publicTripEvidenceContext()]);return {status:'started'};},
         startWithPrompt:async()=>{activity.push(['start',ctx.publicTripEvidenceContext()]);return {status:'started'};}},
       runtimeSnapshotText:kind=>kind,
@@ -886,6 +887,16 @@ try{
     assert.equal(activity.at(-1)[0],'resume');
     assert.deepEqual(Object.keys(activity.at(-1)[1]).sort(),['coastalParts','zones']);
     active=null;
+    for (const conflict of ['anonymous-draft', 'other-account-draft', 'unknown-owner-draft']) {
+      tripStartConflict=conflict;
+      await ctx.tripButton.click();
+      assert.equal(tripStatus.textContent, 'trip.status.' + conflict);
+      assert.equal(tripStatus.classList.contains('visually-hidden'), false);
+      assert.equal(tripButton.disabled, false);
+      assert.equal(weatherReads, 0);
+      assert.equal(activity.length, 2);
+    }
+    tripStartConflict=null;
     const question=ctx.submitAssistantQuestion('vandstand');
     const trip=ctx.tripButton.click();
     assert.equal(tripButton.disabled, true, 'Disable the button during the original trip action');

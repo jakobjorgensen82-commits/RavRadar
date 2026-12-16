@@ -7,8 +7,9 @@ import {
   finishTripEvidence,
   loadActiveTripEvidence,
   listPendingTripEvidence,
-  markTripEvidenceStopped
-} from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129';
+  markTripEvidenceStopped,
+  readTripEvidenceStartConflict
+} from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129&trip-draft=20261216';
 import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
 
 export function createTripEvidenceController({ storage = null, openDialog = openTripEvidenceDialog, persist = null } = {}) {
@@ -86,6 +87,10 @@ export function createTripEvidenceController({ storage = null, openDialog = open
 
   return Object.freeze({
     captureIdentity: currentTripDraftIdentity,
+    startConflict(identity = currentTripDraftIdentity()) {
+      requireSameTripDraftIdentity(identity);
+      return readTripEvidenceStartConflict(storage, identity.ownerId);
+    },
     start(input, identity = currentTripDraftIdentity()) {
       requireSameTripDraftIdentity(identity);
       return beginTripEvidence(input, storage, identity.ownerId);
