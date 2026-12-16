@@ -353,7 +353,9 @@ async function readRetainedPredecessor(currentReferenceAt, currentVersion) {
   const { files } = await readComponentPackInventory(manifest, null, restored);
   await saved.verify();
   await verifyPrevious();
-  return { topLevel: new Map(manifest.files.map(file => [file.relativePath, file])), packed: files };
+  return { topLevel: new Map(manifest.files.map(file => [file.relativePath, file])), packed: files,
+    baseline: { datasetId: manifest.datasetId, productionReferenceAt: manifest.productionReferenceAt,
+      bundleContentSha256: manifest.bundleContentSha256 } };
 }
 
 async function readBoundJson(file, expected, maximum) {
@@ -456,10 +458,11 @@ export async function readPublishedProgressPreservationInputs({ comparePredecess
       const compare = previous => compareProtectedProgressMembers(members, topLevel, packed, previous,
         (summary, paths) => { routes = summary; unprovedPaths = paths; });
       const counts = compare();
-      const result = !comparePredecessor || counts.identical === counts.total ? counts : compare(
-        await readRetainedPredecessor(boundary.productionReferenceAt, published.bVersion));
+      const previous = !comparePredecessor || counts.identical === counts.total ? null
+        : await readRetainedPredecessor(boundary.productionReferenceAt, published.bVersion);
+      const result = previous ? compare(previous) : counts;
       await verify();
-      observe?.(routes, unprovedPaths);
+      observe?.(routes, unprovedPaths, previous?.baseline);
       return result;
     },
   });

@@ -26,10 +26,9 @@ permissions:
   actions: read
   pull-requests: read
 
-# The two immutable historical catalogs have their own digests. This read
-# does not take the production lock used for moving weather snapshots.
+# Serialize the historical reader with retirement of its pinned originals.
 concurrency:
-  group: ravradar-paired-epoch-catalog-read-v1
+  group: ravradar-weather-production-v2
   queue: max
   cancel-in-progress: false
 

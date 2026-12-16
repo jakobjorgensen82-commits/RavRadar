@@ -2930,6 +2930,72 @@ test('one historical epoch keeper checks fresh reservations and resumes only its
   assert.ok(interrupted.calls.filter(([method]) => method === 'PUT').every(([, object]) => object === interrupted.keeper));
 });
 
+test('historical epoch pair retirement preserves live keys and can finish after a partial deletion', async () => {
+  const { retireHistoricalEpochPair, selectHistoricalEpochKeeperParts } =
+    await import('./lib/historical-paired-weather-epoch-keeper.mjs');
+  const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  const bodies = ['fixture-largest', 'fixture-second', 'fixture-third', 'tiny'].map(value => Buffer.from(value));
+  const catalogs = ['first catalog', 'second catalog'].map(value => Buffer.from(value));
+  const pins = ['a'.repeat(64), 'b'.repeat(64)].map((archiveId, index) =>
+    ({ archiveId, catalogSha256: digest(catalogs[index]) }));
+  const archives = pins.map(({ archiveId }, index) => ({
+    pin: pins[index], catalogKey: `bundles/sha256/${archiveId}.json.gz`, catalogBytes: catalogs[index].length,
+    parts: bodies.map((body, ordinal) => ({ path: `bundles/sha256/${archiveId}/part-00${ordinal}-${digest(body)}.json.gz.part`,
+      sha256: digest(body), bytes: body.length })),
+  }));
+  const keeper = selectHistoricalEpochKeeperParts(archives, 'largest-1')[0].key;
+  const live = `bundles/sha256/${'d'.repeat(64)}.json.gz`;
+  const accountId = 'c'.repeat(32);
+  const initial = new Map(archives.flatMap((archive, index) => [[archive.catalogKey, catalogs[index]],
+    ...archive.parts.map((part, ordinal) => [part.path, bodies[ordinal]])]));
+  initial.set(keeper, bodies[0]);
+  initial.set(live, Buffer.from('keep'));
+  const objects = new Map(initial);
+  const deletes = [];
+  let protectedPaths = [live];
+  let failDelete;
+  async function run(available = archives) {
+    return retireHistoricalEpochPair({ pins, archives: available, accountId,
+      accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret', delayImpl: async () => {},
+      listObjects: async () => new Map([...objects].map(([key, bytes]) => [key, bytes.length])),
+      readProtectedPaths: async () => protectedPaths,
+      async fetchImpl(url, options) {
+        assert.ok(new Headers(options.headers).has('authorization'));
+        const key = new URL(url).pathname.slice(policy.bucketId.length + 2);
+        if (options.method === 'GET') return objects.has(key) ? new Response(objects.get(key))
+          : new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404, headers: { 'content-type': 'application/xml' } });
+        assert.equal(options.method, 'DELETE');
+        assert.notEqual(key, live);
+        deletes.push(key);
+        if (key === failDelete) return new Response(null, { status: 503 });
+        objects.delete(key);
+        return new Response(null, { status: 204 });
+      },
+    });
+  }
+
+  protectedPaths = [live, keeper];
+  await assert.rejects(run(), /GROUP_PROTECTED/);
+  protectedPaths = [live];
+  await assert.rejects(run([null, archives[1]]), /GROUP_INVENTORY/);
+  const original = archives[0].parts[0];
+  objects.set(original.path, Buffer.alloc(original.bytes));
+  await assert.rejects(run(), /GROUP_DIGEST/);
+  assert.deepEqual(deletes, []);
+  objects.set(original.path, bodies[0]);
+
+  failDelete = archives[1].catalogKey;
+  await assert.rejects(run(), /GROUP_WRITE_UNKNOWN/);
+  assert.deepEqual(deletes.slice(-2), archives.map(archive => archive.catalogKey));
+  assert.equal(objects.has(keeper), false);
+  assert.equal(objects.has(live), true);
+  failDelete = undefined;
+  assert.deepEqual(await run([null, archives[1]]), { status: 'HISTORICAL_EPOCH_PAIR_ABSENT', deleted: 1,
+    freedBytes: archives[1].catalogBytes });
+  assert.deepEqual(await run([null, null]), { status: 'HISTORICAL_EPOCH_PAIR_ABSENT', deleted: 0, freedBytes: 0 });
+  assert.deepEqual([...objects.keys()], [live]);
+});
+
 test('historical epoch keeper retirement only removes the two verified originals for one large slot', async () => {
   const { historicalEpochKeeperSelectionSha256, retireOneHistoricalEpochKeeper, selectHistoricalEpochKeeperParts }
     = await import('./lib/historical-paired-weather-epoch-keeper.mjs');

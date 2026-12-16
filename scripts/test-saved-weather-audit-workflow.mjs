@@ -1540,11 +1540,11 @@ test('compact overlap is a manual exclusive exact restore with credentials limit
   assert.match(job.slice(privateRead), /audit-saved-weather-inputs\.mjs compact-archive-overlap\n/);
 });
 
-test('paired October catalog read uses exact receipts with split credentials and separate scheduling', async () => {
+test('paired October catalog read uses exact receipts with split credentials and the shared retirement lock', async () => {
   const workflow = (await fs.promises.readFile(new URL('../.github/workflows/read-paired-weather-epoch-catalogs.yml', import.meta.url), 'utf8'))
     .replace(/\r\n/g, '\n');
   const job = auditWorkflowJob(workflow, 'read-paired-catalogs');
-  assert.match(workflow, /group: ravradar-paired-epoch-catalog-read-v1\n  queue: max\n  cancel-in-progress: false/);
+  assert.match(workflow, /group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
   assert.match(job, /github\.ref == 'refs\/heads\/main' &&\n\s+\(inputs\.confirmation == 'READ-EXACT-159-160-EPOCH-CATALOGS' \|\|\n\s+inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-ARCHIVES' \|\|\n\s+inputs\.confirmation == 'RESTORE-EXACT-159-160-EPOCH-AS-STORED' \|\|\n\s+inputs\.confirmation == 'VERIFY-EXACT-159-160-EPOCH-KEEPER' \|\|\n\s+inputs\.confirmation == 'READ-EXACT-159-160-EPOCH-RETENTION'\)/);
   const proof = job.indexOf('id: source-proof');
   const authorizer = job.indexOf('name: Verify the two pinned historical GitHub receipts');
@@ -1583,7 +1583,7 @@ test('one historical keeper is a separately authorized production writer', async
   const read = await pull('read-paired-weather-epoch-catalogs.yml');
   const job = auditWorkflowJob(write, 'store-paired-keeper');
   assert.match(write, /group: ravradar-weather-production-v2\n  queue: max\n  cancel-in-progress: false/);
-  assert.match(job, /github\.ref == 'refs\/heads\/main' &&\n\s+\(inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER' \|\|\n\s+inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'\)/);
+  assert.match(job, /github\.ref == 'refs\/heads\/main' &&\n\s+\(inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER' \|\|\n\s+inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' \|\|\n\s+inputs\.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES'\)/);
   assert.match(write, /keeper_restore_run_id:\n[^\n]+\n\s+type: string\n\s+required: false\n\s+default: ''/);
   assert.match(job, /fetch-depth: 0\n          persist-credentials: false/);
   assert.match(job, /test "\$EXPECTED_MAIN_HEAD" = "\$GITHUB_SHA"/);
@@ -1593,11 +1593,12 @@ test('one historical keeper is a separately authorized production writer', async
   assert.deepEqual([...job.slice(0, mutation).matchAll(/secrets\.([A-Z_]+)/g)].map(match => match[1]),
     ['RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS']);
   assert.match(job.slice(0, mutation),
-    /inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && secrets\.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
+    /inputs\.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES'\) && secrets\.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
   const lifecycle = job.indexOf('name: Check that the retained copy cannot expire');
   const currentMain = job.indexOf('name: Verify that the exact main is still current before retirement');
   const retire = job.indexOf('name: Retire only the two verified originals');
-  assert.ok(mutation < lifecycle && lifecycle < currentMain && currentMain < retire);
+  const groupRetire = job.indexOf('name: Retire only the authenticated October archive pair');
+  assert.ok(mutation < lifecycle && lifecycle < currentMain && currentMain < retire && retire < groupRetire);
   assert.match(job.slice(mutation, lifecycle), /if: inputs\.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER'[\s\S]+audit-saved-weather-inputs\.mjs paired-epoch-keeper\n/);
   assert.match(job.slice(lifecycle, retire), /auditHistoricalKeeperLifecycle/);
   assert.match(job.slice(lifecycle, retire), /HISTORICAL_EPOCH_KEEPER_EXPIRATION_CLEAR/);
@@ -1605,11 +1606,15 @@ test('one historical keeper is a separately authorized production writer', async
   assert.match(job.slice(retire), /if: inputs\.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER'[\s\S]+audit-saved-weather-inputs\.mjs paired-epoch-keeper-retire\n/);
   assert.match(job.slice(retire), /HISTORICAL_KEEPER_EXPIRATION_CLEAR: \$\{\{ steps\.keeper-retention\.outputs\.clear \}\}/);
   assert.match(job.slice(retire), /HISTORICAL_KEEPER_CURRENT_MAIN: \$\{\{ steps\.retirement-main\.outputs\.current \}\}/);
-  assert.doesNotMatch(job.slice(retire), /CLOUDFLARE_API_TOKEN|GH_TOKEN|RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
+  assert.doesNotMatch(job.slice(retire, groupRetire), /CLOUDFLARE_API_TOKEN|GH_TOKEN|RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
   assert.match(job.slice(mutation), /if: always\(\)\n\s+run: rm -f -- "\$\{RUNNER_TEMP:\?\}\/ravradar-historical-paired-epoch-keeper-locators\.json"/);
-  assert.doesNotMatch(job.slice(mutation), /GITHUB_TOKEN|SUPABASE_/);
+  assert.doesNotMatch(job.slice(mutation, groupRetire), /GITHUB_TOKEN|SUPABASE_/);
+  const groupStep = job.slice(groupRetire, job.indexOf('name: Remove the private locator handoff'));
+  assert.match(groupStep, /if: inputs\.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES'\n\s+timeout-minutes: 8\n\s+run: node scripts\/audit-saved-weather-inputs\.mjs paired-epoch-group-retire/);
+  assert.match(groupStep, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.doesNotMatch(groupStep, /CLOUDFLARE_API_TOKEN|RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS/);
   assert.doesNotMatch(write, /actions\/(?:cache|upload-artifact)|supabase db|wrangler deploy|(?:contents|actions|pages|id-token): write/);
-  assert.doesNotMatch(read, /\bpaired-epoch-keeper(?:-authorize|-retire)?\b|STORE-ONE-VERIFIED-|RETIRE-ONE-PROVED-|group: ravradar-weather-production-v2/);
+  assert.doesNotMatch(read, /\bpaired-epoch-keeper(?:-authorize|-retire)?\b|STORE-ONE-VERIFIED-|RETIRE-ONE-PROVED-|RETIRE-EXACT-/);
   for (const workflow of [write, read.replace(/\r\n/g, '\n')]) {
     assert.match(workflow, /keeper_slot:\n(?:[^\n]*\n){4}\s*- smallest\n\s*- largest-1\n\s*- largest-2\n\s*- largest-3\n/);
   }
