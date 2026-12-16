@@ -7,7 +7,7 @@ import { rawRotationPairDigest } from './lib/raw-rotation-handoff.mjs';
 import { verifySavedRawCaptureCoverage } from './lib/verify-saved-raw-capture-coverage.mjs';
 import { readPublishedRawRotationInputs, readPublishedProgressPreservationInputs } from './read-published-raw-rotation-runtime.mjs';
 import { compareAuthenticatedCompactProgress } from './weather-component-progress-cache.mjs';
-import { projectCompactProgressPreservation } from './lib/verified-compact-progress-rotation.mjs';
+import { hasExplicitCompactProgressPin, projectCompactProgressPreservation } from './lib/verified-compact-progress-rotation.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const HEAD = /^[a-f0-9]{40}$/;
@@ -81,26 +81,30 @@ async function compareCompactProgress(env, retireNewer = false) {
   const copy = retireNewer ? plan.keeper : plan.older;
   requireProof(/^weather-private-progress-encrypted-v3-Linux-main-[1-9][0-9]*-[1-9][0-9]*$/.test(copy.key ?? ''));
   const view = await readPublishedProgressPreservationInputs();
-  let routes;
+  let routes, protectedPrevious;
   const archiveRoot = path.join(env.RUNNER_TEMP, 'ravradar-compact-retirement-archive', copy.key);
   const comparison = await compareAuthenticatedCompactProgress({
     archiveRoot, snapshotKey: copy.key,
     masterSecret: env.SUPABASE_SERVICE_ROLE_KEY, measureUnproved: !retireNewer,
   }, async members => {
     let unprovedPaths;
-    const counts = await view.compareProgressMembers(members, (summary, paths) => {
+    const counts = await view.compareProgressMembers(members, (summary, paths, previous) => {
       routes = summary;
       unprovedPaths = paths;
+      protectedPrevious = previous;
     });
     return { ...counts, unprovedPaths };
   });
   const scope = { runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceHead: env.GITHUB_SHA,
     targetReferenceAt: env.RAVRADAR_PRODUCTION_TARGET_HOUR };
   const pairSha256 = rawRotationPairDigest({ ...view.boundary, ...view.published });
-  const receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, retireNewer });
+  let receipt = projectCompactProgressPreservation({ scope, plan, comparison, pairSha256, retireNewer,
+    currentBundleContentSha256: view.boundary.bundleContentSha256, protectedPrevious });
+  if (receipt?.obsoleteBaseline && hasExplicitCompactProgressPin(copy, scope.sourceHead)) receipt = null;
   if (receipt) {
     await fs.appendFile(env.GITHUB_OUTPUT, 'compact_retire_proof=' + JSON.stringify(receipt) + '\n');
     if (retireNewer) console.log('NEWER_COMPACT_PROGRESS_ALREADY_PROTECTED ' + comparison.members);
+    if (receipt.obsoleteBaseline) console.log('OLDER_COMPACT_PROGRESS_BASELINE_SUPERSEDED');
   } else {
     const { CURRENT, PREVIOUS, changed, absent, unprovedBytes, unprovedRoles } = routes;
     const { remainder } = comparison;

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import {calculateRawCacheUploadBudget, planRawCacheUpload, planRawCacheReadmission, planCompactProgressUpload, planCompactProgressReadback, readGithubActionsCacheStock} from './lib/github-actions-cache-stock.mjs';
 
 import {projectRawCacheStock} from './observe-github-raw-cache-stock.mjs';
-import {projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
+import {hasExplicitCompactProgressPin, projectCompactProgressPreservation, proveCompactProgressProducer, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
 import {closeWeatherCacheCopies} from './retire-verified-raw-caches.mjs';
 import {LEGACY_COMPACT_PROGRESS_CACHE_ID, LEGACY_COMPACT_PROGRESS_CIPHER_BYTES, LEGACY_COMPACT_PROGRESS_KEY}
   from './lib/legacy-compact-weather-progress.mjs';
@@ -292,6 +293,87 @@ test('a proved newer duplicate leaves the older unproved copy and restores one u
       assert.equal(planCompactProgressUpload(final, prefix + '142-1', 1_000_000_000).status, 'ADMIT');
     }
   }
+});
+
+test('a superseded ordinary checkpoint can retire only after both protected baselines and recovery pins are checked', async () => {
+  const prefix = 'weather-private-progress-encrypted-v3-Linux-main-';
+  const older = {...cache(1, 200_000_000), key: prefix + '140-1'};
+  const newer = {...cache(2, 190_000_000), key: prefix + '141-1', created_at: '2026-11-25T01:00:00Z'};
+  const initial = await stockForPlan([older, newer]);
+  const final = await stockForPlan([newer]);
+  const plan = planCompactProgressReadback(initial);
+  const scope = {runId: '142', runAttempt: '1', sourceHead: 'a'.repeat(40), targetReferenceAt: '2026-11-27T18:00:00Z'};
+  const pairSha256 = 'b'.repeat(64), currentBundleContentSha256 = 'c'.repeat(64);
+  const protectedPrevious = {datasetId: 'previous-test', productionReferenceAt: '2026-11-25T00:00:00Z',
+    bundleContentSha256: 'd'.repeat(64)};
+  const comparison = {snapshotKey: older.key, originalBaselineBundle: 'e'.repeat(64), cipherBytes: 195_000_000,
+    cipherSha256: 'f'.repeat(64), members: 3, identical: 2, different: 0, absent: 1};
+  const input = {scope, plan, pairSha256, comparison, currentBundleContentSha256, protectedPrevious};
+  const receipt = projectCompactProgressPreservation(input);
+  assert.equal(receipt.kind, 'COMPACT_WEATHER_PROGRESS_SUPERSEDED');
+  assert.equal(receipt.newerSnapshotKey, undefined);
+  assert.equal(receipt.obsoleteBaseline.originalBundleContentSha256, comparison.originalBaselineBundle);
+  assert.deepEqual(receipt.obsoleteBaseline.protectedPrevious, protectedPrevious);
+  assert.equal(projectCompactProgressPreservation({...input, protectedPrevious: undefined}), null);
+  assert.equal(projectCompactProgressPreservation({...input, protectedPrevious: {
+    ...protectedPrevious, productionReferenceAt: older.created_at,
+  }}), null);
+  for (const workingBaseline of [currentBundleContentSha256, protectedPrevious.bundleContentSha256]) {
+    assert.equal(projectCompactProgressPreservation({...input, comparison: {
+      ...comparison, originalBaselineBundle: workingBaseline,
+    }}), null);
+  }
+
+  const repository = {full_name: 'jakobjorgensen82-commits/RavRadar'};
+  const actor = {login: 'github-actions[bot]'};
+  const run = {path: '.github/workflows/run-current-weather-once.yml', id: 140, run_attempt: 1,
+    event: 'workflow_dispatch', head_branch: 'main', head_sha: scope.sourceHead, repository, head_repository: repository,
+    status: 'completed', conclusion: 'failure', actor, triggering_actor: actor};
+  const upload = {name: 'Upload the physically closed terminal encrypted weather stage', status: 'completed',
+    conclusion: 'success', number: 167, started_at: '2026-11-19T01:35:35Z', completed_at: '2026-11-19T01:35:37Z'};
+  const job = {name: 'Build and prepare weather production through reusable workflow / build-and-prepare',
+    run_id: 140, run_attempt: 1, head_sha: scope.sourceHead, head_branch: 'main', steps: [upload]};
+  for (const scenario of ['allowed', 'other-current', 'changed-previous', 'explicit-pin', 'reader', 'moved-stock', 'manual', 'unfinished']) {
+    let checkedPrevious = false;
+    const writes = [];
+    const result = await retireVerifiedCompactProgress({receipt, scope, pairSha256, githubToken: 'synthetic',
+      currentBundleContentSha256: scenario === 'other-current' ? '1'.repeat(64) : currentBundleContentSha256,
+      getJson: async route => route.endsWith('/jobs?per_page=100') ? {total_count: 1, jobs: [job]}
+        : scenario === 'manual' ? {...run, triggering_actor: {login: 'explicit-operator'}}
+        : scenario === 'unfinished' ? {...run, status: 'in_progress'} : run,
+      readStock: async () => writes.length || scenario === 'moved-stock' ? final : initial,
+      readActivity: async () => ({status: scenario === 'reader' ? 'HOLD' : 'CLEAR'}),
+      verifyOwner: async () => {},
+      verifyObsoleteBaseline: async (copy, previous) => {
+        assert.equal(copy.key, older.key);
+        assert.deepEqual(previous, protectedPrevious);
+        if (scenario === 'changed-previous' || scenario === 'explicit-pin') throw Error('synthetic hold');
+        checkedPrevious = true;
+      },
+      request: async uri => {
+        assert.equal(checkedPrevious, true);
+        writes.push(uri);
+        return {status: 204, redirected: false};
+      },
+    });
+    if (scenario === 'allowed') {
+      assert.deepEqual(result, {status: 'RETIRED', cacheId: older.id});
+      assert.deepEqual(writes, ['https://api.github.com/repos/jakobjorgensen82-commits/RavRadar/actions/caches/1']);
+      assert.equal(planCompactProgressUpload(final, prefix + '142-1', 1_000_000_000).status, 'ADMIT');
+    } else {
+      assert.equal(result.status, 'HOLD', scenario);
+      assert.equal(result.writeOutcome, 'not-sent', scenario);
+      assert.deepEqual(writes, [], scenario);
+    }
+  }
+});
+
+test('fixed compact progress pins are checked on the actual committed source', () => {
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+  const absentRun = '987654321' + '123456789';
+  assert.equal(hasExplicitCompactProgressPin({key: LEGACY_COMPACT_PROGRESS_KEY}, head), true);
+  assert.equal(hasExplicitCompactProgressPin({key: 'weather-private-progress-encrypted-v3-Linux-main-' + absentRun + '-1'}, head), false);
+  assert.equal(hasExplicitCompactProgressPin({key: LEGACY_COMPACT_PROGRESS_KEY}, '0'.repeat(40)), true);
 });
 
 test('an existing historical archive cannot substitute for matching protected copies', () => {

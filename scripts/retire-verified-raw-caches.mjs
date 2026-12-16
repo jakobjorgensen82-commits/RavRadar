@@ -8,8 +8,8 @@ import {authenticateSavedRawRotationHandoff, projectPublicRawRotationProof, proj
   requireRawRotationDecision} from './lib/raw-rotation-handoff.mjs';
 import {closeRawCacheOverlapFromHandoff, confirmRestoredRawRotationPair,
   verifyRawCacheRotationOwner} from './lib/verified-raw-cache-rotation.mjs';
-import {retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
-import {createProtectedPrivateRuntimeClients, describeCurrentProtectedPrivateProductionRuntime}
+import {hasExplicitCompactProgressPin, retireVerifiedCompactProgress} from './lib/verified-compact-progress-rotation.mjs';
+import {createProtectedPrivateRuntimeClients, describeCurrentProtectedPrivateProductionRuntime, describeTargetProtectedPrivateProductionRuntime}
   from './protected-private-production-runtime.mjs';
 import {createProtectedRavScoreCheckpointVersionRequester, PROTECTED_RAVSCORE_CHECKPOINT_DOCUMENT_KEY}
   from './protected-ravscore-continuation-checkpoint.mjs';
@@ -53,7 +53,19 @@ function createRawRotationProtectedMetadataReaders() {
       && Number.isSafeInteger(rows[0].version) && rows[0].version > 0);
     return rows[0].version;
   };
-  return {readProtectedB, readProtectedSVersion};
+  const verifyProtectedPrevious = async (previous, centralVersion) => {
+    await describeTargetProtectedPrivateProductionRuntime({
+      datasetId: previous.datasetId,
+      targetReferenceAt: previous.productionReferenceAt,
+      bundleContentSha256: previous.bundleContentSha256,
+      request: async (...args) => {
+        const rows = await documentRequest(...args);
+        requireScope(rows.length === 1 && Number(rows[0].version) === centralVersion);
+        return rows;
+      },
+    });
+  };
+  return {readProtectedB, readProtectedSVersion, verifyProtectedPrevious};
 }
 
 async function readRunnerFile(parent, name, {local = false, maximum = 1024} = {}) {
@@ -228,7 +240,7 @@ async function main(mode, env) {
     }
     requireScope(result.status === 'FOUND');
   };
-  const protectedReaders = createRawRotationProtectedMetadataReaders();
+  const {verifyProtectedPrevious, ...protectedReaders} = createRawRotationProtectedMetadataReaders();
   const closeCompact = savedCoverage && env.RAVRADAR_COMPACT_RETIRE_PROOF ? async () => {
     let receipt, successor;
     try {
@@ -247,7 +259,12 @@ async function main(mode, env) {
         restoredSuccessor: successor, getJson, ...protectedReaders });
     };
     const compact = await retireVerifiedCompactProgress({ receipt, scope,
-      pairSha256: successor.receipt.protectedPairSha256, githubToken, getJson, verifyOwner });
+      pairSha256: successor.receipt.protectedPairSha256, githubToken, getJson, verifyOwner,
+      currentBundleContentSha256: boundary.bundleContentSha256,
+      verifyObsoleteBaseline: async (copy, previous) => {
+        requireScope(!hasExplicitCompactProgressPin(copy, scope.sourceHead));
+        await verifyProtectedPrevious(previous, published.bVersion);
+      } });
     console.log('COMPACT_PROGRESS_ROTATION_' + compact.status + (compact.reason ? ' ' + compact.reason : ''));
     return compact;
   } : null;

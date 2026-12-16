@@ -1,3 +1,11 @@
+## 16. december — oprydning i GitHubs vejrcheckpoints
+
+Når begge pladser til krypterede vejrcheckpoints er optaget, kan en afbrudt kørsel miste muligheden for at gemme ny fremdrift. Efter en verificeret udgivelse kan den almindelige oprydning frigøre én plads i GitHub. Den nyere kopi bliver liggende.
+
+Kandidaten kræver den ældre kopis autentificerede grundlag, en afsluttet ordinær producent og en oprettelsesdato før den foregående beskyttede generation. Grundlaget skal være forskelligt fra både den aktuelle og den foregående beskyttede generation. Før sletning genlæses de to cacheidentiteter og det beskyttede grundlag, og aktive, ventende og fast angivne gendannelser kontrolleres. Uafklaret evidens holder sletningen tilbage. Den eksisterende oprydning af byteidentiske kopier består. Den almindelige vej kræver ingen ny historisk R2-kopi.
+
+Ændringen er lokalt afprøvet. Faktisk oprydning af en forældet kopi gennem den almindelige kørsel afventer levering og kontrol.
+
 ## 13. december — bevaring af den ældre genstartskopi fra #462
 
 Kørsel #512 klargjorde et nyt krypteret mellemcheckpoint. GitHubs lagerkontrol holdt uploaden tilbage, fordi begge pladser fortsat var optaget. Sammenligningen fandt 6.999 af de 7.132 filer fra den ældste kopi identiske med de beskyttede generationer. For 133 filer var bevaringen endnu uafklaret. Den almindelige vejrprognose blev udgivet.
