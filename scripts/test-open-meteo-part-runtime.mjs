@@ -688,6 +688,47 @@ test('tail capacity: bounded scalar fairness reaches temperature under sustained
 
 });
 
+test('temperature dispatch serves the normal forecast before tail-only work', async t => {
+  const input = await fixture(t);
+  const tail = { ...part, partId: 'A-TAIL', zoneId: 'A-TAIL', sourceZoneId: 'A-TAIL' };
+  const normal = { ...part, partId: 'B-NORMAL', zoneId: 'B-NORMAL', sourceZoneId: 'B-NORMAL', waterPoint: [11, 56] };
+  const starts = [];
+  const result = await runOpenMeteoPartRuntime({ ...input, parts: [tail, normal], maxHttpAttempts: 1,
+    requiredPairs: [
+      { partId: tail.partId, component: 'waterTemperature', validTime: at(114) },
+      { partId: normal.partId, component: 'waterTemperature', validTime: at(113) },
+    ],
+    fetchImpl: async raw => {
+      starts.push(new URL(raw).searchParams.get('longitude'));
+      return new Response('synthetic unavailable', { status: 400 });
+    },
+  });
+  assert.deepEqual(starts, ['11']);
+  assert.equal(result.summary.transport.httpAttempts, 1);
+  assert.equal(result.summary.deferredByComponent.waterTemperature, 1);
+});
+
+test('normal temperature dispatch visits other zones before repeating a zone', async t => {
+  const input = await fixture(t);
+  const rows = [
+    ['A1', 'A', 10, 113],
+    ['A2', 'A', 11, 113],
+    ['B1', 'B', 12, 114],
+    ['B2', 'B', 13, 114],
+    ['B3', 'B', 14, 113],
+  ];
+  const parts = rows.map(([partId, zoneId, longitude]) => ({ partId, zoneId, sourceZoneId: zoneId, waterPoint: [longitude, 56] }));
+  const requiredPairs = rows.map(([partId, , , hour]) => ({ partId, component: 'waterTemperature', validTime: at(hour) }));
+  const starts = [];
+  await runOpenMeteoPartRuntime({ ...input, parts, requiredPairs, maxHttpAttempts: 2,
+    fetchImpl: async raw => {
+      starts.push(new URL(raw).searchParams.get('longitude'));
+      return new Response('synthetic unavailable', { status: 400 });
+    },
+  });
+  assert.deepEqual(starts, ['10', '14']);
+});
+
 test('tail capacity: HTTP cap includes retries and never advances cursor for a paced task with no HTTP', async t => {
   const input = await fixture(t);
   const second = { ...part, partId: 'SECOND', waterPoint: [11, 56] };

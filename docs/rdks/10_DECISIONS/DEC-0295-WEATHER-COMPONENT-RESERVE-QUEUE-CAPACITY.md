@@ -52,3 +52,7 @@ To slots, 2:1-andelen, højst800 HTTP-forsøg inklusive retries, fælles pacing/
 ### Bankprøvens normale rækkefølge, 3. november
 
 To ældre Open-Meteo-bankprøver antog inputarrayets rækkefølge, selv om den leverede producent bruger den krævede faste strengorden. Fixtures er rettet, så drænprøven faktisk starter den langsomme søskende, og rotationsprøven forventer SECOND før TEST. Alle oprindelige stop-, ingen-ny-start-, ingen-ekstra-skrivning- og databevarelseskrav består. Produktkode og budgetter ændres ikke. Den korte kontrolprofil er nu også lokalt udvidet til at vælge den eksisterende bankprøve sammen med runtimeprøven. Ukendte ændringer kræver fortsat fuld kontrol; den samlede kandidats normale GitHub-kontrol er stadig nødvendig.
+
+### 16. december 2026 – Vandtemperatur inden for de første 114 timer
+
+Når der mangler Open-Meteo-vandtemperatur i de første 114 prognosetimer, kommer det kald før temperaturkald, der alene udløses af huller i de fire sidste offentlige timer. Den eksisterende rotation fordeler fortsat arbejdet inden for hver gruppe. Vind og bølger beholder deres plads i køen, og de eksisterende kaldelofter og regler for godkendelse af kildedata gælder fortsat.

@@ -2,10 +2,13 @@ import {
   OPEN_METEO_PART_COMPONENTS, buildOpenMeteoPartRequest, createOpenMeteoPartBankBuilder,
   readOpenMeteoPartResponse, openMeteoPartIdentity, openMeteoPartSha256,
 } from './lib/open-meteo-part-bank.mjs';
+import { RAVSCORE_PUBLIC_FORECAST_HOURS } from '../js/core/ravscore-model-contract.js';
 import { pruneUnusableOpenMeteoPartBank } from './lib/open-meteo-usable-part-bank.mjs';
 import { hasValue } from './lib/weather-component-needs.mjs';
 import { assertWeatherTransportSettlement, isWeatherTransportStopUnproved,
   throwWeatherTransportStopUnproved } from './lib/weather-transport-settlement.mjs';
+
+const NORMAL_FORECAST_HOURS = RAVSCORE_PUBLIC_FORECAST_HOURS - 4;
 
 // Advisory progress only: identities/policies still pass the unchanged bank admission.
 function zoneRotation(parts, spatialPolicies, stored, legacyPartId) {
@@ -126,14 +129,21 @@ export async function produceOpenMeteoPartComponents({
     }
   }
   const rotation = zoneRotation(parts, spatialPolicies, advisoryZoneRotation, startAfterPartId);
-  const criticalCandidates = [], temperatureCandidates = [];
+  const criticalCandidates = [];
+  const normalTemperatureCandidates = [];
+  const tailTemperatureCandidates = [];
   for (const part of parts) {
     const missing = new Set();
+    let needsNormalTemperature = false;
     for (let hour = 0; hour <= 120; hour += 1) {
       const validTime = new Date(Date.parse(productionReferenceAt) + hour * 3_600_000).toISOString();
       for (const component of OPEN_METEO_PART_COMPONENTS) {
         if (!allowed.has(JSON.stringify([part.partId, validTime, component]))) continue;
-        if (!builder.has(part, validTime, component)) missing.add(component);
+        if (builder.has(part, validTime, component)) continue;
+        missing.add(component);
+        if (component === 'waterTemperature' && hour < NORMAL_FORECAST_HOURS) {
+          needsNormalTemperature = true;
+        }
       }
     }
     const components = [...missing].filter(component => {
@@ -142,15 +152,22 @@ export async function produceOpenMeteoPartComponents({
       return false;
     });
     for (const component of components) {
-      (component === 'waterTemperature' ? temperatureCandidates : criticalCandidates).push({ part, component });
+      if (component === 'waterTemperature') {
+        const candidates = needsNormalTemperature ? normalTemperatureCandidates : tailTemperatureCandidates;
+        candidates.push({ part, component });
+      } else {
+        criticalCandidates.push({ part, component });
+      }
     }
   }
   const criticalWork = zoneOrderedTier(criticalCandidates, rotation, 'critical');
-  const temperatureWork = zoneOrderedTier(temperatureCandidates, rotation, 'temperature');
-  // Each tier visits one eligible PART per zone per round. Preserve that tier's
-  // order while giving temperature one of every
-  // three dispatch opportunities under sustained wind/wave pressure. The
-  // existing budget must allow those starts; no upstream value is promised.
+  // Finish the earlier temperature gaps first, rotating by zone within each group.
+  const temperatureWork = [
+    ...zoneOrderedTier(normalTemperatureCandidates, rotation, 'temperature'),
+    ...zoneOrderedTier(tailTemperatureCandidates, rotation, 'temperature'),
+  ];
+  // Temperature keeps one of every three dispatch opportunities under
+  // sustained wind/wave pressure, within the existing request budget.
   const work = [];
   let criticalIndex = 0, temperatureIndex = 0;
   while (criticalIndex < criticalWork.length || temperatureIndex < temperatureWork.length) {
