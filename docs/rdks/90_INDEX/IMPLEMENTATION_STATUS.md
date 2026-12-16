@@ -8,6 +8,12 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 16. december — udfasning af de to oktoberarkiver
+
+Ejeren har bedt om at fjerne historiske særarkiver uden betydning for driften. Oktoberarkiverne #159 og #160 gemte den samme tilstand før to afbrudte forsøg. Den aktuelle prognose og dens almindelige gendannelse bruger andre arkiver.
+
+Kandidaten bruger den eksisterende manuelle arkivarbejdsgang og den fælles vejrlås. Den bekræfter de to kendte kataloger, de navngivne dele og deres fælles kopi. Før hvert DELETE kontrollerer den igen aktuel `main`, den aktive og foregående generation samt vejrarkivets journal. Katalogerne fjernes efter delene, så en afbrydelse kan afklares ved en ny aflæsning. Faktisk oprydning og endelig lageraflæsning afventer efter kildekvalifikation.
+
 ## 15. december — udvidet dansk grundbog
 
 Ejerens godkendte danske grundbog klargøres gennem almindelig kildekontrol og Pages-udgivelse. Udgivelsen verificeres på grundbogens eksisterende adresse ved at kontrollere emnesøgning, billeder og de oversatte udgaver.

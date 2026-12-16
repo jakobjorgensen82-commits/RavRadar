@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER or RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER"
+        description: "STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER, RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER or RETIRE-EXACT-159-160-EPOCH-ARCHIVES"
         required: true
         type: string
       expected_main_head:
@@ -42,9 +42,10 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (inputs.confirmation == 'STORE-ONE-VERIFIED-159-160-EPOCH-KEEPER' ||
-       inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER')
+       inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' ||
+       inputs.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES')
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && 10 || 7 }}
+    timeout-minutes: ${{ inputs.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES' && 12 || inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && 10 || 7 }}
     env:
       EPOCH_CATALOG_INPUTS: ${{ toJSON(inputs) }}
     steps:
@@ -70,7 +71,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_REQUIRED: ${{ steps.source-proof.outputs.required }}
-          RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS: ${{ inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' && secrets.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS || '' }}
+          RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS: ${{ (inputs.confirmation == 'RETIRE-ONE-PROVED-159-160-EPOCH-KEEPER' || inputs.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES') && secrets.RAVRADAR_HISTORICAL_WEATHER_ARCHIVE_LOCATORS || '' }}
         run: |
           set -euo pipefail
           test "$SOURCE_REQUIRED" = false
@@ -124,6 +125,17 @@ jobs:
           RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
           HISTORICAL_KEEPER_EXPIRATION_CLEAR: ${{ steps.keeper-retention.outputs.clear }}
           HISTORICAL_KEEPER_CURRENT_MAIN: ${{ steps.retirement-main.outputs.current }}
+      - name: Retire only the authenticated October archive pair and its shared parts
+        if: inputs.confirmation == 'RETIRE-EXACT-159-160-EPOCH-ARCHIVES'
+        timeout-minutes: 8
+        run: node scripts/audit-saved-weather-inputs.mjs paired-epoch-group-retire
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RAVRADAR_R2_ACCOUNT_ID: ${{ secrets.RAVRADAR_R2_ACCOUNT_ID }}
+          RAVRADAR_R2_ACCESS_KEY_ID: ${{ secrets.RAVRADAR_R2_ACCESS_KEY_ID }}
+          RAVRADAR_R2_SECRET_ACCESS_KEY: ${{ secrets.RAVRADAR_R2_SECRET_ACCESS_KEY }}
       - name: Remove the private locator handoff
         if: always()
         run: rm -f -- "${RUNNER_TEMP:?}/ravradar-historical-paired-epoch-keeper-locators.json"
