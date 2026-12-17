@@ -37,13 +37,13 @@ const STATIC = [
   `./js/core/public-page-resume.js?v=${APP_VERSION}`,
   ACCOUNT_PANEL_ASSET,
   "./js/services/vendor/fflate-0.8.2/browser.js",
-  "./","./index.html","./about.html","./learn-international.html","./admin.html",`./about.css?v=${APP_VERSION}`,`./learn.css?v=${APP_VERSION}`,`./admin.css?v=${APP_VERSION}`,I18N_ASSET,`./js/ui/about.js?v=${APP_VERSION}`,`./js/ui/about-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-de.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-en.js?v=${APP_VERSION}`,`./js/ui/admin-dashboard.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203&review-owner=20261203&review-retry=20261203`,`./style.css?v=${APP_VERSION}`,`./bootstrap.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,`./app.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,
+  "./","./index.html","./about.html","./learn-international.html",`./about.css?v=${APP_VERSION}`,`./learn.css?v=${APP_VERSION}`,`./admin.css?v=${APP_VERSION}`,I18N_ASSET,`./js/ui/about.js?v=${APP_VERSION}`,`./js/ui/about-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-de.js?v=${APP_VERSION}`,`./js/ui/learn-i18n-en.js?v=${APP_VERSION}`,`./js/ui/admin-dashboard.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203&review-owner=20261203&review-retry=20261203`,`./style.css?v=${APP_VERSION}`,`./bootstrap.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,`./app.js?v=${APP_VERSION}&auth-tabs=20261129&trip-forecast=20261129&own-trip-export=20261203`,
   `./about.css?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about-i18n.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about-explainer.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
   `./js/ui/about-explainer-i18n.js?v=${APP_VERSION}&ui=about-explainer-20261025`,
-  `./js/ui/admin-dashboard.js?v=${APP_VERSION}&ui=admin-read-surfaces-20261112&map=${COMPACT_MAP}&observations=local-scope-20261129&study=frozen-replay-noise-20261106&points=complete-revision-20261130&probe=owner-notice-20261109&visits=scope-20261108&auth-tabs=20261129&trip-forecast=20261129&acceptance=admin-readonly-20261203&check=admin-forecast-check-20261206&assistant-check=20261206&own-trip-export=20261203&review-owner=20261203&review-retry=20261203`,
+  `./js/ui/admin-dashboard.js?v=${APP_VERSION}&ui=admin-read-surfaces-20261112&map=${COMPACT_MAP}&observations=local-scope-20261129&study=frozen-replay-noise-20261106&points=complete-revision-20261130&probe=owner-notice-20261109&visits=scope-20261108&auth-tabs=20261129&trip-forecast=20261129&acceptance=admin-readonly-20261203&check=admin-forecast-check-20261206&assistant-check=20261206&own-trip-export=20261203&review-owner=20261203&review-retry=20261203&admin-frame=20261217`,
   `./js/services/visitor-report-service.js?v=${APP_VERSION}&report=scope-20261108&auth-tabs=20261129`,
   `./js/ui/admin-private-trip-study.js?v=${APP_VERSION}&study=frozen-replay-noise-20261106&auth-tabs=20261129`,
   `./js/services/data-service.js?v=${APP_VERSION}&ui=admin-model-startup-20261101&map=${COMPACT_MAP}`,
@@ -76,6 +76,8 @@ async function networkFirst(request) {
     if (response.ok) cache.put(request, response.clone());
     return response;
   } catch (error) {
+    // Admin requires a current entry point and a live session.
+    if (new URL(request.url).pathname.endsWith('/admin.html')) return Response.error();
     const cached = await cache.match(request);
     if (cached) return cached;
     if (new URL(request.url).pathname.endsWith('/learn.html')) {

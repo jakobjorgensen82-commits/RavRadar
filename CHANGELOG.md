@@ -1,3 +1,7 @@
+## 17. december — admin åbner direkte i en fane
+
+Åbn administrationen direkte i browseren. Den blokerer indlejring fra andre hjemmesider. RavRadars egen funktionstest kan stadig kontrollere admin i den interne testvisning.
+
 ## 16. december — forklaring ved en uafsluttet ravtur
 
 Startknappen forklarer, hvordan man kommer videre, hvis en uafsluttet tur fra en anden konto eller fra før login allerede ligger i browseren. Eksisterende kladder bevares.

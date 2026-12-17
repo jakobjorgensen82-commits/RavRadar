@@ -15,6 +15,50 @@ console.log('Admin frontend: syntaks, fanebinding og rettighedsopsætning OK');
 // Execute the normal owner UI model and its actual bindings; no Auth/provider calls.
 const {strict:assert}=await import('node:assert');
 const {runInNewContext}=await import('node:vm');
+
+const startupStart = dashboard.indexOf("const SITE_TEST_MODE=");
+const startupEnd = dashboard.indexOf('const VERSION=', startupStart);
+assert.ok(startupStart >= 0 && startupEnd > startupStart);
+const dashboardStartup = dashboard.slice(startupStart,startupEnd) + '"start";';
+const origin = 'https://synthetic.invalid';
+const pageWindow = {location:{origin}};
+const gateMessage = {textContent:'Kontrollerer adgang'};
+const documentInFrame = {querySelector(selector) {
+  assert.equal(selector, '.admin-auth-gate');
+  return gateMessage;
+}};
+const openAdmin = (window,search='') => runInNewContext(dashboardStartup, {
+  window, location:{origin,search}, URLSearchParams, document:documentInFrame,
+});
+assert.equal(openAdmin({self:pageWindow,top:pageWindow}),'start');
+const siteTestWindow = {self:{},parent:pageWindow,top:pageWindow};
+assert.equal(openAdmin(siteTestWindow,'?ravradarAdminSiteTest=read-only'),'start');
+assert.throws(() => openAdmin(siteTestWindow), /Admin kræver en selvstændig fane/);
+const inaccessible = {get location(){throw new Error('WINDOW_ORIGIN_RESTRICTED');}};
+assert.throws(() => openAdmin({self:{},parent:inaccessible,top:inaccessible},'?ravradarAdminSiteTest=read-only'),
+  /Admin kræver en selvstændig fane/);
+assert.throws(() => openAdmin({self:{},parent:pageWindow,top:inaccessible},'?ravradarAdminSiteTest=read-only'),
+  /Admin kræver en selvstændig fane/);
+assert.equal(gateMessage.textContent, 'Åbn RavRadars administration direkte i en fane.');
+const adminHtml = await readFile('admin.html','utf8');
+const worker = await readFile('service-worker.js','utf8');
+assert.match(adminHtml, /<body class="admin-body admin-locked">/);
+const dashboardUrl = adminHtml.match(/<script type="module" src="(js\/ui\/admin-dashboard\.js[^"]+)"/)[1];
+const preload = dashboardUrl.replace(/v=[\d.]+/, () => 'v=${APP_VERSION}').replace(/map=plain-map-v3-20261104/, () => 'map=${COMPACT_MAP}');
+assert.ok(worker.includes('./' + preload));
+const navStart = worker.indexOf("async function networkFirst(");
+const navEnd = worker.indexOf("function isContentAddressedLiveData(");
+assert.ok(navStart >= 0 && navEnd > navStart);
+const cachedPage = new Response('Gemt side');
+const navigateOffline = runInNewContext(worker.slice(navStart,navEnd) + 'networkFirst', {
+  CACHE:'synthetic',
+  caches:{open:async()=>({match:async()=>cachedPage})},
+  fetch:async()=>{throw new Error('Ingen forbindelse');}, URL, Response,
+});
+assert.equal((await navigateOffline({url:'https://synthetic.invalid/admin.html'})).type,'error');
+assert.equal(await navigateOffline({url:'https://synthetic.invalid/'}),cachedPage);
+console.log('OK: Admin blokerer fremmed indlejring, bevarer sin egen sitetest og bruger en aktuel startside.');
+
 const {createOwnerAccountErasure,mountOwnerAccountErasure,checkedAccountErasureStatus}=await import('../js/ui/admin-account-erasure.js');
 const uid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const OWNER=uid(1),TARGET=uid(2),OP=uid(100);
