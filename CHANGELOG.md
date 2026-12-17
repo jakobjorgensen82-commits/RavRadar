@@ -1,3 +1,7 @@
+## 17. december — browseren kontrollerer kortbiblioteket
+
+Forsiden, administrationen og Jordrav kontrollerer de eksterne Leaflet-filer mod kontrolsummerne fra Leaflets version 1.9.4.
+
 ## 17. december — admin åbner direkte i en fane
 
 Åbn administrationen direkte i browseren. Den blokerer indlejring fra andre hjemmesider. RavRadars egen funktionstest kan stadig kontrollere admin i den interne testvisning.
