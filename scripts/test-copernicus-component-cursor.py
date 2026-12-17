@@ -128,6 +128,30 @@ class ComponentCursorTests(unittest.TestCase):
         attempts, _ = turn(mixed, after, limit=3)
         self.assertEqual(attempts, ["GAP-C", "GAP-B", "GAP-A"])
 
+    def test_earlier_forecast_gaps_get_budget_before_outer_hours_without_losing_rotation(self):
+        reference = "2026-09-25T08:00:00Z"
+        earlier = "2026-09-29T01:00:00Z"
+        last_required = "2026-09-30T01:00:00Z"
+        first_outer = "2026-09-30T02:00:00Z"
+        requested = plan(["GAP-A", "GAP-B", "GAP-C"], reference=reference,
+                         times={"GAP-A": first_outer, "GAP-B": earlier, "GAP-C": last_required})
+        mixed = plan_for_needs([
+            *requested["needs"],
+            dict(partId="GAP-B", component="wave", purpose="GAP", validTime=first_outer),
+        ], reference=reference)
+
+        first, state = turn(mixed, {})
+        self.assertEqual(first, ["GAP-B"])
+        second, _ = turn(mixed, state)
+        self.assertEqual(second, ["GAP-C"])
+        observed = []
+        turn(mixed, {}, limit=3, observed_requests=observed)
+        self.assertEqual(observed, [
+            ("GAP-B", [earlier, first_outer]),
+            ("GAP-C", [last_required]),
+            ("GAP-A", [first_outer]),
+        ])
+
     def test_mixed_group_refresh_can_share_but_not_extend_a_gap_subset(self):
         hour09 = "2026-09-26T09:00:00Z"
         hour10 = "2026-09-26T10:00:00Z"
