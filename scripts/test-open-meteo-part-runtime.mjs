@@ -688,25 +688,27 @@ test('tail capacity: bounded scalar fairness reaches temperature under sustained
 
 });
 
-test('temperature dispatch serves the normal forecast before tail-only work', async t => {
-  const input = await fixture(t);
-  const tail = { ...part, partId: 'A-TAIL', zoneId: 'A-TAIL', sourceZoneId: 'A-TAIL' };
-  const normal = { ...part, partId: 'B-NORMAL', zoneId: 'B-NORMAL', sourceZoneId: 'B-NORMAL', waterPoint: [11, 56] };
-  const starts = [];
-  const result = await runOpenMeteoPartRuntime({ ...input, parts: [tail, normal], maxHttpAttempts: 1,
-    requiredPairs: [
-      { partId: tail.partId, component: 'waterTemperature', validTime: at(114) },
-      { partId: normal.partId, component: 'waterTemperature', validTime: at(113) },
-    ],
-    fetchImpl: async raw => {
-      starts.push(new URL(raw).searchParams.get('longitude'));
-      return new Response('synthetic unavailable', { status: 400 });
-    },
+for (const component of ['wind', 'wave', 'waterTemperature']) {
+  test(component + ' dispatch serves the normal forecast before tail-only work', async t => {
+    const input = await fixture(t);
+    const tail = { ...part, partId: 'A-TAIL', zoneId: 'A-TAIL', sourceZoneId: 'A-TAIL' };
+    const normal = { ...part, partId: 'B-NORMAL', zoneId: 'B-NORMAL', sourceZoneId: 'B-NORMAL', waterPoint: [11, 56] };
+    const starts = [];
+    const result = await runOpenMeteoPartRuntime({ ...input, parts: [tail, normal], maxHttpAttempts: 1,
+      requiredPairs: [
+        { partId: tail.partId, component, validTime: at(114) },
+        { partId: normal.partId, component, validTime: at(113) },
+      ],
+      fetchImpl: async raw => {
+        starts.push(new URL(raw).searchParams.get('longitude'));
+        return new Response('synthetic unavailable', { status: 400 });
+      },
+    });
+    assert.deepEqual(starts, ['11']);
+    assert.equal(result.summary.transport.httpAttempts, 1);
+    assert.equal(result.summary.deferredByComponent[component], 1);
   });
-  assert.deepEqual(starts, ['11']);
-  assert.equal(result.summary.transport.httpAttempts, 1);
-  assert.equal(result.summary.deferredByComponent.waterTemperature, 1);
-});
+}
 
 test('normal temperature dispatch visits other zones before repeating a zone', async t => {
   const input = await fixture(t);

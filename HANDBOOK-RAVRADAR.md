@@ -1730,6 +1730,10 @@ Den nationale syntetiske førprøve nåede 56 af 210 zoner med den gamle kø. Lo
 Prioriteten DMI → Copernicus → Open-Meteo, scoreformel, administratorpunkter, geometri, originalbank og bevaring ændres ikke. Den allerede leverede nationale numeriske strømrettelse står ved magt; komplet vejr-/modelhistorik og de resterende driftskrav har egne bevisgrænser. SOURCE596 aktiveres ikke af kørettelsen. Der udstedes ingen ny version, C/I/T-binding eller SQL-migration her.
 
 
+### 17. december 2026 – Prioritering i de første 114 prognosetimer
+
+Inden for hver kø kommer en kystdels opgave med et hul i de første 114 prognosetimer før opgaver, der kun skyldes de fire yderste timer. Det gælder både køen for vind og bølger og den særskilte temperaturkø. Når begge køer har arbejde, får køen for vind og bølger fortsat to starter for hver temperaturstart. Rotation, tidsramme, loft for kald og godkendelse af kildedata følger den eksisterende arbejdsgang.
+
 ## 89.279 Præcise spørgsmål og tydelige scoretal i Spørg RavRadar
 
 Når du skifter sprog i en anden fane, fortsætter Spørg RavRadar på det sprog, den åbne fane viser. Et opfølgende spørgsmål om en anden dag bruger samme samtale og søger i prognosen for den nye dag.

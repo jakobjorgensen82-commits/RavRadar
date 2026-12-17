@@ -56,3 +56,7 @@ To ældre Open-Meteo-bankprøver antog inputarrayets rækkefølge, selv om den l
 ### 16. december 2026 – Vandtemperatur inden for de første 114 timer
 
 Når der mangler Open-Meteo-vandtemperatur i de første 114 prognosetimer, kommer det kald før temperaturkald, der alene udløses af huller i de fire sidste offentlige timer. Den eksisterende rotation fordeler fortsat arbejdet inden for hver gruppe. Vind og bølger beholder deres plads i køen, og de eksisterende kaldelofter og regler for godkendelse af kildedata gælder fortsat.
+
+### 17. december 2026 – Prioritering i de første 114 prognosetimer
+
+Inden for hver kø kommer en kystdels opgave med et hul i de første 114 prognosetimer før opgaver, der kun skyldes de fire yderste timer. Det gælder både køen for vind og bølger og den særskilte temperaturkø. Når begge køer har arbejde, får køen for vind og bølger fortsat to starter for hver temperaturstart. Rotation, tidsramme, loft for kald og godkendelse af kildedata følger den eksisterende arbejdsgang.

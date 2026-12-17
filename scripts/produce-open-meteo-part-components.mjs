@@ -129,21 +129,20 @@ export async function produceOpenMeteoPartComponents({
     }
   }
   const rotation = zoneRotation(parts, spatialPolicies, advisoryZoneRotation, startAfterPartId);
-  const criticalCandidates = [];
+  const normalCriticalCandidates = [];
+  const tailCriticalCandidates = [];
   const normalTemperatureCandidates = [];
   const tailTemperatureCandidates = [];
   for (const part of parts) {
     const missing = new Set();
-    let needsNormalTemperature = false;
+    const normalNeeds = new Set();
     for (let hour = 0; hour <= 120; hour += 1) {
       const validTime = new Date(Date.parse(productionReferenceAt) + hour * 3_600_000).toISOString();
       for (const component of OPEN_METEO_PART_COMPONENTS) {
         if (!allowed.has(JSON.stringify([part.partId, validTime, component]))) continue;
         if (builder.has(part, validTime, component)) continue;
         missing.add(component);
-        if (component === 'waterTemperature' && hour < NORMAL_FORECAST_HOURS) {
-          needsNormalTemperature = true;
-        }
+        if (hour < NORMAL_FORECAST_HOURS) normalNeeds.add(component);
       }
     }
     const components = [...missing].filter(component => {
@@ -153,15 +152,19 @@ export async function produceOpenMeteoPartComponents({
     });
     for (const component of components) {
       if (component === 'waterTemperature') {
-        const candidates = needsNormalTemperature ? normalTemperatureCandidates : tailTemperatureCandidates;
+        const candidates = normalNeeds.has(component) ? normalTemperatureCandidates : tailTemperatureCandidates;
         candidates.push({ part, component });
       } else {
-        criticalCandidates.push({ part, component });
+        const candidates = normalNeeds.has(component) ? normalCriticalCandidates : tailCriticalCandidates;
+        candidates.push({ part, component });
       }
     }
   }
-  const criticalWork = zoneOrderedTier(criticalCandidates, rotation, 'critical');
-  // Finish the earlier temperature gaps first, rotating by zone within each group.
+  // Serve the normal forecast before tail-only work within each priority tier.
+  const criticalWork = [
+    ...zoneOrderedTier(normalCriticalCandidates, rotation, 'critical'),
+    ...zoneOrderedTier(tailCriticalCandidates, rotation, 'critical'),
+  ];
   const temperatureWork = [
     ...zoneOrderedTier(normalTemperatureCandidates, rotation, 'temperature'),
     ...zoneOrderedTier(tailTemperatureCandidates, rotation, 'temperature'),
