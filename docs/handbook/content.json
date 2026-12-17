@@ -5,6 +5,13 @@
   "updatedAt": "2026-12-12",
   "sections": [
     {
+      "id": "admin-top-level-606",
+      "chapter": "89.364",
+      "title": "Åbn administrationen direkte",
+      "summary": "Administrationens paneler åbner i deres egen browserfane.",
+      "body": "<div class=\"reader-guide\"><p>Åbn administrationen direkte fra RavRadar i en browserfane.</p></div><p>Administrationen åbner direkte i sin egen browserfane. I en fremmed indlejret visning forbliver knapper og paneler skjult. RavRadars egen funktionstest kan fortsat kontrollere administrationen i den interne testvisning. Adgang kontrolleres fortsat af RavRadars almindelige login og rettigheder. Administrationens startside kræver forbindelse. Den lokale opstartsbeskyttelse fungerer på GitHub Pages med den eksisterende domæneopsætning.</p>"
+    },
+    {
       "id": "zone-part-display-name-606",
       "chapter": "89.363",
       "title": "Navne på kystdele i zoneprognosen",

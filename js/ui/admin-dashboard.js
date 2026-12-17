@@ -30,8 +30,25 @@ import {
  loadZones,
 } from '../services/data-service.js?v=4.0.606&ui=admin-model-startup-20261101&map=plain-map-v3-20261104';
 
-const VERSION='4.0.606';
 const SITE_TEST_MODE=new URLSearchParams(location.search).has('ravradarAdminSiteTest');
+function canOpenAdmin() {
+ if (window.self === window.top) return true;
+ // The built-in site test uses a single frame on the same origin.
+ if (!SITE_TEST_MODE || window.parent !== window.top) return false;
+ try {
+  return window.parent.location.origin === location.origin;
+ } catch {
+  return false;
+ }
+}
+
+if (!canOpenAdmin()) {
+ const gate = document.querySelector('.admin-auth-gate');
+ if (gate) gate.textContent = 'Åbn RavRadars administration direkte i en fane.';
+ throw new Error('Admin kræver en selvstændig fane.');
+}
+
+const VERSION='4.0.606';
 const WATER_ROUTING_KEY='ravradar-water-station-routing-v1';
 const DIRECTION_REVIEW_KEY='ravradar-direction-reviews-v1';
 const COASTLINE_DRAFT_KEY='ravradar-coastline-overrides-v1';

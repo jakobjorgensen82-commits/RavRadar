@@ -1,3 +1,7 @@
+## 17. december — GitHub Pages og indlejring af administration
+
+Administrationssiden får en beskyttelse ved opstart. Det offentlige GitHub Pages-svar mangler stadig den særskilte HTTP-politik for indlejring. Et eventuelt ekstra lag i svarheaderen kræver en ændret levering af admin eller en proxy. Domænets autoritative DNS ligger hos Simply.com. En omlægning af hoveddomænet indgår ikke i denne adminrettelse.
+
 ## 14. december — kortets første start og genindlæsning
 
 På den verificerede udgivelse fra #524 tog tre kolde mobilbreddeprøver 11,5–17,2 sekunder. To browsermålinger viste 4,5–7,1 sekunder for læsningen af kystregistret. Kontrol med og uden worker viste fortsat ventetid for samme komprimerede register. Kandidaten overlapper den eksisterende manifestlæsning med programindlæsningen og giver det eksakt adresserede zoneregister normal browsercache. Kystregistrets indhold og protokol er de samme. Tiden efter offentlig udgivelse skal måles særskilt. [Vejrkørsel #524](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/49337408831)

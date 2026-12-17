@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 17. december — administration åbner direkte
+
+Ejeren bestilte en beskyttelse mod indlejring. Administrationen stopper før visning af kontroller ved indlejring på et andet websted. Direkte åbning bruger den eksisterende adgangskontrol. Kun den indbyggede sitetest i en enkelt ramme under en topfane fra samme oprindelse har adgang til testvisningen. HTML og service worker henviser til den samme nye adresse for dashboardet. Admin kræver netværk ved åbning, så en ældre offlinekopi af startsiden ikke bruges som reserve. Offentlig udgivelse og kontrol af den almindelige adminindgang afventer.
+
 ## 16. december — uafsluttet ravtur ved kontoskift
 
 En anonym kladde bliver skjult efter login, men optager stadig pladsen til en igangværende tur i browseren. Den lokale kandidat viser nu en forklaring før prognoselæsning og turformular. Log ud for at færdiggøre en anonym tur, eller skift tilbage til den konto, der startede den. Ved en ældre kladde med ukendt ejer kan man indberette den nye tur manuelt. Kildekvalifikation og offentlig udgivelse afventer.

@@ -1,3 +1,7 @@
+## 89.364 — Åbn administrationen direkte
+
+Administrationen åbner direkte i sin egen browserfane. I en fremmed indlejret visning forbliver knapper og paneler skjult. RavRadars egen funktionstest kan fortsat kontrollere administrationen i den interne testvisning. Adgang kontrolleres fortsat af RavRadars almindelige login og rettigheder. Administrationens startside kræver forbindelse. Den lokale opstartsbeskyttelse fungerer på GitHub Pages med den eksisterende domæneopsætning.
+
 ## Grundbog i ravjagt — udvidet dansk udgave
 
 Forsidens læringslink åbner grundbogen med emnesøgning, danske kystguider, ravpindelag, metoder til vand og strand, billedguide og udstyr. Illustrationerne hentes på grundbogens egen side. Deutsch og English åbner den eksisterende oversatte udgave.
