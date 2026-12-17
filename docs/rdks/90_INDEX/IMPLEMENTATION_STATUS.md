@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 17. december — integritetskontrol for Leaflet
+
+Forsiden, administrationen og Jordrav får browseren til at kontrollere Leaflets JavaScript og stilark. Kontrolsummerne fra Leaflets vejledning matcher de leverede filer fra CDN’et. Efter udgivelsen kontrolleres de tre kort. [Leaflets vejledning](https://leafletjs.com/examples-v1/quick-start/)
+
 ## 17. december — administration åbner direkte
 
 Ejeren bestilte en beskyttelse mod indlejring. Administrationen stopper før visning af kontroller ved indlejring på et andet websted. Direkte åbning bruger den eksisterende adgangskontrol. Kun den indbyggede sitetest i en enkelt ramme under en topfane fra samme oprindelse har adgang til testvisningen. HTML og service worker henviser til den samme nye adresse for dashboardet. Admin kræver netværk ved åbning, så en ældre offlinekopi af startsiden ikke bruges som reserve. Offentlig udgivelse og kontrol af den almindelige adminindgang afventer.
