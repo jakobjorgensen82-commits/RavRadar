@@ -30,6 +30,8 @@ PLAN_KIND = "RAVRADAR_PRIVATE_COPERNICUS_WEATHER_COMPONENT_PLAN"
 BANK_KIND = "RAVRADAR_PRIVATE_COPERNICUS_WEATHER_COMPONENT_BANK"
 STAGE_KIND = "RAVRADAR_PRIVATE_COPERNICUS_WEATHER_COMPONENT_PROGRESS"
 COMPONENTS = {"wind", "wave", "waterLevel", "waterTemperature"}
+PUBLIC_FORECAST_HOURS = 118
+OUTER_FORECAST_HOURS = 4
 REQUEST_CONTRACT = "cp-exact-part-component-native-hours-v1"
 PROJECTION_KIND = "RAVRADAR_PRIVATE_CP_COMPONENT_PROJECTION"
 PROJECTION_DOMAIN = "cp-exact-part-component-projection-typed-ieee754be-v1"
@@ -135,7 +137,7 @@ def build_component_plan(*, targets: list[dict], production_reference_at: str,
         if row["partId"] not in by_id or row["component"] not in COMPONENTS or _need_key(row) in seen:
             raise ValueError("CP_COMPONENT_NEED_INVALID")
         when = _hour(row["validTime"])
-        if not lower <= when <= min(upper, reference + timedelta(hours=117)):
+        if not lower <= when <= min(upper, reference + timedelta(hours=PUBLIC_FORECAST_HOURS - 1)):
             raise ValueError("CP_COMPONENT_NEED_OUTSIDE_WINDOW")
         if row["purpose"] == "AGED_DMI_CHALLENGE":
             protected = _hour(raw.get("protectedModelRun"))
@@ -210,7 +212,8 @@ def _validate_request(request: dict, targets: list[dict]) -> None:
     lower, upper = _hour(request["retentionStartAt"]), _hour(request["retentionEndAt"])
     if not lower <= reference <= upper:
         raise ValueError("CP_COMPONENT_REQUEST_RETENTION_INVALID")
-    end = min(upper, reference + timedelta(hours=120 if contract.component == "waterLevel" else 117))
+    last_offset = 120 if contract.component == "waterLevel" else PUBLIC_FORECAST_HOURS - 1
+    end = min(upper, reference + timedelta(hours=last_offset))
     if not isinstance(times, list) or not times or times != sorted(set(times)):
         raise ValueError("CP_COMPONENT_REQUEST_TIMES_INVALID")
     if any(not lower <= _hour(t) <= end for t in times):
@@ -559,7 +562,7 @@ def project_component_candidates(plan: dict, bank: dict, *, admit_spatial: Calla
     requested = {_need_key(n) for n in plan["needs"]}
     if include_retained_bank:
         lower, upper = _hour(plan["retentionStartAt"]), _hour(plan["retentionEndAt"])
-        public_end = _hour(plan["productionReferenceAt"]) + timedelta(hours=117)
+        public_end = _hour(plan["productionReferenceAt"]) + timedelta(hours=PUBLIC_FORECAST_HOURS - 1)
         for part_id, component, valid_time, _ in records:
             when = _hour(valid_time)
             if lower <= when <= min(upper, public_end):
@@ -637,11 +640,17 @@ def produce_component_bank(plan: dict, bank: dict, *, acquire_subset: Callable,
         checkpoint(copy.deepcopy(trimmed), [])
         bank = trimmed
     primary_groups, aged_groups, challenges_by_component = {}, {}, {}
+    early_forecast_groups = set()
+    forecast_start = plan["productionReferenceAt"]
+    outer_forecast_start = _iso(_hour(forecast_start) + timedelta(hours=PUBLIC_FORECAST_HOURS - OUTER_FORECAST_HOURS))
     for need in [*plan["needs"], *plan["privateSupportNeeds"]]:
         is_aged = need["purpose"] == "AGED_DMI_CHALLENGE"
         groups = aged_groups if is_aged else primary_groups
         for key in plan["productRoutes"].get(need["partId"], {}).get(need["component"], []):
-            groups.setdefault((need["partId"], key), set()).add(need["validTime"])
+            group = (need["partId"], key)
+            groups.setdefault(group, set()).add(need["validTime"])
+            if need["purpose"] == "GAP" and forecast_start <= need["validTime"] < outer_forecast_start:
+                early_forecast_groups.add(group)
         if is_aged:
             challenges_by_component.setdefault((need["partId"], need["component"]), {})[need["validTime"]] = need
     existing_by_group = {}
@@ -664,9 +673,11 @@ def produce_component_bank(plan: dict, bank: dict, *, acquire_subset: Callable,
             and all(isinstance(value, str) and value for value in start_after)):
         ordered = ([group for group in ordered if group > start_after]
                    + [group for group in ordered if group <= start_after])
-    # Both passes share the existing cursor and transport budget. The normal
-    # critical lane attempts all genuine gaps before spending time on refresh.
-    work = ([(group, False) for group in ordered if group in primary_groups]
+    # Give gaps before the four outer hours first access to the shared budget.
+    # Stable sorting preserves the existing cursor order within each priority.
+    primary_order = sorted((group for group in ordered if group in primary_groups),
+                           key=lambda group: group not in early_forecast_groups)
+    work = ([(group, False) for group in primary_order]
             + [(group, True) for group in ordered if group in aged_groups])
     for group, is_aged in work:
         times = (aged_groups if is_aged else primary_groups)[group]
