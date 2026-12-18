@@ -1,3 +1,7 @@
+## 18. december — resterende bruger- og adminfund
+
+Den almindelige konto har et skel mellem en synlig historik (op til 100 centrale ture plus lokale kopier) og kontoens fulde eksport. En afbrudt serverlæsning vises særskilt. Ved deling kan adressens sprog fastholde siden på det oprindelige sprog efter et aktivt skift. Den gamle prøvemailknap peger på en afsluttet funktion. De resterende forslag findes i Den kæmpe revision til ejerens stillingtagen.
+
 ## 17. december — GitHub Pages og indlejring af administration
 
 Administrationssiden får en beskyttelse ved opstart. Det offentlige GitHub Pages-svar mangler stadig den særskilte HTTP-politik for indlejring. Et eventuelt ekstra lag i svarheaderen kræver en ændret levering af admin eller en proxy. Domænets autoritative DNS ligger hos Simply.com. En omlægning af hoveddomænet indgår ikke i denne adminrettelse.

@@ -312,6 +312,7 @@ function renderAccount(dialog, context, message = '') {
     <h2>${t('account.optional')}</h2>
     <p>${t('account.optionalBody')}</p>
     <p>${t('account.optionalBenefit')}</p>
+    <p class="account-privacy-note">${t('account.privacy')}</p>
     ${session?.access_token && !session?.user?.id ? `<div class="notice">${t('account.sessionInvalid')}</div>` : ''}
     ${authEnabled() ? `<form id="authForm" class="stack-form">
       <label>${t('account.email')}<input name="email" type="email" autocomplete="email" required></label>

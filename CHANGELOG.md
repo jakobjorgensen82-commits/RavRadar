@@ -1,3 +1,7 @@
+## 18. december — sikker oprydning i håndbogens reviewkø og information ved login
+
+Administrationen arkiverer kun automatisk mærkede systemtestposter ved masseoprydning, og den viser en fejl med antallet af bekræftede arkiveringer, hvis en ændring ikke bliver bekræftet. Kontoens eksisterende oplysninger om behandling af persondata og kontakt vises også før login eller oprettelse.
+
 ## 17. december — browseren kontrollerer kortbiblioteket
 
 Forsiden, administrationen og Jordrav kontrollerer de eksterne Leaflet-filer mod kontrolsummerne fra Leaflets version 1.9.4.

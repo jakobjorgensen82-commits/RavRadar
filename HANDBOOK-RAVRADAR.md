@@ -1,3 +1,7 @@
+## 89.365 — Oprydning i håndbogens reviewkø og kontoens data
+
+Knappen Ryd systemtestposter vælger kun poster med den fulde mærkning af en automatisk RavRadar-systemtest. Hver arkivering kontrolleres mod svaret fra Supabase, og ved en afbrydelse vises antallet af bekræftede arkiveringer. Kontoens oplysninger om data og kontakt kan læses før oprettelse og login, samt efter login.
+
 ## 89.364 — Åbn administrationen direkte
 
 Administrationen åbner direkte i sin egen browserfane. I en fremmed indlejret visning forbliver knapper og paneler skjult. RavRadars egen funktionstest kan fortsat kontrollere administrationen i den interne testvisning. Adgang kontrolleres fortsat af RavRadars almindelige login og rettigheder. Administrationens startside kræver forbindelse. Den lokale opstartsbeskyttelse fungerer på GitHub Pages med den eksisterende domæneopsætning.

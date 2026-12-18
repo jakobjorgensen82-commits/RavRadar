@@ -14,7 +14,7 @@ import { auditCurrentDirection } from '../core/current-direction-audit.js?v=4.0.
 import { renderCoastlineEditor, destroyCoastlineEditor } from './admin-coastline-editor.js?v=4.0.606';
 import { createDirectionEditor } from './admin-direction-editor.js?v=4.0.606&points=complete-revision-20261130';
 import { runFullSiteFunctionTest } from '../services/site-function-test-service.js?v=4.0.606&ui=admin-model-startup-20261101&map=plain-map-v3-20261104&auth-tabs=20261129&acceptance=admin-readonly-20261203&check=admin-forecast-check-20261206&assistant-check=20261206';
-import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview } from '../services/handbook-review-store.js?v=4.0.606&auth-tabs=20261129&review-owner=20261203&review-retry=20261203';
+import { submitHandbookReview, listHandbookReviews, updateHandbookReview, exportLocalHandbookDrafts, localHandbookDraftCount, listLocalHandbookDrafts, deleteLocalHandbookDraft, retryLocalHandbookDraft, archiveHandbookReview, isHandbookSystemTestReview } from '../services/handbook-review-store.js?v=4.0.606&auth-tabs=20261129&review-owner=20261203&review-retry=20261203&review-archive=20261218';
 import { loadVisitorReport } from '../services/visitor-report-service.js?v=4.0.606&report=scope-20261108&auth-tabs=20261129';
 import { decodeRuntimeDiagnosticsEnvelope } from '../services/protected-runtime-envelope.js?v=4.0.606';
 import { sanitizeTrustedHtml } from '../services/html-sanitizer.js?v=4.0.606';
@@ -865,8 +865,24 @@ async function renderHandbook(){
    }catch(error){if(keep())status.textContent=error.message;}
    finally{if(keep())button.disabled=false;}
   });
-  content.querySelectorAll('.archive-review').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-review-id]');if(!confirm('Slet denne post fra den normale reviewkø? Auditsporet bevares som soft-delete.'))return;button.disabled=true;try{await archiveHandbookReview(card.dataset.reviewId);await renderHandbook();}catch(error){alert(error.message);button.disabled=false;}});
-  document.querySelector('#clearSystemReviews')?.addEventListener('click',async()=>{const rows=reviewRows.filter(x=>x.handbook_version==='systemtest'||x.section_id==='system-test'||/Automatisk systemtest/i.test(x.section_title||''));if(!rows.length){alert('Der er ingen synlige systemtestposter.');return;}if(!confirm(`Fjern ${rows.length} automatiske systemtestposter fra reviewkøen? Auditsporet bevares.`))return;for(const row of rows)await archiveHandbookReview(row.id,'Automatisk systemtest ryddet af ejer');await renderHandbook();});
+  content.querySelectorAll('.archive-review').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-review-id]');if(!confirm('Slet denne post fra den normale reviewkø? Auditsporet bevares som soft-delete.'))return;button.disabled=true;try{if(!keep())return;await archiveHandbookReview(card.dataset.reviewId,undefined,{expectedOwner:reviewIdentity});if(keep())await renderHandbook();}catch(error){alert(error.message);button.disabled=false;}});
+  document.querySelector('#clearSystemReviews')?.addEventListener('click',async event=>{
+   const button=event.currentTarget;
+   if(!keep()||button.disabled)return;
+   const rows=reviewRows.filter(isHandbookSystemTestReview);
+   if(!rows.length){alert('Der er ingen synlige systemtestposter.');return;}
+   if(!confirm(`Fjern ${rows.length} automatiske systemtestposter fra reviewkøen? Auditsporet bevares.`))return;
+   button.disabled=true;
+   let archived=0;
+   try{
+    for(const row of rows){
+     if(!keep())return;
+     await archiveHandbookReview(row.id,'Automatisk systemtest ryddet af ejer',{systemTestOnly:true,expectedOwner:reviewIdentity});
+     archived++;
+    }
+   }catch(error){if(keep())alert(`${archived} af ${rows.length} systemtestposter er bekræftet arkiveret. ${error.message}`);}
+   finally{if(keep())await renderHandbook();}
+  });
   content.querySelectorAll('.save-review-status').forEach(button=>button.onclick=async()=>{const card=button.closest('[data-review-id]'),status=card.querySelector('.review-status').value;button.disabled=true;try{await updateHandbookReview(card.dataset.reviewId,{status,resolution_note:`Status ændret af ejer ${new Date().toISOString()}`});await renderHandbook();}catch(error){alert(error.message);}finally{button.disabled=false;}});
   content.querySelectorAll('.implement-review').forEach(button=>button.onclick=()=>{const card=button.closest('[data-review-id]'),row=reviewRows.find(x=>x.id===card.dataset.reviewId),section=(book.sections||[]).find(x=>x.id===(row?.section_id||row?.client_payload?.sectionId));const panel=card.querySelector('.review-implementation'),textarea=panel.querySelector('.implementation-body');textarea.value=`${section?.body||''}\n\n<h4>Indarbejdet ekspertforslag</h4>\n<p>${esc(row?.proposal||'')}</p>`;panel.hidden=false;button.hidden=true;});
   content.querySelectorAll('.cancel-implementation').forEach(button=>button.onclick=()=>{const panel=button.closest('.review-implementation');panel.hidden=true;panel.closest('.handbook-review-card').querySelector('.implement-review').hidden=false;});

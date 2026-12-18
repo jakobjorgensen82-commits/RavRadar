@@ -146,7 +146,7 @@ const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
 const previousAccountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
 const previousAuthSubmitAccountSuffix = previousAccountPanelSuffix + statisticsConfirmationTag + ownTripExportTag;
-const accountPanelSuffix = previousAuthSubmitAccountSuffix + accountAuthSubmitTag;
+const accountPanelSuffix = previousAuthSubmitAccountSuffix + accountAuthSubmitTag + '&account-privacy=20261218';
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');

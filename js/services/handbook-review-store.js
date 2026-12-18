@@ -159,8 +159,22 @@ export async function listHandbookReviews(){
  return rows.filter(row=>!String(row.resolution_note||'').startsWith('[ARKIVERET]'));
 }
 
-export async function archiveHandbookReview(reviewId,reason='Arkiveret af ejer') {
- return updateHandbookReview(reviewId,{status:'rejected',resolution_note:`[ARKIVERET] ${reason} · ${new Date().toISOString()}`});
+export function isHandbookSystemTestReview(row){
+ return row?.handbook_version==='systemtest'&&row?.section_id==='system-test'&&row?.section_title==='Automatisk systemtest';
+}
+
+export async function archiveHandbookReview(reviewId,reason='Arkiveret af ejer',{systemTestOnly=false,expectedOwner}={}) {
+ const owner=reviewOwner(expectedOwner);
+ const patch={status:'rejected',resolution_note:`[ARKIVERET] ${reason} · ${new Date().toISOString()}`};
+ const systemTestFilter=systemTestOnly?'&handbook_version=eq.systemtest&section_id=eq.system-test&section_title=eq.Automatisk%20systemtest':'';
+ const {response,body:rows,errorText}=await authorizedFetch(`${TABLE_URL()}?id=eq.${encodeURIComponent(reviewId)}${systemTestFilter}`,{
+  method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(patch)
+ },{consumeJson:true,consumeErrorText:true,expectedUserId:owner.id});
+ assertReviewOwner(owner);
+ if(!response.ok)throw await responseError(response,'Kunne ikke arkivere ekspertrettelsen',errorText);
+ if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==reviewId||rows[0].status!==patch.status||rows[0].resolution_note!==patch.resolution_note||(systemTestOnly&&!isHandbookSystemTestReview(rows[0])))
+  throw new Error('Arkiveringen kunne ikke bekræftes. Genindlæs reviewkøen.');
+ return rows[0];
 }
 
 export async function updateHandbookReview(reviewId,patch){

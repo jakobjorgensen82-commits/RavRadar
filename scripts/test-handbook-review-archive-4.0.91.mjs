@@ -20,7 +20,7 @@ const validDraft={handbookVersion:'test',sectionId:'chapter',sectionTitle:'Testa
 const rows=body=>({response:{ok:true},body});
 const methodsSince=start=>calls.slice(start).map(call=>call.method);
 const api=vm.runInNewContext(src.replace(/^import .+$/gm,'').replace(/^export /gm,'')+
- '\n({submitHandbookReview,listLocalHandbookDrafts,deleteLocalHandbookDraft,retryLocalHandbookDraft,exportLocalHandbookDrafts})',{
+ '\n({submitHandbookReview,listLocalHandbookDrafts,deleteLocalHandbookDraft,retryLocalHandbookDraft,exportLocalHandbookDrafts,isHandbookSystemTestReview,archiveHandbookReview})',{
   PUBLIC_CONFIG:{supabaseUrl:'https://synthetic.invalid',supabasePublishableKey:'synthetic'},
   currentSession:()=>account?{access_token:'synthetic',user:{id:account}}:null,
   assertAuthIdentitySettled(){},
@@ -164,6 +164,31 @@ await api.retryLocalHandbookDraft(legacy.review.id);
 assert.deepEqual(methodsSince(legacyStart),['GET','POST','POST','GET']);
 assert.ok(!reviewIds().includes(legacy.review.id));
 console.log('Genforsøg genlæser tidligere gemte rettelser og bevarer kladder ved ukendt eller afvigende resultat.');
+
+const genuineTest={id:'system-test-1',handbook_version:'systemtest',section_id:'system-test',section_title:'Automatisk systemtest'};
+assert.equal(api.isHandbookSystemTestReview(genuineTest),true);
+assert.equal(api.isHandbookSystemTestReview({...genuineTest,handbook_version:'4.0.606'}),false);
+assert.equal(api.isHandbookSystemTestReview({...genuineTest,section_id:'regular-section'}),false);
+assert.equal(api.isHandbookSystemTestReview({...genuineTest,section_title:'Et fagligt forslag'}),false);
+signIn('a');
+const expectedOwner={id:'a',epoch};
+request=async(url,options,payload)=>{
+ const params=new URL(url).searchParams;
+ assert.equal(params.get('id'),'eq.system-test-1');
+ assert.equal(params.get('handbook_version'),'eq.systemtest');
+ assert.equal(params.get('section_id'),'eq.system-test');
+ assert.equal(params.get('section_title'),'eq.Automatisk systemtest');
+ return rows([{...genuineTest,...payload}]);
+};
+assert.equal((await api.archiveHandbookReview(genuineTest.id,'Test',{systemTestOnly:true,expectedOwner})).status,'rejected');
+request=async()=>rows([]);
+await assert.rejects(api.archiveHandbookReview(genuineTest.id,'Test',{systemTestOnly:true,expectedOwner}),/kunne ikke bekræftes/);
+signIn('b');
+const beforeArchive=calls.length;
+await assert.rejects(api.archiveHandbookReview(genuineTest.id,'Test',{systemTestOnly:true,expectedOwner}),/Kontoen blev ændret/);
+assert.equal(calls.length,beforeArchive);
+signIn('a');
+console.log('Kun systemtestposter kan massearkiveres, og hver kvittering kontrolleres.');
 
 // The rendered form and the store must agree on the account even if local
 // session storage changes after the form has read its fields.

@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 18. december — sikker oprydning i håndbogens reviewkø og kontoens information
+
+Den tidligere brede titelbaserede oprydning er erstattet af eksakt mærkning og serverfilter. En bekræftet arkivering kræver svar med præcis én forventet post, status og arkiveringsnotat. Kontoidentitet fastholdes gennem operationen. Eksisterende dataoplysning vises i både den udloggede og indloggede konto. De målrettede lokale prøver af håndbogens kø, kontoens dialog, offentlig opstart og admin bestod. Offentlig levering og læsning af de udgivne filer afventes.
+
 ## 18. december — sikkerhedsopdatering af vejrjobbets cachepakke semver
 
 GitHubs aktiverede Dependabot-advarsler fandt en sårbarhed i semver 7.8.5, en transitiv afhængighed af vejrjobbets cachebibliotek. Pakkelåsen opdateres afgrænset til den rettede 7.8.6 med npm-registrets integritetsværdi. Cachehandlingens eksisterende kontrolsum, importprøven, den native Linux-prøve og workflowets prøvekvitteringer følger den nye pakkelås; cache-API 6.1.0, pakkernes antal og de normale cachekontroller bevares. Kildekvalifikation og almindelig cachegemning efter levering efterprøves separat. [Advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
