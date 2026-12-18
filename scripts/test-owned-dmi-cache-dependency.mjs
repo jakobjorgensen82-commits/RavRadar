@@ -22,7 +22,7 @@ function reviewedJson(name, expectedHash) {
 const declaration = reviewedJson('package.json',
   '111ef6137410cce15e90ddfea3fbbb70b04285a2e0c1fc04cb221c04cc3b61d8');
 const lock = reviewedJson('package-lock.json',
-  '1fdacad8543886bfdf046fdce11b128558122552b3631a1cb47587d989684cd0');
+  '9af41a3cd8ce9871f35e5dd01f00048915d145af1d14191746265606f86cfac6');
 assert.equal(declaration.private, true);
 assert.deepEqual(declaration.dependencies, {'@actions/cache': '6.1.0'});
 assert.deepEqual(declaration.overrides,

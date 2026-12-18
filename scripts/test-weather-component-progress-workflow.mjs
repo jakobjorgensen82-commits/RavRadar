@@ -637,7 +637,7 @@ testOwnedRawCache('owned raw cache: fixed API and physically separate owner rece
       assert.deepEqual(value.outputs, []);
       assert.equal(value.events.includes('release'), false);
       await value.finish({ api: { schemaVersion: 1, kind: 'DMI_RAW_DISTRIBUTION_READY',
-        apiVersion: '6.1.0', lockSha256: '1fdacad8543886bfdf046fdce11b128558122552b3631a1cb47587d989684cd0' } });
+        apiVersion: '6.1.0', lockSha256: '9af41a3cd8ce9871f35e5dd01f00048915d145af1d14191746265606f86cfac6' } });
       const result = await operation;
       assert.equal(result.distributionReady, true);
       assert.equal(Object.hasOwn(result, 'saved'), false);
@@ -666,7 +666,7 @@ testOwnedRawCache('owned raw cache: fixed API and physically separate owner rece
       await value.started;
       await value.finish({ closure: null, api: { schemaVersion: 1,
         kind: 'DMI_RAW_DISTRIBUTION_READY', apiVersion: '6.1.0',
-        lockSha256: '1fdacad8543886bfdf046fdce11b128558122552b3631a1cb47587d989684cd0' } });
+        lockSha256: '9af41a3cd8ce9871f35e5dd01f00048915d145af1d14191746265606f86cfac6' } });
       await rejected;
       assert.deepEqual(value.outputs, []);
       assert.equal(value.events.includes('release'), false);

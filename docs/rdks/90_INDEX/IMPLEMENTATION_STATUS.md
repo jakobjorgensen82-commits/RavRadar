@@ -8,6 +8,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 18. december — sikkerhedsopdatering af vejrjobbets cachepakke semver
+
+GitHubs aktiverede Dependabot-advarsler fandt en sårbarhed i semver 7.8.5, en transitiv afhængighed af vejrjobbets cachebibliotek. Pakkelåsen opdateres afgrænset til den rettede 7.8.6 med npm-registrets integritetsværdi. Cachehandlingens eksisterende kontrolsum, importprøven, den native Linux-prøve og workflowets prøvekvitteringer følger den nye pakkelås; cache-API 6.1.0, pakkernes antal og de normale cachekontroller bevares. Kildekvalifikation og almindelig cachegemning efter levering efterprøves separat. [Advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+
 ## 17. december — integritetskontrol for Leaflet
 
 Forsiden, administrationen og Jordrav får browseren til at kontrollere Leaflets JavaScript og stilark. Kontrolsummerne fra Leaflets vejledning matcher de leverede filer fra CDN’et. Efter udgivelsen kontrolleres de tre kort. [Leaflets vejledning](https://leafletjs.com/examples-v1/quick-start/)
