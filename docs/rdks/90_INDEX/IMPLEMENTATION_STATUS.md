@@ -12,6 +12,10 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 Den tidligere brede titelbaserede oprydning er erstattet af eksakt mærkning og serverfilter. En bekræftet arkivering kræver svar med præcis én forventet post, status og arkiveringsnotat. Kontoidentitet fastholdes gennem operationen. Eksisterende dataoplysning vises i både den udloggede og indloggede konto. De målrettede lokale prøver af håndbogens kø, kontoens dialog, offentlig opstart og admin bestod. Offentlig levering og læsning af de udgivne filer afventes.
 
+## 18. december — reservestart af vejrvagten og kontojobbets adgang
+
+Det eksterne hovedkald kl. 20.19 UTC fik HTTP 500. Et andet cron-job er nu planlagt 20 minutter efter hvert hovedkald og kalder den samme afgrænsede vejrvagt. Den virkelige prøve #406 modtog HTTP 204 og valgte dispatch=false, mens #550 kørte. Kontojobbets eksisterende adgang til de fire dagvinduer udvides tilsvarende til minut 39 og 40. De andre krav om verificeret faktisk dispatch, korrekt ejer, kilde, ledig skriveadgang, Auth-hook og højst én daglig behandling består. Målrettet syntetisk prøve bekræfter reserveadgang, afvisning uden faktisk dispatch og afvisning ved tidligere påbegyndt kontobehandling. [Reserveprøve #406](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/50388995129)
+
 ## 18. december — sikkerhedsopdatering af vejrjobbets cachepakke semver
 
 GitHubs aktiverede Dependabot-advarsler fandt en sårbarhed i semver 7.8.5, en transitiv afhængighed af vejrjobbets cachebibliotek. Pakkelåsen opdateres afgrænset til den rettede 7.8.6 med npm-registrets integritetsværdi. Cachehandlingens eksisterende kontrolsum, importprøven, den native Linux-prøve og workflowets prøvekvitteringer følger den nye pakkelås; cache-API 6.1.0, pakkernes antal og de normale cachekontroller bevares. Kildekvalifikation og almindelig cachegemning efter levering efterprøves separat. [Advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
