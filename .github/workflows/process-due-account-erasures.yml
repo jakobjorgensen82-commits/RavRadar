@@ -28,9 +28,13 @@ jobs:
       github.event.workflow_run.display_title == 'Guard external RavRadar weather cadence' &&
       github.event.workflow_run.conclusion == 'success' &&
       (contains(github.event.workflow_run.created_at, 'T08:19:') || contains(github.event.workflow_run.created_at, 'T08:20:') ||
+       contains(github.event.workflow_run.created_at, 'T08:39:') || contains(github.event.workflow_run.created_at, 'T08:40:') ||
        contains(github.event.workflow_run.created_at, 'T12:19:') || contains(github.event.workflow_run.created_at, 'T12:20:') ||
+       contains(github.event.workflow_run.created_at, 'T12:39:') || contains(github.event.workflow_run.created_at, 'T12:40:') ||
        contains(github.event.workflow_run.created_at, 'T16:19:') || contains(github.event.workflow_run.created_at, 'T16:20:') ||
-       contains(github.event.workflow_run.created_at, 'T20:19:') || contains(github.event.workflow_run.created_at, 'T20:20:')) &&
+       contains(github.event.workflow_run.created_at, 'T16:39:') || contains(github.event.workflow_run.created_at, 'T16:40:') ||
+       contains(github.event.workflow_run.created_at, 'T20:19:') || contains(github.event.workflow_run.created_at, 'T20:20:') ||
+       contains(github.event.workflow_run.created_at, 'T20:39:') || contains(github.event.workflow_run.created_at, 'T20:40:')) &&
       (vars.RAVRADAR_AUTOMATIC_ACCOUNT_ERASURE == 'enabled' || vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled')
     runs-on: ubuntu-latest
     timeout-minutes: 7

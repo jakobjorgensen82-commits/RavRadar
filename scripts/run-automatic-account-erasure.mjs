@@ -116,7 +116,7 @@ export async function accountErasureCadenceDue({env, event, readMetadata, now = 
   const parentCreated = utcTime(parent.created_at);
   const slot = new Date(parentCreated);
   if (parentCreated < day || parentCreated > now || ![8, 12, 16, 20].includes(slot.getUTCHours())
-    || ![19, 20].includes(slot.getUTCMinutes())) return false;
+    || ![19, 20, 39, 40].includes(slot.getUTCMinutes())) return false;
 
   const owner = await readMetadata(API + 'runs/' + parent.id);
   if (!verifiedParent(owner) || owner.triggering_actor?.id !== WATCHDOG_OWNER_ID
