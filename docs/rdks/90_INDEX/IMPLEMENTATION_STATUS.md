@@ -8,6 +8,12 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 19. december — robust kontrol af GitHubs aktuelle hovedgren
+
+Vejrkørsel #550 (50388750113) færdiggjorde vejrhentning, beregning, artifact- og releasevalidering og gemte det private vejrgrundlag. Kl. 23.50 UTC den 18. december stoppede den efterfølgende Git-kontrol med SSL-forbindelsestimeout efter fem minutter, før RavScore-checkpoint og Pages. Den eksternt læste hovedgren var fortsat den samme. Der er ikke bevis for årsagen til selve netværksudfaldet. #551 blev afvist, fordi den valgte genoptagelse af et endnu ikke publiceret privat grundlag, men #550 allerede havde publiceret det private grundlag. Den almindelige saved-weather-repair #247 (50415893481) genbruger dette grundlag og den eksisterende kontrol af det tilhørende checkpoint.
+
+Kandidaten anvender den eksisterende begrænsede live-læsning af GitHubs main-reference (tre forsøg, ti sekunder pr. forsøg og stigende ventetid) i de relevante adgangskontroller for normal vejrhentning, gendannelse og Pages. Lokale git-referencer, forventet commit, eksisterende adgang, rækkefølge og stop ved uafklaret eller ændret main bevares. Den indledende checkout og faktiske historiske objektlæsninger er uændrede. Prøven af de aktuelle workflow-kaldere og de to direkte prøver af live-læseren er grønne lokalt. Hosted kildekvalifikation og faktisk drift afventer.
+
 ## 18. december — sikker oprydning i håndbogens reviewkø og kontoens information
 
 Den tidligere brede titelbaserede oprydning er erstattet af eksakt mærkning og serverfilter. En bekræftet arkivering kræver svar med præcis én forventet post, status og arkiveringsnotat. Kontoidentitet fastholdes gennem operationen. Eksisterende dataoplysning vises i både den udloggede og indloggede konto. De målrettede lokale prøver af håndbogens kø, kontoens dialog, offentlig opstart og admin bestod. Offentlig levering og læsning af de udgivne filer afventes.

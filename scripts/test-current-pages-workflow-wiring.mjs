@@ -186,7 +186,9 @@ function assertCurrentModeRelations(source) {
   const main = currentStepById(source, 'private-runtime-write-authority');
   assert.ok(source.indexOf(main) < at('private-runtime-publish'), 'Current main authority precedes B publication');
   assert.match(main, /test "\$GITHUB_REF" = "refs\/heads\/main"/);
-  assert.match(main, /test "\$\(git rev-parse HEAD\)" = "\$\(git rev-parse origin\/main\)"/);
+  assert.match(main, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
+  assert.match(main, /test "\$\(git rev-parse origin\/main\)" = "\$GITHUB_SHA"/);
+  assert.match(main, /live_main=\$\(node scripts\/protected-operational-reentry-evidence\.mjs --read-live-main-head\)\n +test "\$live_main" = "\$GITHUB_SHA"/);
   const saved = currentStepById(source, 'pages-repeat-saved-pair');
   assert.match(saved, /if: inputs\.fresh_after_pages_failure == true && steps\.preflight\.outputs\.should_run == 'true'/);
   assert.match(saved, /test "\$\{\{ inputs\.completed_private_runtime \}\}" = false/);
@@ -534,4 +536,58 @@ test('current support-only scope rejects other workflow authority changes', asyn
     assert.equal(isSupportOnlyWeatherBuildChange(before, changed), false);
     assert.equal(isPagesAndSupportOnlyWeatherBuildChange(cumulativeBefore, changed), false);
   }
+});
+
+test('late weather and Pages writes use the bounded live main reader and require the expected head', async () => {
+  const build = await rawWorkflow('../.github/workflows/reusable-weather-build.yml');
+  const pages = await rawWorkflow('../.github/workflows/reusable-pages-deploy.yml');
+  const repair = await rawWorkflow('../.github/workflows/deploy-code-only-repair.yml');
+  for (const [source, names] of [[build, [
+    'Select current-family paired checkpoint restoration before any S restore',
+    'Reconcile only authenticated CURRENT B to its exact protected S before providers',
+    'Reconfirm exact main before shared DMI GRIB cache',
+    'Remeasure RAW capacity after a proven local refusal',
+    'Reconfirm exact main before sealing normal verified weather source handoff',
+    'Reconfirm current origin/main before protected writes and Pages artifact',
+    'Reconfirm current main before protected private-runtime write',
+    'Reconfirm current main before protected RavScore write',
+    'Reconfirm current origin/main immediately before protected admin sync',
+    'Deploy the three exact current-grid Edges only after new-generation gates',
+  ]], [repair, [
+    'Reconfirm current main before the database binding write',
+    'Reconfirm current main before protected writes',
+  ]]]) for (const name of names) {
+    const current = step(source, name);
+    assert.ok(current, name);
+    const expected = current.includes('EXPECTED_HEAD_SHA:') ? '$EXPECTED_HEAD_SHA' : '$GITHUB_SHA';
+    assert.ok(current.includes('GH_TOKEN: $' + '{{ github.token }}'), name);
+    assert.ok(current.includes('set -euo pipefail'), name);
+    const headCheck = 'test "$(git rev-parse HEAD' + (current.includes('HEAD^{commit}') ? '^{commit}' : '') + ')" = "' + expected + '"';
+    const localMain = headCheck.replace('HEAD', 'origin/main');
+    const remoteRead = 'live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)';
+    const remoteCheck = 'test "$live_main" = "' + expected + '"';
+    assert.ok(current.includes(headCheck) && current.includes(localMain), name);
+    assert.ok(current.indexOf(localMain) < current.indexOf(remoteRead), name);
+    assert.ok(current.indexOf(remoteRead) >= 0 && current.indexOf(remoteCheck) > current.indexOf(remoteRead), name);
+    assert.ok(!current.includes('git fetch'), name);
+  }
+  for (const name of [
+    'Reconfirm prepared SHA before any activation CAS',
+    'Reconfirm exact main immediately before Pages deployment',
+    'Reconfirm exact main before activation completion',
+    'Reconcile an ambiguous failed transition from observed public identity',
+  ]) {
+    const current = step(pages, name);
+    assert.ok(current.includes('GH_TOKEN: $' + '{{ github.token }}'), name);
+    assert.ok(current.includes('set -euo pipefail'), name);
+    const remoteRead = 'current_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)';
+    assert.ok(current.includes(remoteRead), name);
+    assert.ok(current.indexOf('test "$GITHUB_SHA" = "$current_main"') > current.indexOf(remoteRead), name);
+  }
+  const remote = step(pages, 'Reconfirm exact main immediately before Pages deployment');
+  const local = step(pages, 'Require checked-out HEAD to equal current origin/main');
+  assert.ok(pages.indexOf(remote) < pages.indexOf(local));
+  assert.ok(local.includes('test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"'));
+  assert.ok(local.includes('test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"'));
+  assert.ok(!local.includes('git fetch'));
 });
