@@ -995,8 +995,9 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
   if(jobRows.has(id)){const jobs=jobRows.get(id);return{total_count:jobs.length,jobs};}
   assert.fail('Unexpected GitHub route: '+route);
  };
- let current=true,authCallback=null;const requests=[],documentReads=[];
+ let current=true,authCallback=null,renderedMarkup='';const requests=[],documentReads=[];
  const nodes=new Map();const content={querySelector:id=>nodes.get(id),set innerHTML(value){
+  renderedMarkup=value;
   for(const [,id] of value.matchAll(/id="([^"]+)"/g))nodes.set('#'+id,{isConnected:true,disabled:false,dataset:{}});
  }};
  const usage={payload:{schemaVersion:1,measuredAt:'2026-12-18T12:00:00Z',items:[
@@ -1028,6 +1029,9 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),19),/16:19 UTC/);
  assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),39),/12:39 UTC/);
  api.renderOperations();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(renderedMarkup,/watch-missed-weather-schedule\.yml[^>]*>Start manuel vejrhentning/);
+ assert.match(renderedMarkup,/owner_start_now/);
+ assert.match(renderedMarkup,/run-current-weather-once\.yml[^>]*>Åbn alle vejrkørsler/);
  assert.equal(documentReads.length,1);assert.equal(documentReads[0],'operations-usage-status');
  assert(requests.length<=14);assert(requests.every(({url,options})=>url.startsWith('https://api.github.com/repos/')&&options.method==='GET'&&options.credentials==='omit'&&!Object.hasOwn(options.headers,'Authorization')));
  assert.match(nodes.get('#operationsWeather').innerHTML,/Kørsel #12/);

@@ -934,6 +934,7 @@ async function renderDocumentation(){
 const OPERATIONS_REPO='jakobjorgensen82-commits/RavRadar';
 const OPERATIONS_REPO_ID=1306858343;
 const OPERATIONS_WEATHER_WORKFLOW='run-current-weather-once.yml';
+const OPERATIONS_WEATHER_START_WORKFLOW='watch-missed-weather-schedule.yml';
 const OPERATIONS_BACKUP_WORKFLOW='monitor-trip-storage.yml';
 const OPERATIONS_GITHUB=`https://github.com/${OPERATIONS_REPO}/actions`;
 const OPERATIONS_PROVIDER_LINKS=[
@@ -1096,13 +1097,13 @@ function operationsUsageHtml(row,now=Date.now()){
 function renderOperations(){
  if(!currentAdminRead()()||!allowed('full_admin'))return;
  content.innerHTML=`<article class="admin-card"><h2>Vejrprognosen</h2><p id="operationsPublicReference">Kontrollerer…</p>
- <p id="operationsSchedule"></p><div class="toolbar"><a class="admin-button" href="${OPERATIONS_GITHUB}/workflows/${OPERATIONS_WEATHER_WORKFLOW}" target="_blank" rel="noopener noreferrer">Start manuel vejrhentning</a><button type="button" class="admin-button secondary" id="operationsRefresh">Opdatér status</button></div>
- <p class="hint">Startknappen åbner GitHubs eksisterende workflow. Hvis en vejrproces allerede kører, så vent. Ellers vælg Run workflow, behold main og standardindstillingerne, og tryk Run workflow.</p><p id="operationsReadStatus" role="status">Afventer opslag.</p></article>
+ <p id="operationsSchedule"></p><div class="toolbar"><a class="admin-button" href="${OPERATIONS_GITHUB}/workflows/${OPERATIONS_WEATHER_START_WORKFLOW}" target="_blank" rel="noopener noreferrer">Start manuel vejrhentning</a><button type="button" class="admin-button secondary" id="operationsRefresh">Opdatér status</button></div>
+ <p class="hint">Hvis en vejrkørsel allerede er i gang, så vent. Startknappen åbner vejrvagten på GitHub. Tryk Run workflow, behold main, sæt flueben ved Owner only. Start ordinary weather now when production is idle (owner_start_now), og tryk Run workflow. Lad de øvrige felter stå som de er.</p><p id="operationsReadStatus" role="status">Afventer opslag.</p></article>
  <div class="two-col"><article class="admin-card"><h2>Vejrkørsler</h2><div id="operationsWeather">Afventer opslag.</div><p>${operationsWorkflowLink(OPERATIONS_WEATHER_WORKFLOW,'Åbn alle vejrkørsler')} · ${operationsWorkflowLink('deploy-code-only-repair.yml','Åbn rene kodeudgivelser')}</p></article>
  <article class="admin-card"><h2>Backupkontrol</h2><div id="operationsBackups">Afventer opslag.</div><p>${operationsWorkflowLink(OPERATIONS_BACKUP_WORKFLOW,'Åbn de faktiske backupkontroller')}</p></article></div>
  <article class="admin-card"><h2>Forbrug og Free-grænser</h2><div id="operationsUsage">Afventer senest gemte måling.</div><p class="hint">Kontrollér også din abonnementstype hos leverandørerne. Forbrugsgrænser kan ændres.</p><ul>${OPERATIONS_PROVIDER_LINKS.map(([label,href])=>`<li>${operationsLink(href,label)}</li>`).join('')}</ul></article>
  <article class="admin-card"><h2>Hvis noget fejler</h2>
- <details><summary>Vejret starter ikke eller prognosen er gammel</summary><ol><li>Opdatér status på denne side. Kontrollér om en kørsel allerede er i gang.</li><li>Hvis ingen kører, åbn ${operationsWorkflowLink('watch-missed-weather-schedule.yml','vejrvagten')} og kontrollér sidste kald. Se også cron-job.org, hvis det planlagte kald mangler.</li><li>Start én almindelig kørsel med knappen ovenfor. Følg den i GitHub, og kontrollér prognosens nye referencetid.</li></ol></details>
+ <details><summary>Vejret starter ikke eller prognosen er gammel</summary><ol><li>Opdatér status på denne side. Kontrollér om en kørsel allerede er i gang.</li><li>Hvis ingen kører, åbn ${operationsWorkflowLink(OPERATIONS_WEATHER_START_WORKFLOW,'vejrvagten')} og kontrollér sidste kald. Se også cron-job.org, hvis det planlagte kald mangler.</li><li>Start én almindelig kørsel med knappen ovenfor. Følg den i GitHub, og kontrollér prognosens nye referencetid.</li></ol></details>
  <details><summary>Vejrkørsel eller udgivelse er fejlet</summary><ol><li>Åbn den fejlede kørsel ovenfor. Klik på det røde job og derefter det fejlede trin.</li><li>Hvis en genoptagelse er aktiv, lad den afslutte. Vent med at starte en ekstra kørsel.</li><li>Opdatér status og sammenlign den offentlige prognosetid. Hvis resultatet stadig mangler, brug driftsvejledningen.</li></ol></details>
  <details><summary>Backup eller forbrug kan ikke bekræftes</summary><ol><li>Åbn den tilhørende backupkørsel eller leverandørens dashboard ovenfor.</li><li>Find datoen for seneste beståede kontrol eller faktiske måling.</li><li>Brug driftsvejledningen, hvis kontrollen ikke består, eller forbruget er tæt på en Free-grænse.</li></ol></details></article>`;
  const button=content.querySelector('#operationsRefresh'),status=content.querySelector('#operationsReadStatus'),publicHost=content.querySelector('#operationsPublicReference');

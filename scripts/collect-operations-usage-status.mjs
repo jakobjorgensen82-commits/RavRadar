@@ -22,7 +22,26 @@ const unavailable = (id, label, limit, unit, url, detail = 'Målingen kunne ikke
 
 async function json(fetchImpl, url, options = {}) {
   const response = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error('USAGE_HTTP_' + response.status);
+  if (!response.ok) {
+    const error = new Error('USAGE_HTTP_' + response.status);
+    if (response.status === 403 && url.startsWith('https://api.supabase.com/v2/organizations/') && url.endsWith('/billing/subscription')) {
+      // Supabase's scoped-token error can name missing permissions. Preserve a
+      // fixed category without storing provider error messages or credentials.
+      try {
+        const declared = response.headers.get('content-length');
+        if (declared === null || Number(declared) <= 16_384) {
+          const bytes = await response.arrayBuffer();
+          if (bytes.byteLength <= 16_384) {
+            const body = JSON.parse(new TextDecoder().decode(bytes));
+            if (Array.isArray(body?.missing_permissions) && body.missing_permissions.includes('billing_read')) error.billingDenial = 'billing_permission';
+            else if (Array.isArray(body?.missing_permissions) && body.missing_permissions.length) error.billingDenial = 'other_permission';
+            else if (/alpha|beta|experimental|feature flag|not enabled|not available/i.test(String(body?.message ?? ''))) error.billingDenial = 'endpoint_unavailable';
+          }
+        }
+      } catch { /* Retain the verified HTTP status if the error is unrecognized. */ }
+    }
+    throw error;
+  }
   const declared = response.headers.get('content-length');
   if (declared !== null && Number(declared) > 2_000_000) throw new Error('USAGE_RESPONSE_TOO_LARGE');
   const bytes = await response.arrayBuffer();
@@ -151,7 +170,13 @@ async function supabaseUsage(fetchImpl, env, now) {
     ]);
     if (subscriptionResponse.status === 'rejected') {
       const status = /^USAGE_HTTP_(401|403|429|5\d\d)$/.exec(subscriptionResponse.reason?.message ?? '')?.[1];
-      if (status) return values.map(row => ({ ...row, detail: `Supabases læseopslag kunne ikke gennemføres (HTTP ${status}). Se abonnement og forbrug hos Supabase.` }));
+      const denials = {
+        billing_permission: ' Supabase angiver, at læsetilladelsen til fakturering mangler.',
+        other_permission: ' Supabase angiver en yderligere manglende tilladelse.',
+        endpoint_unavailable: ' Supabase angiver, at adgangen til dette målepunkt ikke er aktiveret eller tilgængelig.',
+      };
+      const explanation = denials[subscriptionResponse.reason?.billingDenial] ?? '';
+      if (status) return values.map(row => ({ ...row, detail: `Supabases læseopslag kunne ikke gennemføres (HTTP ${status}).${explanation} Se abonnement og forbrug hos Supabase.` }));
       return values;
     }
     const subscriptionData = subscriptionResponse.value?.data;
@@ -210,7 +235,9 @@ export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, 
     && prior.measuredAt.slice(0,10) === now.toISOString().slice(0,10)
     && Array.isArray(prior.items) && prior.items.length === 22
     && new Set(prior.items.map(row => row?.id)).size === prior.items.length
-    && prior.items.every(row => typeof row?.id === 'string' && ['measured','estimate','unavailable'].includes(row.status))) return 'ALREADY_MEASURED';
+    && prior.items.every(row => typeof row?.id === 'string' && ['measured','estimate','unavailable'].includes(row.status))
+    && !(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.SUPABASE_BILLING_READ_TOKEN
+      && prior.items.some(row => row.id === 'supabase-plan' && row.status === 'unavailable'))) return 'ALREADY_MEASURED';
   const snapshot = await collectOperationsUsageStatus({ fetchImpl, env, now });
   const response = await fetchImpl(`${endpoint}?on_conflict=document_key`, {
     method: 'POST', headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },

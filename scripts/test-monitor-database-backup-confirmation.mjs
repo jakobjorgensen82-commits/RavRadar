@@ -259,6 +259,16 @@ test('operations usage records measured providers and isolates unavailable meter
   const unavailableReport = await collectOperationsUsageStatus({env:oldCredentials,now:date,fetchImpl:async()=>{requests++;throw Error('unexpected provider call');}});
   assert.equal(requests,0);
   assert(unavailableReport.items.filter(row=>row.id.startsWith('supabase-')).every(row=>row.status==='unavailable'));
+  const deniedReport = await collectOperationsUsageStatus({env,now:date,fetchImpl:async(url,options)=>{
+    if (new URL(url).pathname.endsWith('/billing/subscription')) {
+      return Response.json({missing_permissions:['billing_read'],message:'synthetic private error'},{status:403});
+    }
+    return fetchImpl(url,options);
+  }});
+  const deniedPlan = deniedReport.items.find(row=>row.id==='supabase-plan');
+  assert.equal(deniedPlan.status,'unavailable');
+  assert.match(deniedPlan.detail,/HTTP 403.*læsetilladelsen/);
+  assert.doesNotMatch(JSON.stringify(deniedReport),/synthetic private error/);
 });
 
 test('operations snapshot never writes other documents or deletes other history', async () => {
@@ -284,4 +294,16 @@ test('operations snapshot never writes other documents or deletes other history'
   assert.equal(calls[3].u.searchParams.get('document_key'),'eq.operations-usage-status');
   assert.equal(calls[3].u.searchParams.get('created_at'),'lt.2026-12-11T08:40:00.000Z');
   assert.equal(await saveOperationsUsageStatus({fetchImpl:async()=>Response.json([{payload:JSON.parse(calls[1].body).payload}]),env,now:date}),'ALREADY_MEASURED');
+  let writes = 0;
+  let readback = JSON.parse(calls[1].body).payload;
+  const retryEnv = {...env,GITHUB_EVENT_NAME:'workflow_dispatch',SUPABASE_BILLING_READ_TOKEN:'synthetic',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
+  assert.equal(await saveOperationsUsageStatus({env:retryEnv,now:date,fetchImpl:async(url,options)=>{
+    const u = new URL(url);
+    if (u.hostname==='api.supabase.com') return Response.json({message:'Not enabled'},{status:403});
+    if (options.method==='POST') {writes++;readback=JSON.parse(options.body).payload;return new Response(null,{status:204});}
+    if (options.method==='DELETE') return new Response(null,{status:204});
+    return Response.json([{payload:readback}]);
+  }}),'STORED');
+  assert.equal(writes,1);
+  assert.match(readback.items.find(row=>row.id==='supabase-plan').detail,/ikke er aktiveret/);
 });
