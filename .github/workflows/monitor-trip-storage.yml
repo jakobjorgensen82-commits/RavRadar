@@ -128,5 +128,19 @@ jobs:
           OPERATIONS_D1_TOTAL_BYTES: ${{ needs.monitor-trip-storage.outputs.d1_total_bytes }}
           OPERATIONS_D1_LARGEST_BYTES: ${{ needs.monitor-trip-storage.outputs.d1_largest_bytes }}
           SUPABASE_BILLING_READ_TOKEN: ${{ secrets.SUPABASE_BILLING_READ_TOKEN }}
+          SUPABASE_BILLING_ORGANIZATION: ${{ vars.RAVRADAR_SUPABASE_BILLING_ORGANIZATION }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: Verify the dedicated account hook read credential on manual request
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 1
+        env:
+          SUPABASE_ACCOUNT_HOOK_READ_TOKEN: ${{ secrets.SUPABASE_ACCOUNT_HOOK_READ_TOKEN }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFixedAccountActivityHookProjection } from './scripts/read-fixed-account-activity-hook.mjs';
+          const { status } = await readFixedAccountActivityHookProjection({accessToken:process.env.SUPABASE_ACCOUNT_HOOK_READ_TOKEN});
+          console.log('ACCOUNT_HOOK_READ_PROBE_' + status);
+          if (status !== 'HOOK_ENABLED_EXPECTED') process.exitCode = 1;
+          NODE

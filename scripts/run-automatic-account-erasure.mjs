@@ -169,7 +169,7 @@ async function checkAccountErasureCadence(env) {
 export async function assertAutomaticAccountActivityHook(env, fetchImpl = fetch) {
   requireAutomaticAccountSchedule(env);
   const hook = await readFixedAccountActivityHookProjection({
-    accessToken: env.SUPABASE_ACCESS_TOKEN,
+    accessToken: env.SUPABASE_ACCOUNT_HOOK_READ_TOKEN,
     fetchImpl,
   });
   if (hook.status !== 'HOOK_ENABLED_EXPECTED') refuse('ACCOUNT_ERASURE_ACTIVITY_HOOK_UNVERIFIED');

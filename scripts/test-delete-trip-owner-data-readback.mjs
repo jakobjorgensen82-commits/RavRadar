@@ -624,7 +624,8 @@ test('scheduled account requests match the reserved modern or legacy credential 
 test('the scheduled login check reads only the expected Auth configuration and refuses changes', async () => {
   const env = {
     ...cadenceEnv, RAVRADAR_ACCOUNT_CADENCE_DUE: 'true',
-    SUPABASE_ACCESS_TOKEN: 'test-management-token',
+    SUPABASE_ACCOUNT_HOOK_READ_TOKEN: 'test-hook-read-token',
+    SUPABASE_ACCESS_TOKEN: 'unused-deployment-token',
   };
   const uri = 'pg-functions://postgres/public/account_native_activity_token_hook';
   const checks = [];
@@ -640,8 +641,9 @@ test('the scheduled login check reads only the expected Auth configuration and r
     url: 'https://api.supabase.com/v1/projects/afqhhdrkjfjtpadntdzo/config/auth',
     method: 'GET',
     body: undefined,
-    authorization: 'Bearer test-management-token',
+    authorization: 'Bearer test-hook-read-token',
   }]);
+  await assert.rejects(assertAutomaticAccountActivityHook({...env, SUPABASE_ACCOUNT_HOOK_READ_TOKEN:undefined}, () => assert.fail('deployment token must not be used')), /ACTIVITY_HOOK_UNVERIFIED/);
   await assert.rejects(assertAutomaticAccountActivityHook(env, config(false, uri)), /ACTIVITY_HOOK_UNVERIFIED/);
   await assert.rejects(assertAutomaticAccountActivityHook(env, config(true, uri + '_different')), /ACTIVITY_HOOK_UNVERIFIED/);
   await assert.rejects(assertAutomaticAccountActivityHook(env, async () => new Response(null, {status: 403})),

@@ -66,7 +66,7 @@ jobs:
         run: node scripts/run-automatic-account-erasure.mjs --check-activity-hook
         env:
           RAVRADAR_ACCOUNT_CADENCE_DUE: ${{ steps.cadence.outputs.due }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ACCOUNT_HOOK_READ_TOKEN: ${{ secrets.SUPABASE_ACCOUNT_HOOK_READ_TOKEN }}
       - name: Send or reconcile a bounded batch of account notices
         if: steps.cadence.outputs.due == 'true' && vars.RAVRADAR_AUTOMATIC_ACCOUNT_NOTICES == 'enabled'
         run: node scripts/run-automatic-account-erasure.mjs --notice
