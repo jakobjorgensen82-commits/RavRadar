@@ -66,7 +66,10 @@ Object.defineProperty(dashboardContext.content,'innerHTML',{set(html){
 const dashboardStart=dashboard.indexOf('function renderDashboard(){');
 const dashboardEnd=dashboard.indexOf('\nfunction publicSourceBadge(',dashboardStart);
 assert(dashboardStart>=0&&dashboardEnd>dashboardStart);
-runInNewContext(dashboard.slice(dashboardStart,dashboardEnd)+'\nrenderDashboard();',dashboardContext);
+const healthStart=dashboard.indexOf('function weatherHealthDisplay(');
+const healthEnd=dashboard.indexOf('function adminOverviewReadiness()',healthStart);
+assert(healthStart>=0&&healthEnd>healthStart);
+runInNewContext(dashboard.slice(healthStart,healthEnd)+dashboard.slice(dashboardStart,dashboardEnd)+'\nrenderDashboard();',dashboardContext);
 assert(!nodes.has('#runPersistenceTest'));
 await nodes.get('#verifyCentralStorage').onclick();
 await nodes.get('#runSiteFunctionTest').onclick();

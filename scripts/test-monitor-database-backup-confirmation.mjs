@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import {inspectRecentBackupConfirmation} from './monitor-database-backup-confirmation.mjs';
 import {dailyMeasurementDue} from './monitor-trip-storage-cadence.mjs';
+import {collectOperationsUsageStatus,saveOperationsUsageStatus} from './collect-operations-usage-status.mjs';
 
 const now = Date.parse('2026-11-27T06:37:00Z');
 const past = hours => new Date(now - hours * 3_600_000).toISOString();
@@ -74,7 +75,7 @@ test('incomplete inventory, a mismatched attempt and missing admission are disti
 });
 test('the daily caller has read-only GitHub metadata access outside the weather and D1 jobs', () => {
   const text = fs.readFileSync(new URL('../.github/workflows/monitor-trip-storage.yml', import.meta.url), 'utf8');
-  const observer = text.split(/^  monitor-database-backup-confirmation:\r?$/m).at(1);
+  const observer = text.split(/^  monitor-database-backup-confirmation:\r?$/m).at(1)?.split(/^  operations-usage-status:\r?$/m)[0];
   assert.ok(observer);
   assert.doesNotMatch(text, /^  schedule:/m);
   assert.match(observer, /github\.event_name == 'workflow_run' && github\.event\.workflow_run\.workflow_id == 368678463/);
@@ -87,6 +88,12 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   assert.match(observer, /run: node scripts\/monitor-trip-storage-cadence\.mjs/);
   assert.match(observer, /if: steps\.cadence\.outputs\.due == 'true'\s+run: node scripts\/monitor-database-backup-confirmation\.mjs/);
   assert.doesNotMatch(observer, /secrets\.|: write|concurrency:|needs:|actions\/cache/);
+  const usage = text.split(/^  operations-usage-status:\r?$/m).at(1);
+  assert.match(usage, /needs: monitor-trip-storage/);
+  assert.match(usage, /needs\.monitor-trip-storage\.outputs\.usage_due == 'true'/);
+  assert.match(usage, /timeout-minutes: 2\s+continue-on-error: true/);
+  assert.match(usage, /permissions:\s+contents: read\s+actions: read/);
+  assert.doesNotMatch(usage, /: write|deploy-pages|actions\/cache/);
 });
 
 const d1Slot = Date.parse('2026-12-02T06:37:00Z');
@@ -189,4 +196,67 @@ test('the external trigger uses trusted source and passes Cloudflare access only
   assert.doesNotMatch(d1, /workflow_run\.head_sha|download-artifact|actions\/cache|: write/);
   assert.match(d1, /id: cadence[\s\S]+GITHUB_TOKEN:[^\r\n]+\s+- name: Check D1 capacity and six-day recovery points\s+if: github\.event_name == 'workflow_dispatch' \|\| steps\.cadence\.outputs\.due == 'true'\s+run: node scripts\/audit-cloudflare-trip-storage\.mjs --require-recovery-points/);
   assert.match(d1, /CLOUDFLARE_AUDIT_API_TOKEN/g);
+});
+
+// The optional overview uses only dedicated metadata and a single private row.
+// A provider outage must remain an explicit missing measurement.
+test('operations usage records measured providers and isolates unavailable meters', async () => {
+  const env = { GITHUB_TOKEN: 'synthetic', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+    CLOUDFLARE_AUDIT_API_TOKEN: 'synthetic', SUPABASE_ACCESS_TOKEN: 'synthetic',
+    OPERATIONS_D1_COUNT:'10',OPERATIONS_D1_TOTAL_BYTES:'1000000',OPERATIONS_D1_LARGEST_BYTES:'200000' };
+  const date = new Date('2026-12-19T08:40:00Z');
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url);
+    assert.equal(options.redirect, 'error');
+    if (u.hostname === 'api.github.com') return Response.json({full_name:'jakobjorgensen82-commits/RavRadar',active_caches_size_in_bytes:5_000_000_000});
+    if (u.hostname === 'api.cloudflare.com') {
+        assert.equal(options.method,'POST');
+      const query=JSON.parse(options.body).query;
+      if (query.includes('d1AnalyticsAdaptiveGroups')) return Response.json({data:{viewer:{accounts:[{d1AnalyticsAdaptiveGroups:[{sum:{rowsRead:12,rowsWritten:3}}]}]}}});
+      return Response.json({errors:[{message:'synthetic unavailable'}]});
+    }
+    if (u.pathname.endsWith('/v1/projects/afqhhdrkjfjtpadntdzo')) return Response.json({ref:'afqhhdrkjfjtpadntdzo',organization_slug:'synthetic-org'});
+    if (u.pathname.endsWith('/usage-meter-catalog')) return Response.json({data:[{id:'egress',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'sum'}}]});
+    if (u.pathname.endsWith('/billing/subscription')) return Response.json({data:{attributes:{plan:{id:'free'},billing_cycle:{start:'2026-12-01T00:00:00Z',end:'2027-01-01T00:00:00Z'},rates:[{meter:'egress',variant:'uncached',included:{quantity:5_000_000_000,scope:'organization'}}]}}});
+    if (u.pathname.endsWith('/usage/meters/egress')) return Response.json({data:{id:'egress',attributes:{aggregation:'sum',summary:{variants:[{variant:'uncached',quantity:1_000_000_000}]}}}});
+    throw new Error('unexpected network request');
+  };
+  const report=await collectOperationsUsageStatus({fetchImpl,env,now:date});
+  const rows=Object.fromEntries(report.items.map(row=>[row.id,row]));
+  assert.equal(rows['github-cache'].value,5);
+  assert.equal(rows['cf-d1-count'].value,10);
+  assert.equal(rows['cf-d1-read'].value,12);
+  assert.equal(rows['cf-d1-read'].status,'estimate');
+  assert.equal(rows['cf-workers'].value,null);
+  assert.equal(rows['supabase-plan'].value,'Free');
+  assert.equal(rows['supabase-egress-uncached'].value,1);
+  assert.equal(rows['supabase-egress-uncached'].limit,5);
+  assert.equal(rows['supabase-egress-cached'].status,'unavailable');
+  assert.equal(rows.resend.status,'unavailable');
+  assert.doesNotMatch(JSON.stringify(report),/synthetic-org|synthetic unavailable|Authorization/);
+});
+
+test('operations snapshot never writes other documents or deletes other history', async () => {
+  const date=new Date('2026-12-19T08:40:00Z');
+  const env={SUPABASE_URL:'https://afqhhdrkjfjtpadntdzo.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'sb_secret_synthetic'};
+  const calls=[];
+  const fetchImpl=async(url,options)=>{
+    const u=new URL(url); calls.push({u,method:options.method??'GET',body:options.body});
+    assert.equal(u.origin,env.SUPABASE_URL);
+    assert.equal(options.headers.apikey,env.SUPABASE_SERVICE_ROLE_KEY);
+    assert.equal(options.headers.Authorization,undefined);
+    if (!options.method) {
+      const previous=calls.find(call=>call.method==='POST');
+      return Response.json(previous?[{payload:JSON.parse(previous.body).payload}]:[]);
+    }
+    return new Response(null,{status:204});
+  };
+  assert.equal(await saveOperationsUsageStatus({fetchImpl,env,now:date}),'STORED');
+  assert.deepEqual(calls.map(call=>call.method),['GET','POST','GET','DELETE']);
+  assert.equal(calls[0].u.searchParams.get('document_key'),'eq.operations-usage-status');
+  assert.equal(JSON.parse(calls[1].body).document_key,'operations-usage-status');
+  assert.equal(calls[3].u.pathname,'/rest/v1/admin_document_versions');
+  assert.equal(calls[3].u.searchParams.get('document_key'),'eq.operations-usage-status');
+  assert.equal(calls[3].u.searchParams.get('created_at'),'lt.2026-12-11T08:40:00.000Z');
+  assert.equal(await saveOperationsUsageStatus({fetchImpl:async()=>Response.json([{payload:JSON.parse(calls[1].body).payload}]),env,now:date}),'ALREADY_MEASURED');
 });

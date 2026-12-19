@@ -4,6 +4,16 @@ Den almindelige vejropdatering kan udfylde ellers manglende forløbne strømtime
 
 Det normale fulde kildevalg anvender samme filspecifikke historiske prøver som den eksisterende målrettede plan. En ændring af en enkelt historikprøve udvælger dermed dens egne afhængige prøver; ændringer af den delte historiske testkilde udvælger hele det eksisterende sæt.
 
+## 19. december — drift og forbrug i administrationen
+
+Fanen Drift og forbrug er tilgængelig med fuld administratoradgang. Den viser den verificerede offentlige prognosetime, den seneste gennemførte vejrbearbejdning, leverandørtrinnene, udgivelsen, fejl og den planlagte start med reservekald 20 minutter senere. Kontrollér en konkret kørsel via dens GitHub-link. Startknappen åbner den almindelige GitHub-side, hvor ejeren vælger Run workflow. Backupstatus bygger på udførte kontroltrin. Forbrug vises med måletid, skelnen mellem måling og skøn, og ukendte værdier, når dokumentet ikke kan læses. Fanen henter kun status, når den åbnes eller opdateres manuelt.
+
+Den private måling opdateres af et særskilt, valgfrit GitHub-job højst én gang pr. døgn efter den eksisterende D1-kontrol. Den genbruger de allerede målte D1-lagertal. Målefejl markeres som ukendt eller forældet og påvirker hverken vejrhentning, turlagerkontrol eller backup. Resends præcise måling og andre utilgængelige kontotal aflæses hos leverandøren. Gemte forbrugsmålinger ældre end otte døgn fjernes kun for dette nye dokument.
+
+## 19. december — tydeligere administration
+
+Administrationens tal kunne se tomme ud, fordi den offentlige sides lyse målefelter blev genbrugt sammen med den mørke admins lyse tekst. Admin får derfor egne læsbare målefelter og formularfarver. Sitetestens rapport får plads under de øvrige statuskort. Hele menuen ombrydes, så fanerne er synlige. Alle 14 faner får en gennemgået vejledning; manglende data, lokal turhistorik, senest gemte månedsrapport og kildeforskelle forklares i almindeligt dansk. Kystpunktforslag bliver synlige i listen, selv når den nuværende zone er godkendt. Selve adgangen, gemmefunktionerne, de aktive punkter og beregningen af RavScore bevares.
+
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren
 
 De aktive vejrjobs og Pages-jobbets kontroller af GitHubs hovedgren bruger en afgrænset API-læsning med genforsøg ved midlertidige forbindelsesfejl. Lokal kode og den aktuelle online-commit skal fortsat stemme før beskyttede skrivninger. Gendannelse af allerede gemt vejr følger samme kontrol.

@@ -27,7 +27,7 @@ const dashboard = fs.readFileSync('js/ui/admin-dashboard.js', 'utf8');
 assert.doesNotMatch(dashboard, /loadAdminDocument\('rules'/, 'Adminfladen må ikke indlæse historiske centrale regler som aktive data');
 assert.doesNotMatch(dashboard, /loadAdminDocument\('rule-history'/, 'Adminfladen må ikke indlæse historisk regelhistorik som aktiv funktion');
 assert.doesNotMatch(dashboard, /renderRules|renderKnowledge|openRuleEditor|queueAdminDocumentSave\('rules'|rules_(edit|publish)/, 'Skjult Regelværksted-kode må ikke være en aktiv del af adminmodulet');
-assert.match(dashboard, /Scoreændringer kræver kodegennemgang/, 'Adminfladen skal forklare den sikre arbejdsgang for scoreændringer');
+assert.match(dashboard, /Faglige ændringer gennemgår kode, tests og versionsstyring/, 'Adminfladen skal forklare den sikre arbejdsgang for scoreændringer');
 assert.doesNotMatch(dashboard, /adaptive-model|activateAdaptiveModel|rollbackAdaptiveModel|localModel/, 'Kalibreringsgrundlaget må ikke kunne aktivere eller tilbagerulle en lokal scoremodel');
 assert.match(dashboard, /Siden ændrer aldrig den aktive model eller den offentlige RavScore/, 'Kalibreringsgrundlaget skal forklare, at det er skrivebeskyttet');
 

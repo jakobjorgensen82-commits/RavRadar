@@ -470,7 +470,7 @@ const PATH_AREAS=freeze({
     'scripts/test-ravscore-public-data-service-binding.mjs',
   ],
   adminUI:[
-    'admin.html','js/ui/admin-dashboard.js','js/ui/admin-direction-editor.js','js/ui/admin-active-ravscore.js','js/ui/admin-private-trip-study.js',
+    'admin.html','admin.css','js/ui/admin-dashboard.js','js/ui/admin-direction-editor.js','js/ui/admin-active-ravscore.js','js/ui/admin-private-trip-study.js',
     'js/services/admin-document-store.js','js/services/visitor-report-service.js',
     'js/services/admin-account-categories.js','js/services/admin-trip-count.js',
     'js/services/private-trip-study.js',
@@ -591,6 +591,7 @@ const PATH_AREAS=freeze({
     '.github/workflows/monitor-trip-storage.yml',
     'scripts/monitor-trip-storage-cadence.mjs',
     'scripts/monitor-database-backup-confirmation.mjs',
+    'scripts/collect-operations-usage-status.mjs',
     'scripts/test-monitor-database-backup-confirmation.mjs',
   ],
   backupExport:[
