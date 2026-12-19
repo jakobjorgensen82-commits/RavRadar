@@ -8,6 +8,20 @@ For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. Fo
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 19. december — robust kontrol af GitHubs aktuelle hovedgren
+
+Vejrkørsel #550 (50388750113) færdiggjorde vejrhentning, beregning, artifact- og releasevalidering og gemte det private vejrgrundlag. Kl. 23.50 UTC den 18. december stoppede den efterfølgende Git-kontrol med SSL-forbindelsestimeout efter fem minutter, før RavScore-checkpoint og Pages. Den eksternt læste hovedgren var fortsat den samme. Der er ikke bevis for årsagen til selve netværksudfaldet. #551 blev afvist, fordi den valgte genoptagelse af et endnu ikke publiceret privat grundlag, men #550 allerede havde publiceret det private grundlag. Den almindelige saved-weather-repair #247 (50415893481) genbruger dette grundlag og den eksisterende kontrol af det tilhørende checkpoint.
+
+Kandidaten anvender den eksisterende begrænsede live-læsning af GitHubs main-reference (tre forsøg, ti sekunder pr. forsøg og stigende ventetid) i de relevante adgangskontroller for normal vejrhentning, gendannelse og Pages. Lokale git-referencer, forventet commit, eksisterende adgang, rækkefølge og stop ved uafklaret eller ændret main bevares. Den indledende checkout og faktiske historiske objektlæsninger er uændrede. Prøven af de aktuelle workflow-kaldere og de to direkte prøver af live-læseren er grønne lokalt. Hosted kildekvalifikation og faktisk drift afventer.
+
+## 18. december — sikker oprydning i håndbogens reviewkø og kontoens information
+
+Den tidligere brede titelbaserede oprydning er erstattet af eksakt mærkning og serverfilter. En bekræftet arkivering kræver svar med præcis én forventet post, status og arkiveringsnotat. Kontoidentitet fastholdes gennem operationen. Eksisterende dataoplysning vises i både den udloggede og indloggede konto. De målrettede lokale prøver af håndbogens kø, kontoens dialog, offentlig opstart og admin bestod. Offentlig levering og læsning af de udgivne filer afventes.
+
+## 18. december — reservestart af vejrvagten og kontojobbets adgang
+
+Det eksterne hovedkald kl. 20.19 UTC fik HTTP 500. Et andet cron-job er nu planlagt 20 minutter efter hvert hovedkald og kalder den samme afgrænsede vejrvagt. Den virkelige prøve #406 modtog HTTP 204 og valgte dispatch=false, mens #550 kørte. Kontojobbets eksisterende adgang til de fire dagvinduer udvides tilsvarende til minut 39 og 40. De andre krav om verificeret faktisk dispatch, korrekt ejer, kilde, ledig skriveadgang, Auth-hook og højst én daglig behandling består. Målrettet syntetisk prøve bekræfter reserveadgang, afvisning uden faktisk dispatch og afvisning ved tidligere påbegyndt kontobehandling. [Reserveprøve #406](https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/50388995129)
+
 ## 18. december — sikkerhedsopdatering af vejrjobbets cachepakke semver
 
 GitHubs aktiverede Dependabot-advarsler fandt en sårbarhed i semver 7.8.5, en transitiv afhængighed af vejrjobbets cachebibliotek. Pakkelåsen opdateres afgrænset til den rettede 7.8.6 med npm-registrets integritetsværdi. Cachehandlingens eksisterende kontrolsum, importprøven, den native Linux-prøve og workflowets prøvekvitteringer følger den nye pakkelås; cache-API 6.1.0, pakkernes antal og de normale cachekontroller bevares. Kildekvalifikation og almindelig cachegemning efter levering efterprøves separat. [Advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)

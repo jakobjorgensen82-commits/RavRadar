@@ -2584,12 +2584,14 @@ jobs:
       - name: Reconfirm current main before protected writes
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
+          live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
+          test "$live_main" = "$EXPECTED_HEAD_SHA"
 
       - name: Apply sole last-mile binding only after all new artifact checks
         if: inputs.restart_archived_weather == true

@@ -424,18 +424,20 @@ const cadenceEnv = {
 const noticeStep = 'Send or reconcile a bounded batch of account notices';
 const erasureStep = 'Process a bounded batch of due account erasures';
 
-function accountCadenceFixture() {
+function accountCadenceFixture(minute = 19) {
+  const slot = '2026-12-07T12:' + String(minute).padStart(2, '0');
+  const now = Date.parse(slot + ':00Z') + 65_000;
   const repository = { id: 1306858343, full_name: cadenceEnv.GITHUB_REPOSITORY };
   const owned = { repository, head_repository: repository, head_branch: 'main', head_sha: cadenceEnv.GITHUB_SHA, run_attempt: 1 };
   const current = { ...owned, id: 308, workflow_id: 433625860, event: 'workflow_run', status: 'in_progress',
-    path: '.github/workflows/process-due-account-erasures.yml', created_at: '2026-12-07T12:19:40Z' };
+    path: '.github/workflows/process-due-account-erasures.yml', created_at: slot + ':40Z' };
   const owner = { ...owned, id: 307, workflow_id: 368678463, event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
     path: '.github/workflows/watch-missed-weather-schedule.yml', display_title: 'Guard external RavRadar weather cadence',
-    actor: { id: 307218967 }, triggering_actor: { id: 307218967 }, created_at: '2026-12-07T12:19:10Z' };
+    actor: { id: 307218967 }, triggering_actor: { id: 307218967 }, created_at: slot + ':10Z' };
   const dispatch = { id: 501, run_id: 307, name: 'dispatch', head_branch: 'main', head_sha: owner.head_sha,
     run_attempt: 1, status: 'completed', conclusion: 'success', steps: [{
       name: 'Dispatch one ordinary current-weather run', status: 'completed', conclusion: 'success',
-      started_at: '2026-12-07T12:19:31Z', completed_at: '2026-12-07T12:19:32Z',
+      started_at: slot + ':31Z', completed_at: slot + ':32Z',
     }] };
   const event = { repository, action: 'completed', workflow_run: structuredClone(owner) };
   const prior = { ...current, id: 306, event: 'schedule', status: 'completed', conclusion: 'failure',
@@ -458,7 +460,7 @@ function accountCadenceFixture() {
     assert.fail('unexpected GitHub metadata request: ' + route);
   };
   return { calls, current, owner, event, dispatch, runs, prior, priorJob, priorJobs, check: () => accountErasureCadenceDue({
-    env: cadenceEnv, event, readMetadata, now: Date.parse('2026-12-07T12:20:05Z'),
+    env: cadenceEnv, event, readMetadata, now,
   }), addPrior() {
     runs.total_count++;
     runs.workflow_runs.push(prior);
@@ -469,6 +471,19 @@ test('ordinary external cadence admits only the owned completed watchdog dispatc
   const first = accountCadenceFixture();
   assert.equal(await first.check(), true);
   assert.equal(first.calls.length, 3);
+  for (const minute of [20, 39, 40]) {
+    const reserve = accountCadenceFixture(minute);
+    assert.equal(await reserve.check(), true);
+    assert.equal(reserve.calls.length, 3);
+    reserve.dispatch.conclusion = 'skipped';
+    reserve.dispatch.steps = [];
+    assert.equal(await reserve.check(), false);
+  }
+  for (const minute of [38, 41]) {
+    const denied = accountCadenceFixture(minute);
+    assert.equal(await denied.check(), false);
+    assert.deepEqual(denied.calls, []);
+  }
   const minimalEvent = accountCadenceFixture();
   delete minimalEvent.event.workflow_run.triggering_actor;
   assert.equal(await minimalEvent.check(), true);
@@ -509,7 +524,7 @@ test('daily account cadence refuses duplicate Edge work or uncertain inventory a
   skipped.priorJobs.length = 0;
   assert.equal(await skipped.check(), true);
   for (const name of [noticeStep, erasureStep]) {
-    const ran = accountCadenceFixture();
+    const ran = accountCadenceFixture(name === noticeStep ? 39 : 40);
     ran.addPrior();
     ran.priorJob.steps.push({
       name, status: 'completed', conclusion: 'failure', started_at: '2026-12-07T09:10:03Z',

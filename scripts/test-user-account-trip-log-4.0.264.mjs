@@ -179,6 +179,10 @@ for (const action of ['unchanged', 'refresh', 'body-failure', 'switch', 'logout'
   if (action === 'same-owner-relogin' || action === 'same-owner-while-history')
     await authApi.signInWithPassword('synthetic@example.invalid', 'synthetic-only');
   if (['switch', 'logout', 'same-owner-relogin', 'newer-account-view'].includes(action)) openAccountDialog(dialog);
+  if (action === 'logout') {
+    assert.match(markup,/account-privacy-note/,'Information about account data is visible before signing in.');
+    assert.ok(markup.indexOf('account-privacy-note') < markup.indexOf('id="authForm"'));
+  }
   if (action === 'closed-dialog') dialog.close();
   if (action === 'newer-history') {
     await startHistory();

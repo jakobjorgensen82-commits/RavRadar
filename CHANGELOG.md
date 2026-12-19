@@ -1,3 +1,11 @@
+## 19. december — robust kontrol af GitHubs aktuelle hovedgren
+
+De aktive vejrjobs og Pages-jobbets kontroller af GitHubs hovedgren bruger en afgrænset API-læsning med genforsøg ved midlertidige forbindelsesfejl. Lokal kode og den aktuelle online-commit skal fortsat stemme før beskyttede skrivninger. Gendannelse af allerede gemt vejr følger samme kontrol.
+
+## 18. december — sikker oprydning i håndbogens reviewkø og information ved login
+
+Administrationen arkiverer kun automatisk mærkede systemtestposter ved masseoprydning, og den viser en fejl med antallet af bekræftede arkiveringer, hvis en ændring ikke bliver bekræftet. Kontoens eksisterende oplysninger om behandling af persondata og kontakt vises også før login eller oprettelse.
+
 ## 17. december — browseren kontrollerer kortbiblioteket
 
 Forsiden, administrationen og Jordrav kontrollerer de eksterne Leaflet-filer mod kontrolsummerne fra Leaflets version 1.9.4.

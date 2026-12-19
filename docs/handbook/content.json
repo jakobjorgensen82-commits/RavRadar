@@ -5,6 +5,13 @@
   "updatedAt": "2026-12-12",
   "sections": [
     {
+      "id": "review-archive-account-information-606",
+      "chapter": "89.365",
+      "title": "Oprydning i håndbogens reviewkø og kontoens data",
+      "summary": "Særskilt arkivering af systemtestposter og adgang til kontoens oplysninger før login.",
+      "body": "<div class=\"reader-guide\"><p>Brug kun masseoprydning til automatiske systemtestposter. Kontooplysninger kan læses før oprettelse.</p></div><p>Knappen Ryd systemtestposter vælger kun poster med den fulde mærkning af en automatisk RavRadar-systemtest. Hver arkivering kontrolleres mod svaret fra Supabase, og ved en afbrydelse vises antallet af bekræftede arkiveringer. Kontoens oplysninger om data og kontakt kan læses før oprettelse og login, samt efter login.</p>"
+    },
+    {
       "id": "admin-top-level-606",
       "chapter": "89.364",
       "title": "Åbn administrationen direkte",

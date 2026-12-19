@@ -247,8 +247,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/main"
-          current_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          current_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
           test "$GITHUB_SHA" = "$current_main"
 
       - name: Observe and seal the currently public source manifest
@@ -608,8 +609,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/main"
-          current_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          current_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
           test "$GITHUB_SHA" = "$current_main"
 
       - name: Require checked-out HEAD to equal current origin/main
@@ -618,7 +620,6 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
 
@@ -696,7 +697,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          current_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          set -euo pipefail
+          current_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
           test "$GITHUB_SHA" = "$current_main"
 
       - name: Revalidate checkpoint disposition before Pages completion CAS
@@ -950,7 +952,7 @@ jobs:
             echo "Failed transition exposed neither its sealed source nor target; refusing reconciliation." >&2
             exit 1
           fi
-          current_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          current_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
           test "$GITHUB_SHA" = "$current_main"
           if [ "$classification" = "complete" ]; then
             completion_args=()
