@@ -77,6 +77,10 @@ import {
   integratedInputCalibrationEligible,
 } from './lib/ravscore-integrated-runtime.mjs';
 import {
+  assertOpenMeteoHistoryCalibration,
+  openMeteoHistoryCalibrationLocked,
+} from './lib/retained-open-meteo-current-history.mjs';
+import {
   FEGGESUND_WAVE_DISPOSITIONS,
   FEGGESUND_WAVE_PROXY_TARGET_ZONE_ID,
   buildFeggesundWaveCoverageProof,
@@ -1332,6 +1336,22 @@ export function auditIntegratedRavScorePublicRuntime(full, {
   const zones = Object.entries(coastal?.zones ?? {});
   const parts = Object.entries(coastal?.parts ?? {});
   const rootZones = Object.entries(full?.zones ?? {});
+  let openMeteoHistoryCalibration = null;
+  if (full?.openMeteoCurrentHistoryCalibration !== undefined) {
+    try {
+      openMeteoHistoryCalibration = assertOpenMeteoHistoryCalibration(
+        full.openMeteoCurrentHistoryCalibration, full.productionReferenceAt,
+      );
+      collector.add(Object.keys(openMeteoHistoryCalibration.parts)
+        .every(partId => Object.hasOwn(coastal.parts, partId)),
+      'OPEN_METEO_HISTORY_CALIBRATION_UNKNOWN_PART');
+      collector.add(!Object.hasOwn(startup ?? {}, 'openMeteoCurrentHistoryCalibration')
+        && !Object.hasOwn(details ?? {}, 'openMeteoCurrentHistoryCalibration'),
+      'OPEN_METEO_HISTORY_CALIBRATION_PRIVATE_FIELD_LEAK');
+    } catch {
+      collector.fail('OPEN_METEO_HISTORY_CALIBRATION_DOCUMENT_INVALID');
+    }
+  }
 
   collector.add(typeof full?.datasetId === 'string' && full.datasetId.length > 0,
     'MISSING_DATASET_ID');
@@ -2039,6 +2059,30 @@ export function auditIntegratedRavScorePublicRuntime(full, {
 
     collector.add(sameKeys(model?.modes, MODES), 'PART_MODE_SET_MISMATCH');
     const weather = part?.current?.weather ?? {};
+    let historyCalibrationLocked = false;
+    if (openMeteoHistoryCalibration) {
+      try {
+        const identity = { ...part, partId };
+        historyCalibrationLocked = openMeteoHistoryCalibrationLocked(
+          openMeteoHistoryCalibration, identity, part.current.time,
+        );
+        let latestForecastOpenMeteo = Number.NEGATIVE_INFINITY;
+        for (const hour of part.hourly ?? []) {
+          const time = Date.parse(hour.time);
+          if (hour.weather?.currentProvenance?.provider === 'open-meteo'
+            && hour.weather.currentProvenance.calibrationEligible === false) {
+            latestForecastOpenMeteo = time;
+          }
+          if (openMeteoHistoryCalibrationLocked(openMeteoHistoryCalibration, identity, hour.time)
+            || time < latestForecastOpenMeteo + 48 * 3_600_000) {
+            collector.add(MODES.every(mode => hour[mode]?.calibrationEligible === false),
+              'OPEN_METEO_HISTORY_CALIBRATION_NOT_LOCKED');
+          }
+        }
+      } catch {
+        collector.fail('OPEN_METEO_HISTORY_CALIBRATION_PART_INVALID');
+      }
+    }
     for (const mode of MODES) {
       const persisted = model?.modes?.[mode];
       collector.add(!containsForbiddenPublicDestinationMaterial(persisted),
@@ -2056,7 +2100,8 @@ export function auditIntegratedRavScorePublicRuntime(full, {
           weather,
           zone: { onshoreDirectionDeg: part?.onshoreDirectionDeg },
         }, { state: evaluationState }), {
-          inputCalibrationEligible: integratedInputCalibrationEligible(weather),
+          inputCalibrationEligible: integratedInputCalibrationEligible(weather)
+            && !historyCalibrationLocked,
         });
         collector.add(sameCanonical(persisted, expected), 'MODE_RECONSTRUCTION_MISMATCH');
         reconstructedModeCount += 1;

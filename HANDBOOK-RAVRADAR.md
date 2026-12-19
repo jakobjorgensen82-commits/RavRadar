@@ -1,3 +1,7 @@
+## 89.367 — Genbrug af tidligere Open-Meteo-strømtimer
+
+Hvis en time i strømhistorikken mangler, kan RavRadar bruge Open-Meteo-strøm fra den tidligere godkendte prognose for præcis samme time og kystdel. DMI, Copernicus, de eksisterende regionale kilder og godkendte strømholds har fortsat forrang. Historikken kan gå op til 48 timer tilbage. Det kombinerede overfladestrømsfelt beholder sin kildeidentitet, og når det påvirker beregningen, bruges den berørte score ikke som kalibreringsgrundlag. Det kræver ingen ekstra vejrhentning.
+
 ## 89.365 — Oprydning i håndbogens reviewkø og kontoens data
 
 Knappen Ryd systemtestposter vælger kun poster med den fulde mærkning af en automatisk RavRadar-systemtest. Hver arkivering kontrolleres mod svaret fra Supabase, og ved en afbrydelse vises antallet af bekræftede arkiveringer. Kontoens oplysninger om data og kontakt kan læses før oprettelse og login, samt efter login.

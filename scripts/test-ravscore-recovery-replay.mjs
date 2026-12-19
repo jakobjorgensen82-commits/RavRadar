@@ -39,6 +39,7 @@ import {
   summarizeRavScoreWaveRecoveryConflictCandidates,
 } from './lib/ravscore-recovery-source-priority.mjs';
 import { ravScoreSamplingContextKey } from './lib/ravscore-sampling-context.mjs';
+import { appendRetainedOpenMeteoCurrentHistory } from './lib/retained-open-meteo-current-history.mjs';
 import { candidateGStateKey } from './lib/coastal-point-staging-contract.mjs';
 import {
   RAVSCORE_COLD_REPLAY_ID,
@@ -270,12 +271,12 @@ function controlledLiveWeather(hour, overrides = {}) {
 
 // These are projected recovery rows, not a manufactured operational closure.
 // Real projection hashes and the unchanged replay admission validate each row.
-function replayReserveCurrent(provider, { speed = 0.14, modelRun = null } = {}) {
-  const row = withoutWave(weather(2, { speed }));
+function replayReserveCurrent(provider, { speed = 0.14, modelRun = null, hour = 2 } = {}) {
+  const row = withoutWave(weather(hour, { speed }));
   const at = row.time;
   const capturedAt = new Date(Date.parse(at) + 20 * 60_000).toISOString();
   const source = provider === 'copernicus'
-    ? { ...controlledLiveWeather(2).currentProvenance, uMps: speed }
+    ? { ...controlledLiveWeather(hour).currentProvenance, uMps: speed }
     : {
       status: 'verified', provider: 'open-meteo', fallback: true,
       recordProjectionContractId: 'open-meteo-live-current-record-fixed-decimal-v1',
@@ -1157,6 +1158,24 @@ assert.equal(
   0.12,
   'a verified DMI current must replace an overlapping controlled-live reserve current',
 );
+// A normal four-hour continuation has two exact elapsed current gaps and an
+// overlapping native hour. All three original forecast hours are available.
+const previousOpenMeteoHours = [1, 2, 3].map(hour => replayReserveCurrent('open-meteo', { hour, speed: 0.16 }));
+const elapsedCurrentSources = [{ source: 'current-record', record: record([
+  withoutCurrent(weather(1)), weather(2, { speed: 0.12, rawU: 0.12 }), withoutCurrent(weather(3)),
+]) }];
+assert.deepEqual(appendRetainedOpenMeteoCurrentHistory({
+  recoverySources: elapsedCurrentSources, rows: previousOpenMeteoHours, part,
+  startAt: time(1), targetReferenceAt: time(4),
+}), [time(1), time(3)]);
+const retainedReplay = replayForAge(4, elapsedCurrentSources);
+assert.equal(retainedReplay.replayedHourCount, 3);
+assert.deepEqual(retainedReplay.hourly.slice(0, 3).map(row => row.currentSpeedMps), [0.16, 0.12, 0.16]);
+const retainedScores = buildIntegratedPartScoreSeries({
+  part, zone, hourly: retainedReplay.hourly, initialState, scoreStartAt: retainedReplay.scoreStartAt,
+});
+assert.equal(retainedScores.scores[0].ravScoreModel.currentMemoryReady, true);
+
 const priorityCurrentRows = (oldRow, newRow, {
   authenticated = true, at = time(4),
 } = {}) => {

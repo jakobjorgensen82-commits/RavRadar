@@ -6,6 +6,8 @@ Kontrollér hvert aktivt krav på den relevante normale vej. Notér, om arbejdet
 
 For kontoopgaver kontrolleres varsling, sletning og gendannelse hver for sig. For backup kontrolleres skrivning, genlæsning, isoleret gendannelse og senere automatisk rotation. Deres aktuelle kørsler og resterende arbejde findes i det private checkpoint. Ved en brugerrettet ændring kontrolleres den konkrete funktion på den faktisk udgivne version. [Aktuel sandhed](CURRENT_TRUTH.md) · [Kendte fejl](../40_KNOWN_ISSUES/KNOWN-ISSUES.md)
 
+Historikopfyldning, 19. december: Ejer har godkendt genbrug af tidligere autentificerede Open-Meteo-currenttimer i eksakt forløbet historik. Kandidaten er afprøvet lokalt med normal recovery og bevarer kildeprioritet, numeric modelbundle, private originaler og eksisterende direkte prognose. Hosted kvalifikation og ordinær drift afventer. Den første fulde hosted kontrol viste konkrete fixture-afhængigheder og at den fulde kildeplan tog alle historiske orakler med ved én ændret historikprøve. Den almindelige fulde vej genbruger nu det eksisterende præcise ejervalg; delte historiske testkilder beholder hele deres prøvesæt. Aktuelle caller- og kildeejertests består lokalt.
+
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren

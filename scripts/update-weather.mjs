@@ -71,6 +71,12 @@ import { buildDataQuality } from './lib/data-quality.mjs';
 import { repairWaterLevelContinuity } from './lib/water-level-continuity.mjs';
 import { readDmiBulkDocument } from './lib/dmi-bulk-storage.mjs';
 import { readCurrentPrivateRuntimeCompanions } from './read-authenticated-dmi-current-companions.mjs';
+import {
+  readRetainedOpenMeteoCurrentHistory,
+  appendRetainedOpenMeteoCurrentHistory,
+  createOpenMeteoHistoryCalibration,
+  applyOpenMeteoHistoryCalibration,
+} from './lib/retained-open-meteo-current-history.mjs';
 import { readDmiForecastFile, writeDmiForecastFileAtomic, isDmiForecastCheckpointStopUnproved } from './lib/dmi-forecast-file.mjs';
 import { dmiWaveDirectionMatchesSource } from './lib/dmi-wave-tuple-proof.mjs';
 import { originalContextForProtectedDmiCurrent, verifiedProtectedDmiPartHourly } from './lib/protected-dmi-current-context.mjs';
@@ -2075,6 +2081,9 @@ function scoreCoastalPartsRuntime(
   currentFamilyColdStart = null,
   archivedWeatherRestartView = null,
   protectedCompanionContexts = [],
+  retainedOpenMeteoHistory = new Map(),
+  previousOpenMeteoHistoryCalibration = null,
+  previousReferenceAt = null,
 ) {
   const buildTimingMs = { nativePartRecord: 0, nativePartProof: 0, partHourlyRouting: 0 };
   if (!Array.isArray(protectedCompanionContexts) || protectedCompanionContexts.length > 2) {
@@ -2110,6 +2119,12 @@ function scoreCoastalPartsRuntime(
   const coldInputs = archivedRestartInputs ?? (currentFamilyColdStart === null ? null
     : currentFamilyColdStartScoreInputs(currentFamilyColdStart,
       { registry: contract, targetReferenceAt: generatedAt }));
+  const openMeteoHistoryCalibration = coldInputs === null && stateEpochView === null
+    ? createOpenMeteoHistoryCalibration({
+      previousDocument: previousOpenMeteoHistoryCalibration,
+      previousReferenceAt, targetReferenceAt: generatedAt,
+    }) : null;
+  let retainedOpenMeteoHistoryHourCount = 0;
   if (coldInputs !== null) {
     if (stateEpochView !== null || historicalWaveInputTransition !== null) {
       throw new Error('CURRENT_FAMILY_COLD_START_TRANSITION_COLLISION');
@@ -2652,6 +2667,16 @@ function scoreCoastalPartsRuntime(
         },
       });
       let productionSeries;
+      const previousOpenMeteoRows = initialSelection.source === 'POINT_ACTIVATION'
+        ? [] : retainedOpenMeteoHistory.get(part.partId) ?? [];
+      const retainedOpenMeteoTimes = appendRetainedOpenMeteoCurrentHistory({
+        recoverySources,
+        rows: previousOpenMeteoRows,
+        part: { ...part, zoneId },
+        startAt: replayStartAt,
+        targetReferenceAt: generatedAt,
+      });
+      retainedOpenMeteoHistoryHourCount += retainedOpenMeteoTimes.length;
       let admittedCurrentAtTarget;
       const traceLf7History = lf7HistoryScopeKnown && lf7ExpectedHistoryParts.has(part.partId);
       let lf7ReplayCollections = null;
@@ -2828,6 +2853,16 @@ function scoreCoastalPartsRuntime(
         candidateGRollbackScores,
         currentSourceDomainTransition,
       } = productionSeries;
+      if (openMeteoHistoryCalibration) {
+        applyOpenMeteoHistoryCalibration({
+          document: openMeteoHistoryCalibration,
+          previousDocument: previousOpenMeteoHistoryCalibration,
+          part: { ...part, zoneId }, scores,
+          retainedTimes: retainedOpenMeteoTimes,
+          previousPilotRows: previousOpenMeteoRows,
+          reusePreviousState: initialSelection.source !== 'POINT_ACTIVATION',
+        });
+      }
       const retainedCurrentTransition = retainOwnerCurrentTransitionOriginal(
         currentSourceDomainTransition,
         previousTransitionParts[part.partId],
@@ -3093,6 +3128,7 @@ function scoreCoastalPartsRuntime(
   // Aggregate fixed component labels only; never log a private part, hour,
   // value or source identity when an unproved same-run refresh is retained.
   console.log(`RAVSCORE_PROTECTED_SAME_RUN_DMI_RETAINED ${JSON.stringify(protectedSameRunDmiRetentions)}`);
+  console.log(`RAVSCORE_RETAINED_OPEN_METEO_HISTORY_HOURS ${retainedOpenMeteoHistoryHourCount}`);
   const referenceReadiness = integratedRavScoreReferenceReadiness(partRows, generatedAt);
   const profileReadiness = integratedRavScoreProfileReadiness(
     referenceReadiness,
@@ -3208,6 +3244,7 @@ function scoreCoastalPartsRuntime(
     buildTimingMs,
     integratedRuntime,
     selectedDmiPartRecords,
+    openMeteoHistoryCalibration,
     selectedDmiPartNativeProofs,
     establishedNativeCurrentPartResults,
     currentSourceDomainTransitions,
@@ -3941,11 +3978,17 @@ function zoneFromDmiForecastCache(feature, record, generatedAt) {
   };
 }
 
+let previousConditionsProof = null;
 async function readPrevious() {
   try {
-    const previous = hydratePrivateConditionsHourly(
-      JSON.parse(await fs.readFile(OUTPUT_PATH, 'utf8')),
-    );
+    const source = await fs.readFile(OUTPUT_PATH, 'utf8');
+    const original = JSON.parse(source);
+    previousConditionsProof = {
+      sha256: crypto.createHash('sha256').update(source).digest('hex'),
+      referenceAt: original.productionReferenceAt,
+      calibration: structuredClone(original.openMeteoCurrentHistoryCalibration ?? null),
+    };
+    const previous = hydratePrivateConditionsHourly(original);
     if (process.env.RAVRADAR_REQUIRE_PRIVATE_WEATHER_BASELINE === 'true'
       && (!previous || typeof previous.zones !== 'object'
         || Array.isArray(previous.zones)
@@ -4823,6 +4866,19 @@ if (process.env.RAVRADAR_SAVED_CURRENT_REPLAY_DIAGNOSTIC === '39066350748-1'
 // OLD B native documents never cross an isolated first-active numeric view.
 // POINT_ACTIVATION also rejects them per PART inside scoreCoastalPartsRuntime.
 // Ordinary missing/changed B is an error, not a mutable working-file fallback.
+// Finish the optional old-pilot read before unpacking the two large native companions.
+let retainedOpenMeteoInput = {history: new Map(), previousCalibration: null, previousReferenceAt: null};
+if (coastalPartsContract.enabled && coldInputs === null && stateEpochView === null) {
+  try {
+    retainedOpenMeteoInput = await readRetainedOpenMeteoCurrentHistory({
+      registry: coastalPartsContract, targetReferenceAt: generatedAt, previousConditionsProof,
+    });
+  } catch {
+    // Historical fallback is additive. If its own evidence cannot be read,
+    // keep the normal native/current path and conservative calibration ceiling.
+    console.warn('RAVSCORE_RETAINED_OPEN_METEO_HISTORY_UNAVAILABLE');
+  }
+}
 const protectedNativeCurrentCompanionContexts = coastalPartsContract.enabled
   && coldInputs === null && stateEpochView === null
   ? await readCurrentPrivateRuntimeCompanions(generatedAt) : [];
@@ -4856,6 +4912,9 @@ coastalPartScoreBuild = coastalPartsContract.enabled
     currentFamilyColdStart,
     archivedWeatherRestartView,
     protectedNativeCurrentCompanionContexts,
+    retainedOpenMeteoInput.history,
+    retainedOpenMeteoInput.previousCalibration,
+    retainedOpenMeteoInput.previousReferenceAt,
   )
   : null;
 } catch (error) {
@@ -4906,6 +4965,11 @@ if (!coastalPartScoreBuild?.weatherSourceAge) {
   throw new Error('Det offentlige RavScore-artifact mangler sin samlede kildealderbinding.');
 }
 output.weatherSourceAge = coastalPartScoreBuild.weatherSourceAge;
+if (coastalPartScoreBuild.openMeteoHistoryCalibration) {
+  // Bounded source eligibility metadata remains in the same encrypted
+  // private conditions as the state. Public projections omit this field.
+  output.openMeteoCurrentHistoryCalibration = coastalPartScoreBuild.openMeteoHistoryCalibration;
+}
 if (Object.keys(coastalPartScoreBuild.currentSourceDomainTransitions ?? {}).length) {
   // Kept inside the existing encrypted/private conditions transaction only.
   // Public projections whitelist their fields and do not expose this archive.

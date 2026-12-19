@@ -6,6 +6,8 @@ Læs versionsnummeret nederst på [RavRadar](https://ravradar.dk/). Brug den [of
 
 Ejermålet angiver de aktive krav og seneste beslutninger. Det private checkpoint angiver den senest verificerede drift og uløste fejl. For en konkret funktion bruges dens normale kalder og den tilhørende kvittering. Daterede statusnotater nedenfor beskriver tidligere kandidater, beslutninger eller målinger på deres eget tidspunkt. [Aktive krav](../20_REQUIREMENTS/ACTIVE-REQUIREMENTS.md) · [Kendte fejl](../40_KNOWN_ISSUES/KNOWN-ISSUES.md)
 
+Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-currentrækker må genbruges til ellers manglende forløbne strømtimer i højst 48 timer, når autentificeret kildebevis, time og kystdel/målepunkt stemmer. Ny acquisition og højere kildeprioriteter er uændrede. Faktisk drift afventes på den normale vej.
+
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren

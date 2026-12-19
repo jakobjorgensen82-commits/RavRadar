@@ -1,3 +1,7 @@
+## 19. december — enkelte kystdeles strømhistorik
+
+#553 viste 207/210 zoner med fuld strømhistorik, blandt andet gentagne lokale huller ved Thorsminde/Husby Klit, Hvide Sande nord og Bornholm sydøst. Den godkendte kandidat genbruger kun eksakte tidligere godkendte Open-Meteo-currenttimer fra den autentificerede private prognose. De lokale prøver viser den faktiske recovery med to tidligere Open-Meteo-timer og en overlappende DMI-time, uden ændring af modelbundtet. Kildekvalifikation og reel dækning efter næste ordinære kørsel afventer.
+
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren
 
 Vejrkørsel #550 (50388750113) færdiggjorde vejrhentning, beregning, artifact- og releasevalidering og gemte det private vejrgrundlag. Kl. 23.50 UTC den 18. december stoppede den efterfølgende Git-kontrol med SSL-forbindelsestimeout efter fem minutter, før RavScore-checkpoint og Pages. Den eksternt læste hovedgren var fortsat den samme. Der er ikke bevis for årsagen til selve netværksudfaldet. #551 blev afvist, fordi den valgte genoptagelse af et endnu ikke publiceret privat grundlag, men #550 allerede havde publiceret det private grundlag. Den almindelige saved-weather-repair #247 (50415893481) genbruger dette grundlag og den eksisterende kontrol af det tilhørende checkpoint.
