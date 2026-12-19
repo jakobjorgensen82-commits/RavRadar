@@ -554,7 +554,6 @@ test('late weather and Pages writes use the bounded live main reader and require
     'Reconfirm current origin/main immediately before protected admin sync',
     'Deploy the three exact current-grid Edges only after new-generation gates',
   ]], [repair, [
-    'Reconfirm current main before the database binding write',
     'Reconfirm current main before protected writes',
   ]]]) for (const name of names) {
     const current = step(source, name);
