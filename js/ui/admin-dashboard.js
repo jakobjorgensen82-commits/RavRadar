@@ -1049,7 +1049,7 @@ function operationsWeatherHtml(result){
  const {active,failure,weather,delivery,providerRun,listed}=result;
  return `<h3>Seneste vejrhentning</h3>${providerRun?`<p>${esc(operationsDate(providerRun.time))} · ${operationsRunLink(providerRun.run)} · ${esc(providerRun.providers.join(', '))}. Leverandørtrinnene er gennemført, men nogle værdier kan komme fra den eksisterende vejr-cache.</p>`:'<p>Ingen bekræftede gennemførte leverandørtrin i de læste kørsler.</p>'}
  <h3>Seneste vejrbearbejdning</h3>${weather?`<p>${esc(operationsDate(weather.time))} · ${operationsRunLink(weather.run)} · ${weather.published?'Offentlig levering bekræftet.':'Offentlig levering fra samme kørsel kunne ikke bekræftes.'}</p>`:'<p>Ingen bekræftet vejrbearbejdning i de seneste fem afsluttede kørsler.</p>'}
- <h3>Seneste verificerede udgivelse</h3>${delivery?`<p>${esc(operationsDate(delivery.time))} · ${operationsRunLink(delivery.run)} · ${delivery.computed?'Med vejrbearbejdning.':'Vejrbearbejdning blev ikke bekræftet i denne kørsel.'}</p>`:'<p>Ingen verificeret udgivelse fundet i opslaget.</p>'}
+ <h3>Seneste verificerede udgivelse fra vejrjobbet</h3>${delivery?`<p>${esc(operationsDate(delivery.time))} · ${operationsRunLink(delivery.run)} · ${delivery.computed?'Med vejrbearbejdning.':'Vejrbearbejdning blev ikke bekræftet i denne kørsel.'}</p>`:'<p>Ingen verificeret udgivelse fundet i opslaget.</p>'}
  <h3>Aktive kørsler</h3>${active.length?`<ul>${active.map(run=>`<li>${operationsRunLink(run)} · ${run.status==='in_progress'?'Kører':'Afventer'} · startet/oprettet ${esc(operationsDate(run.created_at))}</li>`).join('')}</ul>`:`<p>Ingen aktive blandt de ${listed} viste kørsler.</p>`}
  <h3>Seneste fejl eller afbrudte kørsel</h3>${failure?`<p>${operationsRunLink(failure)} · ${esc(operationsDate(failure.created_at))} · ${esc(({failure:'Fejl',timed_out:'Tidsgrænse',cancelled:'Annulleret',action_required:'Handling kræves',startup_failure:'Startfejl',stale:'Forældet'})[failure.conclusion])}</p>`:'<p>Ingen fejl eller afbrudte kørsler blandt de læste kørsler.</p>'}`;
 }
@@ -1083,7 +1083,8 @@ function operationsUsageHtml(row,now=Date.now()){
  const value=(input,unit)=>input===null?'—':`${esc(typeof input==='number'?input.toLocaleString('da-DK',{maximumFractionDigits:3}):input)}${unit?' '+esc(unit):''}`;
  const limitStatus=item=>{
   if(item.status==='unavailable'||typeof item.value!=='number'||typeof item.limit!=='number'||item.limit<=0)return '';
-  if(item.value>=item.limit)return '<br><strong class="status-warning">Grænsen er nået eller overskredet</strong>';
+  if(item.value>item.limit)return '<br><strong class="status-bad">Grænsen er overskredet</strong>';
+  if(item.value===item.limit)return '<br><strong class="status-warning">Grænsen er nået</strong>';
   if(item.value>=0.8*item.limit)return '<br><strong class="status-warning">Over 80 % af grænsen</strong>';
   return '';
  };
@@ -1097,7 +1098,7 @@ function renderOperations(){
  content.innerHTML=`<article class="admin-card"><h2>Vejrprognosen</h2><p id="operationsPublicReference">Kontrollerer…</p>
  <p id="operationsSchedule"></p><div class="toolbar"><a class="admin-button" href="${OPERATIONS_GITHUB}/workflows/${OPERATIONS_WEATHER_WORKFLOW}" target="_blank" rel="noopener noreferrer">Start manuel vejrhentning</a><button type="button" class="admin-button secondary" id="operationsRefresh">Opdatér status</button></div>
  <p class="hint">Startknappen åbner GitHubs eksisterende workflow. Hvis en vejrproces allerede kører, så vent. Ellers vælg Run workflow, behold main og standardindstillingerne, og tryk Run workflow.</p><p id="operationsReadStatus" role="status">Afventer opslag.</p></article>
- <div class="two-col"><article class="admin-card"><h2>Vejrkørsler</h2><div id="operationsWeather">Afventer opslag.</div><p>${operationsWorkflowLink(OPERATIONS_WEATHER_WORKFLOW,'Åbn alle vejrkørsler')}</p></article>
+ <div class="two-col"><article class="admin-card"><h2>Vejrkørsler</h2><div id="operationsWeather">Afventer opslag.</div><p>${operationsWorkflowLink(OPERATIONS_WEATHER_WORKFLOW,'Åbn alle vejrkørsler')} · ${operationsWorkflowLink('deploy-code-only-repair.yml','Åbn rene kodeudgivelser')}</p></article>
  <article class="admin-card"><h2>Backupkontrol</h2><div id="operationsBackups">Afventer opslag.</div><p>${operationsWorkflowLink(OPERATIONS_BACKUP_WORKFLOW,'Åbn de faktiske backupkontroller')}</p></article></div>
  <article class="admin-card"><h2>Forbrug og Free-grænser</h2><div id="operationsUsage">Afventer senest gemte måling.</div><p class="hint">Kontrollér også din abonnementstype hos leverandørerne. Forbrugsgrænser kan ændres.</p><ul>${OPERATIONS_PROVIDER_LINKS.map(([label,href])=>`<li>${operationsLink(href,label)}</li>`).join('')}</ul></article>
  <article class="admin-card"><h2>Hvis noget fejler</h2>
