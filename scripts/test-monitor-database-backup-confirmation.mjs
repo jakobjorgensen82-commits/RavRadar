@@ -95,6 +95,12 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   assert.match(usage, /permissions:\s+contents: read\s+actions: read/);
   assert.doesNotMatch(usage, /: write|deploy-pages|actions\/cache|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_AUDIT_API_TOKEN/);
   assert.match(usage, /SUPABASE_BILLING_READ_TOKEN/);
+  assert.match(usage, /SUPABASE_BILLING_ORGANIZATION/);
+  const probe = usage.split('Verify the dedicated account hook read credential on manual request').at(1);
+  assert.match(probe, /if: github.event_name == 'workflow_dispatch'/);
+  assert.match(probe, /SUPABASE_ACCOUNT_HOOK_READ_TOKEN/);
+  assert.match(probe, /readFixedAccountActivityHookProjection/);
+  assert.doesNotMatch(probe, /SUPABASE_SERVICE_ROLE_KEY|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_USAGE_READ_TOKEN/);
   assert.match(usage, /CLOUDFLARE_USAGE_READ_TOKEN/);
 });
 
@@ -204,7 +210,7 @@ test('the external trigger uses trusted source and passes Cloudflare access only
 // A provider outage must remain an explicit missing measurement.
 test('operations usage records measured providers and isolates unavailable meters', async () => {
   const env = { GITHUB_TOKEN: 'synthetic', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
-    CLOUDFLARE_USAGE_READ_TOKEN: 'synthetic', SUPABASE_BILLING_READ_TOKEN: 'synthetic',
+    CLOUDFLARE_USAGE_READ_TOKEN: 'synthetic', SUPABASE_BILLING_READ_TOKEN: 'synthetic', SUPABASE_BILLING_ORGANIZATION: 'synthetic-org',
     OPERATIONS_D1_COUNT:'10',OPERATIONS_D1_TOTAL_BYTES:'1000000',OPERATIONS_D1_LARGEST_BYTES:'200000' };
   const date = new Date('2026-12-19T08:40:00Z');
   const fetchImpl = async (url, options) => {
@@ -215,12 +221,18 @@ test('operations usage records measured providers and isolates unavailable meter
         assert.equal(options.method,'POST');
       const query=JSON.parse(options.body).query;
       if (query.includes('d1AnalyticsAdaptiveGroups')) return Response.json({data:{viewer:{accounts:[{d1AnalyticsAdaptiveGroups:[{sum:{rowsRead:12,rowsWritten:3}}]}]}}});
+      if (query.includes('r2OperationsAdaptiveGroups')) return Response.json({data:{viewer:{accounts:[{r2OperationsAdaptiveGroups:[{dimensions:{actionType:'PutObject'},sum:{requests:3}},{dimensions:{actionType:'GetObject'},sum:{requests:5}},{dimensions:{actionType:'DeleteObject'},sum:{requests:7}},{dimensions:{actionType:'GetBucketSippyConfiguration'},sum:{requests:2}}]}]}}});
       return Response.json({errors:[{message:'synthetic unavailable'}]});
     }
-    if (u.pathname.endsWith('/v1/projects/afqhhdrkjfjtpadntdzo')) return Response.json({ref:'afqhhdrkjfjtpadntdzo',organization_slug:'synthetic-org'});
-    if (u.pathname.endsWith('/usage-meter-catalog')) return Response.json({data:[{id:'egress',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'sum'}}]});
-    if (u.pathname.endsWith('/billing/subscription')) return Response.json({data:{attributes:{plan:{id:'free'},billing_cycle:{start:'2026-12-01T00:00:00Z',end:'2027-01-01T00:00:00Z'},rates:[{meter:'egress',variant:'uncached',included:{quantity:5_000_000_000,scope:'organization'}}]}}});
+    if (u.pathname.endsWith('/usage-meter-catalog')) {
+      assert.equal(options.headers.Authorization,undefined);
+      return Response.json({data:[{id:'egress',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'sum'}},{id:'logs_ingested',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'sum'}}]});
+    }
+    assert(u.pathname.startsWith('/v2/organizations/synthetic-org/'));
+    assert.equal(options.headers.Authorization,'Bearer synthetic');
+    if (u.pathname.endsWith('/billing/subscription')) return Response.json({data:{id:'synthetic-org',type:'billing_subscription',attributes:{plan:{id:'free'},billing_cycle:{start:'2026-12-01T00:00:00Z',end:'2027-01-01T00:00:00Z'},rates:[{meter:'egress',variant:'uncached',included:{quantity:5_000_000_000,scope:'organization'}}]}}});
     if (u.pathname.endsWith('/usage/meters/egress')) return Response.json({data:{id:'egress',attributes:{aggregation:'sum',summary:{variants:[{variant:'uncached',quantity:1_000_000_000}]}}}});
+    if (u.pathname.endsWith('/usage/meters/logs_ingested')) return Response.json({data:{id:'logs_ingested',attributes:{aggregation:'sum',summary:{quantity:80000000}}}});
     throw new Error('unexpected network request');
   };
   const report=await collectOperationsUsageStatus({fetchImpl,env,now:date});
@@ -230,10 +242,16 @@ test('operations usage records measured providers and isolates unavailable meter
   assert.equal(rows['cf-d1-read'].value,12);
   assert.equal(rows['cf-d1-read'].status,'estimate');
   assert.equal(rows['cf-workers'].value,null);
+  assert.equal(rows['cf-r2-a'].value,5);
+  assert.equal(rows['cf-r2-b'].value,7);
+  assert.match(rows['cf-r2-a'].detail,/øvre grænse/);
   assert.equal(rows['supabase-plan'].value,'Free');
   assert.equal(rows['supabase-egress-uncached'].value,1);
   assert.equal(rows['supabase-egress-uncached'].limit,5);
   assert.equal(rows['supabase-egress-cached'].status,'unavailable');
+  assert.equal(rows['supabase-log-ingestion'].value,0.08);
+  assert.equal(rows['supabase-log-ingestion'].limit,1);
+  assert.equal(report.items.length,22);
   assert.equal(rows.resend.status,'unavailable');
   assert.doesNotMatch(JSON.stringify(report),/synthetic-org|synthetic unavailable|Authorization/);
   const oldCredentials = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_AUDIT_API_TOKEN: 'old-audit', SUPABASE_ACCESS_TOKEN: 'old-deploy' };

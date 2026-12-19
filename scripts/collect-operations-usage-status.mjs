@@ -22,7 +22,7 @@ const unavailable = (id, label, limit, unit, url, detail = 'Målingen kunne ikke
 
 async function json(fetchImpl, url, options = {}) {
   const response = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error('USAGE_HTTP_UNAVAILABLE');
+  if (!response.ok) throw new Error('USAGE_HTTP_' + response.status);
   const declared = response.headers.get('content-length');
   if (declared !== null && Number(declared) > 2_000_000) throw new Error('USAGE_RESPONSE_TOO_LARGE');
   const bytes = await response.arrayBuffer();
@@ -108,17 +108,18 @@ async function cloudflareUsage(fetchImpl, env, now) {
       const classA = new Set('listbuckets putbucket listobjects putobject copyobject completemultipartupload createmultipartupload lifecyclestoragetiertransition listmultipartuploads uploadpart uploadpartcopy listparts putbucketencryption putbucketcors putbucketlifecycleconfiguration'.split(' '));
       const classB = new Set('headbucket headobject getobject usagesummary getbucketlocation getbucketencryption getbucketcors getbucketlifecycleconfiguration'.split(' '));
       const free = new Set('deleteobject deleteobjects deletebucket abortmultipartupload'.split(' '));
-      let a = 0, b = 0;
+      let a = 0, b = 0, unclassified = 0;
       for (const row of rows) {
         const operation = String(row.dimensions?.actionType ?? '').toLowerCase().replace(/[^a-z]/g, '');
         const count = row.sum?.requests;
         if (!numeric(count)) return;
         if (classA.has(operation)) a += count;
         else if (classB.has(operation)) b += count;
-        else if (!free.has(operation)) return; // A new/unknown operation cannot silently lower the result.
+        else if (!free.has(operation)) unclassified += count;
       }
       const detail = 'Estimat i indeværende kalendermåned ud fra Cloudflare Analytics. Kontroller den faktiske afregningsperiode hos Cloudflare.';
-      set(6, a, detail); set(7, b, detail);
+      const bound = unclassified ? ' Ukendte operationstyper er medregnet i begge grupper som en forsigtig øvre grænse for hver enkelt gruppe.' : '';
+      set(6, a + unclassified, detail + bound); set(7, b + unclassified, detail + bound);
     })(),
   ]);
   return values;
@@ -133,30 +134,47 @@ async function supabaseUsage(fetchImpl, env, now) {
     ['supabase-storage', 'Supabase – fillager', 1, 'GB', 'storage_size', null],
     ['supabase-mau', 'Supabase – månedlige aktive brugere', 50_000, 'brugere', 'monthly_active_users', null],
     ['supabase-functions', 'Supabase – funktionskald', 500_000, 'kald', 'function_invocations', null],
+    ['supabase-log-ingestion', 'Supabase – modtagne logs', 1, 'GB', 'logs_ingested', null],
+    ['supabase-log-query', 'Supabase – logforespørgsler', 100, 'GB', 'logs_queried', null],
   ];
   const values = specs.map(([id,label,limit,unit]) => unavailable(id,label,limit,unit,SUPABASE, env.SUPABASE_BILLING_READ_TOKEN ? undefined : 'Automatisk kontomåling kræver særskilt læseadgang til Supabase-forbrug. Se abonnement og aktuelt forbrug hos Supabase.'));
   try {
-    if (!env.SUPABASE_BILLING_READ_TOKEN) return values;
+    const organization = env.SUPABASE_BILLING_ORGANIZATION ?? '';
+    if (!env.SUPABASE_BILLING_READ_TOKEN || !/^[a-z0-9-]{1,100}$/.test(organization)) return values;
     const request = route => json(fetchImpl, `https://api.supabase.com${route}`, { headers: bearer(env.SUPABASE_BILLING_READ_TOKEN) });
-    const [project, catalog] = await Promise.all([request(`/v1/projects/${PROJECT}`), request('/v2/public/usage-meter-catalog')]);
-    if (project.ref !== PROJECT || !/^[\w-]{1,100}$/.test(project.organization_slug ?? '') || !Array.isArray(catalog.data)) return values;
-    const root = `/v2/organizations/${encodeURIComponent(project.organization_slug)}`;
-    const subscription = (await request(root + '/billing/subscription')).data?.attributes;
+    const root = `/v2/organizations/${organization}`;
+    // The billing-only credential cannot query project administration. The
+    // organization is explicitly configured, and the meter catalog is public.
+    const [subscriptionResponse, catalogResponse] = await Promise.allSettled([
+      request(root + '/billing/subscription'),
+      json(fetchImpl, 'https://api.supabase.com/v2/public/usage-meter-catalog', { headers: { Accept: 'application/json' } }),
+    ]);
+    if (subscriptionResponse.status === 'rejected') {
+      const status = /^USAGE_HTTP_(401|403|429|5\d\d)$/.exec(subscriptionResponse.reason?.message ?? '')?.[1];
+      if (status) return values.map(row => ({ ...row, detail: `Supabases læseopslag kunne ikke gennemføres (HTTP ${status}). Se abonnement og forbrug hos Supabase.` }));
+      return values;
+    }
+    const subscriptionData = subscriptionResponse.value?.data;
+    if (subscriptionData?.id !== organization || subscriptionData.type !== 'billing_subscription') return values;
+    const subscription = subscriptionData.attributes;
+    const catalog = catalogResponse.status === 'fulfilled' ? catalogResponse.value?.data : null;
     const cycle = subscription?.billing_cycle;
     const start = Date.parse(cycle?.start), finish = Date.parse(cycle?.end);
     const plan = subscription?.plan?.id;
-    if (!['free','pro','team','enterprise'].includes(plan) || !Number.isFinite(start) || !Number.isFinite(finish) || start >= now.getTime() || finish <= now.getTime()) return values;
+    if (!['free','pro','team','enterprise'].includes(plan)) return values;
     values[0] = item(specs[0][0], specs[0][1], plan === 'free' ? 'Free' : `${plan.toUpperCase()} – kontrollér abonnementet`, null, '', 'measured', 'Faktisk abonnement aflæst hos Supabase.', SUPABASE);
+    if (!Array.isArray(catalog) || !Number.isFinite(start) || !Number.isFinite(finish) || start >= now.getTime() || finish <= now.getTime()) return values;
     await Promise.allSettled(specs.slice(1).map(async (spec,index) => {
       const [id,label,freeLimit,unit,meter,variant] = spec;
-      const meterDefinition = catalog.data.find(row => row.id === meter)?.attributes;
+      const meterDefinition = catalog.find(row => row.id === meter)?.attributes;
       const divisor = meterDefinition?.display_divisor;
       const rates = subscription.rates?.filter(rate => rate.meter === meter && (rate.variant ?? null) === variant && (!rate.effective_to || Date.parse(rate.effective_to) > now.getTime()));
       const rate = rates?.length === 1 ? rates[0] : null;
       if (!numeric(divisor) || divisor <= 0 || !['sum','max','last'].includes(meterDefinition.display_aggregation)) return;
       if (unit === 'GB' && meterDefinition.display_unit !== 'GB') return;
       if (unit !== 'GB' && divisor !== 1) return;
-      const query = new URLSearchParams({ start_at: new Date(start).toISOString(), end_at: now.toISOString() });
+      const isoSeconds = time => new Date(time).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const query = new URLSearchParams({ start_at: isoSeconds(start), end_at: isoSeconds(now) });
       if (variant) query.set('variants', variant);
       if (rate?.included?.scope === 'project' || meter === 'database_size') query.set('project_refs', PROJECT);
       const result = (await request(`${root}/usage/meters/${meter}?${query}`)).data;
@@ -190,7 +208,7 @@ export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, 
   if (prior?.schemaVersion === 1 && Number.isFinite(Date.parse(prior.measuredAt))
     && new Date(Date.parse(prior.measuredAt)).toISOString() === prior.measuredAt
     && prior.measuredAt.slice(0,10) === now.toISOString().slice(0,10)
-    && Array.isArray(prior.items) && prior.items.length === 20
+    && Array.isArray(prior.items) && prior.items.length === 22
     && new Set(prior.items.map(row => row?.id)).size === prior.items.length
     && prior.items.every(row => typeof row?.id === 'string' && ['measured','estimate','unavailable'].includes(row.status))) return 'ALREADY_MEASURED';
   const snapshot = await collectOperationsUsageStatus({ fetchImpl, env, now });
