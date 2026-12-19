@@ -128,7 +128,9 @@ test('temperature trace counts missing inputs separately and omits the four oute
 });
 
 test('normal PART production plans on current central identity and passes the prepared indexes into scoring', async () => {
-  let planned = false, scored = false, originRead = false, companionsRead = false;
+  let planned = false, scored = false, originRead = false, companionsRead = false, historyRead = false;
+  const retainedInput = { history: new Map(), previousCalibration: null, previousReferenceAt: reference };
+  const previousConditionsProof = { sha256: 'synthetic-only' };
   const emptyCompanions = [];
   const safeLogs = [];
   const stages = [];
@@ -149,8 +151,18 @@ test('normal PART production plans on current central identity and passes the pr
       originRead = true;
       return null; // This legacy orchestration fixture claims no origin/native authority.
     },
+    previousConditionsProof,
+    readRetainedOpenMeteoCurrentHistory: async input => {
+      assert.equal(originRead, true); assert.equal(companionsRead, false);
+      assert.equal(input.targetReferenceAt, reference);
+      assert.equal(input.registry, context.coastalPartsContract);
+      assert.equal(input.previousConditionsProof, previousConditionsProof);
+      historyRead = true;
+      return retainedInput;
+    },
     readCurrentPrivateRuntimeCompanions: async at => {
       assert.equal(originRead, true, 'companion read follows the existing origin boundary');
+      assert.equal(historyRead, true, 'optional history is read before native companions');
       assert.equal(at, reference); assert.equal(companionsRead, false);
       companionsRead = true;
       return emptyCompanions; // No fabricated original B or native proof in this orchestration fixture.
@@ -209,6 +221,9 @@ test('normal PART production plans on current central identity and passes the pr
       assert.equal(args[16], context.historicalDmiBulkCache);
       assert.equal(companionsRead, true);
       assert.equal(args[22], emptyCompanions, 'only the reader result reaches normal scoring');
+      assert.equal(args[23], retainedInput.history);
+      assert.equal(args[24], retainedInput.previousCalibration);
+      assert.equal(args[25], retainedInput.previousReferenceAt);
       scored = true; return { completeLocalBuild: true,
         buildTimingMs: { nativePartRecord: 125, nativePartProof: 250, partHourlyRouting: 375 } };
     },
@@ -311,8 +326,15 @@ test('scalar planning and public current scoring use their own exact applicabili
     });
   const runPlan = async input => {
     let planned, originRead = false, companionsRead = false;
+    const historyWarnings = [];
     const context = vm.createContext({ ...common,
-      output: { weatherEngine: {} }, console: { log() {} }, safeWeatherComponentSummary,
+      output: { weatherEngine: {} }, console: { log() {}, warn: message => historyWarnings.push(message) }, safeWeatherComponentSummary,
+      previousConditionsProof: null,
+      readRetainedOpenMeteoCurrentHistory: async input => {
+        assert.equal(originRead, true); assert.equal(companionsRead, false);
+        assert.equal(input.targetReferenceAt, at);
+        throw new Error('SYNTHETIC_OPTIONAL_HISTORY_UNAVAILABLE');
+      },
       coastalPartsContract: { enabled: true, zones: { [selectedPart.zoneId]: [selectedPart] } },
       readEstablishedNativeCurrentOrigin: async contract => {
         assert.ok(planned, 'fixed origin read follows actual scalar planning');
@@ -347,6 +369,7 @@ test('scalar planning and public current scoring use their own exact applicabili
     await vm.runInContext(`(async () => { ${source.slice(start, planningEnd)} })()`, context);
     assert.equal(originRead, true, 'normal planning excerpt completed its fixed origin read');
     assert.equal(companionsRead, true, 'the normal companion boundary is included in the planning excerpt');
+    assert.deepEqual(historyWarnings, ['RAVSCORE_RETAINED_OPEN_METEO_HISTORY_UNAVAILABLE']);
     return planned;
   };
   const plan = await runPlan(record);

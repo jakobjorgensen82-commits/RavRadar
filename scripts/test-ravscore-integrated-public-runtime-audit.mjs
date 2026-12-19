@@ -1046,6 +1046,30 @@ nationalPackage = null;
 nationalWarmup = null;
 national = null;
 
+// A previously admitted Open-Meteo hour can still affect this H0 after the
+// latest direct current becomes native. Its numeric score is unchanged, and
+// the normal release auditor must accept the extra calibration restriction.
+const retainedFixture = syntheticFull({ zoneCount: 1, partCounts: [1] });
+const retainedPartId = 'synthetic-part-1';
+const retainedPart = retainedFixture.coastalParts.parts[retainedPartId];
+retainedFixture.openMeteoCurrentHistoryCalibration = {
+  schemaVersion: 1, kind: 'PRIVATE_OPEN_METEO_CURRENT_HISTORY_CALIBRATION', referenceAt: REFERENCE_AT,
+  legacyUnknownUntil: null,
+  parts: { [retainedPartId]: { samplingContextKey: ravScoreSamplingContextKey({ ...retainedPart, partId: retainedPartId }), lastOpenMeteoAt: time(-47) } },
+};
+for (const mode of ['beach','waders']) {
+  retainedPart.ravScoreModel.modes[mode].calibrationEligible = false;
+  retainedPart.current[mode].calibrationEligible = false;
+  retainedFixture.coastalParts.zones['synthetic-zone-1'].hourly[0][mode].calibrationEligible = false;
+}
+const retainedFixturePackage = publicPackage(retainedFixture);
+const retainedFixtureAudit = audit(retainedFixture, retainedFixturePackage, 1, 1);
+assert.equal(retainedFixtureAudit.status, 'passed', JSON.stringify(retainedFixtureAudit.errors));
+assert.equal(Object.hasOwn(retainedFixturePackage.startup, 'openMeteoCurrentHistoryCalibration'), false);
+assert.equal(Object.hasOwn(retainedFixturePackage.details, 'openMeteoCurrentHistoryCalibration'), false);
+retainedPart.ravScoreModel.modes.beach.calibrationEligible = true;
+assert.equal(audit(retainedFixture, publicPackage(retainedFixture), 1, 1).status, 'failed');
+
 const small = syntheticFull({ zoneCount: 1, partCounts: [1] });
 assert.throws(
   () => buildPublicManifest(

@@ -1,3 +1,9 @@
+## 19. december — genbrug af verificerede Open-Meteo-strømtimer
+
+Den almindelige vejropdatering kan udfylde ellers manglende forløbne strømtimer fra den tidligere autentificerede prognose for præcis samme kystdel og målepunkt. DMI, Copernicus, regional strøm og verificerede holds har fortsat forrang. Scoren beregnes efter den eksisterende formel, og berørte strømtilstande er udelukket fra kalibrering. Ingen ekstra vejrrequests eller arkiver.
+
+Det normale fulde kildevalg anvender samme filspecifikke historiske prøver som den eksisterende målrettede plan. En ændring af en enkelt historikprøve udvælger dermed dens egne afhængige prøver; ændringer af den delte historiske testkilde udvælger hele det eksisterende sæt.
+
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren
 
 De aktive vejrjobs og Pages-jobbets kontroller af GitHubs hovedgren bruger en afgrænset API-læsning med genforsøg ved midlertidige forbindelsesfejl. Lokal kode og den aktuelle online-commit skal fortsat stemme før beskyttede skrivninger. Gendannelse af allerede gemt vejr følger samme kontrol.

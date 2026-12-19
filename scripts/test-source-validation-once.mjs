@@ -105,6 +105,14 @@ const sourcePlannerFiles=[
 const sourcePlannerLineEndings=execFileSync('git',['check-attr','-z','eol','--',...sourcePlannerFiles],
   {encoding:'utf8',timeout:10000}).split('\0').slice(0,-1);
 assert.deepEqual(sourcePlannerLineEndings,sourcePlannerFiles.flatMap(file=>[file,'eol','lf']));
+// Full/local and targeted selection use the same relevant historical owners.
+const replayOwners=sourceCommandsForChangedPaths(['scripts/test-ravscore-recovery-replay.mjs']);
+assert.equal(replayOwners.length,1);
+assert.match(replayOwners[0],/scripts\/test-ravscore-recovery-replay\.mjs/);
+assert.doesNotMatch(replayOwners[0],/test-weather-update-entrypoint|test-weather-history-retention/);
+const sharedOracleOwners=sourceCommandsForChangedPaths(['scripts/lib/archived-weather-restart-updater-test-input.mjs']);
+assert.equal(sharedOracleOwners.length,5);
+assert(sharedOracleOwners.includes('node --test scripts/test-weather-update-entrypoint.mjs'));
 assert.deepEqual(sourceCommandsForChangedPaths(['.gitattributes']),['node scripts/test-source-validation-once.mjs']);
 assert.deepEqual(sourceCommandsForChangedPaths(['requirements-dmi.txt']),
   ['python -B scripts/smoke-test-eccodes.py']);

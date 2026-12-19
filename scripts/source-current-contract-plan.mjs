@@ -715,10 +715,12 @@ const PATH_AREAS=freeze({
   weatherUpdater:[
     "scripts/update-weather.mjs",
     "scripts/test-dmi-part-continuity.mjs",
+    "scripts/lib/retained-open-meteo-current-history.mjs",
     "scripts/test-dmi-bulk-forecast-integration.mjs"
   ],
   weatherRuntimeAudit:[
     "scripts/audit-ravscore-integrated-public-runtime.mjs",
+    "scripts/lib/retained-open-meteo-current-history.mjs",
     "scripts/test-ravscore-integrated-public-runtime-audit.mjs",
     "scripts/update-weather.mjs",
     "scripts/lib/water-source-forecast-routing.mjs"
@@ -1034,6 +1036,7 @@ export function currentSourceTargets(relative){
   if(!areas||areas.some(area=>!COMMANDS[area]))return null;
   return freeze({path:relative,owners:areas.map(area=>{
     let commands=[...COMMANDS[area]];
+    if(area==='historicalUpdaterOracles')commands=historicalUpdaterCommandsForChangedInputs([{path:relative}]);
     if(area==='sourceControls'){
       const test=relative.replace(/^scripts\/(?!test-)/,'scripts/test-');
       const matching=commands.filter(command=>command.split(' ').includes(test));

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { privateRuntimeBundleContentSha256 } from './private-production-runtime-bundle.mjs';
 import {
   buildOperationalCurrentEntryIndex,
   verifyCoastalPartCurrentProjection,
@@ -18,6 +22,14 @@ import {
 import {
   verifiedIntegratedPartHourly,
 } from './lib/ravscore-production-adapters.mjs';
+import {
+  appendRetainedOpenMeteoCurrentHistory,
+  readRetainedOpenMeteoCurrentHistory,
+  retainedOpenMeteoCurrentHistory,
+  assertOpenMeteoHistoryCalibration,
+  createOpenMeteoHistoryCalibration,
+  applyOpenMeteoHistoryCalibration,
+} from './lib/retained-open-meteo-current-history.mjs';
 
 const canonicalJson = value => {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -348,4 +360,136 @@ assert.throws(() => integratedInputCalibrationEligible({
   },
 }), /calibration contract is invalid/);
 
+const nextReference = '2026-09-05T05:00:00.000Z';
+const historyInput = {
+  previousPilot: document,
+  previousReferenceAt: referenceAt,
+  targetReferenceAt: nextReference,
+  registry: { zones: { [part.zoneId]: [part] } },
+};
+const history = retainedOpenMeteoCurrentHistory(historyInput);
+const historyRows = history.get(part.partId);
+assert.equal(historyRows.length, 1);
+assert.equal(historyRows[0].time, '2026-09-05T01:00:00.000Z');
+assert.equal(historyRows[0].currentUMps, 0.25);
+assert.equal(historyRows[0].currentProvenance.calibrationEligible, false);
+assert.equal(retainedOpenMeteoCurrentHistory({
+  ...historyInput, targetReferenceAt: referenceAt,
+}).size, 0, 'the previous closure must never enter the current or future direct forecast');
+assert.equal(retainedOpenMeteoCurrentHistory({
+  ...historyInput, targetReferenceAt: '2026-09-07T02:00:00.000Z',
+}).size, 0, 'past the active 48-hour memory, the row must expire');
+assert.equal(retainedOpenMeteoCurrentHistory({
+  ...historyInput, registry: { zones: { [part.zoneId]: [{ ...part, waterPoint: [10.1, 55] }] } },
+}).size, 0, 'a previous point assignment cannot follow a changed sampling point');
+assert.equal(retainedOpenMeteoCurrentHistory({
+  ...historyInput, previousPilot: { ...document, entries: [{ ...entry, uMps: 0.5 }] },
+}).size, 0, 'tampered original evidence must not enter the history');
+
+const candidate = {
+  source: 'current-record',
+  record: { point: part.waterPoint, hourly: [{ time: historyRows[0].time }] },
+};
+const append = recoverySources => appendRetainedOpenMeteoCurrentHistory({
+  recoverySources, rows: historyRows, part,
+  startAt: '2026-09-05T00:00:00.000Z', targetReferenceAt: nextReference,
+});
+const sources = [candidate];
+assert.deepEqual(append(sources), [historyRows[0].time]);
+assert.equal(sources[1].record.hourly[0].currentUMps, 0.25);
+for (const existing of [
+  { currentProvenance: { status: 'verified', provider: 'dmi' } },
+  { currentProvenance: { status: 'verified', provider: 'copernicus' } },
+  { currentStateOnlyHold: { sourceValidTime: historyRows[0].time } },
+]) {
+  const occupied = [{ ...candidate, record: { ...candidate.record,
+    hourly: [{ time: historyRows[0].time, ...existing }] } }];
+  assert.deepEqual(append(occupied), []);
+  assert.equal(occupied.length, 1);
+}
+const calibration = createOpenMeteoHistoryCalibration({
+  previousDocument: null,
+  previousReferenceAt: '2026-09-02T00:00:00.000Z',
+  targetReferenceAt: nextReference,
+});
+assert.equal(calibration.legacyUnknownUntil, null);
+const makeScore = (time, provenance = null) => ({
+  time, weather: { currentProvenance: provenance },
+  ravScoreModel: { modes: { beach: { score: 55, calibrationEligible: true },
+    waders: { score: 60, calibrationEligible: true } } },
+});
+const forecastScores = [
+  makeScore(nextReference),
+  makeScore('2026-09-07T01:00:00.000Z'),
+  makeScore('2026-09-07T02:00:00.000Z', historyRows[0].currentProvenance),
+  makeScore('2026-09-07T03:00:00.000Z'),
+  makeScore('2026-09-09T02:00:00.000Z'),
+];
+applyOpenMeteoHistoryCalibration({
+  document: calibration, part, scores: forecastScores,
+  retainedTimes: [historyRows[0].time],
+});
+assert.equal(calibration.parts[part.partId].lastOpenMeteoAt, historyRows[0].time);
+assertOpenMeteoHistoryCalibration(calibration, nextReference);
+assert.deepEqual(forecastScores.map(row => row.ravScoreModel.modes.beach.calibrationEligible),
+  [false, true, false, false, true]);
+assert.deepEqual(forecastScores.map(row => row.ravScoreModel.modes.beach.score),
+  [55,55,55,55,55], 'the eligibility ceiling never changes a score');
+const laterReference = '2026-09-05T09:00:00.000Z';
+const later = createOpenMeteoHistoryCalibration({
+  previousDocument: calibration, previousReferenceAt: nextReference,
+  targetReferenceAt: laterReference,
+});
+const laterScores = [makeScore(laterReference), makeScore('2026-09-07T01:00:00.000Z')];
+applyOpenMeteoHistoryCalibration({
+  document: later, previousDocument: calibration, part, scores: laterScores,
+});
+assert.equal(later.parts[part.partId].lastOpenMeteoAt, historyRows[0].time);
+assert.deepEqual(laterScores.map(row => row.ravScoreModel.modes.waders.calibrationEligible), [false,true]);
+const legacy = createOpenMeteoHistoryCalibration({
+  previousDocument: null, previousReferenceAt: referenceAt, targetReferenceAt: nextReference,
+});
+assert.equal(legacy.legacyUnknownUntil, '2026-09-07T01:00:00.000Z');
+// Exercise the exact immutable manifest and previously read baseline binding.
+const tmp = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'rr-om-history-'));
+const root = path.join(tmp, 'bundle'), payload = path.join(root, 'payload');
+const live = path.join(payload, 'data', 'live');
+const pilotFile = path.join(live, 'current-pilot-history.json');
+const manifestFile = path.join(root, 'manifest.json');
+const descriptorFile = path.join(tmp, 'private-runtime-current-source.json');
+const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+try {
+  await fs.mkdir(live, { recursive: true });
+  const priorCalibration = createOpenMeteoHistoryCalibration({
+    previousDocument: null, targetReferenceAt: referenceAt,
+    previousReferenceAt: '2026-09-04T00:00:00.000Z',
+  });
+  const priorConditions = JSON.stringify({ productionReferenceAt: referenceAt,
+    openMeteoCurrentHistoryCalibration: priorCalibration });
+  const pilot = JSON.stringify(document);
+  const manifest = { productionReferenceAt: referenceAt, datasetId: 'synthetic-only', files: [
+    { id: 'full-conditions', relativePath: 'data/live/conditions.json', sha256: digest(priorConditions) },
+    { id: 'current-pilot-history', relativePath: 'data/live/current-pilot-history.json',
+      sha256: digest(pilot), bytes: Buffer.byteLength(pilot) },
+  ] };
+  manifest.bundleContentSha256 = privateRuntimeBundleContentSha256(manifest);
+  await fs.writeFile(pilotFile, pilot); await fs.writeFile(manifestFile, JSON.stringify(manifest));
+  await fs.writeFile(descriptorFile, JSON.stringify({ productionReferenceAt: referenceAt,
+    datasetId: manifest.datasetId, bundleContentSha256: manifest.bundleContentSha256 }));
+  const args = { targetReferenceAt: nextReference, registry: historyInput.registry,
+    privateRoot: tmp, bundlePath: root, runnerTemp: tmp,
+    previousConditionsProof: { sha256: digest(priorConditions), referenceAt,
+      calibration: priorCalibration } };
+  const verified = await readRetainedOpenMeteoCurrentHistory(args);
+  assert.deepEqual(verified.previousCalibration, priorCalibration);
+  assert.deepEqual(verified.history.get(part.partId), historyRows);
+  const substituted = await readRetainedOpenMeteoCurrentHistory({ ...args,
+    previousConditionsProof: { ...args.previousConditionsProof, sha256: '0'.repeat(64) } });
+  assert.equal(substituted.previousCalibration, null);
+  await fs.writeFile(pilotFile, '{}');
+  await assert.rejects(readRetainedOpenMeteoCurrentHistory(args), /HISTORY_FILE_CHANGED/);
+} finally {
+  for (const file of [pilotFile, manifestFile, descriptorFile]) await fs.unlink(file).catch(() => {});
+  for (const dir of [live, path.dirname(live), payload, root, tmp]) await fs.rmdir(dir).catch(() => {});
+}
 console.log('OK: Open-Meteo is closure-bound, final-priority, single-channel and calibration-ineligible.');

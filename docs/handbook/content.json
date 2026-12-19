@@ -2,8 +2,15 @@
   "schemaVersion": "2.0",
   "handbookVersion": "4.0.606",
   "title": "RavRadar Håndbog",
-  "updatedAt": "2026-12-12",
+  "updatedAt": "2026-12-19",
   "sections": [
+    {
+      "id": "retained-open-meteo-current-history-606",
+      "chapter": "89.367",
+      "title": "Genbrug af tidligere Open-Meteo-strømtimer",
+      "summary": "Manglende strømhistorik kan udfyldes med godkendte, præcise timer fra den tidligere prognose.",
+      "body": "<div class=\"reader-guide\"><p>Se strømhistorikken under Datakvalitet. En manglende time kan udfyldes med godkendt tidligere strøm.</p></div><p>Hvis en time i strømhistorikken mangler, kan RavRadar bruge Open-Meteo-strøm fra den tidligere godkendte prognose for præcis samme time og kystdel. DMI, Copernicus, de eksisterende regionale kilder og godkendte strømholds har fortsat forrang. Historikken kan gå op til 48 timer tilbage. Det kombinerede overfladestrømsfelt beholder sin kildeidentitet, og når det påvirker beregningen, bruges den berørte score ikke som kalibreringsgrundlag. Det kræver ingen ekstra vejrhentning.</p>"
+    },
     {
       "id": "review-archive-account-information-606",
       "chapter": "89.365",

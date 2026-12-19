@@ -13,6 +13,7 @@
 > `--critical-only` i normal weather. Oneoffens 900 sekunder og alle
 > kilde-, fysik-, provenance-, batch- og komplethedskrav består.
 
+> **TILLÆG 2026-12-19:** Ejer har godkendt at genbruge tidligere autentificerede Open-Meteo-currentrækker i de forløbne, eksakte timer inden for den eksisterende 48-timers strømtilstand, når den aktuelle DMI/Copernicus/regionale kæde og verificerede state-only-hold ikke leverer dem. Ny acquisition er stadig begrænset til den aktuelle prognose. Ingen syntese, interpolation, nabopunkt, udvidet arkivering eller ny vejrrequest. Privat B-provenance og målepunkt skal stemme. Kalibreringsbegrænsningen følger brugen indtil timen er ude af strømtilstanden. Hvis den ekstra historiklæsning ikke kan bekræftes, fortsætter den eksisterende beregning med tilgængelige kilder.
 ## Beslutning
 
 1. Den eksakte operationelle prioritet for hvert `(partId, validTime)` er DMI DKSS, Copernicus Baltic, Copernicus AMM15, den allerede godkendte regionale DMI-vej for dens præcise otte policydele og derefter Open-Meteo for alle resterende operationelle huller.
