@@ -345,7 +345,7 @@ assert.match(dashboardSource, /diagnosticScoreProfile/);
 assert.match(dashboardSource,
   /allowCalibration:active\.value\.observationCalibrationEligible/);
 assert.match(dashboardSource,
-  /Den aktive offentlige modeltilstand er udtrykkeligt ikke kalibreringsegnet\./);
+  /Den aktuelle modelkontrol tillader endnu ikke brug af turene til kalibrering\./);
 assert.doesNotMatch(dashboardSource,
   /Observationer fra den manuelle Candidate G-driftsrollback/);
 assert.doesNotMatch(dashboardSource, /ravscore-model-contract/);
@@ -529,16 +529,16 @@ console.log('Admin active RavScore runtime/export contract tests passed.');
  const row=(html,key)=>html.match(new RegExp('<tr data-component="'+key+'">[\\s\\S]*?</tr>'))?.[0]||'';
  let state=fixture(),html=render(state);
  assert.equal((html.match(/data-component=/g)||[]).length,5);
- assert.match(row(html,'waterTemperature'),/Vandtemperatur[\s\S]*Ikke opgjort i denne cachekontrakt[\s\S]*0\/2[\s\S]*unknown: 2/);
- assert.match(html,/Fire aktuelle felter ved generering/);assert.match(html,/mindst 96 timers vind og 24 timers/);
+ assert.match(row(html,'waterTemperature'),/Vandtemperatur[\s\S]*Ikke opgjort i denne rapport[\s\S]*0\/2[\s\S]*unknown: 2/);
+ assert.match(html,/Zoner med fire aktuelle vejrfelter/);assert.match(html,/mindst 96 timers vind og 24 timers/);
  assert.doesNotMatch(html,/Brugerprognosen kan anvendes|Alle DMI-komponenter|status-good/);
  assert.match(html,/0 forespørgsler registreret/);assert.match(html,/MISSING_CURRENT/);assert.match(html,/test-model/);
- assert.doesNotMatch(html,/null km|0 km|Ingen manglende marine zoner registreret/);
+ assert.doesNotMatch(html,/null km|0 km|Ingen manglende beregningspunkter registreret/);
  assert.match(html,/<b>Før oprydning:<\/b> 123 bytes/);assert.match(html,/<b>Efter:<\/b> 45 bytes/);
  assert.match(html,/<b>Filer efter:<\/b> 2/);assert.match(html,/<b>Slettet:<\/b> 3/);
  assert.match(html,/Ingen registrerede problemer i denne generations diagnose/);
  state=fixture();for(const key of ['runtimeDetails','health','oceanDiagnostics','cacheAudit','implementationAudit'])state[key]=null;html=render(state);
- assert.match(html,/Ukendt/);assert.doesNotMatch(html,/0\/0|status-good|Ingen registrerede problemer|Ingen manglende marine zoner registreret/);
+ assert.match(html,/Ukendt/);assert.doesNotMatch(html,/0\/0|status-good|Ingen registrerede problemer|Ingen manglende beregningspunkter registreret/);
  for(const bad of [null,undefined,'not-a-date','2026-02-30T12:00:00.000Z','2026-10-27T12:00:00.000Z']){
   state=fixture();state.runtimeDetails.generatedAt=bad;html=render(state);assert.match(row(html,'wind'),/<td>Ukendt<\/td><td>Ukendt<\/td><\/tr>/);
  }
@@ -552,16 +552,16 @@ console.log('Admin active RavScore runtime/export contract tests passed.');
   html=render(state);assert.match(row(html,'wind'),/<td>Ukendt<\/td><td>Ukendt<\/td>/);
  }
  state=fixture();state.health.generatedAt=null;html=render(state);assert.match(row(html,'wind'),/<td>Ukendt<\/td><td>0\/2<\/td>/);
- state=fixture();state.health.userData.completeZones=3;html=render(state);assert.match(html,/Fire aktuelle felter ved generering<\/h2><div class="metric">Ukendt/);
- state=fixture();state.oceanDiagnostics.missingZones={};html=render(state);assert.match(html,/Ingen manglende marine zoner registreret i denne daterede rapport/);
- state.oceanDiagnostics.generatedAt=null;html=render(state);assert.doesNotMatch(html,/Ingen manglende marine zoner registreret/);
+ state=fixture();state.health.userData.completeZones=3;html=render(state);assert.match(html,/Zoner med fire aktuelle vejrfelter<\/h2><div class="metric">Ukendt/);
+ state=fixture();state.oceanDiagnostics.missingZones={};html=render(state);assert.match(html,/Ingen manglende beregningspunkter registreret i denne rapport/);
+ state.oceanDiagnostics.generatedAt=null;html=render(state);assert.doesNotMatch(html,/Ingen manglende beregningspunkter registreret/);
  state=fixture();delete state.oceanDiagnostics.missingZones;html=render(state);assert.match(html,/Ikke oplyst med et kendt rapporttidspunkt/);
  state=fixture();state.runtimeDetails.dataQuality.generatedAt=null;html=render(state);assert.doesNotMatch(html,/Ingen registrerede problemer/);
  state=fixture();state.runtimeDetails.dataQuality.issues=null;html=render(state);assert.doesNotMatch(html,/Ingen registrerede problemer/);
  state=fixture();state.runtimeDetails.dataQuality.issueCounts.errors=1;html=render(state);assert.doesNotMatch(html,/Ingen registrerede problemer/);
- state=fixture();state.runtimeDetails.acquisition.requestsUsed=undefined;state.runtimeDetails.acquisition.stoppedByHttp429=undefined;html=render(state);assert.match(html,/DMI-kørslens registrering<\/h2><div class="metric">Ukendt/);
+ state=fixture();state.runtimeDetails.acquisition.requestsUsed=undefined;state.runtimeDetails.acquisition.stoppedByHttp429=undefined;html=render(state);assert.match(html,/Seneste kontakt med DMI<\/h2><div class="metric">Ukendt/);
  state=fixture();state.runtimeDetails.acquisition.stoppedByHttp429=true;assert.match(render(state),/HTTP 429/);
- state=fixture();state.runtimeDetails.acquisition.persistentRateLimitedUntil='2099-01-01T00:00:00.000Z';assert.match(render(state),/Cooldown aktiv/);
+ state=fixture();state.runtimeDetails.acquisition.persistentRateLimitedUntil='2099-01-01T00:00:00.000Z';assert.match(render(state),/DMI-ventetid aktiv/);
  state=fixture();state.runtimeDetails.componentCoverage.wind.providers={'<img src=x>':2};state.oceanDiagnostics.missingZones.z1.reason='<script>x</script>';
  html=render(state);assert.match(html,/&lt;img src=x&gt;: 2/);assert.match(html,/&lt;script&gt;x&lt;\/script&gt;/);assert.doesNotMatch(html,/<img src=x>|<script>x/);
  console.log('Admin Datakvalitet: actual renderer preserves five-family/current-vs-cache scope, unknown versus missing/zero, dates and versions, exact ocean/cache producer keys and escaped immutable input; no HTTP.');
@@ -571,8 +571,6 @@ console.log('Admin active RavScore runtime/export contract tests passed.');
 {
  const start=dashboardSource.indexOf('function renderLearning(){'),end=dashboardSource.indexOf('\nconst saveBadge',start);
  assert(start>=0&&end>start);const actual=dashboardSource.slice(start,end);
- const oldLabel="<h2>Registrerede ture</h2><div class=\"metric\">${analysis.sampleSize||0}</div><p class=\"muted\">Kun dækningskontrol</p>",newLabel="<h2>Ture i lokalt datagrundlag</h2><div class=\"metric\">${analysis.sampleSize||0}</div><p class=\"muted\">Kun lokale ture, der opfylder visningens model- og evidenskrav. Samlet turtal findes i Overblik.</p>";
- assert.equal(actual.split(newLabel).length,2);const previous=actual.replace(newLabel,oldLabel);
  const render=(source,sampleSize,eligible,ok=true)=>{
   const analysis=Object.freeze({sampleSize,sourceCount:19,excludedCount:19-sampleSize,zoneCount:2,
    noFindCount:1,effortCount:sampleSize,snapshotLinkCount:sampleSize,modes:Object.freeze({beach:sampleSize,waders:0})});
@@ -588,15 +586,19 @@ console.log('Admin active RavScore runtime/export contract tests passed.');
   assert.equal(reads,1);assert.equal(analysis.sampleSize,sampleSize);assert.equal(blockedReads,ok?0:1);return output.innerHTML;
  };
  for(const size of [0,7])for(const eligible of [false,true]){
-  const html=render(actual,size,eligible),old=render(previous,size,eligible);
+  const html=render(actual,size,eligible);
   assert.match(html,/<h2>Ture i lokalt datagrundlag<\/h2>/);
   assert(html.includes('<div class="metric">'+size+'</div>'));
-  assert(html.includes('Kun lokale ture, der opfylder visningens model- og evidenskrav. Samlet turtal findes i Overblik.'));
-  assert.equal(html.replace('Ture i lokalt datagrundlag','Registrerede ture').replace(
-   'Kun lokale ture, der opfylder visningens model- og evidenskrav. Samlet turtal findes i Overblik.','Kun dækningskontrol'),old,
-   'All counts, model/calibration guards and other rendered bytes survive this label-only correction');
+  assert(html.includes('Kun ture i denne browser med de nødvendige oplysninger'));
+  assert(html.includes('Samlet turtal findes i Overblik.'));
+  assert(html.includes(eligible
+    ? 'Datagrundlaget skal være stort og varieret nok'
+    : 'Den aktuelle modelkontrol tillader endnu ikke'));
+  assert(html.includes('<div class="metric">2</div>'));
+  assert(html.includes('<div class="metric">1</div>'));
+  assert(size===0?html.includes('ingen procentsatser at beregne'):html.includes('100% af turene'));
  }
- assert.equal(render(actual,7,true,false),render(previous,7,true,false),'Unavailable public model keeps its original refusal');
+ assert.match(render(actual,7,true,false),/Ukendt model/,'Unavailable public model keeps its original refusal');
  console.log('Admin local-learning scope: actual renderer labels its local evidence-filtered count; all numbers and guards unchanged, no central trip read/HTTP.');
 }
 // ADMIN_LOCAL_LEARNING_SCOPE_NORMAL_TARGET_END

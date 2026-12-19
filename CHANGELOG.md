@@ -1,3 +1,7 @@
+## 19. december — tydeligere administration
+
+Administrationens tal kunne se tomme ud, fordi den offentlige sides lyse målefelter blev genbrugt sammen med den mørke admins lyse tekst. Admin får derfor egne læsbare målefelter og formularfarver. Sitetestens rapport får plads under de øvrige statuskort. Hele menuen ombrydes, så fanerne er synlige. Alle 14 faner får en gennemgået vejledning; manglende data, lokal turhistorik, senest gemte månedsrapport og kildeforskelle forklares i almindeligt dansk. Kystpunktforslag bliver synlige i listen, selv når den nuværende zone er godkendt. Selve adgangen, gemmefunktionerne, de aktive punkter og beregningen af RavScore bevares.
+
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren
 
 De aktive vejrjobs og Pages-jobbets kontroller af GitHubs hovedgren bruger en afgrænset API-læsning med genforsøg ved midlertidige forbindelsesfejl. Lokal kode og den aktuelle online-commit skal fortsat stemme før beskyttede skrivninger. Gendannelse af allerede gemt vejr følger samme kontrol.

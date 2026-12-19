@@ -286,7 +286,7 @@ for (const file of ['js/services/auth-service.js', 'js/services/permissions-serv
   ]}]);
 }
 
-for (const file of ['js/ui/admin-private-trip-study.js', 'js/services/admin-account-categories.js',
+for (const file of ['admin.css','js/ui/admin-private-trip-study.js', 'js/services/admin-account-categories.js',
   'js/services/admin-trip-count.js', 'js/services/persistence-test-service.js',
   'js/services/private-trip-study.js', 'js/services/site-function-test-service.js']) {
   assert.deepEqual(currentSourceTargets(file).owners,[{area:'adminUI',commands:CURRENT_CONTRACT_COMMANDS.adminUI}]);

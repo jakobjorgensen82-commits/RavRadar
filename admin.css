@@ -52,3 +52,32 @@ button.documentation-card{width:100%;font:inherit}
 .coastline-ownership-status{display:grid;gap:4px;margin:10px 0;padding:10px 12px;border-radius:10px;background:#edf4f7;color:#17313c}.coastline-ownership-status span{font-size:.9rem;line-height:1.35}
 .coastline-validation-status{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;color:var(--muted)}.coastline-validation-status.passed{border-color:var(--good);color:var(--good);background:#123c2b}.coastline-validation-status.failed{border-color:var(--bad);color:#ffd4d4;background:#4c2025}
 .coastline-boundary-handle{background:transparent;border:0}.coastline-boundary-handle span{display:grid;place-items:center;width:34px;height:34px;border:3px solid #fff;border-radius:50%;background:#0879a7;color:#fff;font-weight:900;font-size:20px;box-shadow:0 2px 8px #000;cursor:grab}.coastline-boundary-handle span:active{cursor:grabbing}
+
+/* Administration uses a dark surface. Override the public forecast metric
+   and form styles here so values remain readable in every admin card. */
+.admin-body .metric {
+  background: #193644;
+  color: #eef7fb;
+  overflow-wrap: anywhere;
+}
+.admin-body .metric.status-good { color: #5ee093; }
+.admin-body .metric.status-warning { color: #ffd166; }
+.admin-body .metric.status-bad { color: #ff8b8b; }
+.admin-body .admin-grid { align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.admin-body .admin-tabs { flex-wrap: wrap; overflow: visible; }
+.admin-body .admin-tabs button { white-space: normal; cursor: pointer; }
+.admin-body .admin-card :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]), select, textarea) {
+  color-scheme: dark;
+  color: #eef7fb;
+  background: #0a1e29;
+  border: 1px solid #426476;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.admin-body .admin-card :is(input,textarea)::placeholder { color: #a9c0cc; }
+.admin-body .admin-card :is(input,select,textarea):focus-visible {
+  outline: 2px solid #72c6e0;
+  outline-offset: 2px;
+}
+.admin-body #siteFunctionTestResult { scroll-margin-top: 100px; }
+.admin-body .admin-card .metric { font-variant-numeric: tabular-nums; }

@@ -246,7 +246,7 @@ for(const [row,expected] of [
  const view=pending.context.ops.view();
  assert.equal(view.storageLabel,'IKKE BEKRÆFTET');
  assert.equal(view.storageClass,'metric status-warning');
- assert.match(view.documentRows,new RegExp('<td>direction-reviews</td><td>'+expected+'</td><td>—</td><td>—</td>'));
+ assert.match(view.documentRows,new RegExp('<td>Land- og havpunkter</td><td>'+expected+'</td><td>—</td><td>—</td>'));
  assert.equal((view.documentRows.match(/✓ Centralt/g)||[]).length,2);
 }
 
@@ -359,7 +359,7 @@ async function lateAdministratorAlarm(){
  assert(!x.content.innerHTML.includes('✓ Ingen ny administratoralarm nødvendig.'),'pending health cannot assert no alarm');
  health.resolve({status:'bad',alerts:{shouldNotifyAdministrator:true}});
  x.releaseConnections();x.releasePublic();await task;
- assert.equal(x.nodes.get('adminHealthState').textContent,'BAD');
+ assert.equal(x.nodes.get('adminHealthState').textContent,'Driftsfejl');
  assert(x.nodes.get('adminAlarmStatus').textContent.includes('⚠️ DMI har været ustabilt'),'late real health updates the existing alarm card');
  assert.equal(renders,1,'late health must not remount dashboard or another open editor');assert.equal(mounts,1);
  x.context.state.health={status:'good',alerts:{shouldNotifyAdministrator:false}};x.context.ops.update();
@@ -600,7 +600,7 @@ async function lateOpenWeatherTab({leave=false,identityChange=false,healthFirst=
  x.content.insertAdjacentHTML=()=>{x.nodes.get('moduleGuideBody').hidden=false;};
  const view=actualView(x,'renderWeather','\nfunction saveWaterRouting(');
  const task=x.context.ops.boot();await settle();x.context.state.tab='weather';view();
- assert(x.content.innerHTML.includes('Runtime kan ikke bekræftes'));
+ assert(x.content.innerHTML.includes('Driftsrapporten kunne ikke knyttes til den viste prognose'));
  x.nodes.get('weatherZoneSearch').value='one';
  if(leave)x.context.state.tab='waterStations';if(identityChange)x.switchIdentity();
  const measuredHealth={generatedAt:at,userData:{completeZones:2,totalZones:2,healthy:true}};
@@ -625,6 +625,8 @@ async function handbookQueueReadFailure(){
  const x=normalCaller();x.context.state.tab='handbook';x.context.state.access={profile:{id:x.context.currentSession().user.id,is_active:true,role:'owner'}};
  x.context.allowed=()=>true;x.context.listLocalHandbookDrafts=()=>[];
  x.context.exportLocalHandbookDrafts=()=>{};x.content.querySelectorAll=()=>[];
+ x.context.moduleGuide=()=>'<p>synthetic handbook guide</p>';x.context.bindModuleGuide=()=>{};
+ x.content.insertAdjacentHTML=(position,html)=>{assert.equal(position,'afterbegin');x.content.innerHTML=html+x.content.innerHTML;};
  for(const id of ['jumpReviewQueue','jumpLocalDrafts','refreshReviewQueue'])x.nodes.set(id,{});
  x.context.loadAdminDocument=async()=>({title:'synthetic handbook',handbookVersion:'synthetic',sections:[]});
  x.context.listHandbookReviews=async()=>{throw Error('synthetic review read unavailable');};
@@ -632,11 +634,11 @@ async function handbookQueueReadFailure(){
  assert(start>=0&&end>start);runInNewContext(admin.slice(start,end)+'\nglobalThis.handbookView=renderHandbook;',x.context);
  await x.context.handbookView();
  assert(x.content.innerHTML.includes('Reviewkøen kunne ikke hentes: synthetic review read unavailable'));
- assert(x.content.innerHTML.includes('Reviewkø (ukendt)'),'a failed review read may not imply a zero queue');
+ assert(x.content.innerHTML.includes('Forslag (ukendt)'),'a failed review read may not imply a zero queue');
  assert(x.content.innerHTML.includes('Reviewkøens indhold er ukendt.'));
  assert(!x.content.innerHTML.includes('Reviewkøen er tom.'));
  x.context.listHandbookReviews=async()=>[];await x.context.handbookView();
- assert(x.content.innerHTML.includes('Reviewkø (0)'));
+ assert(x.content.innerHTML.includes('Forslag (0)'));
  assert(x.content.innerHTML.includes('Reviewkøen er tom.'));
  const read=deferred();x.context.loadAdminDocument=()=>read.promise;
  const pending=x.context.handbookView();x.context.state.tab='coastlineEditor';x.content.innerHTML='synthetic pending editor';
@@ -699,22 +701,22 @@ async function routingReadOrigin(){
  assert.equal(reads-before,2,'origin metadata uses the same two document reads');
  assert.equal(x.context.state.waterRouting,centralRouting,'actual central routing values and identity are unchanged');
  assert.equal(x.context.state.waterRoutingSource,'central');assert.equal(x.context.state.waterStationsSource,'central');
- assert(x.context.routingNotice().includes('Begge dokumenter blev læst fra central lagring.'));
+ assert(x.context.routingNotice().includes('Både kildevalget og stationslisten blev hentet fra databasen.'));
  assert(x.context.routingNotice().includes('Kortet viser valgene i denne visning.'));
  assert(x.context.routingNotice().includes('Den offentlige prognose bruger kun kilder med gyldige data for den enkelte time.'));
  remoteMode='failure';before=reads;await x.context.priorityWater();
  assert.equal(reads-before,2);assert.equal(JSON.stringify(x.context.state.waterRouting),JSON.stringify(centralRouting));
  assert.equal(x.context.state.waterRoutingSource,'local-cache');assert.equal(x.context.state.waterStationsSource,'empty-default');
- assert(x.context.routingNotice().includes('lokal kopi (fallback)'));
- assert(!x.context.routingNotice().includes('Begge dokumenter blev læst fra central lagring.'));
+ assert(x.context.routingNotice().includes('gemt kopi på enheden'));
+ assert(!x.context.routingNotice().includes('Både kildevalget og stationslisten blev hentet fra databasen.'));
  // A successful empty response must not reuse an earlier central saved status.
  remoteMode='empty';memory.delete('ravradar-admin-document:water-level-station-routing');before=reads;
  await x.context.priorityWater();assert.equal(reads-before,2);
  assert.equal(x.context.state.waterRouting,projectRouting,'the same existing project fallback is retained');
- assert.equal(x.context.state.waterRoutingSource,'project-file');assert(x.context.routingNotice().includes('projektfil (fallback)'));
+ assert.equal(x.context.state.waterRoutingSource,'project-file');assert(x.context.routingNotice().includes('projektets standardfil'));
  projectAvailable=false;await x.context.priorityWater();
  assert.equal(JSON.stringify(x.context.state.waterRouting),JSON.stringify({schemaVersion:1,zones:{}}));
- assert.equal(x.context.state.waterRoutingSource,'empty-default');assert(x.context.routingNotice().includes('tom standard (fallback)'));
+ assert.equal(x.context.state.waterRoutingSource,'empty-default');assert(x.context.routingNotice().includes('ingen gemte valg'));
  // Existing callers still receive just their selected payload, without a wrapper.
  remoteMode='central';assert.equal(await service.load('water-level-station-routing',projectRouting),centralRouting);
  remoteMode='failure';assert.equal(JSON.stringify(await service.load('water-level-station-routing',projectRouting)),JSON.stringify(centralRouting));
@@ -735,7 +737,7 @@ async function cleanEarlyReadView(tab,{leave=null,changeIdentity=false,replaceHo
  for(const name of ['renderDashboard','renderWeather','renderWaterStations','renderZones','renderAdminCoastlineEditor','renderDirectionAudit','renderVisitors','renderLearning','renderUsers','renderOwnerUsers','renderHandbook','renderDocumentation','renderSystem'])
   x.context[name]=()=>{x.content.innerHTML='synthetic '+x.context.state.tab+' controls';};
  Object.assign(x.context,{invalidateAdminTripCount(){},invalidateAdminUserCategories(){},disposeOwnerAccountErasure:null,disposeOwnerNoticeProbe:null,
-  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},
+  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},ensureModuleGuide(){x.content.insertAdjacentHTML('afterbegin','<p>synthetic guide</p>');},
   mountPrivateTripStudyCard(){studyMounts++;},historicalSummary:()=>({count:0,excludedCount:0,finds:0,successRate:null,averages:{ravScore:null},allRows:[]}),
   resolveAdminActivePublicRavScore:()=>({statusDa:'synthetic verified model',labelDa:'synthetic model',binding:{},observationCalibrationEligible:true,kind:'integrated',scoreProfile:{activationState:'synthetic'}}),
  });
@@ -791,7 +793,7 @@ async function learningLateModelRead({changeIdentity=false,replaceModelHost=fals
  for(const name of ['renderDashboard','renderWeather','renderWaterStations','renderZones','renderAdminCoastlineEditor','renderDirectionAudit','renderObservations','renderHistory','renderVisitors','renderUsers','renderOwnerUsers','renderHandbook','renderDocumentation','renderSystem'])
   x.context[name]=()=>{x.content.innerHTML='synthetic '+x.context.state.tab+' controls';};
  Object.assign(x.context,{invalidateAdminTripCount(){},invalidateAdminUserCategories(){},disposeOwnerAccountErasure:null,disposeOwnerNoticeProbe:null,
-  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},
+  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},ensureModuleGuide(){x.content.insertAdjacentHTML('afterbegin','<p>synthetic guide</p>');},
   analyzeObservations:()=>({sampleSize:0,zoneCount:0,noFindCount:0,modes:{}}),
   mountPrivateTripStudyCard(){studyMounts++;report={button:{disabled:true},download:{disabled:true},output:{innerHTML:'synthetic report remains'},inFlight:true};},
   resolveAdminActivePublicRavScore:()=>({statusDa:'synthetic verified model',labelDa:'synthetic model',binding:{},observationCalibrationEligible:true,kind:'integrated',scoreProfile:{activationState:'synthetic'}}),
@@ -854,7 +856,7 @@ async function directionLateBootstrap({leave=false,changeIdentity=false}={}){
   x.context[name]=()=>{x.content.innerHTML='synthetic '+x.context.state.tab+' controls';};
  let draft=null;
  Object.assign(x.context,{invalidateAdminTripCount(){},invalidateAdminUserCategories(){},disposeOwnerAccountErasure:null,disposeOwnerNoticeProbe:null,
-  destroyCoastlineEditor(){},destroyDirectionMap(){},destroyPartDirectionEditor:null,moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},
+  destroyCoastlineEditor(){},destroyDirectionMap(){},destroyPartDirectionEditor:null,moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},ensureModuleGuide(){x.content.insertAdjacentHTML('afterbegin','<p>synthetic guide</p>');},
   createDirectionEditor(host,options){mounts++;config=options;draft={note:{value:'initial'},range:{value:0}};host.draftControls=draft;host.innerHTML='synthetic ready editor';return()=>{disposals++;};},
   directionReviews:()=>JSON.parse(x.context.localStorage.getItem('test-directions')||'{}'),
   saveDirectionReviewsNow:()=>assert.fail('bootstrap cannot save a direction'),saveDirectionReviews:()=>assert.fail('bootstrap cannot save a draft'),

@@ -8,6 +8,13 @@ Ejermålet angiver de aktive krav og seneste beslutninger. Det private checkpoin
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 19. december — tydeligere administration
+
+Administrationens tal kunne se tomme ud, fordi den offentlige sides lyse målefelter blev genbrugt sammen med den mørke admins lyse tekst. Admin får derfor egne læsbare målefelter og formularfarver. Sitetestens rapport får plads under de øvrige statuskort. Hele menuen ombrydes, så fanerne er synlige. Alle 14 faner får en gennemgået vejledning; manglende data, lokal turhistorik, senest gemte månedsrapport og kildeforskelle forklares i almindeligt dansk. Kystpunktforslag bliver synlige i listen, selv når den nuværende zone er godkendt. Selve adgangen, gemmefunktionerne, de aktive punkter og beregningen af RavScore bevares.
+
+Den faktiske ejeradministration viste 14 åbne faner, 18 beståede sitetests, én kildealderadvarsel og ingen fejl. Besøgstal, kontoliste og den senest gemte private månedsrapport blev hentet. Den lokale visningskandidat er målrettet afprøvet; kildekvalifikation og offentlig visningskontrol afventer.
+
+
 ## 19. december — robust kontrol af GitHubs aktuelle hovedgren
 
 Vejrkørsel #550 (50388750113) færdiggjorde vejrhentning, beregning, artifact- og releasevalidering og gemte det private vejrgrundlag. Kl. 23.50 UTC den 18. december stoppede den efterfølgende Git-kontrol med SSL-forbindelsestimeout efter fem minutter, før RavScore-checkpoint og Pages. Den eksternt læste hovedgren var fortsat den samme. Der er ikke bevis for årsagen til selve netværksudfaldet. #551 blev afvist, fordi den valgte genoptagelse af et endnu ikke publiceret privat grundlag, men #550 allerede havde publiceret det private grundlag. Den almindelige saved-weather-repair #247 (50415893481) genbruger dette grundlag og den eksisterende kontrol af det tilhørende checkpoint.
