@@ -4,11 +4,15 @@ Den almindelige vejropdatering kan udfylde ellers manglende forløbne strømtime
 
 Det normale fulde kildevalg anvender samme filspecifikke historiske prøver som den eksisterende målrettede plan. En ændring af en enkelt historikprøve udvælger dermed dens egne afhængige prøver; ændringer af den delte historiske testkilde udvælger hele det eksisterende sæt.
 
+## 19. december — efterprøvning af drift og forbrug
+
+#1403 er merget som 2651fd31303b9da24b03c7d74ec936b604afb5ac efter grøn kildekvalifikation 50478870273. Code-only 50479751229 bestod; alle seks ændrede offentlige kodefiler matchede og prognosen beholdt 19. december 08Z, 210/673. Den indloggede ejeradministration blev kontrolleret. Målejob 50481634116 gemte og genlæste den private måling (OPERATIONS_USAGE_STATUS_STORED); GitHub-cache og D1-lagerantal/størrelser var målt, de øvrige leverandørkontotal var ukendte. De mørke links i den indloggede visning rettes med lys kontrast. Seneste udgivelse fra vejrjobbet er særskilt fra kodeudgivelseslisten.
+
 ## 19. december — drift og forbrug i administrationen
 
 Fanen Drift og forbrug er tilgængelig med fuld administratoradgang. Den viser den verificerede offentlige prognosetime, den seneste gennemførte vejrbearbejdning, leverandørtrinnene, udgivelsen, fejl og den planlagte start med reservekald 20 minutter senere. Kontrollér en konkret kørsel via dens GitHub-link. Startknappen åbner den almindelige GitHub-side, hvor ejeren vælger Run workflow. Backupstatus bygger på udførte kontroltrin. Forbrug vises med måletid, skelnen mellem måling og skøn, og ukendte værdier, når dokumentet ikke kan læses. Fanen henter kun status, når den åbnes eller opdateres manuelt.
 
-Den private måling opdateres af et særskilt, valgfrit GitHub-job højst én gang pr. døgn efter den eksisterende D1-kontrol. Den genbruger de allerede målte D1-lagertal. Målefejl markeres som ukendt eller forældet og påvirker hverken vejrhentning, turlagerkontrol eller backup. Resends præcise måling og andre utilgængelige kontotal aflæses hos leverandøren. Gemte forbrugsmålinger ældre end otte døgn fjernes kun for dette nye dokument.
+Den private måling opdateres af et særskilt, valgfrit GitHub-job højst én gang pr. døgn efter den eksisterende D1-kontrol. Den genbruger de allerede målte D1-lagertal. Målefejl markeres som ukendt eller forældet og påvirker hverken vejrhentning, turlagerkontrol eller backup. Resends præcise måling og andre utilgængelige kontotal aflæses hos leverandøren. Gemte forbrugsmålinger ældre end otte døgn fjernes kun for dette nye dokument. Automatiske kontomålinger fra Cloudflare og Supabase kræver hver sin særskilte læsecredential til statistik og fakturering. De er valgfrie. Den behovsstyrede Supabase-deploymentnøgle bruges kun ved deployment; D1-kontrollens credential ændres ikke. Uden de særskilte læsecredentials vises de relevante kontotal som ukendte og med link til leverandørens eget overblik.
 
 ## 19. december — tydeligere administration
 

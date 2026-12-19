@@ -1002,6 +1002,8 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  const usage={payload:{schemaVersion:1,measuredAt:'2026-12-18T12:00:00Z',items:[
   {id:'db',label:'<b>Database</b>',value:4,limit:8,unit:'GB',status:'measured',detail:'Månedsforbrug',url:'https://supabase.com/dashboard?token=redacted'},
   {id:'r2',label:'R2',value:null,limit:10,unit:'GB',status:'unavailable',detail:'Ingen måling',url:'https://evil.invalid/<unsafe>'},
+  {id:'d1',label:'D1',value:10,limit:10,unit:'stk.',status:'measured',detail:'Målt',url:'https://dash.cloudflare.com/'},
+  {id:'cache',label:'Cache',value:11,limit:10,unit:'GB',status:'measured',detail:'Målt',url:'https://github.com/settings/billing'},
  ]}};
  const context={Date,URL,AbortController,AbortSignal,content,document:{querySelector:id=>nodes.get(id)},
   esc:value=>String(value??'').replace(/[<>&'"]/g,char=>({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[char])),
@@ -1021,6 +1023,7 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.equal(backups.d1.run.id,10);assert.equal(backups.database.run.id,10);
  const output=api.operationsUsageHtml(usage,Date.parse('2026-12-19T14:00:00Z'));
  assert.match(output,/26 timer siden/);assert.match(output,/&lt;b&gt;Database&lt;\/b&gt;/);
+ assert.match(output,/status-warning">Grænsen er nået<\/strong>/);assert.match(output,/status-bad">Grænsen er overskredet<\/strong>/);
  assert.doesNotMatch(output,/token=|evil\.invalid/);assert.match(api.operationsUsageHtml(null),/Ingen gyldig/);
  assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),19),/16:19 UTC/);
  assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),39),/12:39 UTC/);

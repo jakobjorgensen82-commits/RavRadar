@@ -93,7 +93,9 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   assert.match(usage, /needs\.monitor-trip-storage\.outputs\.usage_due == 'true'/);
   assert.match(usage, /timeout-minutes: 2\s+continue-on-error: true/);
   assert.match(usage, /permissions:\s+contents: read\s+actions: read/);
-  assert.doesNotMatch(usage, /: write|deploy-pages|actions\/cache/);
+  assert.doesNotMatch(usage, /: write|deploy-pages|actions\/cache|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_AUDIT_API_TOKEN/);
+  assert.match(usage, /SUPABASE_BILLING_READ_TOKEN/);
+  assert.match(usage, /CLOUDFLARE_USAGE_READ_TOKEN/);
 });
 
 const d1Slot = Date.parse('2026-12-02T06:37:00Z');
@@ -202,7 +204,7 @@ test('the external trigger uses trusted source and passes Cloudflare access only
 // A provider outage must remain an explicit missing measurement.
 test('operations usage records measured providers and isolates unavailable meters', async () => {
   const env = { GITHUB_TOKEN: 'synthetic', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
-    CLOUDFLARE_AUDIT_API_TOKEN: 'synthetic', SUPABASE_ACCESS_TOKEN: 'synthetic',
+    CLOUDFLARE_USAGE_READ_TOKEN: 'synthetic', SUPABASE_BILLING_READ_TOKEN: 'synthetic',
     OPERATIONS_D1_COUNT:'10',OPERATIONS_D1_TOTAL_BYTES:'1000000',OPERATIONS_D1_LARGEST_BYTES:'200000' };
   const date = new Date('2026-12-19T08:40:00Z');
   const fetchImpl = async (url, options) => {
@@ -234,6 +236,11 @@ test('operations usage records measured providers and isolates unavailable meter
   assert.equal(rows['supabase-egress-cached'].status,'unavailable');
   assert.equal(rows.resend.status,'unavailable');
   assert.doesNotMatch(JSON.stringify(report),/synthetic-org|synthetic unavailable|Authorization/);
+  const oldCredentials = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_AUDIT_API_TOKEN: 'old-audit', SUPABASE_ACCESS_TOKEN: 'old-deploy' };
+  let requests = 0;
+  const unavailableReport = await collectOperationsUsageStatus({env:oldCredentials,now:date,fetchImpl:async()=>{requests++;throw Error('unexpected provider call');}});
+  assert.equal(requests,0);
+  assert(unavailableReport.items.filter(row=>row.id.startsWith('supabase-')).every(row=>row.status==='unavailable'));
 });
 
 test('operations snapshot never writes other documents or deletes other history', async () => {

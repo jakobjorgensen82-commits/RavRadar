@@ -48,9 +48,9 @@ async function cloudflareUsage(fetchImpl, env, now) {
   const end = now.toISOString();
   const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const graph = async (dataset, from, fields, limit = 100) => {
-    if (!/^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') || !env.CLOUDFLARE_AUDIT_API_TOKEN) throw new Error('USAGE_ACCESS_UNAVAILABLE');
+    if (!/^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') || !env.CLOUDFLARE_USAGE_READ_TOKEN) throw new Error('USAGE_ACCESS_UNAVAILABLE');
     const response = await json(fetchImpl, 'https://api.cloudflare.com/client/v4/graphql', {
-      method: 'POST', headers: { ...bearer(env.CLOUDFLARE_AUDIT_API_TOKEN), 'Content-Type': 'application/json' },
+      method: 'POST', headers: { ...bearer(env.CLOUDFLARE_USAGE_READ_TOKEN), 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: `query Usage($account: string!, $start: Time!, $end: Time!) { viewer { accounts(filter: { accountTag: $account }) { ${dataset}(limit: ${limit}, filter: {datetime_geq: $start, datetime_lt: $end}) { ${fields} } } } }`,
         variables: { account: env.CLOUDFLARE_ACCOUNT_ID, start: from, end } }),
     });
@@ -71,7 +71,7 @@ async function cloudflareUsage(fetchImpl, env, now) {
     ['cf-r2-b', 'Cloudflare R2 – klasse B-kald', 10_000_000, 'kald'],
     ['cf-d1-largest', 'Cloudflare D1 – største database', 500, 'MB'],
   ];
-  const values = specs.map(spec => unavailable(...spec, CF));
+  const values = specs.map(spec => unavailable(...spec, CF, env.CLOUDFLARE_USAGE_READ_TOKEN ? undefined : 'Automatisk kontomåling kræver særskilt læseadgang til Cloudflare Analytics. Se det aktuelle forbrug hos Cloudflare.'));
   const set = (index, value, detail, status = 'estimate') => {
     if (numeric(value)) values[index] = item(specs[index][0], specs[index][1], rounded(value), specs[index][2], specs[index][3], status, detail, CF);
   };
@@ -87,7 +87,7 @@ async function cloudflareUsage(fetchImpl, env, now) {
     set(3, total / 1_000_000, 'Samlet lager ifølge den gennemførte daglige D1-kontrol.', 'measured');
     set(8, largest / 1_000_000, 'Største database ifølge den gennemførte daglige D1-kontrol.', 'measured');
   }
-  const accountValid = /^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') && env.CLOUDFLARE_AUDIT_API_TOKEN;
+  const accountValid = /^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') && env.CLOUDFLARE_USAGE_READ_TOKEN;
   if (!accountValid) return values;
   await Promise.allSettled([
     (async () => {
@@ -134,10 +134,10 @@ async function supabaseUsage(fetchImpl, env, now) {
     ['supabase-mau', 'Supabase – månedlige aktive brugere', 50_000, 'brugere', 'monthly_active_users', null],
     ['supabase-functions', 'Supabase – funktionskald', 500_000, 'kald', 'function_invocations', null],
   ];
-  const values = specs.map(([id,label,limit,unit]) => unavailable(id,label,limit,unit,SUPABASE));
+  const values = specs.map(([id,label,limit,unit]) => unavailable(id,label,limit,unit,SUPABASE, env.SUPABASE_BILLING_READ_TOKEN ? undefined : 'Automatisk kontomåling kræver særskilt læseadgang til Supabase-forbrug. Se abonnement og aktuelt forbrug hos Supabase.'));
   try {
-    if (!env.SUPABASE_ACCESS_TOKEN) return values;
-    const request = route => json(fetchImpl, `https://api.supabase.com${route}`, { headers: bearer(env.SUPABASE_ACCESS_TOKEN) });
+    if (!env.SUPABASE_BILLING_READ_TOKEN) return values;
+    const request = route => json(fetchImpl, `https://api.supabase.com${route}`, { headers: bearer(env.SUPABASE_BILLING_READ_TOKEN) });
     const [project, catalog] = await Promise.all([request(`/v1/projects/${PROJECT}`), request('/v2/public/usage-meter-catalog')]);
     if (project.ref !== PROJECT || !/^[\w-]{1,100}$/.test(project.organization_slug ?? '') || !Array.isArray(catalog.data)) return values;
     const root = `/v2/organizations/${encodeURIComponent(project.organization_slug)}`;
