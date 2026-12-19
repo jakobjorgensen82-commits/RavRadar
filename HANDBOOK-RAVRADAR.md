@@ -2,6 +2,12 @@
 
 Hvis en time i strømhistorikken mangler, kan RavRadar bruge Open-Meteo-strøm fra den tidligere godkendte prognose for præcis samme time og kystdel. DMI, Copernicus, de eksisterende regionale kilder og godkendte strømholds har fortsat forrang. Historikken kan gå op til 48 timer tilbage. Det kombinerede overfladestrømsfelt beholder sin kildeidentitet, og når det påvirker beregningen, bruges den berørte score ikke som kalibreringsgrundlag. Det kræver ingen ekstra vejrhentning.
 
+## 89.366 — Drift og forbrug
+
+Fanen Drift og forbrug er tilgængelig med fuld administratoradgang. Den viser den verificerede offentlige prognosetime, den seneste gennemførte vejrbearbejdning, leverandørtrinnene, udgivelsen, fejl og den planlagte start med reservekald 20 minutter senere. Kontrollér en konkret kørsel via dens GitHub-link. Startknappen åbner den almindelige GitHub-side, hvor ejeren vælger Run workflow. Backupstatus bygger på udførte kontroltrin. Forbrug vises med måletid, skelnen mellem måling og skøn, og ukendte værdier, når dokumentet ikke kan læses. Fanen henter kun status, når den åbnes eller opdateres manuelt.
+
+Den private måling opdateres af et særskilt, valgfrit GitHub-job højst én gang pr. døgn efter den eksisterende D1-kontrol. Den genbruger de allerede målte D1-lagertal. Målefejl markeres som ukendt eller forældet og påvirker hverken vejrhentning, turlagerkontrol eller backup. Resends præcise måling og andre utilgængelige kontotal aflæses hos leverandøren. Gemte forbrugsmålinger ældre end otte døgn fjernes kun for dette nye dokument.
+
 ## 89.365 — Oprydning i håndbogens reviewkø og kontoens data
 
 Knappen Ryd systemtestposter vælger kun poster med den fulde mærkning af en automatisk RavRadar-systemtest. Hver arkivering kontrolleres mod svaret fra Supabase, og ved en afbrydelse vises antallet af bekræftede arkiveringer. Kontoens oplysninger om data og kontakt kan læses før oprettelse og login, samt efter login.

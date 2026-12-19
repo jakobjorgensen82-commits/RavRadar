@@ -1,4 +1,5 @@
 import { boundedFetch } from './lib/bounded-fetch.mjs';
+import { appendFile } from 'node:fs/promises';
 
 const SHARD_COUNT = 10;
 const FREE_DATABASE_LIMIT = 10;
@@ -150,4 +151,13 @@ console.log('D1-gendannelsespunkter: ' + JSON.stringify({
 if (process.argv.includes('--require-recovery-points') && unknownRecoveryPoints > 0) {
   console.error('D1-gendannelsespunkter kunne ikke bekræftes for ' + unknownRecoveryPoints + ' af ' + SHARD_COUNT + ' databaser.');
   process.exitCode = 1;
+}
+
+// The optional administration overview reuses this already checked capacity.
+// A missing output file does not change the audit's established conclusion.
+if (process.env.GITHUB_OUTPUT && process.exitCode !== 1) {
+  try {
+    await appendFile(process.env.GITHUB_OUTPUT,
+      `d1_count=${allDatabases.length}\nd1_total_bytes=${totalBytes}\nd1_largest_bytes=${largestBytes}\n`);
+  } catch { console.warn('Forbrugsoversigten kunne ikke modtage D1-kapaciteten.'); }
 }

@@ -246,7 +246,7 @@ for(const [row,expected] of [
  const view=pending.context.ops.view();
  assert.equal(view.storageLabel,'IKKE BEKRÆFTET');
  assert.equal(view.storageClass,'metric status-warning');
- assert.match(view.documentRows,new RegExp('<td>direction-reviews</td><td>'+expected+'</td><td>—</td><td>—</td>'));
+ assert.match(view.documentRows,new RegExp('<td>Land- og havpunkter</td><td>'+expected+'</td><td>—</td><td>—</td>'));
  assert.equal((view.documentRows.match(/✓ Centralt/g)||[]).length,2);
 }
 
@@ -359,7 +359,7 @@ async function lateAdministratorAlarm(){
  assert(!x.content.innerHTML.includes('✓ Ingen ny administratoralarm nødvendig.'),'pending health cannot assert no alarm');
  health.resolve({status:'bad',alerts:{shouldNotifyAdministrator:true}});
  x.releaseConnections();x.releasePublic();await task;
- assert.equal(x.nodes.get('adminHealthState').textContent,'BAD');
+ assert.equal(x.nodes.get('adminHealthState').textContent,'Driftsfejl');
  assert(x.nodes.get('adminAlarmStatus').textContent.includes('⚠️ DMI har været ustabilt'),'late real health updates the existing alarm card');
  assert.equal(renders,1,'late health must not remount dashboard or another open editor');assert.equal(mounts,1);
  x.context.state.health={status:'good',alerts:{shouldNotifyAdministrator:false}};x.context.ops.update();
@@ -600,7 +600,7 @@ async function lateOpenWeatherTab({leave=false,identityChange=false,healthFirst=
  x.content.insertAdjacentHTML=()=>{x.nodes.get('moduleGuideBody').hidden=false;};
  const view=actualView(x,'renderWeather','\nfunction saveWaterRouting(');
  const task=x.context.ops.boot();await settle();x.context.state.tab='weather';view();
- assert(x.content.innerHTML.includes('Runtime kan ikke bekræftes'));
+ assert(x.content.innerHTML.includes('Driftsrapporten kunne ikke knyttes til den viste prognose'));
  x.nodes.get('weatherZoneSearch').value='one';
  if(leave)x.context.state.tab='waterStations';if(identityChange)x.switchIdentity();
  const measuredHealth={generatedAt:at,userData:{completeZones:2,totalZones:2,healthy:true}};
@@ -625,6 +625,8 @@ async function handbookQueueReadFailure(){
  const x=normalCaller();x.context.state.tab='handbook';x.context.state.access={profile:{id:x.context.currentSession().user.id,is_active:true,role:'owner'}};
  x.context.allowed=()=>true;x.context.listLocalHandbookDrafts=()=>[];
  x.context.exportLocalHandbookDrafts=()=>{};x.content.querySelectorAll=()=>[];
+ x.context.moduleGuide=()=>'<p>synthetic handbook guide</p>';x.context.bindModuleGuide=()=>{};
+ x.content.insertAdjacentHTML=(position,html)=>{assert.equal(position,'afterbegin');x.content.innerHTML=html+x.content.innerHTML;};
  for(const id of ['jumpReviewQueue','jumpLocalDrafts','refreshReviewQueue'])x.nodes.set(id,{});
  x.context.loadAdminDocument=async()=>({title:'synthetic handbook',handbookVersion:'synthetic',sections:[]});
  x.context.listHandbookReviews=async()=>{throw Error('synthetic review read unavailable');};
@@ -632,11 +634,11 @@ async function handbookQueueReadFailure(){
  assert(start>=0&&end>start);runInNewContext(admin.slice(start,end)+'\nglobalThis.handbookView=renderHandbook;',x.context);
  await x.context.handbookView();
  assert(x.content.innerHTML.includes('Reviewkøen kunne ikke hentes: synthetic review read unavailable'));
- assert(x.content.innerHTML.includes('Reviewkø (ukendt)'),'a failed review read may not imply a zero queue');
+ assert(x.content.innerHTML.includes('Forslag (ukendt)'),'a failed review read may not imply a zero queue');
  assert(x.content.innerHTML.includes('Reviewkøens indhold er ukendt.'));
  assert(!x.content.innerHTML.includes('Reviewkøen er tom.'));
  x.context.listHandbookReviews=async()=>[];await x.context.handbookView();
- assert(x.content.innerHTML.includes('Reviewkø (0)'));
+ assert(x.content.innerHTML.includes('Forslag (0)'));
  assert(x.content.innerHTML.includes('Reviewkøen er tom.'));
  const read=deferred();x.context.loadAdminDocument=()=>read.promise;
  const pending=x.context.handbookView();x.context.state.tab='coastlineEditor';x.content.innerHTML='synthetic pending editor';
@@ -699,22 +701,22 @@ async function routingReadOrigin(){
  assert.equal(reads-before,2,'origin metadata uses the same two document reads');
  assert.equal(x.context.state.waterRouting,centralRouting,'actual central routing values and identity are unchanged');
  assert.equal(x.context.state.waterRoutingSource,'central');assert.equal(x.context.state.waterStationsSource,'central');
- assert(x.context.routingNotice().includes('Begge dokumenter blev læst fra central lagring.'));
+ assert(x.context.routingNotice().includes('Både kildevalget og stationslisten blev hentet fra databasen.'));
  assert(x.context.routingNotice().includes('Kortet viser valgene i denne visning.'));
  assert(x.context.routingNotice().includes('Den offentlige prognose bruger kun kilder med gyldige data for den enkelte time.'));
  remoteMode='failure';before=reads;await x.context.priorityWater();
  assert.equal(reads-before,2);assert.equal(JSON.stringify(x.context.state.waterRouting),JSON.stringify(centralRouting));
  assert.equal(x.context.state.waterRoutingSource,'local-cache');assert.equal(x.context.state.waterStationsSource,'empty-default');
- assert(x.context.routingNotice().includes('lokal kopi (fallback)'));
- assert(!x.context.routingNotice().includes('Begge dokumenter blev læst fra central lagring.'));
+ assert(x.context.routingNotice().includes('gemt kopi på enheden'));
+ assert(!x.context.routingNotice().includes('Både kildevalget og stationslisten blev hentet fra databasen.'));
  // A successful empty response must not reuse an earlier central saved status.
  remoteMode='empty';memory.delete('ravradar-admin-document:water-level-station-routing');before=reads;
  await x.context.priorityWater();assert.equal(reads-before,2);
  assert.equal(x.context.state.waterRouting,projectRouting,'the same existing project fallback is retained');
- assert.equal(x.context.state.waterRoutingSource,'project-file');assert(x.context.routingNotice().includes('projektfil (fallback)'));
+ assert.equal(x.context.state.waterRoutingSource,'project-file');assert(x.context.routingNotice().includes('projektets standardfil'));
  projectAvailable=false;await x.context.priorityWater();
  assert.equal(JSON.stringify(x.context.state.waterRouting),JSON.stringify({schemaVersion:1,zones:{}}));
- assert.equal(x.context.state.waterRoutingSource,'empty-default');assert(x.context.routingNotice().includes('tom standard (fallback)'));
+ assert.equal(x.context.state.waterRoutingSource,'empty-default');assert(x.context.routingNotice().includes('ingen gemte valg'));
  // Existing callers still receive just their selected payload, without a wrapper.
  remoteMode='central';assert.equal(await service.load('water-level-station-routing',projectRouting),centralRouting);
  remoteMode='failure';assert.equal(JSON.stringify(await service.load('water-level-station-routing',projectRouting)),JSON.stringify(centralRouting));
@@ -735,7 +737,7 @@ async function cleanEarlyReadView(tab,{leave=null,changeIdentity=false,replaceHo
  for(const name of ['renderDashboard','renderWeather','renderWaterStations','renderZones','renderAdminCoastlineEditor','renderDirectionAudit','renderVisitors','renderLearning','renderUsers','renderOwnerUsers','renderHandbook','renderDocumentation','renderSystem'])
   x.context[name]=()=>{x.content.innerHTML='synthetic '+x.context.state.tab+' controls';};
  Object.assign(x.context,{invalidateAdminTripCount(){},invalidateAdminUserCategories(){},disposeOwnerAccountErasure:null,disposeOwnerNoticeProbe:null,
-  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},
+  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},ensureModuleGuide(){x.content.insertAdjacentHTML('afterbegin','<p>synthetic guide</p>');},
   mountPrivateTripStudyCard(){studyMounts++;},historicalSummary:()=>({count:0,excludedCount:0,finds:0,successRate:null,averages:{ravScore:null},allRows:[]}),
   resolveAdminActivePublicRavScore:()=>({statusDa:'synthetic verified model',labelDa:'synthetic model',binding:{},observationCalibrationEligible:true,kind:'integrated',scoreProfile:{activationState:'synthetic'}}),
  });
@@ -791,7 +793,7 @@ async function learningLateModelRead({changeIdentity=false,replaceModelHost=fals
  for(const name of ['renderDashboard','renderWeather','renderWaterStations','renderZones','renderAdminCoastlineEditor','renderDirectionAudit','renderObservations','renderHistory','renderVisitors','renderUsers','renderOwnerUsers','renderHandbook','renderDocumentation','renderSystem'])
   x.context[name]=()=>{x.content.innerHTML='synthetic '+x.context.state.tab+' controls';};
  Object.assign(x.context,{invalidateAdminTripCount(){},invalidateAdminUserCategories(){},disposeOwnerAccountErasure:null,disposeOwnerNoticeProbe:null,
-  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},
+  destroyCoastlineEditor(){},destroyDirectionMap(){},moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},ensureModuleGuide(){x.content.insertAdjacentHTML('afterbegin','<p>synthetic guide</p>');},
   analyzeObservations:()=>({sampleSize:0,zoneCount:0,noFindCount:0,modes:{}}),
   mountPrivateTripStudyCard(){studyMounts++;report={button:{disabled:true},download:{disabled:true},output:{innerHTML:'synthetic report remains'},inFlight:true};},
   resolveAdminActivePublicRavScore:()=>({statusDa:'synthetic verified model',labelDa:'synthetic model',binding:{},observationCalibrationEligible:true,kind:'integrated',scoreProfile:{activationState:'synthetic'}}),
@@ -854,7 +856,7 @@ async function directionLateBootstrap({leave=false,changeIdentity=false}={}){
   x.context[name]=()=>{x.content.innerHTML='synthetic '+x.context.state.tab+' controls';};
  let draft=null;
  Object.assign(x.context,{invalidateAdminTripCount(){},invalidateAdminUserCategories(){},disposeOwnerAccountErasure:null,disposeOwnerNoticeProbe:null,
-  destroyCoastlineEditor(){},destroyDirectionMap(){},destroyPartDirectionEditor:null,moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},
+  destroyCoastlineEditor(){},destroyDirectionMap(){},destroyPartDirectionEditor:null,moduleGuide:()=>'<p>synthetic guide</p>',bindModuleGuide(){},ensureModuleGuide(){x.content.insertAdjacentHTML('afterbegin','<p>synthetic guide</p>');},
   createDirectionEditor(host,options){mounts++;config=options;draft={note:{value:'initial'},range:{value:0}};host.draftControls=draft;host.innerHTML='synthetic ready editor';return()=>{disposals++;};},
   directionReviews:()=>JSON.parse(x.context.localStorage.getItem('test-directions')||'{}'),
   saveDirectionReviewsNow:()=>assert.fail('bootstrap cannot save a direction'),saveDirectionReviews:()=>assert.fail('bootstrap cannot save a draft'),
@@ -958,3 +960,79 @@ async function pointStagingReadStates(){
 }
 await pointStagingReadStates();
 console.log('OK: The normal protected staging read distinguishes no visible row, failed/invalid reads and a real empty document; every changed part in the exact revision must be ready before activation.');
+
+// Exercise the real operations reader and tab with a green skipped run, a
+// failed latest weather run, two actual backup checks and a private snapshot.
+// Fetch is local fixture-only; no external API, credential or write is used.
+{
+ const from=admin.indexOf('const OPERATIONS_REPO='),to=admin.indexOf('function renderSystem(){',from);
+ assert(from>=0&&to>from);
+ assert.match(html,/data-tab="operations">Drift og forbrug<\/button>/);
+ assert.match(admin,/operations:'full_admin'/);
+ const when='2026-12-19T13:30:00Z';
+ const workflow='run-current-weather-once.yml',monitor='monitor-trip-storage.yml',repoId=1306858343;
+ const run=(id,path,status='completed',conclusion='success')=>({id,run_number:id,run_attempt:1,path:'.github/workflows/'+path,
+  head_branch:'main',repository:{id:repoId},head_repository:{id:repoId},head_sha:'a'.repeat(40),created_at:`2026-12-19T${String(id).padStart(2,'0')}:00:00Z`,status,conclusion});
+ const runs=[run(15,workflow,'in_progress',null),run(14,workflow,'completed','failure'),run(13,workflow),run(12,workflow)];
+ const monitorRuns=[run(11,monitor),run(10,monitor)];
+ const step=(name,conclusion='success')=>({name,status:'completed',conclusion,completed_at:when});
+ const job=(run,name,steps)=>({run_id:run.id,run_attempt:run.run_attempt,head_sha:run.head_sha,name,status:'completed',conclusion:'success',steps});
+ const producer='Build and prepare weather production through reusable workflow / build-and-prepare';
+ const terminal='Require a verified current-weather deployment';
+ const terminalStep='Summarize and require the complete normal production path';
+ const monitorJob='Audit D1 capacity without reading trips',monitorStep='Check D1 capacity and six-day recovery points';
+ const dbJob='Check recent database backup confirmation',dbStep='Require a recent positive backup confirmation from GitHub';
+ const jobRows=new Map([
+  [14,[]],[13,[job(runs[2],producer,[step('Update central weather cache','skipped')]),job(runs[2],terminal,[step(terminalStep)])]],
+  [12,[job(runs[3],producer,[step('Update central weather cache'),step('Update DMI bulk model cache')]),job(runs[3],terminal,[step(terminalStep)])]],
+  [11,[job(monitorRuns[0],monitorJob,[step(monitorStep,'skipped')]),job(monitorRuns[0],dbJob,[step(dbStep,'skipped')])]],
+  [10,[job(monitorRuns[1],monitorJob,[step(monitorStep)]),job(monitorRuns[1],dbJob,[step(dbStep)])]],
+ ]);
+ const metadata=route=>{
+  if(route.startsWith('workflows/'+workflow+'/runs?'))return {workflow_runs:runs};
+  if(route.startsWith('workflows/'+monitor+'/runs?'))return {workflow_runs:monitorRuns};
+  const id=Number(/^runs\/(\d+)\/attempts\/1\/jobs\?/.exec(route)?.[1]);
+  if(jobRows.has(id)){const jobs=jobRows.get(id);return{total_count:jobs.length,jobs};}
+  assert.fail('Unexpected GitHub route: '+route);
+ };
+ let current=true,authCallback=null;const requests=[],documentReads=[];
+ const nodes=new Map();const content={querySelector:id=>nodes.get(id),set innerHTML(value){
+  for(const [,id] of value.matchAll(/id="([^"]+)"/g))nodes.set('#'+id,{isConnected:true,disabled:false,dataset:{}});
+ }};
+ const usage={payload:{schemaVersion:1,measuredAt:'2026-12-18T12:00:00Z',items:[
+  {id:'db',label:'<b>Database</b>',value:4,limit:8,unit:'GB',status:'measured',detail:'Månedsforbrug',url:'https://supabase.com/dashboard?token=redacted'},
+  {id:'r2',label:'R2',value:null,limit:10,unit:'GB',status:'unavailable',detail:'Ingen måling',url:'https://evil.invalid/<unsafe>'},
+ ]}};
+ const context={Date,URL,AbortController,AbortSignal,content,document:{querySelector:id=>nodes.get(id)},
+  esc:value=>String(value??'').replace(/[<>&'"]/g,char=>({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[char])),
+  state:{tab:'operations',publicLoadStatus:'ready',publicManifest:{datasetId:'test',productionReferenceAt:'2026-12-19T12:00:00Z',generatedAt:when}},
+  currentAdminRead:()=>()=>current,allowed:()=>true,SITE_TEST_MODE:false,onAuthChange:fn=>{authCallback=fn;return()=>{authCallback=null;}},
+  fetch:async(url,options)=>{requests.push({url,options});return{ok:true,json:async()=>metadata(url.split('/actions/')[1])};},
+  async readAdminDocumentNow(key){documentReads.push(key);return usage;},
+  async loadDataManifest(){return {datasetId:'test-new',productionReferenceAt:'2026-12-19T13:00:00Z',generatedAt:when};},
+ };
+ const api=runInNewContext(admin.slice(from,to)+'\n({renderOperations,readOperationsWeather,readOperationsBackups,operationsUsageHtml,nextOperationsStart,dispose:()=>disposeAdminOperations?.()});',context);
+ assert.equal(requests.length,0);assert.equal(documentReads.length,0);
+ const actual=await api.readOperationsWeather(metadata);
+ assert.equal(actual.active[0].id,15);assert.equal(actual.failure.id,14);
+ assert.equal(actual.weather.run.id,12);assert.equal(actual.delivery.run.id,13);
+ assert.equal(actual.providerRun.run.id,12);
+ const backups=await api.readOperationsBackups(metadata);
+ assert.equal(backups.d1.run.id,10);assert.equal(backups.database.run.id,10);
+ const output=api.operationsUsageHtml(usage,Date.parse('2026-12-19T14:00:00Z'));
+ assert.match(output,/26 timer siden/);assert.match(output,/&lt;b&gt;Database&lt;\/b&gt;/);
+ assert.doesNotMatch(output,/token=|evil\.invalid/);assert.match(api.operationsUsageHtml(null),/Ingen gyldig/);
+ assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),19),/16:19 UTC/);
+ assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),39),/12:39 UTC/);
+ api.renderOperations();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(documentReads.length,1);assert.equal(documentReads[0],'operations-usage-status');
+ assert(requests.length<=14);assert(requests.every(({url,options})=>url.startsWith('https://api.github.com/repos/')&&options.method==='GET'&&options.credentials==='omit'&&!Object.hasOwn(options.headers,'Authorization')));
+ assert.match(nodes.get('#operationsWeather').innerHTML,/Kørsel #12/);
+ assert.match(nodes.get('#operationsBackups').innerHTML,/Kørsel #10/);
+ assert.match(nodes.get('#operationsPublicReference').textContent,/Prognosens referencetid/);
+ await nodes.get('#operationsRefresh').onclick();assert.equal(documentReads.length,2);
+ current=false;authCallback();assert.equal(nodes.get('#operationsUsage').textContent,'');
+ await nodes.get('#operationsRefresh').onclick();assert.equal(documentReads.length,2);api.dispose();
+ current=true;context.SITE_TEST_MODE=true;api.renderOperations();assert.equal(documentReads.length,2);assert.equal(nodes.get('#operationsRefresh').disabled,true);
+ console.log('OK: Drift og forbrug follows actual completed weather/backup steps, fetches only on open or manual refresh, and clears private usage on auth change.');
+}
