@@ -452,6 +452,7 @@ const PATH_AREAS=freeze({
   mapArrows:['js/map/current-arrow-land-mask.js','js/map/map-view.js','scripts/test-current-arrow-land-mask.mjs','scripts/test-map-arrow-zoom-density-4.0.228.mjs','scripts/test-map-zoom-refresh-4.0.88.mjs'],
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
+    'js/ui/forecast-share.js',
     'js/services/data-service.js','js/services/app-update-flow.js',
     'scripts/lib/assert-public-app-forecast-loading.mjs',
     'scripts/test-ravscore-public-data-service-binding.mjs',
