@@ -10,7 +10,7 @@ import { assessWeatherCadenceWatchdog, inspectRawReaderRetry } from './check-wea
 import { CADENCE_ACTIVE_STATES, PR_SOURCE_VALIDATION, readWeatherCadenceGithub }
   from './read-weather-cadence-github.mjs';
 import { notifyStalePublicForecast, notifyWeatherFailure, weatherFailureIssue, WEATHER_FAILURE_REPOSITORY,
-  WEATHER_FAILURE_OWNER } from './notify-weather-failure.mjs';
+  WEATHER_FAILURE_OWNER, resolveRecoveredWeatherAlert } from './notify-weather-failure.mjs';
 
 const at = value => Date.parse(value);
 const run = (created, updated = created, status = 'completed', branch = 'main', conclusion = 'success') => ({
@@ -850,6 +850,101 @@ const staleIssue = {
   body: 'Offentlig prognosereference 2021-01-01T04:00:00.000Z.\n\nKontrollér den seneste vejrvagt og den seneste udgivelse.\n\nhttps://ravradar.dk/data/live/manifest.json\n\n<!-- ravradar-public-forecast-stale:2021-01-01T04:00:00.000Z -->',
   assignees: [WEATHER_FAILURE_OWNER],
 };
+
+function recoveryFixture(template = weatherFailureIssue(alertRun)) {
+  const at = time => '2021-01-01T' + time + ':00Z';
+  const bot = { id:41898282, login:'github-actions[bot]' };
+  const run = { ...alertRun, id:124, workflow_id:361561138, actor:bot, triggering_actor:bot,
+    conclusion:'success', created_at:at('12:21') };
+  const jobs = [
+    ['Build and prepare weather production through reusable workflow / build-and-prepare',
+      'Update central weather cache','13:30','14:15'],
+    ['Deploy prepared Pages artifact through reusable workflow / Deploy prepared Pages artifact',
+      'Verify deployed exact model, implementation and 210/673 artifact','14:55','14:59'],
+    ['Require a verified current-weather deployment',
+      'Summarize and require the complete normal production path','15:02','15:03'],
+  ].map(([name,step,start,stop],i)=>({ name, id:i+1, run_id:run.id, run_attempt:1,
+    head_branch:'main', head_sha:run.head_sha, status:'completed', conclusion:'success',
+    steps:[{name:step,status:'completed',conclusion:'success',started_at:at(start),completed_at:at(stop)}] }));
+  const row = { ...template, number:7, user:bot, state:'open', comments:0, locked:false, labels:[],
+    assignees:[{login:WEATHER_FAILURE_OWNER}],created_at:at('10:05'),updated_at:at('10:05') };
+  const manifest = { ...staleManifest, productionReferenceAt:at('12:00'),
+    generatedAt:at('14:02'),datasetId:'rr-20210101140200-210' };
+  const state = { run, row, jobs, manifest, nowMs:Date.parse(at('17:37')), writes:[],
+    original:{...alertRun,updated_at:at('10:03')} };
+  const api = alertApi();
+  state.check = () => {
+    let runs = 0, manifests = 0;
+    return resolveRecoveredWeatherAlert({ sourceHead:alertHead,nowMs:state.nowMs,
+      readManifest: async () => manifests++ && state.confirmed ? state.confirmed : state.manifest,
+      get: async route => {
+        if (route.startsWith(alertBase + '/issues?')) return [structuredClone(state.row)];
+        if (route === alertBase + '/actions/runs/123') return state.original;
+        if (route.startsWith(alertBase + '/actions/workflows/run-current-weather-once.yml/runs?')) {
+          return {workflow_runs:[runs++ && state.rechecked ? state.rechecked : state.run]};
+        }
+        if (route === alertBase + '/actions/runs/124/attempts/1/jobs?per_page=100') return {jobs,total_count:3};
+        if (route === alertBase + '/issues/7') return state.current ?? state.row;
+        return api.get(route);
+      },
+      close: async route => {
+        state.writes.push(route);
+        if (!state.uncertain) state.current = {...row,state:'closed',state_reason:'completed'};
+      },
+    });
+  };
+  return state;
+}
+
+test('only an untouched bot alert closes after a newer normal deployment and matching public reference', async () => {
+  for (const template of [weatherFailureIssue(alertRun), staleIssue]) {
+    const state = recoveryFixture(template);
+    assert.deepEqual(await state.check(),{status:'RECOVERED', issueNumber:7,verifiedRunId:124});
+    assert.deepEqual(state.writes,[alertBase + '/issues/7']);
+  }
+});
+
+test('never close a manual, edited, discussed or newly changed issue', async () => {
+  for (const fields of [{user:{login:'human'}},{labels:[{}]},{comments:1},{locked:true},{milestone:{}},
+    {state:'closed'},{title:'edited'},{body:'edited'},{pull_request:{}},{assignees:[]},
+    {updated_at:'2021-01-01T10:06:00Z'}]) {
+    for (const late of [false,true]) {
+      const state = recoveryFixture();
+      if (late) state.current = {...state.row,...fields};
+      else Object.assign(state.row,fields);
+      assert.equal(await state.check(),null);
+      assert.deepEqual(state.writes,[]);
+    }
+  }
+});
+
+test('green alone, old weather, missing steps and changing evidence cannot close an alarm', async () => {
+  for (const change of [
+    s=>{s.original.updated_at=s.manifest.productionReferenceAt;},
+    s=>{s.original.conclusion='success';},
+    s=>{s.nowMs+=3600000;},
+    s=>{s.manifest.productionReferenceAt='2021-01-01T08:00:00Z';},
+    s=>{s.manifest.datasetId='other';},
+    s=>{s.manifest.generatedAt='2021-01-01T14:45:00Z';s.manifest.datasetId='rr-20210101144500-210';},
+    s=>{s.run.conclusion='failure';},
+    s=>{s.run.run_attempt++;},
+    s=>{s.run.actor={id:123};},
+    s=>{s.jobs[0].steps=[];},
+    s=>{s.jobs[1].steps[0].conclusion='skipped';},
+    s=>{s.jobs[2].head_sha=alertHead;},
+    s=>{s.rechecked={...s.run,id:125};},
+    s=>{s.confirmed={...s.manifest,datasetId:'other'};},
+  ]) {
+    const state = recoveryFixture();
+    change(state);
+    assert.equal(await state.check(),null);
+    assert.deepEqual(state.writes,[]);
+  }
+  const state = recoveryFixture();
+  state.uncertain = true;
+  await assert.rejects(state.check(),alertCode('ALERT_CLOSE_UNCONFIRMED'));
+  assert.equal(state.writes.length,1);
+});
 
 test('Freshness alarm rechecks the published weather clock and deduplicates across code-only deployments', async () => {
   const fresh = { ...staleManifest, productionReferenceAt: '2021-01-01T08:00:00Z' };
