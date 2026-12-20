@@ -10,6 +10,16 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 20. december — overvågning efter offentliggørelse
+
+Ved en frisk prognose kan den eksisterende kontrol lukke højst én urørt automatisk vejrsag. Det kræver en nyere reference under seks timer gammel, en vellykket ordinær kørsel med vejrbearbejdning, offentlig kontrol og slutkvittering samt en ny aflæsning af prognosen, kørslen, hovedgrenen og sagen. En ren genudgivelse ændrer ikke vejrets referencetid. Varslet ved ni timer er uændret. En lukket sag dokumenterer genoprettet drift. Årsagen kan stadig kræve opfølgning.
+
+Den daglige private måling skelner mellem cache, ukomprimeret Pages-størrelse ved seneste bekræftede normale vejrbygning og aktive gemte github-pages-pakker. Kun størrelsen på det offentliggjorte indhold holdes op mod projektets 1.000 MB. Lagerlisten er et øjebliksbillede og kan ikke afgøre afregningen.
+
+## 20. december — visning af dato og klokkeslæt
+
+Valg af dag i en zone skal også vælge samme dato under vandstand. Et efterfølgende valg af vandstandsdato må ikke flytte kortet eller zonens prognose. Ved deling bruges kortets viste time, også mens en ny time indlæses. Tidspunktet for beregning kommer fra prognosens generatedAt. Det angiver ikke alderen på de enkelte vejrkilder.
+
 ## 20. december — kontrol før start
 
 Ved kontrol af hovedgrenen skal den lokale kode, den lokale reference til origin/main og GitHubs aktuelle main alle være den forventede version. Ved udvalgte midlertidige fejl må kun opslaget hos GitHub gentages, højst tre forsøg i alt. Afvis adgangsfejl, uventede svar og en ny version. En tidligere grøn kontrol kan ikke erstatte dette opslag.

@@ -333,6 +333,8 @@ export function bindZoneInfoInteractions(element, zone, mode, history, options =
     if (event.target.closest('[data-show-local-parts]')) options.onShowLocalParts?.();
   };
   element.addEventListener('click',element._ravLocalPartsHandler);
+  let forecastDate = options.forecastDate;
+  let showTideDate;
   const forecastSection = element.querySelector("[data-forecast-section]");
   if (forecastSection) {
     const summaries = JSON.parse(forecastSection.querySelector(".forecast-payload").textContent);
@@ -354,21 +356,27 @@ export function bindZoneInfoInteractions(element, zone, mode, history, options =
     };
     forecastSection.querySelectorAll(".forecast-score-day").forEach((button,index) => button.addEventListener("click",()=>{
       render(index);
+      showTideDate?.(summaries[index].date);
       options.onForecastDayChange?.(summaries[index].date);
     }));
-    render(Math.max(0, summaries.findIndex(day=>day.date===options.forecastDate)));
+    const initialDay = Math.max(0, summaries.findIndex(day=>day.date===options.forecastDate));
+    forecastDate = summaries[initialDay].date;
+    render(initialDay);
   }
   const tideSection = element.querySelector("[data-tide-section]");
   if (tideSection) {
     const days = JSON.parse(tideSection.querySelector(".tide-payload").textContent), table = tideSection.querySelector("[data-tide-table]");
     const render = index => {
       tideSection.querySelectorAll(".tide-day-tab").forEach((button,i)=>{button.classList.toggle("active",i===index);button.setAttribute("aria-selected",String(i===index));});
-      const valid = days[index].hours.filter(h=>hasNumber(h.waterLevelCm));
+      const valid = days[index]?.hours.filter(h=>hasNumber(h.waterLevelCm)) ?? [];
       const levels = valid.map(h=>Number(h.waterLevelCm)); const min=Math.min(...levels), max=Math.max(...levels);
       table.innerHTML = valid.length ? `<div class="tide-extremes"><span>${t('weather.lowest')} <b>${Math.round(min)} cm</b></span><span>${t('weather.highest')} <b>${Math.round(max)} cm</b></span></div><div class="tide-table-wrap"><table class="tide-table"><thead><tr><th>${t('weather.time')}</th><th>${t('weather.waterLevel')}</th></tr></thead><tbody>${valid.map(h=>`<tr class="${Number(h.waterLevelCm)===min?"low":Number(h.waterLevelCm)===max?"high":""}"><td>${hourLabel(h.time)}</td><td>${Math.round(h.waterLevelCm)>0?"+":""}${Math.round(h.waterLevelCm)} cm</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">${t('weather.noWater')}</p>`;
     };
     tideSection.querySelectorAll(".tide-day-tab").forEach((button,index)=>button.addEventListener("click",()=>render(index)));
-    render(0);
+    // Follow the forecast by date. A manual water-level choice stays independent.
+    showTideDate = date => render(days.findIndex(day => day.date === date));
+    if (forecastDate) showTideDate(forecastDate);
+    else render(0);
   }
 }
 

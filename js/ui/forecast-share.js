@@ -16,7 +16,8 @@ export function mountForecastShareControl(panel, {
   const selection = exactForecastShareSelection(input);
   if (!selection || result?.time !== selection.time) return () => {};
   const copy = forecastShareCopy(selection.language);
-  const button = element('button', copy.title, 'primary-button forecast-share-button');
+  const label = {da: 'Del kortets prognose', de: 'Kartenprognose teilen', en: 'Share map forecast'};
+  const button = element('button', label[selection.language] ?? copy.title, 'primary-button forecast-share-button');
   button.type = 'button';
   let dialog = null, disposed = false;
   const dispose = () => {

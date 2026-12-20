@@ -10,6 +10,14 @@ Historikopfyldning, 19. december: Ejer har godkendt genbrug af tidligere autenti
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 20. december — bekræftet genopretning og forbrug
+
+Forslaget bruger den eksisterende alarmkontrol og den daglige private forbrugsmåling med de nuværende rettigheder. Ingen ændring af tidsplan, vejrdata, opbevaring eller udgivelseskrav. Lokale prøver dækker blandt andet ændrede sager, mislykket kontrol, gammel reference, ukendt logkilde, forkert byteinterval og ufuldstændig liste over pakker. Skrivefri afprøvning mod #561 gav 768.366.120 byte. Efter levering kontrolleres næste daglige måling og den normale vejrvagt.
+
+## 20. december — prognosedato og vandstand
+
+Brugerfladen er afprøvet lokalt med forskellige rækkefølger af datoer, manglende vandstand, åbning fra ranglisten og selvstændigt valg i tabellen. Den eksisterende delingsknap er registreret til brugerfladens prøver. Udgivelse og offentlig kontrol skal følge den normale vej.
+
 ## 20. december — opstart af vejrhentningen
 
 Kandidaten anvender den eksisterende læser af GitHubs hovedgren i vejrvagtens første kontrol, ved særskilt kildeprøve, før beslutningen om start, ved valg af time og før beregningen. Kildeprøven får fortsat ingen særskilt nøgle. Kørsel #561 dokumenterer den hidtidige drift. Den ændrede vej skal efterprøves på den faktiske version ved næste planlagte start. En udeladt kildeprøve ved gyldigt genbrug dokumenterer kun genbrugsvejen.

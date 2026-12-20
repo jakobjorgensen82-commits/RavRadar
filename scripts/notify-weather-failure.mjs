@@ -118,22 +118,29 @@ export async function notifyStalePublicForecast({ sourceHead, get, post, readMan
     || typeof get !== 'function' || typeof post !== 'function' || !Number.isFinite(nowMs)) fail('ARGUMENT_REJECTED');
   const base = `/repos/${WEATHER_FAILURE_REPOSITORY}`;
   await requireAlertSource(base, sourceHead, get);
-  async function readReferenceTime() {
-    const manifest = await readManifest();
-    const reference = manifest?.productionReferenceAt;
-    const time = Date.parse(reference);
-    if (manifest?.schemaVersion !== 4 || manifest.complete !== true || manifest.zoneCount !== 210
-      || manifest.coastalPartCount !== 673
-      || typeof manifest.datasetId !== 'string' || !manifest.datasetId
-      || !/^\d{4}-\d\d-\d\dT\d\d:00:00(?:\.000)?Z$/.test(reference ?? '')
-      || !Number.isFinite(time) || time > nowMs
-      || new Date(time).toISOString() !== reference.replace(/(?:\.000)?Z$/, '.000Z')) {
-      fail('PUBLIC_FORECAST_REFERENCE_UNVERIFIED');
-    }
-    return time;
-  }
+  const readReferenceTime = async () => publicReferenceTime(await readManifest(), nowMs);
   const time = await readReferenceTime();
   if (nowMs - time < maximumPublicForecastAgeMs) return { status: 'SKIPPED', reason: 'PUBLIC_FORECAST_FRESH' };
+  const { issue, marker } = staleIssue(time);
+  return createOrVerifyOwnerIssue({ base, sourceHead, issue, marker, get, post,
+    async confirm() { return await readReferenceTime() === time; } });
+}
+
+function publicReferenceTime(manifest, nowMs) {
+  const reference = manifest?.productionReferenceAt;
+  const time = Date.parse(reference);
+  if (manifest?.schemaVersion !== 4 || manifest.complete !== true || manifest.zoneCount !== 210
+    || manifest.coastalPartCount !== 673
+    || typeof manifest.datasetId !== 'string' || !manifest.datasetId
+    || !/^\d{4}-\d\d-\d\dT\d\d:00:00(?:\.000)?Z$/.test(reference ?? '')
+    || !Number.isFinite(time) || time > nowMs
+    || new Date(time).toISOString() !== reference.replace(/(?:\.000)?Z$/, '.000Z')) {
+    fail('PUBLIC_FORECAST_REFERENCE_UNVERIFIED');
+  }
+  return time;
+}
+
+function staleIssue(time) {
   // The actual weather reference stays the same on a code-only deployment.
   const referenceAt = new Date(time).toISOString();
   const marker = `<!-- ravradar-public-forecast-stale:${referenceAt} -->`;
@@ -142,8 +149,107 @@ export async function notifyStalePublicForecast({ sourceHead, get, post, readMan
     body: `Offentlig prognosereference ${referenceAt}.\n\nKontrollér den seneste vejrvagt og den seneste udgivelse.\n\n${publicManifestUrl}\n\n${marker}`,
     assignees: [WEATHER_FAILURE_OWNER],
   };
-  return createOrVerifyOwnerIssue({ base, sourceHead, issue, marker, get, post,
-    async confirm() { return await readReferenceTime() === time; } });
+  return { issue, marker };
+}
+
+// Never touch edited, discussed or human-created tickets. Only a fixed bot
+// template is eligible, and its original contents stay intact on closure.
+function untouchedAlert(row) {
+  return integer(row?.number) && row.state === 'open' && !row.pull_request
+    && row.user?.login === 'github-actions[bot]' && row.user.id === 41898282
+    && row.comments === 0 && row.locked === false && row.labels?.length === 0 && row.milestone == null
+    && typeof row.body === 'string'
+    && row.created_at === row.updated_at && Number.isFinite(Date.parse(row.created_at))
+    && row.assignees?.length === 1 && row.assignees[0].login === WEATHER_FAILURE_OWNER;
+}
+
+function publishedOrdinaryRun(run, view, manifest, reference, nowMs) {
+  // The trusted workflow serializes production. Match a public generation
+  // created inside its actual weather step, not a later code-only publication.
+  const generated = Date.parse(manifest.generatedAt);
+  if (!integer(run?.id) || run.workflow_id !== 361561138 || run.path !== entry
+    || run.status !== 'completed' || run.conclusion !== 'success' || run.run_attempt !== 1
+    || run.event !== 'workflow_dispatch' || run.head_branch !== 'main'
+    || run.actor?.id !== 41898282 || run.triggering_actor?.id !== 41898282
+    || run.repository?.id !== repositoryId || run.head_repository?.id !== repositoryId
+    || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')
+    || Math.floor(Date.parse(run.created_at) / 3600000) * 3600000 !== reference
+    || !(generated >= Date.parse(run.created_at) && generated <= nowMs)
+    || manifest.datasetId !== 'rr-' + new Date(generated).toISOString().replace(/\D/g, '').slice(0,14) + '-210'
+    || !Array.isArray(view?.jobs) || view.total_count !== view.jobs.length || view.jobs.length > 100
+    || new Set(view.jobs.map(job => job.id)).size !== view.jobs.length) return false;
+  const verifiedStep = (jobName, stepName) => {
+    const jobs = view.jobs.filter(job => job.name === jobName);
+    const job = jobs[0];
+    if (jobs.length !== 1 || !integer(job.id) || job.run_id !== run.id || job.run_attempt !== run.run_attempt
+      || job.head_sha !== run.head_sha || job.head_branch !== 'main'
+      || job.status !== 'completed' || job.conclusion !== 'success' || !Array.isArray(job.steps)) return null;
+    const steps = job.steps.filter(step => step.name === stepName);
+    return steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success' ? steps[0] : null;
+  };
+  const weather = verifiedStep('Build and prepare weather production through reusable workflow / build-and-prepare',
+    'Update central weather cache');
+  const published = verifiedStep('Deploy prepared Pages artifact through reusable workflow / Deploy prepared Pages artifact',
+    'Verify deployed exact model, implementation and 210/673 artifact');
+  const final = verifiedStep('Require a verified current-weather deployment',
+    'Summarize and require the complete normal production path');
+  return generated >= Date.parse(weather?.started_at) && generated <= Date.parse(weather?.completed_at)
+    && Date.parse(weather.completed_at) <= Date.parse(published?.started_at)
+    && Date.parse(published.started_at) <= Date.parse(published.completed_at)
+    && Date.parse(published.completed_at) <= Date.parse(final?.started_at)
+    && Date.parse(final.started_at) <= Date.parse(final.completed_at)
+    && Date.parse(final.completed_at) <= nowMs;
+}
+
+export async function resolveRecoveredWeatherAlert({ sourceHead, get, close, readManifest, nowMs = Date.now() }) {
+  if (!/^[a-f0-9]{40}$/.test(sourceHead ?? '') || !Number.isFinite(nowMs)
+    || [get, close, readManifest].some(fn => typeof fn !== 'function')) fail('ARGUMENT_REJECTED');
+  const base = '/repos/' + WEATHER_FAILURE_REPOSITORY;
+  const rows = await get(base + '/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100');
+  if (!Array.isArray(rows) || rows.length > 100) fail('ISSUE_LIST_REJECTED');
+  const candidates = rows.filter(candidate => untouchedAlert(candidate) &&
+    /<!-- ravradar-(weather-failure|public-forecast-stale):/.test(candidate.body));
+  if (!candidates.length) return null;
+  const manifest = await readManifest();
+  const reference = publicReferenceTime(manifest, nowMs);
+  // The native check at :37 can see the previous slot's forecast aged 5 h 37 min.
+  const row = candidates.find(candidate => Date.parse(candidate.created_at) < reference);
+  if (!row || nowMs - reference >= 6 * 3600000) return null;
+  const failure = row.body.match(/<!-- ravradar-weather-failure:([1-9]\d*) -->$/);
+  let expected;
+  if (failure && integer(Number(failure[1]))) {
+    const original = await get(base + '/actions/runs/' + failure[1]);
+    if (original?.id !== Number(failure[1]) || !(Date.parse(original.updated_at) < reference)) return null;
+    expected = weatherFailureIssue(original, { allowScheduledWatchdog: true });
+    if (expected && original.path === scheduledWatchdogPath && !await scheduledDispatchDefinitelySkipped(base, original, get)) return null;
+  } else {
+    const stale = row.body.match(/<!-- ravradar-public-forecast-stale:([^ ]+) -->$/);
+    const old = Date.parse(stale?.[1]);
+    if (!(old < reference)) return null;
+    expected = staleIssue(old).issue;
+  }
+  if (!expected || expected.title !== row.title || expected.body !== row.body) return null;
+  const route = base + '/actions/workflows/run-current-weather-once.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=1';
+  const latest = async () => (await get(route))?.workflow_runs?.[0];
+  const run = await latest();
+  if (!integer(run?.id) || run.conclusion !== 'success') return null;
+  const jobs = await get(base + '/actions/runs/' + run.id + '/attempts/1/jobs?per_page=100');
+  if (!publishedOrdinaryRun(run, jobs, manifest, reference, nowMs)) return null;
+  const path = base + '/issues/' + row.number;
+  const confirmed = await readManifest();
+  const rechecked = await latest();
+  if (confirmed.datasetId !== manifest.datasetId || confirmed.generatedAt !== manifest.generatedAt
+    || publicReferenceTime(confirmed, nowMs) !== reference || rechecked?.id !== run.id
+    || !publishedOrdinaryRun(rechecked, jobs, confirmed, reference, nowMs)) return null;
+  await requireAlertSource(base, sourceHead, get);
+  const current = await get(path);
+  if (!untouchedAlert(current) || current.number !== row.number || current.created_at !== row.created_at
+    || current.title !== row.title || current.body !== row.body) return null;
+  await close(path);
+  const saved = await get(path);
+  if (saved?.number !== row.number || saved.state !== 'closed' || saved.state_reason !== 'completed'
+    || saved.title !== row.title || saved.body !== row.body) fail('ALERT_CLOSE_UNCONFIRMED');
+  return { status: 'RECOVERED', issueNumber: row.number, verifiedRunId: run.id };
 }
 
 async function createOrVerifyOwnerIssue({ base, sourceHead, issue, marker, get, post, confirm }) {
@@ -178,9 +284,9 @@ async function createOrVerifyOwnerIssue({ base, sourceHead, issue, marker, get, 
   fail('ISSUE_LIST_BOUND_NO_CREATE');
 }
 
-async function githubApi(route, body) {
+async function githubApi(route, body, method = body === undefined ? 'GET' : 'POST') {
   const response = await fetch(`https://api.github.com${route}`, {
-    method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+    method, redirect: 'error', signal: AbortSignal.timeout(15_000),
     headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -215,7 +321,23 @@ async function main() {
       try { return JSON.parse(await fetchBoundedPublicManifest(publicManifestUrl, { retryTransientStatus: true })); }
       catch { fail('PUBLIC_FORECAST_REFERENCE_UNVERIFIED'); }
     };
-    console.log(JSON.stringify(await notifyStalePublicForecast({ sourceHead, get, post, readManifest })));
+    const freshness = await notifyStalePublicForecast({ sourceHead, get, post, readManifest });
+    console.log(JSON.stringify(freshness));
+    if (freshness.reason === 'PUBLIC_FORECAST_FRESH') {
+      try {
+        const recovered = await resolveRecoveredWeatherAlert({ sourceHead, get, readManifest,
+          close: route => githubApi(route, { state: 'closed', state_reason: 'completed' }, 'PATCH') });
+        if (recovered) {
+          console.log(JSON.stringify(recovered));
+          const link = 'https://github.com/' + WEATHER_FAILURE_REPOSITORY + '/actions/runs/' + recovered.verifiedRunId;
+          if (process.env.GITHUB_STEP_SUMMARY) await fs.appendFile(process.env.GITHUB_STEP_SUMMARY,
+            'Driften er genoprettet. Alarm #' + recovered.issueNumber + ' er lukket efter [kontrol af den nye prognose](' + link + ').\n');
+        }
+      } catch {
+        // An optional close must never hide an actual alert or retry an uncertain write.
+        console.log(JSON.stringify({status:'RECOVERY_UNCONFIRMED'}));
+      }
+    }
     return;
   }
   if (!automated && eventName !== 'workflow_dispatch') fail('EVENT_REJECTED');

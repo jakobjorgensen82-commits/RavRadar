@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { buildSupabaseAdminHeaders } from './lib/supabase-admin-rest.mjs';
 
 const REPO = 'jakobjorgensen82-commits/RavRadar';
+const REPO_ID = 1306858343;
+const ACTIONS = 'https://github.com/' + REPO + '/actions';
+const WEATHER = 'run-current-weather-once.yml';
 const PROJECT = 'afqhhdrkjfjtpadntdzo';
 const PROJECT_ORIGIN = `https://${PROJECT}.supabase.co`;
 const KEY = 'operations-usage-status';
@@ -12,6 +15,7 @@ const CF = 'https://dash.cloudflare.com/';
 const SUPABASE = 'https://supabase.com/dashboard';
 const RESEND = 'https://resend.com/settings/billing';
 const GB = 1_000_000_000;
+const MB = 1_000_000;
 const numeric = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const rounded = value => Math.round(value * 1000) / 1000;
 const item = (id, label, value, limit, unit, status, detail, url) => ({
@@ -59,6 +63,150 @@ async function githubUsage(fetchImpl, env) {
     if (response.full_name !== REPO || !numeric(response.active_caches_size_in_bytes)) throw new Error('USAGE_CACHE_INVALID');
     return item('github-cache', 'GitHub – cachelager', rounded(response.active_caches_size_in_bytes / GB), 10, 'GB', 'measured', 'Aktivt cachelager i RavRadar. Måleren kan være lidt forsinket.', GITHUB);
   } catch { return unavailable('github-cache', 'GitHub – cachelager', 10, 'GB', GITHUB); }
+}
+
+const positive = value => Number.isSafeInteger(value) && value > 0;
+function requireEvidence(condition) {
+  if (!condition) throw new Error('USAGE_EVIDENCE_UNAVAILABLE');
+}
+
+// Each meter has one shared deadline for all requests, including the body.
+// Only the job log may redirect, once. Never send GitHub headers to storage.
+function actionsReader(fetchImpl, token) {
+  requireEvidence(token);
+  const signal = AbortSignal.timeout(20_000);
+  const options = { method: 'GET', signal, cache: 'no-store', credentials: 'omit', redirect: 'error' };
+  return async route => {
+    const log = route.endsWith('/logs');
+    let url = 'https://api.github.com/repos/' + REPO + '/actions/' + route;
+    let response = await fetchImpl(url, { ...options, redirect: log ? 'manual' : 'error',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10' } });
+    const limit = log ? 1024 * 1024 : 2_000_000;
+    let slice;
+    try {
+      if (log && response.status === 302) {
+        requireEvidence(response.url === url && response.redirected === false);
+        const target = new URL(response.headers.get('location'));
+        requireEvidence(target.protocol === 'https:' && !target.port && !target.username && !target.password
+          && !target.hash && target.pathname !== '/' && target.searchParams.get('sig')
+          && /^productionresultssa\d+\.blob\.core\.windows\.net$/.test(target.hostname));
+        await response.body?.cancel();
+        url = target.href;
+        // The build log can be much larger than the footprint near its end.
+        // Read a bounded tail, with no API credentials on either storage call.
+        response = await fetchImpl(url, { ...options, method: 'HEAD' });
+        const total = Number(response.headers.get('content-length'));
+        requireEvidence(response.url === url && !response.redirected && response.status === 200 && positive(total));
+        const start = Math.max(0, total - limit);
+        const range = start + '-' + (total - 1);
+        slice = { start, length: total - start };
+        response = await fetchImpl(url, { ...options, headers: { Range: 'bytes=' + range } });
+        requireEvidence(response.headers.get('content-range') === 'bytes ' + range + '/' + total);
+      }
+      const declared = Number(response.headers.get('content-length'));
+      requireEvidence(response.url === url && response.redirected === false && response.status === (slice ? 206 : 200)
+        && response.body && Number.isSafeInteger(declared) && declared >= 0 && declared <= limit);
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of response.body) {
+        bytes += chunk.byteLength;
+        requireEvidence(bytes <= limit);
+        chunks.push(chunk);
+      }
+      requireEvidence(!slice || bytes === slice.length);
+      const buffer = Buffer.concat(chunks, bytes);
+      // Discard the first partial line, which may start inside a UTF-8 character.
+      const offset = slice?.start ? buffer.indexOf(10) + 1 : 0;
+      requireEvidence(!slice?.start || offset > 0);
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(offset));
+      return log ? text : JSON.parse(text);
+    } finally { await response.body?.cancel().catch(() => {}); }
+  };
+}
+
+function oneNamed(entries, name) {
+  const matches = entries.filter(entry => entry.name === name);
+  requireEvidence(matches.length === 1);
+  return matches[0];
+}
+const passed = entry => entry.status === 'completed' && entry.conclusion === 'success';
+
+async function pagesUsage(fetchImpl, env, now) {
+  const id = 'github-pages', label = 'GitHub Pages – ukomprimeret vejrpakke';
+  try {
+    const read = actionsReader(fetchImpl, env.GITHUB_TOKEN);
+    const list = await read('workflows/' + WEATHER + '/runs?branch=main&event=workflow_dispatch&status=success&per_page=5');
+    const runs = list.workflow_runs;
+    requireEvidence(Array.isArray(runs) && positive(list.total_count) && runs.length === Math.min(5, list.total_count)
+      && new Set(runs.map(run => run.id)).size === runs.length && new Set(runs.map(run => run.run_number)).size === runs.length);
+    requireEvidence(runs.every(run => positive(run.id) && positive(run.run_number) && positive(run.run_attempt) && passed(run)
+      && run.path === '.github/workflows/' + WEATHER && run.event === 'workflow_dispatch' && run.head_branch === 'main'
+      && run.repository?.id === REPO_ID && run.head_repository?.id === REPO_ID && /^[a-f0-9]{40}$/.test(run.head_sha)));
+    for (const run of runs.sort((a,b) => b.run_number - a.run_number)) {
+      if (run.run_attempt !== 1 || run.actor?.login !== 'github-actions[bot]') continue;
+      const { jobs, total_count } = await read('runs/' + run.id + '/attempts/1/jobs?per_page=100');
+      requireEvidence(Array.isArray(jobs) && jobs.length === total_count && jobs.length <= 100
+        && new Set(jobs.map(job => job.id)).size === jobs.length
+        && jobs.every(job => positive(job.id) && job.run_id === run.id && job.run_attempt === 1 && job.head_sha === run.head_sha));
+      const terminal = oneNamed(jobs, 'Require a verified current-weather deployment');
+      if (terminal.conclusion === 'skipped') continue;
+      const target = oneNamed(jobs, 'Lock one normal run to exact current main and UTC hour');
+      const build = oneNamed(jobs, 'Build and prepare weather production through reusable workflow / build-and-prepare');
+      const ordinary = oneNamed(target.steps, 'Identify the default scheduled weather caller');
+      const weather = oneNamed(build.steps, 'Update central weather cache');
+      if (ordinary.conclusion === 'skipped' || weather.conclusion === 'skipped') continue;
+      const audit = oneNamed(build.steps, 'Audit the complete Pages artifact for private runtime material');
+      const verified = oneNamed(terminal.steps, 'Summarize and require the complete normal production path');
+      requireEvidence([target, ordinary, build, weather, audit, terminal, verified].every(passed)
+        && Date.parse(run.created_at) <= Date.parse(ordinary.completed_at)
+        && Date.parse(ordinary.completed_at) <= Date.parse(weather.completed_at)
+        && Date.parse(weather.completed_at) <= Date.parse(audit.started_at)
+        && Date.parse(audit.started_at) <= Date.parse(audit.completed_at)
+        && Date.parse(audit.completed_at) <= Date.parse(verified.completed_at)
+        && Date.parse(verified.completed_at) <= now.getTime());
+
+      // Do not fall back to an older log if the latest qualifying build lacks a reliable reading.
+      const log = await read('jobs/' + build.id + '/logs');
+      const marker = 'Pages artifact footprint:';
+      const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{1,9}Z) Pages artifact footprint: uncompressed_regular_file_bytes=([1-9]\d{0,9}); regular_files=[1-9]\d{0,8}\.\r?$/m.exec(log);
+      requireEvidence(match && log.indexOf(marker) === log.lastIndexOf(marker)
+        && Date.parse(match[1]) >= Date.parse(audit.started_at) && Date.parse(match[1]) < Date.parse(audit.completed_at) + 1000);
+      const bytes = Number(match[2]);
+      requireEvidence(bytes <= GB);
+      const time = new Date(audit.completed_at).toLocaleString('da-DK', {
+        timeZone:'Europe/Copenhagen', dateStyle:'short', timeStyle:'short',
+      });
+      const warning = bytes >= 850 * MB ? 'Advarsel! Pakken fylder mindst 850 MB. ' : '';
+      const remaining = ((GB - bytes) / MB).toLocaleString('da-DK', { maximumFractionDigits: 2 });
+      return item(id, label, bytes / MB, GB / MB, 'MB', 'measured',
+        warning + remaining + ' MB tilbage til 1 GB ved vejrkørsel #' + run.run_number
+          + ' (' + time + ' dansk tid). Den offentlige pakke kan have ændret sig siden.',
+        ACTIONS + '/runs/' + run.id + '/job/' + build.id);
+    }
+  } catch { /* Never retain log contents, signed URLs or transport errors. */ }
+  return unavailable(id, label, GB / MB, 'MB', ACTIONS + '/workflows/' + WEATHER,
+    'Størrelsen kunne ikke bekræftes i de seneste fem vellykkede vejrkørsler.');
+}
+
+async function pagesArtifactUsage(fetchImpl, env, now) {
+  const id = 'github-pages-artifacts', label = 'GitHub Actions – gemte Pages-pakker';
+  try {
+    const read = actionsReader(fetchImpl, env.GITHUB_TOKEN);
+    const { artifacts, total_count } = await read('artifacts?name=github-pages&per_page=100');
+    requireEvidence(Array.isArray(artifacts) && artifacts.length === total_count && artifacts.length <= 100
+      && new Set(artifacts.map(row => row.id)).size === artifacts.length);
+    let bytes = 0, count = 0;
+    for (const row of artifacts) {
+      requireEvidence(positive(row.id) && row.name === 'github-pages' && row.workflow_run?.repository_id === REPO_ID);
+      if (row.expired === true) continue;
+      requireEvidence(row.expired === false && Date.parse(row.expires_at) > now.getTime() && positive(row.size_in_bytes));
+      bytes += row.size_in_bytes;
+      count++;
+    }
+    requireEvidence(Number.isSafeInteger(bytes));
+    return item(id, label, bytes / MB, null, 'MB', 'measured',
+      'Antal gemte udgivelsespakker: ' + count + '. De ligger adskilt fra vejrcachen. Se eventuelle udgifter i GitHubs kontooversigt.', ACTIONS);
+  } catch { return unavailable(id, label, null, 'MB', ACTIONS, 'En komplet liste over aktive Pages-pakker kunne ikke bekræftes.'); }
 }
 
 async function cloudflareUsage(fetchImpl, env, now) {
@@ -215,8 +363,11 @@ async function supabaseUsage(fetchImpl, env, now) {
 }
 
 export async function collectOperationsUsageStatus({ fetchImpl = globalThis.fetch, env = process.env, now = new Date() } = {}) {
-  const [github, cloudflare, supabase] = await Promise.all([githubUsage(fetchImpl,env),cloudflareUsage(fetchImpl,env,now),supabaseUsage(fetchImpl,env,now)]);
-  return { schemaVersion: 1, measuredAt: now.toISOString(), items: [github,...cloudflare,...supabase,
+  const [github, pages, artifacts, cloudflare, supabase] = await Promise.all([
+    githubUsage(fetchImpl,env), pagesUsage(fetchImpl,env,now), pagesArtifactUsage(fetchImpl,env,now),
+    cloudflareUsage(fetchImpl,env,now), supabaseUsage(fetchImpl,env,now),
+  ]);
+  return { schemaVersion: 1, measuredAt: now.toISOString(), items: [github,pages,artifacts,...cloudflare,...supabase,
     unavailable('cf-observability','Cloudflare – Observability',0.5,'GB/døgn',CF,'Free omfatter 0,5 GB pr. døgn; dette forbrug skal aflæses hos Cloudflare.'),
     unavailable('resend','Resend – udsendte mails',3000,'mails/måned',RESEND,'Resend har ingen eksisterende skrivefri nøgle til denne måling. Free omfatter også højst 100 mails pr. døgn; se Resends overblik.'),
     unavailable('github-billing','GitHub – øvrigt abonnement og lager',null,'', 'https://github.com/settings/billing','Se GitHubs kontooverblik for andre kvoter og afregning.'),
@@ -233,7 +384,9 @@ export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, 
   if (prior?.schemaVersion === 1 && Number.isFinite(Date.parse(prior.measuredAt))
     && new Date(Date.parse(prior.measuredAt)).toISOString() === prior.measuredAt
     && prior.measuredAt.slice(0,10) === now.toISOString().slice(0,10)
-    && Array.isArray(prior.items) && prior.items.length === 22
+    // A valid daily snapshot from before the two optional Pages meters is still current.
+    && Array.isArray(prior.items) && [22,24].includes(prior.items.length)
+    && ['github-pages','github-pages-artifacts'].every(id => prior.items.some(row => row?.id === id) === (prior.items.length === 24))
     && new Set(prior.items.map(row => row?.id)).size === prior.items.length
     && prior.items.every(row => typeof row?.id === 'string' && ['measured','estimate','unavailable'].includes(row.status))
     && !(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.SUPABASE_BILLING_READ_TOKEN
