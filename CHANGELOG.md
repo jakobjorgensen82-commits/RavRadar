@@ -1,3 +1,7 @@
+## 20. december — overblik over udgivelser og gamle alarmer
+
+I administrationen viser **Drift og forbrug** nu, hvor meget den seneste kontrollerede vejrpakke fylder, og hvor meget plads de gemte udgivelsespakker optager hos GitHub. Ved manglende oplysninger står der ”Ukendt”. Ved en senere vellykket offentlig vejrprognose kan den automatiske kontrol lukke en tidligere, urørt vejrfejl på GitHub. Sager med kommentarer eller ejerens ændringer forbliver åbne.
+
 ## 20. december — datoer på kortet og i zonens prognose
 
 Når du vælger en dag i zonens femdagesprognose, vises vandstanden for samme dato. Du kan stadig bladre i vandstanden for sig. Delingsknappen hedder nu ”Del kortets prognose”. Nederst på siden kan du se, hvilken time kortet viser, og hvornår prognosen blev lavet, når tidspunktet er tilgængeligt.

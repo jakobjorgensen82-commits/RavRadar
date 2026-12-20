@@ -1,3 +1,9 @@
+## 20. december — forældede alarmer og plads på Pages
+
+Den gamle alarm #1400 stod åben efter genopretning. Den blev lukket manuelt. En skrivefri gentagelse med en lokal kopi af sagen genkendte #561 som en senere offentlig generation. Første reelle automatiske lukning kan kun ses ved en fremtidig berettiget sag. En ubekræftet lukning udløser ingen gentagen skrivning i samme kontrol.
+
+Den nye pladsvisning er målt mod #561. En fuld lokal loghentning nåede tidsgrænsen. Læsning af slutningen af loggen gav den korrekte størrelse. Ved ukendt logformat, manglende måling eller ufuldstændig pakkeliste vises den berørte måling som ukendt. De øvrige målinger og driften fortsætter.
+
 ## 20. december — dato i zonen og kortets valgte time
 
 Ved valg af onsdag under Grenen og Skagen øst blev vandstandstabellen stående på søndag. Samtidig kunne teksten nederst på siden blive stående på den oprindelige time efter et skift på kortet. Kandidaten forbinder dagene i zonen og bruger den faktisk viste korttime i sidens fod. Deling følger fortsat kortets valgte time. Kontrollér begge valg efter udgivelse.
