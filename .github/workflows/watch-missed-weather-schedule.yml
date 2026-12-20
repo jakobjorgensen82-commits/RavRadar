@@ -92,12 +92,15 @@ jobs:
       - name: Require exact current main before source admission
         if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
+          test "$live_main" = "$GITHUB_SHA"
 
       - name: Qualify existing exact-main source before any weather dispatch
         id: source-proof
@@ -164,15 +167,22 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Reconfirm exact main before isolated source validation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
+          test "$live_main" = "$GITHUB_SHA"
       - name: Run actual exact-main source gate without production
         id: source-gate
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
-          test "$GITHUB_REF" = refs/heads/main
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
           git diff --exit-code HEAD
           npm run validate:source
           git diff --exit-code HEAD
@@ -211,12 +221,15 @@ jobs:
           node-version: 22
       - name: Reconfirm exact main after any completed source job
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
+          test "$live_main" = "$GITHUB_SHA"
       - name: Reconfirm a reused proof without consuming our own source run
         if: needs.inspect.outputs.renew_source == 'false'
         id: reused-source
