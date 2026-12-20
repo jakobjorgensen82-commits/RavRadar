@@ -1,3 +1,9 @@
+## 20. december — forbindelsen til GitHub før vejrstart
+
+Ved #550 forsvandt forbindelsen efter lagring. #1401 rettede de sene læsninger. Ved gennemgangen fandt vi samme sårbarhed i fem tidlige opslag. Det er en forebyggende ændring. Der er ikke konstateret et nyt udfald i #561.
+
+En reserve efter 20 minutter starter ikke en ny vejrhentning, hvis der allerede blev startet én i samme tidsrum. Kandidaten erstatter derfor fem enkeltstående git fetch til kontrol af main med et afgrænset opslag direkte hos GitHub. Første hentning af koden, egentlige behov for Git-objekter, reservekald og alle skrivehandlinger er uændrede.
+
 ## 19. december — drift og læsenøgler
 
 Den manuelle vejrstart fra administrationen skal bruge vejrvagten med owner_start_now. Direkte frisk start af producenten savner den normale RAW-rotation. Den eksisterende vejrvagt er allerede i drift; link og vejledning er rettet i kandidaten. Ved monitor #229 (50504994605) gav den forlængede D1-læsenøgle grøn lagerkontrol og SUPABASE_ACCOUNT_HOOK_READ_TOKEN gav HOOK_ENABLED_EXPECTED. Den særskilte Supabase-forbrugsnøgle blev registreret anvendt, men det eksperimentelle abonnementskald gav HTTP 403, selv om nøglen har den dokumenterede billing_read-tilladelse og adgang til RavRadar-organisationen. Leverandørens dashboard viser Free. Årsagen til afslaget undersøges, og forbrug kan fortsat ses i det linkede dashboard. Cloudflare og GitHub måles normalt; vejrhentning og kontokontrol er uafhængige af forbrugsopslaget.

@@ -538,11 +538,23 @@ test('current support-only scope rejects other workflow authority changes', asyn
   }
 });
 
-test('late weather and Pages writes use the bounded live main reader and require the expected head', async () => {
+test('weather startup and protected writes use the bounded live main reader and require the expected head', async () => {
+  const cadence = await rawWorkflow('../.github/workflows/watch-missed-weather-schedule.yml');
+  const once = await rawWorkflow('../.github/workflows/run-current-weather-once.yml');
   const build = await rawWorkflow('../.github/workflows/reusable-weather-build.yml');
   const pages = await rawWorkflow('../.github/workflows/reusable-pages-deploy.yml');
   const repair = await rawWorkflow('../.github/workflows/deploy-code-only-repair.yml');
-  for (const [source, names] of [[build, [
+  const sourceGate = step(cadence, 'Run actual exact-main source gate without production');
+  assert.match(sourceGate, /npm run validate:source/);
+  assert.doesNotMatch(sourceGate, /GH_TOKEN|GITHUB_TOKEN|github\.token/);
+  assert.ok(cadence.indexOf('Reconfirm exact main before isolated source validation') < cadence.indexOf(sourceGate));
+  const firstCheck = 'Require checked-out HEAD to equal current origin/main';
+  for (const [source, names] of [[cadence, [
+    'Require exact current main before source admission',
+    'Reconfirm exact main before isolated source validation',
+    'Reconfirm exact main after any completed source job',
+  ]], [once, [firstCheck]], [build, [
+    firstCheck,
     'Select current-family paired checkpoint restoration before any S restore',
     'Reconcile only authenticated CURRENT B to its exact protected S before providers',
     'Reconfirm exact main before shared DMI GRIB cache',
