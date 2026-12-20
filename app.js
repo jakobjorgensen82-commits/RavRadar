@@ -5,12 +5,12 @@ import { loadConditions, loadConditionDetails, mergeConditionDetails, loadZones,
 import { createMapForecastController, exactMapZoneScore, mapCoastalPartsForDisplay } from './js/services/map-forecast-view.js?v=4.0.606';
 import { bindMapTimeline, mapTimelineDate } from './js/ui/map-timeline.js?v=4.0.606&ui=timeline-days-20261018';
 import { readForecastShare } from './js/services/forecast-share-contract.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102';
-import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102';
+import { mountForecastShareControl, openForecastShareSelection } from './js/ui/forecast-share.js?v=4.0.606&ui=forecast-share-20261024&share=custom-domain-20261102&linked-days=20261220';
 import { submitTripEvidenceObservation, syncPendingObservations } from "./js/services/observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
 import { authIdentityEpoch, consumeAuthCallback, currentSession, onAuthChange } from "./js/services/auth-service.js?v=4.0.606&auth-tabs=20261129";
 import { createMap, installFlowArrows, refreshZoneStyles, renderZones } from "./js/map/map-view.js?v=4.0.606&arrow-boundary=20261215-coast";
 import { projectPublicCoastlines } from "./js/map/public-coast-projection.js?v=4.0.606";
-import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.606&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128&top20-zone-day=20261201";
+import { bindZoneInfoInteractions, showZoneInfo, showZoneMapPreview } from "./js/ui/info-panel.js?v=4.0.606&ui=zone-panels-20261027&map=plain-map-v3-20261104&water-level-card=20261128&top20-zone-day=20261201&linked-days=20261220";
 import { openAccountDialog } from "./js/ui/account-panel.js?v=4.0.606&ui=account-20261006&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&trip-statistics-confirmation=20261201&own-trip-export=20261203&account-auth-submit=20261203&account-privacy=20261218";
 import { openDeveloperDialog } from "./js/ui/developer-panel.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203";
 import { askRavRadar, quickQuestions, ravQuestionNeedsConditionDetails, classifyRavQuestion, assistantTopicForQuestion, assistantLocalFollowupAnswer, assistantPublicFollowupQuestion } from "./js/services/rav-assistant.js?v=4.0.606&locale=topic-tab-raman-20261127";
@@ -52,6 +52,7 @@ const state = { mode:"waders", selectedZone:null, selectedZoneForecastDate:null,
 const RUNTIME_SNAPSHOT_TEXT = Object.freeze({
   da:Object.freeze({
     ageUnknown:'Prognose for {time}.',
+    mapForecast:'Kortet viser {time}. Prognosen blev lavet {created}.',
     ranking:'Viser senest verificerede scorer fra {time}. Det er ikke den aktuelle time.',
     forecast:'Viser kun fremtidige prognoser fra den senest verificerede pakke.',
     data:'Midlertidig begrænset visning: Vi viser senest kontrollerede score og vejr fra {time}. Detaljer for de enkelte kyststrækninger vises igen efter næste vejr-opdatering.',
@@ -59,6 +60,7 @@ const RUNTIME_SNAPSHOT_TEXT = Object.freeze({
   }),
   de:Object.freeze({
     ageUnknown:'Prognose für {time}.',
+    mapForecast:'Kartenzeit: {time}. Vorhersage erstellt am {created}.',
     ranking:'Zuletzt verifizierte RavScores von {time}. Dies ist nicht die aktuelle Stunde.',
     forecast:'Es werden nur zukünftige Prognosen aus dem zuletzt verifizierten Paket angezeigt.',
     data:'Vorübergehend eingeschränkte Ansicht: Wir zeigen den zuletzt geprüften Score und das Wetter von {time}. Details zu einzelnen Küstenabschnitten erscheinen nach der nächsten Wetteraktualisierung wieder.',
@@ -66,6 +68,7 @@ const RUNTIME_SNAPSHOT_TEXT = Object.freeze({
   }),
   en:Object.freeze({
     ageUnknown:'Forecast for {time}.',
+    mapForecast:'Map forecast for {time}. Forecast generated on {created}.',
     ranking:'Showing the latest verified RavScores from {time}. This is not the current hour.',
     forecast:'Only future forecasts from the latest verified package are shown.',
     data:'Temporarily limited view: We are showing the latest checked score and weather from {time}. Details for individual stretches of coast will return after the next weather update.',
@@ -120,6 +123,7 @@ function handleMapForecastCommit(frame){
   mapScores.clear();
   if(!coreViewReady)return;
   refreshMapDisplay();
+  updatePublicDataStatus(state.conditions);
   if(frame&&state.selectedZone)void ensureConditionDetails().catch(error=>console.warn('Zonens prognose kunne ikke hentes',error));
 }
 function mapFrame(){const frame=mapForecast.committed;return frame?.isNow===false?frame:null;}
@@ -557,6 +561,8 @@ function nextConditionRuntimeGateAt(conditions){
 function updatePublicDataStatus(conditions){
   if(activeLandingView)conditions={available:true,publicRuntimeAvailability:activeLandingView.availability};
   const availability=conditions?.publicRuntimeAvailability;
+  const mapTime=mapForecast.committed?.time || availability?.selectedReferenceAt;
+  const created=activeManifest?.generatedAt;
   if(conditions?.available&&conditions?.emergencyDetailsDeferred){
     const snapshotReference=conditions.productionReferenceAt||conditions.generatedAt;
     dataStatus.textContent=runtimeSnapshotText('data',{
@@ -567,8 +573,6 @@ function updatePublicDataStatus(conditions){
       unknown:availability?.weatherSourceAge?.unknownComparableAgeCount??0,
       total:availability?.weatherSourceAge?.totalCount??0,
     });
-  }else if(conditions?.available&&availability?.weatherSourceAge?.unknownComparableAgeCount>0){
-    dataStatus.textContent=runtimeSnapshotText('ageUnknown',{time:formatDateTime(availability.selectedReferenceAt)});
   }else if(conditions?.available&&availability?.mode==='EMERGENCY_LAST_COMPLETE'){
     dataStatus.textContent=t('data.emergency',{
       time:formatDateTime(availability.selectedReferenceAt),
@@ -578,6 +582,10 @@ function updatePublicDataStatus(conditions){
       unknown:availability.weatherSourceAge.unknownComparableAgeCount,
       total:availability.weatherSourceAge.totalCount,
     });
+  }else if(conditions?.available&&mapTime&&Number.isFinite(Date.parse(created))){
+    dataStatus.textContent=runtimeSnapshotText('mapForecast',{time:formatDateTime(mapTime),created:formatDateTime(created)});
+  }else if(conditions?.available&&availability?.weatherSourceAge?.unknownComparableAgeCount>0){
+    dataStatus.textContent=runtimeSnapshotText('ageUnknown',{time:formatDateTime(mapTime)});
   }else if(conditions?.available&&availability?.ageReferenceAt){
     dataStatus.textContent=t('data.updated',{time:formatDateTime(availability.ageReferenceAt)});
   }else{

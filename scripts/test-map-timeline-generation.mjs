@@ -81,10 +81,25 @@ try{
 const callbackSource=fragment(app,'function handleMapForecastCommit(frame)','function mapFrame()');
 let detailReads=0,callbackPaints=0;
 const commitContext={mapScores:new Map(),coreViewReady:true,state:{selectedZone:{id:'Z'}},
+  mapForecast:{committed:{time:'2026-12-20T15:00:00Z'}},activeLandingView:null,
+  activeManifest:{generatedAt:'2026-12-20T14:02:34Z'},dataStatus:{},formatDateTime:t=>t,
+  t:key=>key,getLanguage:()=> 'da',
   refreshMapDisplay(){callbackPaints++;},ensureConditionDetails:async()=>{detailReads++;},console};
-vm.createContext(commitContext);vm.runInContext(callbackSource,commitContext);
+vm.createContext(commitContext);
+vm.runInContext(fragment(app,'const RUNTIME_SNAPSHOT_TEXT','const hasNumber')+
+  fragment(app,'function updatePublicDataStatus(conditions)','function scheduleConditionRuntimeGate()')+callbackSource,commitContext);
+commitContext.state.conditions={available:true,publicRuntimeAvailability:{
+  selectedReferenceAt:'2026-12-20T14:00:00Z',weatherSourceAge:{unknownComparableAgeCount:5}}};
 commitContext.handleMapForecastCommit({isNow:false});assert.equal(detailReads,1);
+assert.match(commitContext.dataStatus.textContent,/15:00:00Z.+14:02:34Z/);
+commitContext.mapForecast.committed=null;
 commitContext.handleMapForecastCommit(null);assert.equal(detailReads,1);
+assert.match(commitContext.dataStatus.textContent,/14:00:00Z.+14:02:34Z/);
+commitContext.activeManifest=null;
+commitContext.updatePublicDataStatus(commitContext.state.conditions);
+assert.equal(commitContext.dataStatus.textContent,'Prognose for 2026-12-20T14:00:00Z.');
+commitContext.updatePublicDataStatus({available:false});
+assert.equal(commitContext.dataStatus.textContent,'data.failed');
 commitContext.handleMapForecastCommit({isNow:true});await Promise.resolve();assert.equal(detailReads,2);
 commitContext.state.selectedZone=null;commitContext.handleMapForecastCommit({isNow:true});assert.equal(detailReads,2);
 commitContext.coreViewReady=false;const priorPaints=callbackPaints;commitContext.handleMapForecastCommit({isNow:true});assert.equal(callbackPaints,priorPaints);

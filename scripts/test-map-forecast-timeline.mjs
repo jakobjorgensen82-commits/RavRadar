@@ -409,7 +409,7 @@ try{
   }
   const shareQuery='?v='+version+'&ui=forecast-share-20261024&share=custom-domain-20261102';
   for(const[file,needles]of[
-    ['../app.js',['./js/ui/forecast-share.js'+shareQuery,'./js/services/forecast-share-contract.js'+shareQuery]],
+    ['../app.js',['./js/ui/forecast-share.js'+shareQuery+'&linked-days=20261220','./js/services/forecast-share-contract.js'+shareQuery]],
     ['../js/ui/forecast-share.js',['../services/forecast-share-contract.js'+shareQuery]],
   ]){
     const source=await fs.readFile(new URL(file,import.meta.url),'utf8');
@@ -1002,7 +1002,7 @@ try{
       URL,forecastShareUserIntent:0,forecastShareControlCleanup:()=>{},mapForecastTimeline:service.mapForecastTimeline,
       mountForecastShareControl:(host,options)=>{shareCalls.push(options);return mountForecastShareControl(host,options);},
       activeManifest:manifest,runtimeGeneration:1,pendingZoneDetails:new Map(),conditionDetailsPromise:null,conditionDetailsReady:false,
-      performance:{mark(){}},mapScores:new Map(),resetAssistantTopic(){},
+      performance:{mark(){}},mapScores:new Map(),resetAssistantTopic(){},updatePublicDataStatus(){},
       document:{baseURI:'https://ravradar.invalid/',querySelector:()=>null,createElement:()=>({}),body:{classList:{add(){},remove(){}}}},
       map:{setView(){},getZoom:()=>7,invalidateSize(){}},requestAnimationFrame:callback=>callback(),
       refreshZoneStyles(){},showSelectedZoneParts(){},yieldToBrowser:async()=>{},

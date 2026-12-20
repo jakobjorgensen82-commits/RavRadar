@@ -12,6 +12,37 @@ const result={available:true,score:72,level:'fair',time,
 const zone={id:'synthetic-only',name:'Syntetisk område',region:'Lokal prøve'};
 const weather={time,windSpeedMps:6,windDirectionDeg:90,waterLevelCm:47,waterLevelTrendCm3h:-16};
 const forecast={hourly:[weather]};
+test('water follows the forecast date, including initial Top 20 selection, but may be changed independently', () => {
+  const dates = ['2026-10-18','2026-10-19','2026-10-20'];
+  const days = dates.map((date,i)=>({date,best:{hour:weather,result,recommended:true},
+    hours:[{...weather,waterLevelCm:i===2?null:47+i}]}));
+  function section(payload){
+    const buttons = payload.map(()=>({
+      classList:{toggle(){}}, setAttribute(key,value){this[key]=value;},
+      addEventListener(type,fn){this[type]=fn;},
+    }));
+    const body = {};
+    return {buttons,body,querySelectorAll:()=>buttons,
+      querySelector:s=>s.endsWith('-payload')?{textContent:JSON.stringify(payload)}:body};
+  }
+  const forecast = section(days), water = section([days[1],days[0],days[2]]);
+  const selected = panel=>panel.buttons.findIndex(b=>b['aria-selected']==='true');
+  const changes = [];
+  bindZoneInfoInteractions({addEventListener(){}, querySelector:s=>s==='[data-forecast-section]'?forecast:water},
+    zone,'beach',{}, {forecastDate:dates[1],onForecastDayChange:day=>changes.push(day)});
+  assert.equal(selected(water),0);
+  assert.match(water.body.innerHTML,/48 cm/);
+  water.buttons[1].click();
+  assert.equal(selected(forecast),1);
+  assert.match(water.body.innerHTML,/47 cm/);
+  assert.deepEqual(changes,[]);
+  forecast.buttons[1].click();
+  assert.equal(selected(water),0);
+  forecast.buttons[2].click();
+  assert.equal(selected(water),2);
+  assert.doesNotMatch(water.body.innerHTML,/table|48 cm/);
+  assert.deepEqual(changes,dates.slice(1));
+});
 test('zone panels display the existing zone name for an id-only coastal part',()=>{
   const nibe={id:'DK-B05-20',name:'Nibe Bredning vest',region:'Limfjorden'};
   const panel={innerHTML:''};
@@ -179,7 +210,7 @@ test('real share control uses committed time and URL only; native abort never co
     'A pending/different score must not be labelled as the committed selection');
   function open(){
     selectionCurrent=true;
-    const buttons=mount(),[button]=buttons;assert.ok(button);button.emit('click');
+    const buttons=mount(),[button]=buttons;assert.equal(button.textContent,'Del kortets prognose');button.emit('click');
     const dialog=body.children.at(-1),content=dialog.children[1];
     const actions=content.children.find(node=>node.className==='button-row');
     assert.match(content.children.find(node=>node.className==='forecast-share-score').textContent,/0\/100/);
