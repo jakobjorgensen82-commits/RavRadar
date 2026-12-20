@@ -82,22 +82,32 @@ const callbackSource=fragment(app,'function handleMapForecastCommit(frame)','fun
 let detailReads=0,callbackPaints=0;
 const commitContext={mapScores:new Map(),coreViewReady:true,state:{selectedZone:{id:'Z'}},
   mapForecast:{committed:{time:'2026-12-20T15:00:00Z'}},activeLandingView:null,
-  activeManifest:{generatedAt:'2026-12-20T14:02:34Z'},dataStatus:{},formatDateTime:t=>t,
-  t:key=>key,getLanguage:()=> 'da',
+  activeManifest:null,dataStatus:{},formatDateTime:(time,options)=>{assert.equal(options.timeZone,'Europe/Copenhagen');return time;},
+  t:(key,args)=>key==='data.emergency'?key+' '+args.time:key,getLanguage:()=> 'da',formatNumber:String,
   refreshMapDisplay(){callbackPaints++;},ensureConditionDetails:async()=>{detailReads++;},console};
 vm.createContext(commitContext);
 vm.runInContext(fragment(app,'const RUNTIME_SNAPSHOT_TEXT','const hasNumber')+
   fragment(app,'function updatePublicDataStatus(conditions)','function scheduleConditionRuntimeGate()')+callbackSource,commitContext);
 commitContext.state.conditions={available:true,publicRuntimeAvailability:{
+  mode:'EMERGENCY_LAST_COMPLETE',generatedAt:'2026-12-20T14:02:34Z',
   selectedReferenceAt:'2026-12-20T14:00:00Z',weatherSourceAge:{unknownComparableAgeCount:5}}};
 commitContext.handleMapForecastCommit({isNow:false});assert.equal(detailReads,1);
 assert.match(commitContext.dataStatus.textContent,/15:00:00Z.+14:02:34Z/);
 commitContext.mapForecast.committed=null;
 commitContext.handleMapForecastCommit(null);assert.equal(detailReads,1);
 assert.match(commitContext.dataStatus.textContent,/14:00:00Z.+14:02:34Z/);
-commitContext.activeManifest=null;
+commitContext.state.conditions.publicRuntimeAvailability.generatedAt=null;
 commitContext.updatePublicDataStatus(commitContext.state.conditions);
 assert.equal(commitContext.dataStatus.textContent,'Prognose for 2026-12-20T14:00:00Z.');
+commitContext.activeLandingView={availability:{...commitContext.state.conditions.publicRuntimeAvailability,
+  generatedAt:'2026-12-20T14:02:34Z',weatherSourceAge:{unknownComparableAgeCount:0}}};
+commitContext.mapForecast.committed={time:'2026-12-20T19:00:00Z'};
+commitContext.updatePublicDataStatus(null);
+assert.equal(commitContext.dataStatus.textContent,'data.emergency 2026-12-20T19:00:00Z');
+commitContext.activeLandingView.availability.mode='FRESH';
+commitContext.updatePublicDataStatus(null);
+assert.match(commitContext.dataStatus.textContent,/19:00:00Z.+14:02:34Z/);
+commitContext.activeLandingView=null;
 commitContext.updatePublicDataStatus({available:false});
 assert.equal(commitContext.dataStatus.textContent,'data.failed');
 commitContext.handleMapForecastCommit({isNow:true});await Promise.resolve();assert.equal(detailReads,2);

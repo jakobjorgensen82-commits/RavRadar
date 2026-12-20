@@ -561,8 +561,15 @@ function nextConditionRuntimeGateAt(conditions){
 function updatePublicDataStatus(conditions){
   if(activeLandingView)conditions={available:true,publicRuntimeAvailability:activeLandingView.availability};
   const availability=conditions?.publicRuntimeAvailability;
-  const mapTime=mapForecast.committed?.time || availability?.selectedReferenceAt;
-  const created=activeManifest?.generatedAt;
+  const mapTime=mapForecast.committed?.time;
+  const created=availability?.generatedAt ?? activeManifest?.generatedAt;
+  const formatMapTime=value=>formatDateTime(value,{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Copenhagen'});
+  const forecastTimeText=()=>{
+    const time=formatMapTime(mapTime || availability.selectedReferenceAt);
+    return Number.isFinite(Date.parse(created))
+      ? runtimeSnapshotText('mapForecast',{time,created:formatMapTime(created)})
+      : runtimeSnapshotText('ageUnknown',{time});
+  };
   if(conditions?.available&&conditions?.emergencyDetailsDeferred){
     const snapshotReference=conditions.productionReferenceAt||conditions.generatedAt;
     dataStatus.textContent=runtimeSnapshotText('data',{
@@ -573,19 +580,19 @@ function updatePublicDataStatus(conditions){
       unknown:availability?.weatherSourceAge?.unknownComparableAgeCount??0,
       total:availability?.weatherSourceAge?.totalCount??0,
     });
+  }else if(conditions?.available&&availability?.weatherSourceAge?.unknownComparableAgeCount>0){
+    dataStatus.textContent=forecastTimeText();
   }else if(conditions?.available&&availability?.mode==='EMERGENCY_LAST_COMPLETE'){
     dataStatus.textContent=t('data.emergency',{
-      time:formatDateTime(availability.selectedReferenceAt),
-      source:formatDateTime(availability.ageReferenceAt),
+      time:formatMapTime(mapTime || availability.selectedReferenceAt),
+      source:formatMapTime(availability.ageReferenceAt),
       age:formatNumber(availability.ageHours,{minimumFractionDigits:1,maximumFractionDigits:1}),
       known:availability.weatherSourceAge.knownCount,
       unknown:availability.weatherSourceAge.unknownComparableAgeCount,
       total:availability.weatherSourceAge.totalCount,
     });
-  }else if(conditions?.available&&mapTime&&Number.isFinite(Date.parse(created))){
-    dataStatus.textContent=runtimeSnapshotText('mapForecast',{time:formatDateTime(mapTime),created:formatDateTime(created)});
-  }else if(conditions?.available&&availability?.weatherSourceAge?.unknownComparableAgeCount>0){
-    dataStatus.textContent=runtimeSnapshotText('ageUnknown',{time:formatDateTime(mapTime)});
+  }else if(conditions?.available&&availability?.selectedReferenceAt&&Number.isFinite(Date.parse(created))){
+    dataStatus.textContent=forecastTimeText();
   }else if(conditions?.available&&availability?.ageReferenceAt){
     dataStatus.textContent=t('data.updated',{time:formatDateTime(availability.ageReferenceAt)});
   }else{
