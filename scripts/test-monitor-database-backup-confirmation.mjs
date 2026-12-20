@@ -251,7 +251,9 @@ test('operations usage records measured providers and isolates unavailable meter
   assert.equal(rows['supabase-egress-cached'].status,'unavailable');
   assert.equal(rows['supabase-log-ingestion'].value,0.08);
   assert.equal(rows['supabase-log-ingestion'].limit,1);
-  assert.equal(report.items.length,22);
+  assert.equal(report.items.length,24);
+  assert.equal(rows['github-pages'].status,'unavailable');
+  assert.equal(rows['github-pages-artifacts'].status,'unavailable');
   assert.equal(rows.resend.status,'unavailable');
   assert.doesNotMatch(JSON.stringify(report),/synthetic-org|synthetic unavailable|Authorization/);
   const oldCredentials = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_AUDIT_API_TOKEN: 'old-audit', SUPABASE_ACCESS_TOKEN: 'old-deploy' };
@@ -269,6 +271,172 @@ test('operations usage records measured providers and isolates unavailable meter
   assert.equal(deniedPlan.status,'unavailable');
   assert.match(deniedPlan.detail,/HTTP 403.*læsetilladelsen/);
   assert.doesNotMatch(JSON.stringify(deniedReport),/synthetic private error/);
+});
+
+const logHost = 'productionresultssa15.blob.core.windows.net';
+const footprint = '2026-11-27T03:37:00.2345678Z Pages artifact footprint: uncompressed_regular_file_bytes=768370000; regular_files=4032.';
+function pagesFixture() {
+  const weather = {...run, path: '.github/workflows/run-current-weather-once.yml', run_number: 561};
+  const build = {...job, id: 2, name: 'Build and prepare weather production through reusable workflow / build-and-prepare',
+    steps: [passed(2, 'Update central weather cache', past(4)),
+      {...passed(3, 'Audit the complete Pages artifact for private runtime material', past(3)), started_at: past(3 + 1/60)}]};
+  const jobs = [
+    {...job, id: 1, name: 'Lock one normal run to exact current main and UTC hour',
+      steps: [passed(1, 'Identify the default scheduled weather caller', past(5))]},
+    build,
+    {...job, id: 3, name: 'Require a verified current-weather deployment',
+      steps: [passed(4, 'Summarize and require the complete normal production path', past(2))]},
+  ];
+  const artifact = {id: 14, name: 'github-pages', size_in_bytes: 199_900_000, expired: false,
+    expires_at: past(-24), workflow_run: {repository_id: run.repository.id}};
+  const state = {
+    runs: [weather], jobs, build, calls: [],
+    inventory: {total_count: 3, artifacts: [artifact, {...artifact,id:15}, {...artifact,id:16,expired:true,expires_at:past(1)}]},
+    location: 'https://' + logHost + '/log?sig=private-signature',
+    log: 'private-log-content\r\n' + footprint + '\r\n',
+  };
+  const repo = 'jakobjorgensen82-commits/RavRadar';
+  const fetchImpl = async (url, options) => {
+    const route = url.replace('https://api.github.com/repos/' + repo + '/actions/', '');
+    state.calls.push({route, options});
+    let response;
+    if (route === 'cache/usage') return Response.json({full_name: repo, active_caches_size_in_bytes: 5_000_000_000});
+    if (route === 'artifacts?name=github-pages&per_page=100') response = Response.json(state.inventory);
+    else if (route === 'workflows/run-current-weather-once.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=5') {
+      response = Response.json({total_count: state.runs.length, workflow_runs: state.runs});
+    } else if (route === 'runs/' + run.id + '/attempts/1/jobs?per_page=100') {
+      response = Response.json({total_count: state.jobCount ?? jobs.length, jobs});
+    } else if (route === 'runs/' + (run.id+1) + '/attempts/1/jobs?per_page=100') {
+      const saved = structuredClone(jobs);
+      for (const entry of saved) entry.run_id++;
+      saved[1].id = 4;
+      saved[1].steps[0].conclusion = 'skipped';
+      response = Response.json({total_count: saved.length, jobs:saved});
+    } else if (route === 'jobs/2/logs') {
+      response = state.location ? new Response(null, {status:302, headers:{location:state.location}}) : new Response(state.log);
+    } else if (url === state.location) {
+      const bytes = Buffer.from(state.log);
+      const start = Math.max(0,bytes.length-1024*1024);
+      const range = start + '-' + (bytes.length-1);
+      if (options.method === 'HEAD') response = state.head ?? new Response(null,{headers:{'content-length':String(bytes.length)}});
+      else response = state.blob ?? new Response(bytes.subarray(start),{status:206,headers:{
+        'content-range':'bytes ' + range + '/' + bytes.length}});
+    } else throw Error('unexpected network request');
+    return Object.defineProperty(response, 'url', {value:url});
+  };
+  state.read = async () => {
+    const result = await collectOperationsUsageStatus({fetchImpl, now:new Date(now),env:{GITHUB_TOKEN:'private-token'}});
+    assert.doesNotMatch(JSON.stringify(result), /private-token|private-log-content|private-signature|blob\.core|Authorization/);
+    assert(result.items.every(row=>row.detail.length<=300));
+    const rows = Object.fromEntries(result.items.map(row=>[row.id,row]));
+    assert.equal(rows['github-cache'].value,5);
+    return {pages:rows['github-pages'], artifacts:rows['github-pages-artifacts']};
+  };
+  return state;
+}
+
+test('ordinary weather footprint and active Pages inventory remain distinct and bound to the measured build', async () => {
+  const state = pagesFixture();
+  state.runs.push({...state.runs[0],id:run.id+1,run_number:562});
+  const {pages, artifacts} = await state.read();
+  assert.equal(pages.status, 'measured');
+  assert.deepEqual([pages.value,pages.limit,pages.unit], [768.37,1000,'MB']);
+  assert.match(pages.detail,/231,63 MB tilbage.*#561.*04[.:]37 dansk tid.*offentlige pakke kan have ændret sig/);
+  assert.doesNotMatch(pages.detail,/Advarsel/);
+  assert.equal(pages.url,'https://github.com/jakobjorgensen82-commits/RavRadar/actions/runs/' + run.id + '/job/2');
+  assert.deepEqual([artifacts.value,artifacts.limit,artifacts.status], [399.8,null,'measured']);
+  assert.match(artifacts.detail,/Antal gemte udgivelsespakker: 2.*adskilt fra vejrcachen/);
+  const calls = state.calls.filter(call=>call.route!=='cache/usage' && !call.route.startsWith('artifacts?'));
+  assert.equal(calls.length,6);
+  assert.match(calls[1].route, new RegExp('^runs/' + (run.id+1) + '/'));
+  for (const {route, options} of calls) {
+    assert.equal(options.method, options === calls[4].options ? 'HEAD' : 'GET');
+    assert.equal(options.signal, calls[0].options.signal);
+    assert(options.signal instanceof AbortSignal);
+    assert.equal(options.redirect, route.endsWith('/logs') ? 'manual' : 'error');
+    assert.equal(options.credentials, 'omit');
+    if (route === state.location) assert.deepEqual(options.headers, options.method === 'HEAD'
+      ? undefined : {Range:'bytes=0-' + (Buffer.byteLength(state.log)-1)});
+    else assert.equal(options.headers.Authorization, 'Bearer private-token');
+  }
+});
+
+test('the 850 MB warning uses exact bytes even when rounding the displayed measurement', async () => {
+  for (const bytes of [849999999,850000000,1000000000]) {
+    const state = pagesFixture();
+    state.location = null;
+    state.log = footprint.replace('768370000',String(bytes));
+    const {pages} = await state.read();
+    assert.equal(pages.value,bytes / 1e6);
+    assert.equal(pages.detail.includes('Advarsel'),bytes>=850000000);
+    if (bytes===1000000000) assert.match(pages.detail,/ 0 MB tilbage/);
+  }
+});
+
+test('incomplete or mismatched run, build, audit or verification prevents a log request', async () => {
+  for (const change of [
+    s=>s.runs[0].head_repository={id:42}, s=>s.runs[0].run_attempt=2, s=>s.runs[0].head_branch='other',
+    s=>s.jobCount=4, s=>s.build.head_sha='0'.repeat(40), s=>s.build.run_attempt=2, s=>s.build.run_id++,
+    s=>s.jobs[0].steps[0].conclusion='skipped', s=>s.build.steps[0].conclusion='skipped',
+    s=>s.build.steps[1].conclusion='failure', s=>s.build.steps.push(s.build.steps[1]),
+    s=>s.jobs[2].steps[0].conclusion='skipped', s=>s.jobs[2].conclusion='failure',
+    s=>s.build.steps[0].completed_at=past(1), s=>s.jobs[2].steps[0].completed_at=past(-1),
+  ]) {
+    const state = pagesFixture();
+    change(state);
+    const {pages,artifacts} = await state.read();
+    assert.equal(pages.status,'unavailable');
+    assert.equal(artifacts.status,'measured');
+    assert(!state.calls.some(call=>call.route.endsWith('/logs')));
+  }
+});
+
+test('only the final MiB of a large build log is requested and the returned range must agree', async () => {
+  const state = pagesFixture();
+  state.log = 'x'.repeat(11*1024*1024) + '\n' + state.log;
+  assert.equal((await state.read()).pages.status,'measured');
+  const bytes = Buffer.byteLength(state.log);
+  assert.deepEqual(state.calls.at(-1).options.headers,{Range:'bytes='+(bytes-1024*1024)+'-'+(bytes-1)});
+  state.blob = new Response(footprint,{status:206,headers:{'content-range':'bytes 0-5/6'}});
+  assert.equal((await state.read()).pages.status,'unavailable');
+  state.head = new Response(null,{status:403});
+  assert.equal((await state.read()).pages.status,'unavailable');
+  assert.equal(state.calls.at(-1).options.method,'HEAD');
+});
+
+test('unsafe redirect, repeated redirect, invalid or oversized log only invalidate the footprint', async () => {
+  for (const location of ['http://' + logHost + '/log?sig=x','https://' + logHost + '.example.org/log?sig=x',
+    'https://u@' + logHost + '/log?sig=x','https://' + logHost + ':80/log?sig=x','https://' + logHost + '/log']) {
+    const state = pagesFixture();
+    state.location = location;
+    assert.equal((await state.read()).pages.status,'unavailable');
+    assert(!state.calls.some(call=>call.route===location));
+  }
+  for (const blob of [new Response(null,{status:302,headers:{location:'https://example.org/'}}),
+    new Response(footprint + '\n' + footprint), new Response(footprint.replace('03:37','04:37')),
+    new Response(footprint,{status:403}), new Response(footprint,{headers:{'content-length':'999999999'}}),
+    new Response(footprint.replace('768370000','1000000001')), new Response('unrelated log'),
+    new Response(footprint + '\n' + 'x'.repeat(12*1024*1024))]) {
+    const state = pagesFixture();
+    state.blob = blob;
+    const {pages,artifacts} = await state.read();
+    assert.equal(pages.status,'unavailable');
+    assert.equal(artifacts.status,'measured');
+    assert.equal(state.calls.filter(call=>call.route.startsWith('https:')).length,2);
+  }
+});
+
+test('partial, inconsistent or ambiguous inventory never becomes measured storage', async () => {
+  for (const change of [
+    s=>s.total_count=101, s=>s.artifacts[1].id=14, s=>s.artifacts[1].name='other',
+    s=>s.artifacts[1].size_in_bytes=-1, s=>s.artifacts[1].expires_at=past(1), s=>s.artifacts[1].expired=null,
+  ]) {
+    const state = pagesFixture();
+    change(state.inventory);
+    const {pages,artifacts} = await state.read();
+    assert.equal(pages.status,'measured');
+    assert.equal(artifacts.status,'unavailable');
+  }
 });
 
 test('operations snapshot never writes other documents or deletes other history', async () => {
@@ -294,6 +462,13 @@ test('operations snapshot never writes other documents or deletes other history'
   assert.equal(calls[3].u.searchParams.get('document_key'),'eq.operations-usage-status');
   assert.equal(calls[3].u.searchParams.get('created_at'),'lt.2026-12-11T08:40:00.000Z');
   assert.equal(await saveOperationsUsageStatus({fetchImpl:async()=>Response.json([{payload:JSON.parse(calls[1].body).payload}]),env,now:date}),'ALREADY_MEASURED');
+  const legacy = JSON.parse(calls[1].body).payload;
+  legacy.items = legacy.items.filter(row=>!row.id.startsWith('github-pages'));
+  assert.equal(legacy.items.length,22);
+  let lookups = 0;
+  assert.equal(await saveOperationsUsageStatus({env:{...env,GITHUB_TOKEN:'synthetic'},now:date,
+    fetchImpl:async()=>{lookups++;return Response.json([{payload:legacy}]);}}),'ALREADY_MEASURED');
+  assert.equal(lookups,1);
   let writes = 0;
   let readback = JSON.parse(calls[1].body).payload;
   const retryEnv = {...env,GITHUB_EVENT_NAME:'workflow_dispatch',SUPABASE_BILLING_READ_TOKEN:'synthetic',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
