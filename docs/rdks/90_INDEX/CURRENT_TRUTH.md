@@ -20,6 +20,10 @@ Den daglige private måling skelner mellem cache, ukomprimeret Pages-størrelse 
 
 Valg af dag i en zone skal også vælge samme dato under vandstand. Et efterfølgende valg af vandstandsdato må ikke flytte kortet eller zonens prognose. Ved deling bruges kortets viste time, også mens en ny time indlæses. Tidspunktet for beregning kommer fra prognosens generatedAt. Det angiver ikke alderen på de enkelte vejrkilder.
 
+## 20. december — kontrol før start
+
+Ved kontrol af hovedgrenen skal den lokale kode, den lokale reference til origin/main og GitHubs aktuelle main alle være den forventede version. Ved udvalgte midlertidige fejl må kun opslaget hos GitHub gentages, højst tre forsøg i alt. Afvis adgangsfejl, uventede svar og en ny version. En tidligere grøn kontrol kan ikke erstatte dette opslag.
+
 ## 19. december — drift og forbrug i administrationen
 
 Fanen Drift og forbrug er tilgængelig med fuld administratoradgang. Den viser den verificerede offentlige prognosetime, den seneste gennemførte vejrbearbejdning, leverandørtrinnene, udgivelsen, fejl og den planlagte start med reservekald 20 minutter senere. Kontrollér en konkret kørsel via dens GitHub-link. Startknappen åbner GitHubs vejrvagt. Er der en aktiv vejrkørsel, afventer ejeren den. Ellers vælges Run workflow på main og flueben ved owner_start_now. De øvrige felter bevares, og ejeren trykker Run workflow. Vejrvagten håndterer den eksisterende RAW-rotation og kontrollerer et ledigt driftsvindue. Backupstatus bygger på udførte kontroltrin. Forbrug vises med måletid, skelnen mellem måling og skøn, og ukendte værdier, når dokumentet ikke kan læses. Fanen henter kun status, når den åbnes eller opdateres manuelt.

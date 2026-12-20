@@ -18,6 +18,10 @@ Forslaget bruger den eksisterende alarmkontrol og den daglige private forbrugsm�
 
 Brugerfladen er afprøvet lokalt med forskellige rækkefølger af datoer, manglende vandstand, åbning fra ranglisten og selvstændigt valg i tabellen. Den eksisterende delingsknap er registreret til brugerfladens prøver. Udgivelse og offentlig kontrol skal følge den normale vej.
 
+## 20. december — opstart af vejrhentningen
+
+Kandidaten anvender den eksisterende læser af GitHubs hovedgren i vejrvagtens første kontrol, ved særskilt kildeprøve, før beslutningen om start, ved valg af time og før beregningen. Kildeprøven får fortsat ingen særskilt nøgle. Kørsel #561 dokumenterer den hidtidige drift. Den ændrede vej skal efterprøves på den faktiske version ved næste planlagte start. En udeladt kildeprøve ved gyldigt genbrug dokumenterer kun genbrugsvejen.
+
 ## 19. december — drift og forbrug i administrationen
 
 Fanen Drift og forbrug er tilgængelig med fuld administratoradgang. Den viser den verificerede offentlige prognosetime, den seneste gennemførte vejrbearbejdning, leverandørtrinnene, udgivelsen, fejl og den planlagte start med reservekald 20 minutter senere. Kontrollér en konkret kørsel via dens GitHub-link. Startknappen åbner GitHubs vejrvagt. Er der en aktiv vejrkørsel, afventer ejeren den. Ellers vælges Run workflow på main og flueben ved owner_start_now. De øvrige felter bevares, og ejeren trykker Run workflow. Vejrvagten håndterer den eksisterende RAW-rotation og kontrollerer et ledigt driftsvindue. Backupstatus bygger på udførte kontroltrin. Forbrug vises med måletid, skelnen mellem måling og skøn, og ukendte værdier, når dokumentet ikke kan læses. Fanen henter kun status, når den åbnes eller opdateres manuelt.

@@ -339,21 +339,23 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Require checked-out HEAD to equal current origin/main
-        shell: bash
-        env:
-          EXPECTED_HEAD_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
-          test "$GITHUB_REF" = "refs/heads/main"
-          test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
-          test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: Require checked-out HEAD to equal current origin/main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
+          test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
+          live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
+          test "$live_main" = "$EXPECTED_HEAD_SHA"
 
       - name: Verify the original ordinary-stage source before any hydration
         if: inputs.completed_stage_source != ''

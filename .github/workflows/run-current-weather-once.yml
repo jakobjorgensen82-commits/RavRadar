@@ -142,17 +142,23 @@ jobs:
           test "$REENTRY" = false
           test "$NATIVE" = false
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
       - name: Require checked-out HEAD to equal current origin/main
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$(git rev-parse HEAD^{commit})" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-parse origin/main^{commit})" = "$EXPECTED_HEAD_SHA"
+          live_main=$(node scripts/protected-operational-reentry-evidence.mjs --read-live-main-head)
+          test "$live_main" = "$EXPECTED_HEAD_SHA"
 
       - name: Reject an orphaned completed-stage locator before target selection
         if: inputs.completed_stage_source != ''
@@ -175,11 +181,6 @@ jobs:
           inputs.weather_state_epoch_archive_key == '' && inputs.weather_state_epoch_archive_catalog_sha256 == '' &&
           inputs.weather_state_epoch_raw_cache_key == ''
         run: echo 'eligible=true' >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-node@v7
-        if: inputs.completed_private_runtime == true || steps.automatic-completed-scope.outputs.eligible == 'true'
-        with:
-          node-version: 22
 
       - name: Pin the actual newest completed private generation before target selection
         id: completed-target

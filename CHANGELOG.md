@@ -6,6 +6,10 @@ I administrationen viser **Drift og forbrug** nu, hvor meget den seneste kontrol
 
 Når du vælger en dag i zonens femdagesprognose, vises vandstanden for samme dato. Du kan stadig bladre i vandstanden for sig. Delingsknappen hedder nu ”Del kortets prognose”. Nederst på siden kan du se, hvilken time kortet viser, og hvornår prognosen blev lavet, når tidspunktet er tilgængeligt.
 
+## 20. december — mere robust start af vejrhentningen
+
+Vejrvagten og vejrhentningen bruger nu samme kontrol af GitHubs hovedgren som udgivelsen. Hvis forbindelsen kortvarigt svigter, gentages kun opslaget. En ændret kodeversion, manglende adgang eller en uklar bekræftelse stopper stadig kørslen. Tidsplan, vejrdata og beregning er uændrede.
+
 ## 19. december — genbrug af verificerede Open-Meteo-strømtimer
 
 Den almindelige vejropdatering kan udfylde ellers manglende forløbne strømtimer fra den tidligere autentificerede prognose for præcis samme kystdel og målepunkt. DMI, Copernicus, regional strøm og verificerede holds har fortsat forrang. Scoren beregnes efter den eksisterende formel, og berørte strømtilstande er udelukket fra kalibrering. Ingen ekstra vejrrequests eller arkiver.
