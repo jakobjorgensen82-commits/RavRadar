@@ -1,3 +1,7 @@
+## 20. december — dato i zonen og kortets valgte time
+
+Ved valg af onsdag under Grenen og Skagen øst blev vandstandstabellen stående på søndag. Samtidig kunne teksten nederst på siden blive stående på den oprindelige time efter et skift på kortet. Kandidaten forbinder dagene i zonen og bruger den faktisk viste korttime i sidens fod. Deling følger fortsat kortets valgte time. Kontrollér begge valg efter udgivelse.
+
 ## 19. december — drift og læsenøgler
 
 Den manuelle vejrstart fra administrationen skal bruge vejrvagten med owner_start_now. Direkte frisk start af producenten savner den normale RAW-rotation. Den eksisterende vejrvagt er allerede i drift; link og vejledning er rettet i kandidaten. Ved monitor #229 (50504994605) gav den forlængede D1-læsenøgle grøn lagerkontrol og SUPABASE_ACCOUNT_HOOK_READ_TOKEN gav HOOK_ENABLED_EXPECTED. Den særskilte Supabase-forbrugsnøgle blev registreret anvendt, men det eksperimentelle abonnementskald gav HTTP 403, selv om nøglen har den dokumenterede billing_read-tilladelse og adgang til RavRadar-organisationen. Leverandørens dashboard viser Free. Årsagen til afslaget undersøges, og forbrug kan fortsat ses i det linkede dashboard. Cloudflare og GitHub måles normalt; vejrhentning og kontokontrol er uafhængige af forbrugsopslaget.

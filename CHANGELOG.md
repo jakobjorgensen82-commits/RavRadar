@@ -1,3 +1,7 @@
+## 20. december — datoer på kortet og i zonens prognose
+
+Når du vælger en dag i zonens femdagesprognose, vises vandstanden for samme dato. Du kan stadig bladre i vandstanden for sig. Delingsknappen hedder nu ”Del kortets prognose”. Nederst på siden kan du se, hvilken time kortet viser, og hvornår prognosen blev lavet, når tidspunktet er tilgængeligt.
+
 ## 19. december — genbrug af verificerede Open-Meteo-strømtimer
 
 Den almindelige vejropdatering kan udfylde ellers manglende forløbne strømtimer fra den tidligere autentificerede prognose for præcis samme kystdel og målepunkt. DMI, Copernicus, regional strøm og verificerede holds har fortsat forrang. Scoren beregnes efter den eksisterende formel, og berørte strømtilstande er udelukket fra kalibrering. Ingen ekstra vejrrequests eller arkiver.
