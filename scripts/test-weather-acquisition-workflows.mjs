@@ -984,6 +984,8 @@ console.log('OK: DMI-first acquisition, one encrypted private progress path, saf
 
 test('runtime audit execution observation keeps actual exit and private-free metadata without changing gates',async()=>{
   const block=step(actualNormalWorkflow,'Audit runtime and collect independent cutover validation failures');
+  assert.match(block,/^          NODE_OPTIONS: --max-old-space-size=8192$/m,
+    'The audit and its memory observers must share the production memory ceiling');
   const ordinary=block.slice(block.indexOf('            # Both small observers'));
   const starts=['node scripts/observe-runtime-audit-execution.mjs --phase before || true',
     'node scripts/audit-ravscore-integrated-public-runtime.mjs','|| runtime_audit_exit_status=$?',
