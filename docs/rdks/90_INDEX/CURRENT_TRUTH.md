@@ -10,6 +10,10 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 21. december — auditkapacitet og køoprydning
+
+Den gamle jobløse legacy-post #4050 fik et ændret tidsstempel og blokerede hovedkaldet #433. GitHub accepterede efterfølgende sletning af alle tre tidligere jobløse legacy-poster (34228112413, 34868901509 og 34613079069). Den gamle køliste blev genlæst tom, og reserve #434 startede #565. Den udgav 100 % dækning i alle 118 prognosetimer; 208 zoner med fuld strømhistorik og to med 45/48 timer. #566 stoppede i auditprocessen på ca. 4 GB heap. Den ordinære kandidat anvender 8.192 MiB heap på audittrinnet; næste ordinære drift afventes.
+
 ## 20. december — overvågning efter offentliggørelse
 
 Ved en frisk prognose kan den eksisterende kontrol lukke højst én urørt automatisk vejrsag. Det kræver en nyere reference under seks timer gammel, en vellykket ordinær kørsel med vejrbearbejdning, offentlig kontrol og slutkvittering samt en ny aflæsning af prognosen, kørslen, hovedgrenen og sagen. En ren genudgivelse ændrer ikke vejrets referencetid. Varslet ved ni timer er uændret. En lukket sag dokumenterer genoprettet drift. Årsagen kan stadig kræve opfølgning.

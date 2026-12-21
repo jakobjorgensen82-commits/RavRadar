@@ -3680,6 +3680,9 @@ jobs:
         shell: bash
         env:
           DMI_BULK_CACHE_PATH: .cache/dmi-candidate-progress.json
+          # The full coverage/history audit can exceed the default V8 limit.
+          # Match the existing production weather builder's memory ceiling.
+          NODE_OPTIONS: --max-old-space-size=8192
         run: |
           set -uo pipefail
           audit_path=.geometry-v2-work/ravscore-integrated-public-runtime-audit.json

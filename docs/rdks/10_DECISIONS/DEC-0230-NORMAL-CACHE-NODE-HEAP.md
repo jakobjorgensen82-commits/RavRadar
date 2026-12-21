@@ -20,3 +20,9 @@ evidens.
 En målrettet workflowtest kræver indstillingen. Hvis 8 GB ikke er nok, skal
 memory-forbruget reduceres i score/runtimebygningen med målt evidens; gentagne
 identiske genkørsler uden ændring er ikke en løsning.
+
+**Tillæg 21. december:** #566 ramte den samme standardgrænse efter
+vejrberegningen i runtime-auditten. De to auditkald i det normale audittrin
+og de tilhørende hukommelsesobservatører anvender 8.192 MiB heap. Den
+eksisterende kodeudgivelsesvej har allerede denne ramme. Ved en ny målt
+kapacitetsfejl gennemgås auditprocessens faktiske hukommelsesforbrug.

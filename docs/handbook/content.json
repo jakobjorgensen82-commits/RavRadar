@@ -2,8 +2,15 @@
   "schemaVersion": "2.0",
   "handbookVersion": "4.0.606",
   "title": "RavRadar Håndbog",
-  "updatedAt": "2026-12-19",
+  "updatedAt": "2026-12-21",
   "sections": [
+    {
+      "id": "runtime-audit-heap-606",
+      "chapter": "89.368",
+      "title": "Hukommelsesplads til vejrkontrollen",
+      "summary": "Den normale kontrol af den færdigberegnede prognose har plads til sit datagrundlag.",
+      "body": "<div class=\"reader-guide\"><p>Se fejlteksten i GitHubs vejrjob. Ved en hukommelsesfejl er den tidligere udgivelse fortsat tilgængelig.</p></div><p>Efter vejret er beregnet, kontrollerer RavRadar hele den nye prognose. Ved en fejl med teksten JavaScript heap out of memory har kontrolprocessen nået sin hukommelsesgrænse. Audittrinnet har samme hukommelsesramme på 8.192 MiB som den almindelige vejrbygning. Den nye prognose udgives først, når de krævede kontroller er gennemført. Den næste almindelige vejrhentning kan genbruge gyldigt gemte rådata og leverandørfremgang.</p>"
+    },
     {
       "id": "retained-open-meteo-current-history-606",
       "chapter": "89.367",

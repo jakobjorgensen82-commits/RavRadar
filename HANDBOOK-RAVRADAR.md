@@ -1,3 +1,7 @@
+## 89.368 — Hukommelsesplads til vejrkontrollen
+
+Efter vejret er beregnet, kontrollerer RavRadar hele den nye prognose. Ved en fejl med teksten `JavaScript heap out of memory` har kontrolprocessen nået sin hukommelsesgrænse. Audittrinnet har samme hukommelsesramme på 8.192 MiB som den almindelige vejrbygning. Den nye prognose udgives først, når de krævede kontroller er gennemført. Den næste almindelige vejrhentning kan genbruge gyldigt gemte rådata og leverandørfremgang.
+
 ## 89.367 — Genbrug af tidligere Open-Meteo-strømtimer
 
 Hvis en time i strømhistorikken mangler, kan RavRadar bruge Open-Meteo-strøm fra den tidligere godkendte prognose for præcis samme time og kystdel. DMI, Copernicus, de eksisterende regionale kilder og godkendte strømholds har fortsat forrang. Historikken kan gå op til 48 timer tilbage. Det kombinerede overfladestrømsfelt beholder sin kildeidentitet, og når det påvirker beregningen, bruges den berørte score ikke som kalibreringsgrundlag. Det kræver ingen ekstra vejrhentning.

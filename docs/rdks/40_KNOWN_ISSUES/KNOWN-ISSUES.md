@@ -1,3 +1,7 @@
+## 21. december — runtime-audit løb tør for hukommelse
+
+#566 (50759089044) gennemførte det ordinære vejrtrin, men auditprocessen nåede ca. 4.091 MB heap og stoppede 10.55 UTC med `FATAL ERROR: Ineffective mark-compacts near heap limit`. Det krævede auditreport udeblev, og dispositionskontrollen stoppede før færdig privat forsegling og Pages. Den tidligere offentlige prognose #565 er intakt. Kørslens DMI-råcache og krypterede progress-cache findes. Kandidaten bruger 8.192 MiB heap på det konkrete audittrin. Den normale kildekontrol og næste friske vejrhentning skal bekræfte den faktiske rettelse.
+
 ## 20. december — forældede alarmer og plads på Pages
 
 Den gamle alarm #1400 stod åben efter genopretning. Den blev lukket manuelt. En skrivefri gentagelse med en lokal kopi af sagen genkendte #561 som en senere offentlig generation. Første reelle automatiske lukning kan kun ses ved en fremtidig berettiget sag. En ubekræftet lukning udløser ingen gentagen skrivning i samme kontrol.

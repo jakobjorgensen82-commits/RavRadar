@@ -1,3 +1,7 @@
+## 21. december — hukommelsesplads til kontrol efter vejrhentning
+
+Vejrkørsel #566 stoppede i Node ved standardgrænsen på ca. 4 GB, efter at vejret var beregnet. Den normale runtime-audit får samme afgrænsede heap på 8.192 MiB som den eksisterende vejrbygger. Observatørerne i audittrinnet bruger samme miljø. Det færdige resultat fra #566 blev ikke forseglet; rådata og krypteret leverandørfremgang er gemt og kan genbruges gennem den normale vej.
+
 ## 20. december — overblik over udgivelser og gamle alarmer
 
 I administrationen viser **Drift og forbrug** nu, hvor meget den seneste kontrollerede vejrpakke fylder, og hvor meget plads de gemte udgivelsespakker optager hos GitHub. Ved manglende oplysninger står der ”Ukendt”. Ved en senere vellykket offentlig vejrprognose kan den automatiske kontrol lukke en tidligere, urørt vejrfejl på GitHub. Sager med kommentarer eller ejerens ændringer forbliver åbne.
