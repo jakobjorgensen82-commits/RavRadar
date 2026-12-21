@@ -1,3 +1,7 @@
+## 21. december — bekræft automatisk råcacheoprydning
+
+#567 stoppede før leverandørhentningen, fordi GitHub endnu ikke bekræftede den forventede cachebestand efter oprydning. Den ældste kopi var væk ved den efterfølgende aflæsning. Før næste hentning kan samme kontrol nu læse ny cache- og ejerstatus op til to gange ekstra efter ét slettekald. Ved tabt svar kræves to sammenhængende præcise aflæsninger af de to forventede kopier, når der kun var én planlagt sletning. Ved ændrede kopier eller rettigheder stopper kontrollen fortsat.
+
 ## 21. december — hukommelsesplads til kontrol efter vejrhentning
 
 Vejrkørsel #566 stoppede i Node ved standardgrænsen på ca. 4 GB, efter at vejret var beregnet. Den normale runtime-audit får samme afgrænsede heap på 8.192 MiB som den eksisterende vejrbygger. Observatørerne i audittrinnet bruger samme miljø. Det færdige resultat fra #566 blev ikke forseglet; rådata og krypteret leverandørfremgang er gemt og kan genbruges gennem den normale vej.

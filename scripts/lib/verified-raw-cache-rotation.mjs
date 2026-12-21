@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import {isInertLegacyQueue} from '../check-weather-cadence-watchdog.mjs';
 import {readCacheIndependentValidationRuns, PR_SOURCE_VALIDATION} from '../read-weather-cadence-github.mjs';
 import {isDeepStrictEqual} from 'node:util';
@@ -459,17 +460,23 @@ export async function verifyRawCacheRotationOwner({sourceHead, ownerRunId, publi
 // or movement of that versioned B/S. The read-only builder cannot call this.
 export async function retireVerifiedRawCache({
   repository, githubToken, readSnapshot, verifyOwner, current, restoredSuccessor, retained, request = fetch,
-  afterPublication = false,
+  afterPublication = false, allowPreDmiUnknownResponse = true, expectedInitialInventory, wait = delay,
 }) {
   const hold = reason => ({status: 'HOLD', reason, retire: []});
   if (repository !== PRODUCTION_REPOSITORY || typeof githubToken !== 'string' || !githubToken
-      || typeof readSnapshot !== 'function' || typeof verifyOwner !== 'function' || typeof request !== 'function') {
+      || typeof readSnapshot !== 'function' || typeof verifyOwner !== 'function' || typeof request !== 'function'
+      || typeof wait !== 'function' || typeof allowPreDmiUnknownResponse !== 'boolean') {
     throw new Error('RAW_CACHE_RETIREMENT_SCOPE');
   }
   if (!restoredSuccessor) return hold('retirement-requires-successor-coverage');
   await verifyOwner();
   const before = await readSnapshot();
   let after = await readSnapshot();
+  if (expectedInitialInventory !== undefined
+      && (!isDeepStrictEqual(completeCacheInventory(before.inventory), expectedInitialInventory)
+        || !isDeepStrictEqual(completeCacheInventory(after.inventory), expectedInitialInventory))) {
+    return hold('cache-stock-changed-after-retirement');
+  }
   let plan = planRawDmiCacheRotation({before, after, current, restoredSuccessor, retained});
   if (plan.reason === 'incomplete-reader-inventory' && before.protection?.inconsistentStatusPages === true
       && completeProtectedCaches(after.protection)) {
@@ -478,6 +485,10 @@ export async function retireVerifiedRawCache({
     console.log('RAW_CACHE_READER_CENSUS resample-before-retirement');
     try {
       const refreshed = await readSnapshot();
+      if (expectedInitialInventory !== undefined
+          && !isDeepStrictEqual(completeCacheInventory(refreshed.inventory), expectedInitialInventory)) {
+        return hold('cache-stock-changed-after-retirement');
+      }
       plan = planRawDmiCacheRotation({before: after, after: refreshed, current, restoredSuccessor, retained});
       after = refreshed;
     } catch {
@@ -490,9 +501,11 @@ export async function retireVerifiedRawCache({
   const [oldest] = plan.retire;
   const priorInventory = completeCacheInventory(after.inventory);
   const expected = priorInventory.filter(row => row.id !== oldest.id);
+  const remainingRawCopies = expected.filter(row => isMainRawCache(row)).length;
   const protectedRows = completeProtectedCaches(after.protection);
   await verifyOwner();
   let acknowledged = false;
+  let responseUnknown = false;
   try {
     const response = await request('https://api.github.com/repos/' + repository + '/actions/caches/' + oldest.id, {
       method: 'DELETE', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
@@ -502,14 +515,22 @@ export async function retireVerifiedRawCache({
     acknowledged = response?.status === 204 && response.redirected === false;
   } catch {
     // The mutation is never repeated. The exact stock can still be read.
+    responseUnknown = true;
   }
+  // An unknown response can only finish the pre-DMI retirement when the
+  // exact deletion leaves two protected copies. It cannot authorize another DELETE.
+  const mayConfirmBeforePublication = acknowledged
+    || (allowPreDmiUnknownResponse && responseUnknown && remainingRawCopies === 2);
+  console.log('RAW_CACHE_RETIREMENT_RESPONSE ' + (acknowledged ? 'acknowledged'
+    : responseUnknown ? 'unknown' : 'not-acknowledged'));
   const observeRetirement = async () => {
     await verifyOwner();
     let observed;
     try {
       observed = await readSnapshot();
     } catch (error) {
-      if (afterPublication && error?.message === 'GITHUB_CACHE_INVENTORY_CHANGED') return 'PENDING';
+      if ((afterPublication || mayConfirmBeforePublication)
+          && error?.message === 'GITHUB_CACHE_INVENTORY_CHANGED') return 'PENDING';
       throw error;
     }
     if (!isDeepStrictEqual(completeProtectedCaches(observed?.protection), protectedRows)) return 'UNCONFIRMED';
@@ -519,12 +540,25 @@ export async function retireVerifiedRawCache({
   };
   try {
     let observation = await observeRetirement();
+    let confirmed = observation === 'ABSENT' && acknowledged;
     if (afterPublication && (observation === 'PENDING' || (observation === 'ABSENT' && !acknowledged))) {
       observation = await observeRetirement();
+      confirmed = observation === 'ABSENT';
+    } else if (!afterPublication && mayConfirmBeforePublication) {
+      // GitHub may briefly return the old list or disagree between pages.
+      // Re-read the same stock and owner only; never retry the DELETE.
+      for (const milliseconds of [750, 2000]) {
+        if (confirmed || observation === 'UNCONFIRMED') break;
+        const previous = observation;
+        console.log('RAW_CACHE_RETIREMENT_READBACK ' + observation.toLowerCase());
+        await wait(milliseconds);
+        observation = await observeRetirement();
+        confirmed = observation === 'ABSENT'
+          && (acknowledged || previous === 'ABSENT');
+      }
     }
-    if (observation === 'ABSENT' && (acknowledged || afterPublication)) {
+    if (confirmed) {
       await verifyOwner();
-      const remainingRawCopies = expected.filter(row => isMainRawCache(row)).length;
       return {status: acknowledged ? 'RETIRED' : 'ABSENCE_VERIFIED', cacheId: oldest.id, remainingRawCopies};
     }
   } catch {
@@ -536,10 +570,18 @@ export async function retireVerifiedRawCache({
 // Resolve the initial four-copy overlap without treating one DELETE as a
 // batch. The second decision must rebuild its own inventory and protection.
 export async function closeRawCacheOverlap(options) {
-  const first = await retireVerifiedRawCache(options);
+  let observedInventory;
+  const first = await retireVerifiedRawCache({...options, readSnapshot: async () => {
+    const snapshot = await options.readSnapshot();
+    observedInventory = completeCacheInventory(snapshot.inventory);
+    return snapshot;
+  }});
   if (first.status !== 'RETIRED') return {retired: [], lastDecision: first};
   if (first.remainingRawCopies !== 3) return {retired: [first.cacheId], lastDecision: first};
-  const second = await retireVerifiedRawCache(options);
+  // A stale list must never select the first retired id again. The second
+  // mutation starts only from the inventory verified after the first DELETE.
+  const second = await retireVerifiedRawCache({...options, allowPreDmiUnknownResponse: false,
+    expectedInitialInventory: observedInventory});
   return {retired: second.status === 'RETIRED' ? [first.cacheId, second.cacheId] : [first.cacheId],
     lastDecision: second};
 }
@@ -635,7 +677,7 @@ export async function closeRawCacheOverlapFromHandoff({bytes, scope, githubToken
       lastDecision: result,
     }))
     : await closeRawCacheOverlap(options);
-  const observedTwo = savedCoverage && lastDecision.status === 'ABSENCE_VERIFIED'
+  const observedTwo = lastDecision.status === 'ABSENCE_VERIFIED'
     && lastDecision.remainingRawCopies === 2;
   if (observedTwo || (lastDecision.status === 'RETIRED' && lastDecision.remainingRawCopies === 2)
       || (lastDecision.status === 'READY' && lastDecision.reason === 'already-two-raw-caches')) {
