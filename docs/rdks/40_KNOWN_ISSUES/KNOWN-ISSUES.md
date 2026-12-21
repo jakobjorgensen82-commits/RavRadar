@@ -1,3 +1,7 @@
+## 21. december — cachebestand efter den ene tilladte sletning
+
+#567 (50799308302) stoppede før leverandørhentning med `cache-retirement-not-confirmed`. Den efterfølgende komplette GitHub-liste viste de to forventede nyeste råkopier, og samlet cache var 6,182 GB. Den sene aflæsning kan ikke afgøre, om det oprindelige DELETE-svar var 204, om lagerlisten var forsinket eller om en anden midlertidig kontrol manglede. Kandidaten genlæser ved den præcise gamle bestand eller en midlertidig forskel mellem lagerlisterne. Et tabt transportsvar kræver to ens, fulde fraværskontroller med uændret ejer og beskyttelse, og kun når tre råkopier blev til to i én sletning. Ingen gentagelse af DELETE. Den eksisterende ejervej #439 startede #568 efter terminalt udfald og tom aktivitetsliste.
+
 ## 21. december — runtime-audit løb tør for hukommelse
 
 #566 (50759089044) gennemførte det ordinære vejrtrin, men auditprocessen nåede ca. 4.091 MB heap og stoppede 10.55 UTC med `FATAL ERROR: Ineffective mark-compacts near heap limit`. Det krævede auditreport udeblev, og dispositionskontrollen stoppede før færdig privat forsegling og Pages. Den tidligere offentlige prognose #565 er intakt. Kørslens DMI-råcache og krypterede progress-cache findes. Kandidaten bruger 8.192 MiB heap på det konkrete audittrin. Den normale kildekontrol og næste friske vejrhentning skal bekræfte den faktiske rettelse.

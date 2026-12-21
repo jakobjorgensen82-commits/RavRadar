@@ -789,6 +789,7 @@ const verifyRetirement = async (testCase) => {
       deletes.push(url);
       return testCase.response();
     },
+    wait: async () => {},
     ...testCase.inputs,
   });
   return {result, reads, locks, deletes};
@@ -843,6 +844,32 @@ console.log('OK: one exact DELETE at most; confirmed only when expected retained
 const publishedBefore = snapshot([rawCaches[0], ...rawCaches.slice(2), otherRefCache]);
 const publishedAfter = snapshot([...rawCaches.slice(2), otherRefCache]);
 const lostAcknowledgement = () => { throw new Error('synthetic unknown response'); };
+// Before DMI, one acknowledged DELETE may need an inventory refresh.
+for (const first of [publishedBefore, new Error('GITHUB_CACHE_INVENTORY_CHANGED')]) {
+  const waits = [];
+  assert.deepEqual(await verifyRetirement({
+    snapshots: [publishedBefore, publishedBefore, first, publishedAfter],
+    response: acknowledged, inputs: {wait: async milliseconds => waits.push(milliseconds)},
+  }), {result: {status: 'RETIRED', cacheId: rawCaches[0].id, remainingRawCopies: 2},
+    reads: 4, locks: 5, deletes: [retirementUrl]});
+  assert.deepEqual(waits, [750]);
+}
+assert.deepEqual(await verifyRetirement({
+  snapshots: [publishedBefore, publishedBefore, publishedBefore, publishedAfter, publishedAfter],
+  response: lostAcknowledgement,
+}), {result: {status: 'ABSENCE_VERIFIED', cacheId: rawCaches[0].id, remainingRawCopies: 2},
+  reads: 5, locks: 6, deletes: [retirementUrl]});
+for (const {response, observations, reads, locks, loseOwnershipAt} of [
+  {response: lostAcknowledgement, observations: [publishedAfter, publishedBefore, publishedAfter], reads: 5, locks: 5},
+  {response: acknowledged, observations: [publishedBefore, {...publishedAfter, protection: {complete: false}}], reads: 4, locks: 4},
+  {response: () => ({status: 404, redirected: false}), observations: [publishedAfter], reads: 3, locks: 3},
+  {response: lostAcknowledgement, observations: [publishedAfter, publishedAfter], loseOwnershipAt: 4, reads: 3, locks: 4},
+]) {
+  assert.deepEqual(await verifyRetirement({
+    snapshots: [publishedBefore, publishedBefore, ...observations], response, loseOwnershipAt,
+  }), {result: {status: 'HOLD', reason: 'cache-retirement-not-confirmed', retire: []},
+    reads, locks, deletes: [retirementUrl]});
+}
 for (const {response, first, status} of [
   {response: acknowledged, first: publishedBefore, status: 'RETIRED'},
   {response: acknowledged, first: new Error('GITHUB_CACHE_INVENTORY_CHANGED'), status: 'RETIRED'},
@@ -899,6 +926,23 @@ for (const uncertainWrite of [null, ...firstTwoRaw]) {
   assert.equal(result.lastDecision.status, uncertainWrite === null ? 'RETIRED' : 'HOLD');
 }
 console.log('OK: an initial fourth RAW copy requires two independently confirmed retirements.');
+
+for (const staleStock of [snapshot(), snapshot([rawCaches[0], ...rawCaches.slice(2), otherRefCache])]) {
+  const snapshots = [snapshot(), snapshot(), snapshot(), withoutOldest, staleStock, staleStock];
+  const requested = [];
+  const result = await closeRawCacheOverlap({
+    repository: productionRepo, githubToken: 'synthetic-token', current: successor, restoredSuccessor, retained,
+    verifyOwner: async () => {}, wait: async () => {},
+    readSnapshot: async () => snapshots.shift(),
+    request: async url => {
+      requested.push(Number(url.split('/').at(-1)));
+      return acknowledged();
+    },
+  });
+  assert.deepEqual(requested, firstTwoRaw.slice(0, 1));
+  assert.deepEqual(result, {retired: firstTwoRaw.slice(0, 1),
+    lastDecision: {status: 'HOLD', reason: 'cache-stock-changed-after-retirement', retire: []}});
+}
 
 const rawCandidate = rawCaches.at(-1);
 const sourceRunId = Number(rawCandidate.key.split('-').at(-2));
@@ -1069,6 +1113,26 @@ for (const uncertainSecond of [false, true]) {
   assert.equal(choice.retiredCount, uncertainSecond ? 1 : 2);
 }
 console.log('OK: the exact handoff and live paired versions govern both initial RAW retirements.');
+
+{
+  // The actual pre-DMI entry has three copies. Losing the response after one
+  // DELETE is safe only when both full readbacks confirm the expected two.
+  let rows = rawCaches.slice(-3);
+  const removed = [];
+  const choice = await closeRawCacheOverlapFromHandoff({
+    ...authenticateArgs, githubToken: 'synthetic-token',
+    getJson: rotationApi(liveOwner, () => rows),
+    request: async url => {
+      const cacheId = Number(url.split('/').at(-1));
+      removed.push(cacheId);
+      rows = rows.filter(row => row.id !== cacheId);
+      throw new Error('synthetic uncertain transport');
+    },
+  });
+  assert.deepEqual(removed, [rawCaches.at(-3).id]);
+  assert.deepEqual(choice, {status: 'READY', reason: 'two-verified-raw-caches', retiredCount: 0});
+  assert.deepEqual(rows, rawCaches.slice(-2));
+}
 
 const existingPair = rawCaches.slice(-2);
 for (const observed of [existingPair,rawCaches.slice(-3),[existingPair[1]]]) {

@@ -10,6 +10,10 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 21. december — stabil aflæsning efter råcacheoprydning
+
+Ved genstart efter #566 havde GitHub tre råkopier. #567 fandt ikke den forventede bestand inden kontrollen sluttede, men efterfølgende var de to nyeste kopier tilbage. Kandidaten genlæser kun cachebestand og beskyttelse efter den ene tilladte sletning, med højst to ekstra læsninger. Den efterfølgende normale ejerstart #568 skal verificere den nuværende prognose med #1411; den nye readback-ændring følger særskilt kildekvalifikation og ordinær drift.
+
 ## 21. december — auditkapacitet og køoprydning
 
 Den gamle jobløse legacy-post #4050 fik et ændret tidsstempel og blokerede hovedkaldet #433. GitHub accepterede efterfølgende sletning af alle tre tidligere jobløse legacy-poster (34228112413, 34868901509 og 34613079069). Den gamle køliste blev genlæst tom, og reserve #434 startede #565. Den udgav 100 % dækning i alle 118 prognosetimer; 208 zoner med fuld strømhistorik og to med 45/48 timer. #566 stoppede i auditprocessen på ca. 4 GB heap. Den ordinære kandidat anvender 8.192 MiB heap på audittrinnet; næste ordinære drift afventes.

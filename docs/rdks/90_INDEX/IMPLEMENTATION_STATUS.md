@@ -10,6 +10,10 @@ Historikopfyldning, 19. december: Ejer har godkendt genbrug af tidligere autenti
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 21. december — samme cachebestand bekræftes efter oprydning
+
+Den afgrænsede kandidat bevarer den eksisterende kontrol af ejer, main, par, læsere og faste råkopier. Positive prøver omfatter forsinket GitHub-liste, forskel mellem lagerlisterne og ukendt transportsvar, der to gange bekræfter den samme bestand med præcis to kopier. Afvisninger omfatter ændret beskyttelse, ejer, konkret HTTP-afslag, manglende sammenhængende fravær og ukendt udfald af en anden sletning. Normal håndoff-fixture verificerer READY med nul kvitterede sletninger. Hvis der er fire kopier, må det andet slettekald først sendes, når den præcise bekræftede restbestand stadig er aktuel; en forældet liste med det første slettede id afvises. Aktuel kildekvalifikation og normal drift afventes.
+
 ## 21. december — runtime-audit i det almindelige vejrjob
 
 Køoprydningen er eksternt bekræftet. #566 producerede leverandørfremgang, men ikke en færdig godkendt generation. Den målrettede ændring giver runtime-auditten samme hukommelsesgrænse som vejrbyggeren og bevarer den eksisterende kontrol af rapport og checkpoint. Kildekvalifikation, normal genlæsning af gemt fremgang og udgivelse af en frisk prognose afventes.
