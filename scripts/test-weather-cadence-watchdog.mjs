@@ -1236,22 +1236,23 @@ const scenario = process.env.RR_ALERT_FIXTURE;
 const issue = scenario === 'external-stale' ? ${JSON.stringify(staleIssue)} : ${JSON.stringify(weatherFailureIssue(alertRun))};
 const stored = {...issue, number:7, user:{login:'github-actions[bot]'},
   assignees:[{login:${JSON.stringify(WEATHER_FAILURE_OWNER)}}]};
-let reads=0,writes=0,waits=0,calls=0,manifestReads=0;
+let reads=0,writes=0,waits=0,calls=0,manifestReads=0,repositoryReads=0,refReads=0,readWaits=0;
 const timer=globalThis.setTimeout;
 globalThis.setTimeout=(callback,milliseconds,...args)=> {
+  if([1000,2000].includes(milliseconds)){readWaits++;queueMicrotask(()=>callback(...args));return 0;}
   if(milliseconds!==5000)return timer(callback,milliseconds,...args);
   waits++;queueMicrotask(()=>callback(...args));return 0;
 };
 globalThis.fetch=async (url,options={})=> {
   calls++;
   if(url === 'https://ravradar.dk/data/live/manifest.json') {
-    assert.ok(['native-fresh','external-stale'].includes(scenario));
+    assert.ok(['native-fresh','native-read-transient','external-stale'].includes(scenario));
     assert.equal(new Headers(options.headers).has('Authorization'), false);
     assert.equal(options.cache, 'no-store');
     manifestReads++;
     if (scenario === 'native-fresh' && manifestReads === 1) return new Response(null, {status:503});
     const manifest = ${JSON.stringify(staleManifest)};
-    if (scenario === 'native-fresh') manifest.productionReferenceAt = new Date().toISOString().slice(0,13) + ':00:00Z';
+    if (scenario.startsWith('native-')) manifest.productionReferenceAt = new Date().toISOString().slice(0,13) + ':00:00Z';
     return new Response(JSON.stringify(manifest), {status:200});
   }
   assert.equal(new URL(url).origin,'https://api.github.com');
@@ -1265,10 +1266,22 @@ globalThis.fetch=async (url,options={})=> {
     assert.deepEqual(JSON.parse(options.body),issue);
     assert.equal(writes++,0,'No repeated create.');
     if(process.env.RR_ALERT_FIXTURE==='unknown-write')throw new Error('PRIVATE_FIXTURE_CANARY');
+    if(scenario==='write-service-unavailable')return new Response(null,{status:503});
     body=stored;
-  } else if(route===base)body={id:1306858343,full_name:${JSON.stringify(WEATHER_FAILURE_REPOSITORY)},
-    default_branch:'main',has_issues:true};
-  else if(route===base+'/git/ref/heads/main')body={object:{sha:head}};
+  } else if(route===base) {
+    repositoryReads++;
+    if(scenario==='native-read-transient' && repositoryReads===1)return new Response('PRIVATE_FIXTURE_CANARY',{status:500});
+    if((scenario==='native-read-transient' && repositoryReads===2)||scenario==='native-read-transport-exhausted')
+      throw new Error('PRIVATE_FIXTURE_CANARY');
+    if(scenario==='native-read-exhausted')return new Response('PRIVATE_FIXTURE_CANARY',{status:502});
+    if(scenario==='native-read-refused')return new Response('PRIVATE_FIXTURE_CANARY',{status:403});
+    if(scenario==='native-read-rate-limited')return new Response('PRIVATE_FIXTURE_CANARY',{status:429});
+    body={id:1306858343,full_name:${JSON.stringify(WEATHER_FAILURE_REPOSITORY)},default_branch:'main',has_issues:true};
+  } else if(route===base+'/git/ref/heads/main') {
+    refReads++;
+    if(scenario==='native-read-transient' && refReads===1)return new Response(null,{status:503});
+    body={object:{sha:head}};
+  }
   else if(route===base+'/actions/runs/123') {
     reads++;body=reads<3&&!process.env.RR_ALERT_FIXTURE.startsWith('bot-event')
       ?{...original,status:'in_progress',conclusion:null}
@@ -1279,13 +1292,14 @@ globalThis.fetch=async (url,options={})=> {
   else throw new Error('PRIVATE_FIXTURE_CANARY');
   return new Response(JSON.stringify(body),{status:200});
 };
-process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,reads,writes,waits,manifestReads})));
+process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,reads,writes,waits,manifestReads,repositoryReads,refReads,readWaits})));
 `);
   try {
     for (const [scenario, fields, expectedStatus, expectedCode, expectedWrites] of [
       ['failure', {}, 0, 'CREATED', 1],
       ['success', {}, 0, 'NOT_COMPLETED_FAILURE', 0],
       ['unknown-write', {}, 1, 'ISSUE_CREATE_OUTCOME_UNKNOWN_DO_NOT_RETRY', 1],
+      ['write-service-unavailable', {}, 1, 'ISSUE_CREATE_OUTCOME_UNKNOWN_DO_NOT_RETRY', 1],
       ['failure', { WAIT_FOR_COMPLETION: 'not-a-boolean' }, 1, 'ARGUMENT_REJECTED', 0],
       ['failure', { SOURCE_RUN_ATTEMPT: '' }, 1, 'ARGUMENT_REJECTED', 0],
       ['failure', { SOURCE_RUN_ATTEMPT: '1.5' }, 1, 'ARGUMENT_REJECTED', 0],
@@ -1294,12 +1308,17 @@ process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,read
       ['bot-event-existing', { GITHUB_EVENT_NAME: 'workflow_run', WAIT_FOR_COMPLETION: '',
         SOURCE_RUN_ATTEMPT: '' }, 0, 'EXISTING', 0],
       ['native-fresh', { GITHUB_EVENT_NAME: 'schedule' }, 0, 'PUBLIC_FORECAST_FRESH', 0],
+      ['native-read-transient', { GITHUB_EVENT_NAME: 'schedule' }, 0, 'PUBLIC_FORECAST_FRESH', 0],
+      ['native-read-exhausted', { GITHUB_EVENT_NAME: 'schedule' }, 1, 'API_READ_HTTP_502', 0],
+      ['native-read-transport-exhausted', { GITHUB_EVENT_NAME: 'schedule' }, 1, 'API_READ_TRANSPORT_UNAVAILABLE', 0],
+      ['native-read-refused', { GITHUB_EVENT_NAME: 'schedule' }, 1, 'API_READ_HTTP_403', 0],
+      ['native-read-rate-limited', { GITHUB_EVENT_NAME: 'schedule' }, 1, 'API_READ_HTTP_429', 0],
       ['native-wrong-schedule', { GITHUB_EVENT_NAME: 'schedule' }, 1, 'EVENT_REJECTED', 0],
       ['external-stale', { GITHUB_EVENT_NAME: 'workflow_run' }, 0, 'CREATED', 1],
     ]) {
       let event = {};
       if (scenario.startsWith('bot-event')) event = {action:'completed',workflow_run:{...alertRun,actor:{login:'github-actions[bot]'}}};
-      if (scenario === 'native-fresh') event = {schedule:'37 1,5,9,13,17,21 * * *'};
+      if (scenario === 'native-fresh' || scenario.startsWith('native-read-')) event = {schedule:'37 1,5,9,13,17,21 * * *'};
       if (scenario === 'external-stale') event = {action:'completed',workflow_run:{...alertRun,
         path:'.github/workflows/watch-missed-weather-schedule.yml', workflow_id:368678463, conclusion:'success',
         display_title:'Guard external RavRadar weather cadence', created_at:'2021-01-01T04:19:00Z',
@@ -1319,7 +1338,15 @@ process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,read
       const fixture = result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
         .find(row=>row.offlineFixture);
       assert.equal(fixture.writes, expectedWrites, scenario);
-      assert.equal(fixture.manifestReads, ['native-fresh','external-stale'].includes(scenario) ? 2 : 0, scenario);
+      assert.equal(fixture.manifestReads, ['native-fresh','external-stale'].includes(scenario) ? 2
+        : scenario === 'native-read-transient' ? 1 : 0, scenario);
+      if(scenario==='native-read-transient') {
+        assert.deepEqual([fixture.repositoryReads,fixture.refReads,fixture.readWaits],[3,2,3],scenario);
+      } else if(scenario.endsWith('exhausted')) {
+        assert.deepEqual([fixture.repositoryReads,fixture.refReads,fixture.readWaits],[3,0,2],scenario);
+      } else if(['native-read-refused','native-read-rate-limited'].includes(scenario)) {
+        assert.deepEqual([fixture.repositoryReads,fixture.refReads,fixture.readWaits],[1,0,0],scenario);
+      } else assert.equal(fixture.readWaits,0,scenario);
       assert.ok(fixture.reads<=4);
       if (scenario === 'failure' && expectedStatus === 0) assert.equal(fixture.waits, 2);
       if (scenario.startsWith('bot-event')) {

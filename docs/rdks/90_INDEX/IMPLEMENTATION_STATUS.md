@@ -10,6 +10,10 @@ Historikopfyldning, 19. december: Ejer har godkendt genbrug af tidligere autenti
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 22. december — afgrænset retry for alarmens metadata
+
+#279 fejlede i det separate alarmjob, mens #575 hentede vejr. Den afgrænsede kandidat genlæser GET ved kortvarig transportfejl eller HTTP 408/500/502/503/504, højst tre forsøgsopslag i alt. Den eksisterende CLI-fixture kontrollerer vellykket genlæsning af repository og hovedgren, afslutning ved tre fejl, omgående status ved 403/429 og ét enkelt POST ved ukendt svar. Den målrettede lokale watchdog- og alarmprøve består (34 bestået, to Linux-prøver afventer CI). Kildekvalifikation og ordinær drift afventes.
+
 ## 21. december — samme cachebestand bekræftes efter oprydning
 
 Den afgrænsede kandidat bevarer den eksisterende kontrol af ejer, main, par, læsere og faste råkopier. Positive prøver omfatter forsinket GitHub-liste, forskel mellem lagerlisterne og ukendt transportsvar, der to gange bekræfter den samme bestand med præcis to kopier. Afvisninger omfatter ændret beskyttelse, ejer, konkret HTTP-afslag, manglende sammenhængende fravær og ukendt udfald af en anden sletning. Normal håndoff-fixture verificerer READY med nul kvitterede sletninger. Hvis der er fire kopier, må det andet slettekald først sendes, når den præcise bekræftede restbestand stadig er aktuel; en forældet liste med det første slettede id afvises. Aktuel kildekvalifikation og normal drift afventes.

@@ -10,6 +10,10 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 22. december — alarmens GitHub-opslag
+
+Den særskilte alarmlæsning #279 stoppede med `API_REQUEST_FAILED` under den fortsat løbende #575. #574 er bekræftet offentlig med fuld zonehistorik. Den foreslåede rettelse gentager kun kortvarigt fejlede, autentificerede GitHub-læsninger og angiver afsluttende HTTP-status. Alarmer og lukninger skrives fortsat højst én gang; alle eksisterende betingelser bevares. Den præcise fejlstatus i #279 er ukendt. Følg #575 og næste reelle alarmkontrol.
+
 ## 21. december — stabil aflæsning efter råcacheoprydning
 
 Ved genstart efter #566 havde GitHub tre råkopier. #567 fandt ikke den forventede bestand inden kontrollen sluttede, men efterfølgende var de to nyeste kopier tilbage. Kandidaten genlæser kun cachebestand og beskyttelse efter den ene tilladte sletning, med højst to ekstra læsninger. Den efterfølgende normale ejerstart #568 skal verificere den nuværende prognose med #1411; den nye readback-ændring følger særskilt kildekvalifikation og ordinær drift.
