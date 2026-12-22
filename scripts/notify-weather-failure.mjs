@@ -284,15 +284,37 @@ async function createOrVerifyOwnerIssue({ base, sourceHead, issue, marker, get, 
   fail('ISSUE_LIST_BOUND_NO_CREATE');
 }
 
+const transientApiReadStatuses = new Set([408, 500, 502, 503, 504]);
+const apiReadRetryDelays = [1000, 2000];
+
 async function githubApi(route, body, method = body === undefined ? 'GET' : 'POST') {
-  const response = await fetch(`https://api.github.com${route}`, {
-    method, redirect: 'error', signal: AbortSignal.timeout(15_000),
-    headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  if (!response.ok) fail('API_REQUEST_FAILED');
-  return response.status === 204 ? null : response.json();
+  const readOnly = method === 'GET';
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    try {
+      response = await fetch(`https://api.github.com${route}`, {
+        method, redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (error) {
+      // Only metadata GETs may repeat. The caller must reconcile unknown writes.
+      if (!readOnly) throw error;
+      if (attempt === apiReadRetryDelays.length) fail('API_READ_TRANSPORT_UNAVAILABLE');
+    }
+    if (response?.ok) return response.status === 204 ? null : response.json();
+    if (response) {
+      if (!readOnly) fail('API_REQUEST_FAILED');
+      // No response body, route, token or exception is logged. Preserve explicit
+      // authorization, rate-limit and other non-transient refusals.
+      await response.body?.cancel().catch(() => {});
+      if (!transientApiReadStatuses.has(response.status) || attempt === apiReadRetryDelays.length) {
+        fail(`API_READ_HTTP_${response.status}`);
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, apiReadRetryDelays[attempt]));
+  }
 }
 
 async function main() {

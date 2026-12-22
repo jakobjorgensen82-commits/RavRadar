@@ -1,3 +1,7 @@
+## 22. december — robust kontrol af den offentlige prognoses alder
+
+GitHubs separate alarmjob #279 fejlede ved et metadataopslag, mens #575 fortsatte vejrhentningen. Alarmens læseopslag gentages højst to gange ved kortvarig transportfejl eller midlertidigt HTTP-afslag. Afsluttende HTTP-status fremgår nu uden at logge svarindhold. Oprettelse og lukning af fejlmeldinger kan fortsat kun forsøges én gang.
+
 ## 21. december — bekræft automatisk råcacheoprydning
 
 #567 stoppede før leverandørhentningen, fordi GitHub endnu ikke bekræftede den forventede cachebestand efter oprydning. Den ældste kopi var væk ved den efterfølgende aflæsning. Før næste hentning kan samme kontrol nu læse ny cache- og ejerstatus op til to gange ekstra efter ét slettekald. Ved tabt svar kræves to sammenhængende præcise aflæsninger af de to forventede kopier, når der kun var én planlagt sletning. Ved ændrede kopier eller rettigheder stopper kontrollen fortsat.
