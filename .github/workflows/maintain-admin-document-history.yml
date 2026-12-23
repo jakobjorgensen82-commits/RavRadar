@@ -515,7 +515,53 @@ jobs:
               if (operation === 'publish-locator') invoke('archive');
               invoke(operation);
             }
-            console.log(JSON.stringify({ status: 'DOCUMENT_HISTORY_COMPLETE', operation, completed, measurements,
+            let technicalRetention = null;
+            if (operation === 'maintain') {
+              // This independent maintenance runs only after the qualified
+              // history operation, under the same weather and trip locks.
+              // The existing automatic backup requires 35 minutes. Reserve
+              // five additional minutes for the short optional work and handoff.
+              const hasRetentionWindow = () => nextWeather - Date.now() >= 40 * 60000
+                && deadline - Date.now() >= 60000;
+              if (!hasRetentionWindow()) {
+                technicalRetention = {status:'TECHNICAL_RETENTION_DEFERRED'};
+              } else {
+                try {
+                  mainHead();
+                  if (!hasRetentionWindow()) {
+                    technicalRetention = {status:'TECHNICAL_RETENTION_DEFERRED'};
+                  } else {
+                    const retentionEnv = Object.fromEntries([...Object.keys(gitEnv), 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY']
+                      .filter(key => typeof env[key] === 'string').map(key => [key, env[key]]));
+                    const result = JSON.parse(execFileSync(process.execPath,
+                      ['scripts/rotate-operational-supabase-history.mjs', '--confirm', 'ROTATE-EXPIRED-TECHNICAL-RECORDS'],
+                      {env:retentionEnv,stdio:['ignore','pipe','pipe'],timeout:50000,maxBuffer:16384}).toString('utf8'));
+                    const categories = ['expired_request_limits','synthetic_test_versions','old_reentry_versions',
+                      'synthetic_test_audit','automatic_document_audit'];
+                    need(result && ['TECHNICAL_RETENTION_VERIFIED','TECHNICAL_RETENTION_UNCONFIRMED'].includes(result.status)
+                      && Array.isArray(result.completed) && result.completed.length <= categories.length
+                      && (result.status !== 'TECHNICAL_RETENTION_VERIFIED' || result.completed.length === categories.length),
+                      'TECHNICAL_RETENTION_RECEIPT');
+                    const counts = result.completed.map((row,index) => {
+                      need(row?.category === categories[index] && ['eligibleBefore','deleted','eligibleAfter']
+                        .every(key => Number.isSafeInteger(row[key]) && row[key] >= 0)
+                        && row.deleted <= row.eligibleBefore && row.eligibleAfter <= row.eligibleBefore, 'TECHNICAL_RETENTION_RECEIPT');
+                      return {category:row.category,eligibleBefore:row.eligibleBefore,deleted:row.deleted,eligibleAfter:row.eligibleAfter};
+                    });
+                    const phaseName = ['authority','active_pointer','active_pointer_readback',...categories].includes(result.phase)
+                      ? result.phase : null;
+                    technicalRetention = {status:result.status,completed:counts,phase:phaseName};
+                  }
+                } catch {
+                  technicalRetention = {status:'TECHNICAL_RETENTION_UNCONFIRMED'};
+                }
+                // Maintenance failure must leave the already-qualified weather
+                // and backup handoff alone. The next ordinary run tries again.
+                if (technicalRetention.status === 'TECHNICAL_RETENTION_UNCONFIRMED')
+                  console.warn('::warning::Automatisk oprydning af tekniske Supabase-poster kunne ikke bekræftes.');
+              }
+            }
+            console.log(JSON.stringify({ status: 'DOCUMENT_HISTORY_COMPLETE', operation, completed, measurements, technicalRetention,
               fullDatabaseBackupVerified: false, productionDatabaseRestoreExecuted: false, freeReady: false }));
             }
             }

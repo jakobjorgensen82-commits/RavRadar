@@ -10,6 +10,10 @@ Historikopfyldning, 19. december: Ejer har godkendt genbrug af tidligere autenti
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 23. december — afgrænset rotation af tekniske Supabase-poster
+
+Den lokale kandidat henter højst 1.000 berettigede poster pr. gruppe, kontrollerer eksakt kategori, identitet og alder og sletter i afgrænsede batches med samme aldersfiltre. Den nye prøve afslører genaktivt forespørgselsvindue mellem læsning og sletning, fejl i slettekvitteringen og fejlbehæftet kandidat. Den bevarer den aktive driftspeger, de to faktisk seneste tidligere versioner selv ved versionshuller, ukendte dokumenttyper, brugeres historik og backup-locatorer. Workflowprøven bekræfter brug af samme kvalificerede vedligeholdelse, to låse og begrænsede credentials. Ubekræftet oprydning advares særskilt og vælges igen ved næste ordinære vedligeholdelse. Lokal målprøve består. Eksakt GitHub-kildekvalifikation og målt drift afventes.
+
 ## 22. december — afgrænset retry for alarmens metadata
 
 #279 fejlede i det separate alarmjob, mens #575 hentede vejr. Den afgrænsede kandidat genlæser GET ved kortvarig transportfejl eller HTTP 408/500/502/503/504, højst tre forsøgsopslag i alt. Den eksisterende CLI-fixture kontrollerer vellykket genlæsning af repository og hovedgren, afslutning ved tre fejl, omgående status ved 403/429 og ét enkelt POST ved ukendt svar. Den målrettede lokale watchdog- og alarmprøve består (34 bestået, to Linux-prøver afventer CI). Kildekvalifikation og ordinær drift afventes.

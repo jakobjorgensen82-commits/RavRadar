@@ -1,3 +1,7 @@
+## 23. december — tekniske Supabase-poster voksede uden rotation
+
+Den skrivefri lagerrevision påviste 2.350 forespørgselstællere, 856 gamle versioner af den operationelle genopretningspeger, 1.075 syntetiske prøveversioner og 27.342 administrative logposter. 2.163 tællere var over syv dage gamle på begge felter, og 456 reentry-versioner var over 30 dage. Den afgrænsede kandidat følger ejerens godkendte 7/30/90-dages opbevaringsperioder, bevarer den aktuelle peger og to seneste tidligere versioner og begrænser audit til de faktiske automatiske driftsnøgler og syntetiske prøvenøgler uden brugeraktor. Backup-locatorens historik er nødvendig ved kvalifikation af gamle backupgrupper. Kodekvalifikation og første automatiske produktionsrotation afventes.
+
 ## 22. december — metadataaflæsning i det særskilte alarmjob
 
 Alarmjob #279 (51112369641) kl. 16.40 UTC stoppede med `API_REQUEST_FAILED`. Vejrkørsel #575 (51108066929) fortsatte ordinær DMI-hentning. Den forrige verificerede udgivelse #574 var stadig aktuel. Den hidtidige fejlkode identificerede hverken den afviste af de tidlige GitHub GET-ruter eller HTTP-status, så det præcise leverandørafslag kan ikke fastslås. Kandidaten genlæser udelukkende samme metadataopslag ved transportfejl eller HTTP 408/500/502/503/504, højst to ekstra gange med 1 og 2 sekunders pause. Faste afslag, herunder 403 og 429, stopper og logges med status. POST/PATCH, kontrol af identitet, offentlig reference og proces for ukendt skriveudfald bevares. Kildekvalifikation og næste planlagte alarmkontrol afventes.
