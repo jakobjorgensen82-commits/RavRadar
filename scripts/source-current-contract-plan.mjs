@@ -196,6 +196,7 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
   ],
   adminHistory:[
     'node --test scripts/test-admin-document-history-workflow.mjs',
+    'node --test scripts/test-operational-supabase-retention.mjs',
     'node --test scripts/test-admin-document-history-maintenance.mjs',
   ],
   tripStorageAudit:[TRIP_HYBRID_SOURCE_TEST],
@@ -581,6 +582,8 @@ const PATH_AREAS=freeze({
     '.github/workflows/run-current-weather-once.yml',
     '.github/workflows/maintain-admin-document-history.yml',
     'scripts/test-admin-document-history-workflow.mjs',
+    'scripts/rotate-operational-supabase-history.mjs',
+    'scripts/test-operational-supabase-retention.mjs',
     'scripts/admin-document-history-maintenance.mjs',
     'scripts/test-admin-document-history-maintenance.mjs',
   ],

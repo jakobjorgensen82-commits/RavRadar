@@ -1,3 +1,7 @@
+## 23. december — rotation af udløbne tekniske Supabase-poster
+
+Ejeren godkendte 23. december en fast opbevaringstid for forespørgselstællere og teknisk historik. Den ordinære dokumentvedligeholdelse får en kort, særskilt oprydning efter det verificerede vedligeholdelsestrin. Begge aldersfelter på tællere skal være over syv dage. Syntetiske prøverotationer anvender syv dage for versioner og 30 dage for audit. Tidligere versioner af driftspegeren kan fjernes efter 30 dage med de to seneste tidligere versioner bevaret. Rent automatiske dokumentlogposter fra faste driftsnøgler roteres efter 90 dage. Den aktive driftspeger genlæses, hver sletning bruger samme alders- og identitetsfiltre, og nye forsøg vælger friske rækker. Fejl i oprydningen giver en særskilt advarsel og må ikke blokere den kvalificerede vejrhentning eller backup. Der skal være mindst 40 minutter til næste vejrhentning før oprydning.
+
 ## 22. december — robust kontrol af den offentlige prognoses alder
 
 GitHubs separate alarmjob #279 fejlede ved et metadataopslag, mens #575 fortsatte vejrhentningen. Alarmens læseopslag gentages højst to gange ved kortvarig transportfejl eller midlertidigt HTTP-afslag. Afsluttende HTTP-status fremgår nu uden at logge svarindhold. Oprettelse og lukning af fejlmeldinger kan fortsat kun forsøges én gang.

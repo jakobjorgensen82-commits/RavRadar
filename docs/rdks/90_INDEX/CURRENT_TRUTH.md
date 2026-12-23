@@ -10,6 +10,10 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 23. december — ejerens godkendte tekniske lagerrotation
+
+Gamle rate-limit-tællere fjernes efter syv dage på både opdateringstid og vinduestart. Dokumentversioner fra præcise syntetiske databaseprøver beholdes syv dage, deres auditposter 30 dage. Tidligere versioner af den aktuelle reentry-operationspeger beholdes 30 dage og mindst de to seneste tidligere versioner. Kvalificerede automatisk skrevne tekniske dokumenthændelser uden brugeraktor beholdes 90 dage. Kontohændelser, tilladelser, ejerredigerede dokumenter, faktiske turlogdata, aktive data, modeltilstand og backup-locatorhistorik bevares. Oprydningen følger verificeret almindelig dokumentvedligeholdelse under samme vejr-/turlagerlåse og har en fast tidsgrænse samt mindst 40 minutter til næste planlagte vejrstart for at beskytte den efterfølgende backup. Ejerens beslutning er godkendt, kandidat og faktisk levering følges i privat checkpoint.
+
 ## 22. december — alarmens GitHub-opslag
 
 Den særskilte alarmlæsning #279 stoppede med `API_REQUEST_FAILED` under den fortsat løbende #575. #574 er bekræftet offentlig med fuld zonehistorik. Den foreslåede rettelse gentager kun kortvarigt fejlede, autentificerede GitHub-læsninger og angiver afsluttende HTTP-status. Alarmer og lukninger skrives fortsat højst én gang; alle eksisterende betingelser bevares. Den præcise fejlstatus i #279 er ukendt. Følg #575 og næste reelle alarmkontrol.

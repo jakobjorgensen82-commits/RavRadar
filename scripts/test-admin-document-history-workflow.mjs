@@ -14,7 +14,7 @@ const statuses = Object.fromEntries([...source.matchAll(/^  (?:'([^']+)'|([a-z]+
   .map(match => [match[1] || match[2], match[3]]));
 for (const value of Object.values(statuses)) assert(controller.includes("'" + value + "'"), 'Every receipt status comes from the real owned controller');
 function execute(overrides = {}, fault = {}) {
-  const calls = [], bucketCalls = [], gitCalls = [], log = [], errors = [], made = [];
+  const calls = [], bucketCalls = [], gitCalls = [], log = [], errors = [], made = [], retentionCalls = [], warnings = [];
   const env = {GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_REF:'refs/heads/main', GITHUB_RUN_ATTEMPT:'1',
     GITHUB_REPOSITORY:'jakobjorgensen82-commits/RavRadar', GITHUB_WORKFLOW:'Maintain RavRadar admin document history',
     GITHUB_SHA:'a'.repeat(40), EXPECTED_HEAD_SHA:'a'.repeat(40), RUNNER_TEMP:'/runner/temp', PATH:'/normal/bin',
@@ -39,6 +39,14 @@ function execute(overrides = {}, fault = {}) {
       return Buffer.from(JSON.stringify({status:fault.bucketAbsent?'PRIVATE_EU_BUCKET_ABSENT':mode==='create'?'PRIVATE_EU_BUCKET_CREATED_VERIFIED':'PRIVATE_EU_BUCKET_VERIFIED',
         bucket:'ravradar-admin-history-archive',jurisdiction:'eu',managedPublicEnabled:false,customDomainCount:0,objectsUploaded:false,settingsChanged:false}));
     }
+    if (args[0] === 'scripts/rotate-operational-supabase-history.mjs') {
+      retentionCalls.push({args,env:options.env,timeout:options.timeout});
+      if (fault.retentionFailure) throw new Error('never log a private row or response');
+      const categories = ['expired_request_limits','synthetic_test_versions','old_reentry_versions','synthetic_test_audit','automatic_document_audit'];
+      return Buffer.from(JSON.stringify(fault.retentionResult ?? {
+        status:'TECHNICAL_RETENTION_VERIFIED', completed:categories.map(category=>({category,eligibleBefore:2,deleted:1,eligibleAfter:1})),
+      }));
+    }
     assert.equal(args[0], 'scripts/admin-document-history-maintenance.mjs');
     const mode = args[1].slice(2); calls.push({mode, args, env:options.env});
     if (fault.failMode === mode) {const error = new Error('never log raw child material');
@@ -52,8 +60,8 @@ function execute(overrides = {}, fault = {}) {
     if (name === 'node:path') return path.posix;
     if (name === 'node:child_process') return child;
     throw Error('Unexpected import '+name);
-  }, process:proc, console:{log(value) {log.push(JSON.parse(value));}, error(value) {errors.push(JSON.parse(value));}}, Date:class extends Date {static now(){return fault.now===undefined?Date.parse('2026-11-04T03:30:00Z'):Date.parse(fault.now);}}, Buffer}, {timeout:1000});
-  return {calls,bucketCalls,gitCalls,log,errors,made,exitCode:proc.exitCode};
+  }, process:proc, console:{log(value) {log.push(JSON.parse(value));}, error(value) {errors.push(JSON.parse(value));},warn(value) {warnings.push(value);}}, Date:class extends Date {static now(){const base=fault.now===undefined?Date.parse('2026-11-04T03:30:00Z'):Date.parse(fault.now);if(fault.expireAfterMaintain&&calls.some(row=>row.mode==='maintain'))return base+21*60000;if(fault.consumeRetentionWindow&&calls.some(row=>row.mode==='maintain')&&gitCalls.length>9)return base+10*60000;return base;}}, Buffer}, {timeout:1000});
+  return {calls,bucketCalls,gitCalls,log,errors,made,retentionCalls,warnings,exitCode:proc.exitCode};
 }
 
 test('document history workflow: exact existing weather then trip locks, readonly default and isolated authority', () => {
@@ -469,4 +477,37 @@ test('bot handoff rejects a second recipient, reruns, missing/ambiguous proof an
     DOCUMENT_HISTORY_CONFIRMATION:'MAINTAIN-EXACT-THREE-DOCUMENT-HISTORY'});
   assert.equal(missing.exitCode,1);
   assert.equal(missing.calls.length+missing.bucketCalls.length,0);
+});
+
+test('technical retirement is confined to successful maintenance, omits unrelated credentials and preserves the backup handoff on failure', () => {
+  const options = {DOCUMENT_HISTORY_OPERATION:'maintain',DOCUMENT_HISTORY_CONFIRMATION:'MAINTAIN-EXACT-THREE-DOCUMENT-HISTORY'};
+  const valid = execute(options);
+  assert.equal(valid.exitCode,0);
+  assert.equal(valid.retentionCalls.length,1);
+  assert.deepEqual(Array.from(valid.retentionCalls[0].args),['scripts/rotate-operational-supabase-history.mjs','--confirm','ROTATE-EXPIRED-TECHNICAL-RECORDS']);
+  assert.equal(valid.retentionCalls[0].timeout,50000);
+  assert.equal(valid.retentionCalls[0].env.SUPABASE_SERVICE_ROLE_KEY,'synthetic-service-role');
+  for(const key of ['RAVRADAR_R2_SECRET_ACCESS_KEY','SUPABASE_ACCESS_TOKEN','CLOUDFLARE_API_TOKEN','GITHUB_TOKEN'])
+    assert.equal(valid.retentionCalls[0].env[key],undefined);
+  assert.equal(valid.log[0].technicalRetention.status,'TECHNICAL_RETENTION_VERIFIED');
+  assert.equal(execute().retentionCalls.length,0);
+  assert.equal(execute(options,{failMode:'maintain'}).retentionCalls.length,0);
+  const failed = execute(options,{retentionFailure:true});
+  assert.equal(failed.exitCode,0);
+  assert.equal(failed.log[0].status,'DOCUMENT_HISTORY_COMPLETE');
+  assert.equal(failed.log[0].technicalRetention.status,'TECHNICAL_RETENTION_UNCONFIRMED');
+  assert.equal(failed.warnings.length,1);
+  assert.doesNotMatch(JSON.stringify(failed.log),/never log a private row/);
+  const late = execute(options,{now:'2026-11-04T03:40:00Z'});
+  assert.equal(late.exitCode,0);
+  assert.equal(late.retentionCalls.length,0);
+  assert.equal(late.log[0].technicalRetention.status,'TECHNICAL_RETENTION_DEFERRED');
+  const expired = execute(options,{expireAfterMaintain:true});
+  assert.equal(expired.exitCode,0);
+  assert.equal(expired.retentionCalls.length,0);
+  assert.equal(expired.log[0].technicalRetention.status,'TECHNICAL_RETENTION_DEFERRED');
+  const rechecked = execute(options,{consumeRetentionWindow:true});
+  assert.equal(rechecked.exitCode,0);
+  assert.equal(rechecked.retentionCalls.length,0);
+  assert.equal(rechecked.log[0].technicalRetention.status,'TECHNICAL_RETENTION_DEFERRED');
 });
