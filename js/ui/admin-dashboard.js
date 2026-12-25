@@ -998,15 +998,42 @@ function completedOperationsStep(jobs,jobName,stepName,{jobSucceeded=false}={}){
   ||!Number.isFinite(Date.parse(steps[0].completed_at)))return null;
  return steps[0];
 }
+const OPERATIONS_FAILURE_PHASES={
+ 'Update DMI bulk model cache':'Hentning af DMI-data',
+ 'Fill only exact-hour DMI gaps from Copernicus':'Supplering med Copernicus',
+ 'Fill only the exact remaining current gaps from Open-Meteo':'Supplering med Open-Meteo',
+ 'Require successful RAW rotation for this exact target':'Oprydning og kontrol af vejr-cache',
+ 'Require finalized RAW storage before using newly acquired DMI data':'Gemning af vejrdata',
+ 'Update central weather cache':'Beregning og samling af prognosen',
+ 'Audit runtime and collect independent cutover validation failures':'Kontrol af den beregnede prognose',
+ 'Validate critical production artifact after fresh weather and current provenance':'Kontrol af den færdige vejrpakke',
+ 'Build lean GitHub Pages artifact':'Bygning af hjemmesidens udgivelsespakke',
+ 'Upload GitHub Pages artifact':'Overførsel af udgivelsespakken til GitHub Pages',
+ 'Current-grid pre-Edge - Upload GitHub Pages artifact':'Overførsel af udgivelsespakken til GitHub Pages',
+ 'Deploy to GitHub Pages':'Offentlig udgivelse på GitHub Pages',
+ 'Seal exact verified deployment terminal':'Afsluttende kontrol af offentlig levering',
+ 'Summarize and require the complete normal production path':'Afsluttende kontrol af offentlig levering',
+};
+function operationsFailurePhases(jobs){
+ const phases=new Set();
+ for(const job of jobs){
+  if(!['failure','timed_out','cancelled'].includes(job.conclusion)||!Array.isArray(job.steps))continue;
+  for(const step of job.steps){
+   if(['failure','timed_out','cancelled'].includes(step.conclusion)&&Object.hasOwn(OPERATIONS_FAILURE_PHASES,step.name))phases.add(OPERATIONS_FAILURE_PHASES[step.name]);
+  }
+ }
+ return [...phases];
+}
 async function readOperationsWeather(read){
  const runs=await readOperationsRuns(OPERATIONS_WEATHER_WORKFLOW,read);
  const active=runs.filter(run=>['queued','in_progress','requested','waiting','pending'].includes(run.status));
  const failure=runs.find(run=>run.status==='completed'&&['failure','timed_out','cancelled','action_required','startup_failure','stale'].includes(run.conclusion));
- let weather=null,delivery=null,providerRun=null;
+ let weather=null,delivery=null,providerRun=null,failurePhases=[];
  // A green skip or a new publication of already saved weather proves no
  // fresh weather calculation. Read the actual completed job steps instead.
  for(const run of runs.filter(run=>run.status==='completed').slice(0,5)){
   const jobs=await readOperationsJobs(run,read);
+  if(failure?.id===run.id)failurePhases=operationsFailurePhases(jobs);
   const productionJob='Build and prepare weather production through reusable workflow / build-and-prepare';
   const computed=completedOperationsStep(jobs,productionJob,'Update central weather cache');
   const delivered=completedOperationsStep(jobs,'Require a verified current-weather deployment',
@@ -1018,7 +1045,7 @@ async function readOperationsWeather(read){
   if(!delivery&&delivered)delivery={run,time:delivered.completed_at,computed:Boolean(computed)};
   if(weather&&delivery&&providerRun)break;
  }
- return {active,failure,weather,delivery,providerRun,listed:runs.length};
+ return {active,failure,failurePhases,weather,delivery,providerRun,listed:runs.length};
 }
 async function readOperationsBackups(read){
  const runs=await readOperationsRuns(OPERATIONS_BACKUP_WORKFLOW,read);
@@ -1047,12 +1074,12 @@ function updateOperationsPublicReference(){
 }
 function operationsWeatherHtml(result){
  if(!result)return '<p>GitHubs status er ukendt. Åbn kørselslisten for at undersøge den.</p>';
- const {active,failure,weather,delivery,providerRun,listed}=result;
+ const {active,failure,failurePhases,weather,delivery,providerRun,listed}=result;
  return `<h3>Seneste vejrhentning</h3>${providerRun?`<p>${esc(operationsDate(providerRun.time))} · ${operationsRunLink(providerRun.run)} · ${esc(providerRun.providers.join(', '))}. Leverandørtrinnene er gennemført, men nogle værdier kan komme fra den eksisterende vejr-cache.</p>`:'<p>Ingen bekræftede gennemførte leverandørtrin i de læste kørsler.</p>'}
  <h3>Seneste vejrbearbejdning</h3>${weather?`<p>${esc(operationsDate(weather.time))} · ${operationsRunLink(weather.run)} · ${weather.published?'Offentlig levering bekræftet.':'Offentlig levering fra samme kørsel kunne ikke bekræftes.'}</p>`:'<p>Ingen bekræftet vejrbearbejdning i de seneste fem afsluttede kørsler.</p>'}
  <h3>Seneste verificerede udgivelse fra vejrjobbet</h3>${delivery?`<p>${esc(operationsDate(delivery.time))} · ${operationsRunLink(delivery.run)} · ${delivery.computed?'Med vejrbearbejdning.':'Vejrbearbejdning blev ikke bekræftet i denne kørsel.'}</p>`:'<p>Ingen verificeret udgivelse fundet i opslaget.</p>'}
  <h3>Aktive kørsler</h3>${active.length?`<ul>${active.map(run=>`<li>${operationsRunLink(run)} · ${run.status==='in_progress'?'Kører':'Afventer'} · startet/oprettet ${esc(operationsDate(run.created_at))}</li>`).join('')}</ul>`:`<p>Ingen aktive blandt de ${listed} viste kørsler.</p>`}
- <h3>Seneste fejl eller afbrudte kørsel</h3>${failure?`<p>${operationsRunLink(failure)} · ${esc(operationsDate(failure.created_at))} · ${esc(({failure:'Fejl',timed_out:'Tidsgrænse',cancelled:'Annulleret',action_required:'Handling kræves',startup_failure:'Startfejl',stale:'Forældet'})[failure.conclusion])}</p>`:'<p>Ingen fejl eller afbrudte kørsler blandt de læste kørsler.</p>'}`;
+ <h3>Seneste fejl eller afbrudte kørsel</h3>${failure?`<p>${operationsRunLink(failure)} · ${esc(operationsDate(failure.created_at))} · ${esc(({failure:'Fejl',timed_out:'Tidsgrænse',cancelled:'Annulleret',action_required:'Handling kræves',startup_failure:'Startfejl',stale:'Forældet'})[failure.conclusion])}</p><p>${failurePhases?.length?`Registreret fejl eller afbrydelse under ${esc(failurePhases.join(', '))}. Årsagen kan ses i kørselsloggen.`:'Kørselsstatus alene oplyser ikke, hvilket trin eller hvilken årsag der stoppede kørslen. Åbn kørslen for detaljer.'}</p>`:'<p>Ingen fejl eller afbrudte kørsler blandt de læste kørsler.</p>'}`;
 }
 function operationsBackupHtml(result,now=Date.now()){
  const checked=record=>record?`<p>${esc(operationsDate(record.time))} · ${operationsRunLink(record.run)}. ${Math.max(0,Math.floor((now-Date.parse(record.time))/3600000))} timer siden.${now-Date.parse(record.time)>=48*3600000?' Kontrollen er over to døgn gammel.':''}</p>`:'<p>Ukendt. Intet udført, bestået kontroltrin blev fundet i opslaget.</p>';
@@ -1067,6 +1094,40 @@ function operationsUsageUrl(value){
   if(url.protocol!=='https:'||url.port||url.username||url.password||!hosts.has(url.hostname))return null;
   url.search='';url.hash='';return url.href;
  }catch{return null;}
+}
+const OPERATIONS_STORAGE_TREND_UNITS={
+ 'github-cache':'GB','github-pages':'MB','github-pages-artifacts':'MB',
+ 'cf-d1-storage':'MB','cf-r2-storage':'GB','supabase-database':'GB','supabase-storage':'GB',
+};
+function operationsStorageTrendHtml(snapshot){
+ const days=snapshot.storageTrend;
+ if(!Array.isArray(days)||!days.length||days.length>7)return '';
+ const latest=Date.parse(snapshot.measuredAt),earliest=new Date(latest).setUTCHours(0,0,0,0)-6*86400000;
+ const seen=new Set();
+ for(const day of days){
+  const timestamp=Date.parse(day?.measuredAt);
+  if(!Number.isFinite(timestamp)||timestamp<earliest||timestamp>latest||new Date(timestamp).toISOString()!==day.measuredAt||seen.has(day.measuredAt.slice(0,10))||!Array.isArray(day.items)||day.items.length>7)return '';
+  seen.add(day.measuredAt.slice(0,10));
+  if(new Set(day.items.map(row=>row?.id)).size!==day.items.length||day.items.some(row=>!Object.hasOwn(OPERATIONS_STORAGE_TREND_UNITS,row?.id)||OPERATIONS_STORAGE_TREND_UNITS[row.id]!==row.unit||!((row.status==='unavailable'&&row.value===null)||(['measured','estimate'].includes(row.status)&&typeof row.value==='number'&&Number.isFinite(row.value)&&row.value>=0))))return '';
+ }
+ const ordered=[...days].sort((a,b)=>a.measuredAt.localeCompare(b.measuredAt));
+ const metrics=snapshot.items.filter(item=>Object.hasOwn(OPERATIONS_STORAGE_TREND_UNITS,item.id)&&ordered.some(day=>day.items.some(row=>row.id===item.id&&row.status!=='unavailable')));
+ if(!metrics.length)return '';
+ const date=day=>new Date(day.measuredAt).toLocaleDateString('da-DK',{timeZone:'UTC',day:'numeric',month:'numeric'});
+ return `<h3>Lagerudvikling – seneste syv døgn</h3><p class="hint">Én seneste måling pr. UTC-dato. Manglende måling vises som —, og skøn er markeret. Tabellen fyldes op ved de daglige målinger.</p><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Lager</th>${ordered.map(day=>`<th>${esc(date(day))}</th>`).join('')}</tr></thead><tbody>${metrics.map(item=>`<tr><td>${esc(item.label)} (${esc(OPERATIONS_STORAGE_TREND_UNITS[item.id])})</td>${ordered.map(day=>{const row=day.items.find(value=>value.id===item.id);return `<td>${!row||row.status==='unavailable'?'—':`${esc(row.value.toLocaleString('da-DK',{maximumFractionDigits:3}))}${row.status==='estimate'?' (skøn)':''}`}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function operationsNewThresholdsHtml(snapshot){
+ const alerts=snapshot.newThresholds;
+ if(!Array.isArray(alerts)||alerts.length>snapshot.items.length)return '';
+ const labels={1:'80 % eller mere',2:'Grænsen nået',3:'Grænsen overskredet'};
+ const items=alerts.flatMap(alert=>{
+  const item=snapshot.items.find(row=>row.id===alert?.id);
+  if(!item||!Object.hasOwn(labels,alert.level)||item.status==='unavailable'||typeof item.value!=='number'||typeof item.limit!=='number'||item.limit<=0)return [];
+  const current=item.value>item.limit?3:item.value===item.limit?2:item.value>=0.8*item.limit?1:0;
+  if(current!==alert.level||item.id==='cf-d1-count'&&current<3)return [];
+  return [`<li>${esc(item.label)} – ${labels[alert.level]}${item.status==='estimate'?' (skøn)':''}</li>`];
+ });
+ return items.length?`<h3>Nye forbrugsvarsler ved sidste måling</h3><ul>${items.join('')}</ul><p class="hint">Sammenlignet med den seneste måling. Aktuelle grænser vises stadig i tabellen.</p>`:'';
 }
 function operationsUsageHtml(row,now=Date.now()){
  const snapshot=row?.payload;
@@ -1084,15 +1145,16 @@ function operationsUsageHtml(row,now=Date.now()){
  const value=(input,unit)=>input===null?'—':`${esc(typeof input==='number'?input.toLocaleString('da-DK',{maximumFractionDigits:3}):input)}${unit?' '+esc(unit):''}`;
  const limitStatus=item=>{
   if(item.status==='unavailable'||typeof item.value!=='number'||typeof item.limit!=='number'||item.limit<=0)return '';
+  if(item.id==='cf-d1-count'&&item.value===item.limit)return '<br>Alle planlagte databaser er i brug';
   if(item.value>item.limit)return '<br><strong class="status-bad">Grænsen er overskredet</strong>';
   if(item.value===item.limit)return '<br><strong class="status-warning">Grænsen er nået</strong>';
   if(item.value>=0.8*item.limit)return '<br><strong class="status-warning">Over 80 % af grænsen</strong>';
   return '';
  };
- return `<p>Senest målt ${esc(operationsDate(snapshot.measuredAt))} · ${Math.floor(age)} timer siden.${age>=24?' Tallene er over et døgn gamle.':''}</p>
+ return `<p>Senest målt ${esc(operationsDate(snapshot.measuredAt))} · ${Math.floor(age)} timer siden.${age>=24?' Tallene er over et døgn gamle.':''}</p>${operationsNewThresholdsHtml(snapshot)}
  <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Forbrug</th><th>Værdi</th><th>Grænse</th><th>Grundlag</th></tr></thead><tbody>${snapshot.items.map(item=>{
   const url=operationsUsageUrl(item.url);return `<tr><td>${url?operationsLink(url,item.label):esc(item.label)}</td><td>${item.status==='unavailable'?'Ukendt':value(item.value,item.unit)}</td><td>${value(item.limit,item.unit)}</td><td><strong>${statusLabel[item.status]}</strong>${limitStatus(item)}<br>${esc(item.detail)}</td></tr>`;
- }).join('')}</tbody></table></div>`;
+ }).join('')}</tbody></table></div>${operationsStorageTrendHtml(snapshot)}`;
 }
 function renderOperations(){
  if(!currentAdminRead()()||!allowed('full_admin'))return;
@@ -1275,7 +1337,7 @@ function learningModelReadHtml(active){
  const calibrationNotice=active.value.observationCalibrationEligible
   ? 'Datagrundlaget skal være stort og varieret nok, før det kan bruges til at vurdere modellen.'
   : 'Den aktuelle modelkontrol tillader endnu ikke brug af turene til kalibrering.';
- return `<div class="admin-grid"><article class="admin-card"><h2>Ture i lokalt datagrundlag</h2><div class="metric">${analysis.sampleSize||0}</div><p class="muted">Kun ture i denne browser med de nødvendige oplysninger og en egnet gemt prognose. Samlet turtal findes i Overblik.</p></article><article class="admin-card"><h2>Dækkede zoner</h2><div class="metric">${analysis.zoneCount||0}</div><p class="muted">Antal forskellige zoner med egnede ture.</p></article><article class="admin-card"><h2>Reelle nul-fund</h2><div class="metric">${analysis.noFindCount||0}</div><p class="muted">Ture uden fund med registreret søgeindsats.</p></article></div><article class="admin-card"><h2>Kan data bruges til scorekalibrering?</h2><p><strong>Ikke endnu.</strong> Aktiv offentlig model: ${esc(active.value.labelDa)}. Siden ændrer aldrig den aktive model eller den offentlige RavScore. ${esc(calibrationNotice)}</p>${analysis.sampleSize?`<ul><li>${effortShare}% af turene har registreret søgetid.</li><li>${snapshotShare}% har en reference til det gemte vejrbillede.</li><li>${analysis.modes?.beach||0} strandture og ${analysis.modes?.waders||0} wadersture indgår.</li></ul>`:'<p>Ingen lokale ture opfylder analysekravene endnu. Derfor er der ingen procentsatser at beregne.</p>'}<p class="hint">En senere scoreændring kræver mange ture fra forskellige steder og forhold, en faglig vurdering og kontrol af den nye beregning på andre ture. Det kræver en programopdatering.</p></article>`;
+ return `<div class="admin-grid"><article class="admin-card"><h2>Ture i lokalt datagrundlag</h2><div class="metric">${analysis.sampleSize||0}</div><p class="muted">Kun ture i denne browser med de nødvendige oplysninger og en egnet gemt prognose. Samlet turtal findes i Overblik.</p></article><article class="admin-card"><h2>Dækkede zoner</h2><div class="metric">${analysis.zoneCount||0}</div><p class="muted">Antal forskellige zoner med egnede ture.</p></article><article class="admin-card"><h2>Reelle nul-fund</h2><div class="metric">${analysis.noFindCount||0}</div><p class="muted">Ture uden fund med registreret søgeindsats.</p></article></div><article class="admin-card"><h2>Kan data bruges til scorekalibrering?</h2><p><strong>Ikke endnu.</strong> Aktiv offentlig model: ${esc(active.value.labelDa)}. Siden ændrer aldrig den aktive model eller den offentlige RavScore. ${esc(calibrationNotice)}</p>${analysis.sampleSize?`<ul><li>${effortShare}% af turene har registreret søgetid.</li><li>${snapshotShare}% har en reference til det gemte vejrbillede.</li><li>${analysis.modes?.beach||0} strandture og ${analysis.modes?.waders||0} wadersture indgår.</li></ul>`:'<p>Ingen ture i denne browser opfylder analysekravene endnu. Derfor er der ingen procentsatser at beregne. Se den private månedsrapport nedenfor for de samlede egnede indberetninger.</p>'}<p class="hint">En senere scoreændring kræver mange ture fra forskellige steder og forhold, en faglig vurdering og kontrol af den nye beregning på andre ture. Det kræver en programopdatering.</p></article>`;
 }
 
 const saveBadge=document.createElement('div');

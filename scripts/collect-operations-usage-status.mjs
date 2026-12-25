@@ -305,20 +305,22 @@ async function supabaseUsage(fetchImpl, env, now) {
     ['supabase-log-ingestion', 'Supabase – modtagne logs', 1, 'GB', 'logs_ingested', null],
     ['supabase-log-query', 'Supabase – logforespørgsler', 100, 'GB', 'logs_queried', null],
   ];
-  const values = specs.map(([id,label,limit,unit]) => unavailable(id,label,limit,unit,SUPABASE, env.SUPABASE_BILLING_READ_TOKEN ? undefined : 'Automatisk kontomåling kræver særskilt læseadgang til Supabase-forbrug. Se abonnement og aktuelt forbrug hos Supabase.'));
+  const billingToken = env.SUPABASE_BILLING_READ_TOKEN;
+  const analyticsToken = env.SUPABASE_USAGE_ANALYTICS_READ_TOKEN;
+  const values = specs.map(([id,label,limit,unit]) => unavailable(id,label,limit,unit,SUPABASE, billingToken || analyticsToken ? undefined : 'Automatisk kontomåling kræver særskilt læseadgang til Supabase-forbrug. Se abonnement og aktuelt forbrug hos Supabase.'));
   try {
     const organization = env.SUPABASE_BILLING_ORGANIZATION ?? '';
-    if (!env.SUPABASE_BILLING_READ_TOKEN || !/^[a-z0-9-]{1,100}$/.test(organization)) return values;
-    const request = route => json(fetchImpl, `https://api.supabase.com${route}`, { headers: bearer(env.SUPABASE_BILLING_READ_TOKEN) });
+    if ((!billingToken && !analyticsToken) || !/^[a-z0-9-]{1,100}$/.test(organization)) return values;
+    const request = (route,token = billingToken) => json(fetchImpl, `https://api.supabase.com${route}`, { headers: bearer(token) });
     const root = `/v2/organizations/${organization}`;
     // The billing-only credential cannot query project administration. The
     // organization is explicitly configured, and the meter catalog is public.
     const [subscriptionResponse, catalogResponse] = await Promise.allSettled([
-      request(root + '/billing/subscription'),
+      billingToken ? request(root + '/billing/subscription') : Promise.reject(new Error('USAGE_BILLING_CREDENTIAL_ABSENT')),
       json(fetchImpl, 'https://api.supabase.com/v2/public/usage-meter-catalog', { headers: { Accept: 'application/json' } }),
     ]);
     const catalog = catalogResponse.status === 'fulfilled' ? catalogResponse.value?.data : null;
-    async function readMeter(spec, start, subscription, plan, fallback = false) {
+    async function readMeter(spec, start, subscription, plan, fallback = false, token = billingToken) {
       const [id,label,freeLimit,unit,meter,variant] = spec;
       const meterDefinition = catalog.find(row => row.id === meter)?.attributes;
       const divisor = meterDefinition?.display_divisor;
@@ -331,7 +333,7 @@ async function supabaseUsage(fetchImpl, env, now) {
       const query = new URLSearchParams({ start_at: isoSeconds(start), end_at: isoSeconds(now) });
       if (variant) query.set('variants', variant);
       if (rate?.included?.scope === 'project' || meter === 'database_size') query.set('project_refs', PROJECT);
-      const result = (await request(`${root}/usage/meters/${meter}?${query}`)).data;
+      const result = (await request(`${root}/usage/meters/${meter}?${query}`,token)).data;
       const summary = result?.attributes?.summary;
       if (result?.id !== meter || result.attributes?.aggregation !== meterDefinition.display_aggregation) return;
       const value = variant ? summary?.variants?.find(entry => entry.variant === variant)?.quantity : summary?.quantity;
@@ -340,10 +342,10 @@ async function supabaseUsage(fetchImpl, env, now) {
       // cycle. For other meters, a 31-day window cannot be compared to an
       // unverified subscription period or used as a quota alarm.
       const isLastSize = ['database_size','storage_size'].includes(meter) && meterDefinition.display_aggregation === 'last';
-      const limit = fallback ? (isLastSize ? freeLimit : null)
+      const limit = fallback ? (isLastSize && (!plan || plan === 'free') ? freeLimit : null)
         : numeric(rate?.included?.quantity) ? rate.included.quantity / divisor : plan === 'free' ? freeLimit : null;
       const detail = fallback
-        ? `${isLastSize ? 'Senest rapporterede størrelse' : 'Måling'} inden for de seneste ca. 31 døgn (UTC fra ${new Date(start).toISOString().slice(0,10)}). Abonnement og afregningsperiode kunne ikke bekræftes automatisk.${isLastSize ? ' Grænsen viser Free-planens reference.' : ` Free-reference: ${freeLimit.toLocaleString('da-DK')} ${unit} pr. afregningsperiode.`}`
+        ? `${isLastSize ? 'Senest rapporterede størrelse' : 'Måling'} inden for de seneste ca. 31 døgn (UTC fra ${new Date(start).toISOString().slice(0,10)}). ${plan ? 'Abonnementet er målt særskilt; afregningsperioden' : 'Abonnement og afregningsperiode'} kunne ikke bekræftes automatisk.${isLastSize && limit !== null ? ' Grænsen viser Free-planens reference.' : ` Free-reference: ${freeLimit.toLocaleString('da-DK')} ${unit}${isLastSize ? '.' : ' pr. afregningsperiode.'}`}`
         : 'Leverandørens måling i den aktuelle afregningsperiode. Kan være forsinket.';
       return item(id,label,rounded(value/divisor),limit,unit,'measured',detail,SUPABASE);
     }
@@ -358,13 +360,25 @@ async function supabaseUsage(fetchImpl, env, now) {
       if (status) values.forEach((row,index) => {
         values[index] = { ...row, detail: `Supabases læseopslag kunne ikke gennemføres (HTTP ${status}).${explanation} Se abonnement og forbrug hos Supabase.` };
       });
-      if (status !== '403' || !Array.isArray(catalog)
-        || ['billing_permission','other_permission'].includes(subscriptionResponse.reason?.billingDenial)) return values;
+      const alternate = analyticsToken && (status === '403' || !billingToken);
+      let fallbackPlan = null;
+      if (alternate) {
+        // The separate, RavRadar-scoped read token can verify the actual plan
+        // via the stable organization endpoint independently of Alpha billing.
+        try {
+          const account = await request(`/v1/organizations/${organization}`,analyticsToken);
+          if (account?.id !== organization || !['free','pro','team','enterprise'].includes(account.plan)) throw new Error('USAGE_ORGANIZATION_UNCONFIRMED');
+          fallbackPlan = account.plan;
+          values[0] = item(specs[0][0],specs[0][1],fallbackPlan === 'free' ? 'Free' : `${fallbackPlan.toUpperCase()} – kontrollér abonnementet`,null,'','measured','Faktisk abonnement aflæst fra Supabases organisationsoplysninger. Afregningsperioden kunne ikke bekræftes.',SUPABASE);
+        } catch { values[0].detail += ' Det særskilte organisationsopslag kunne heller ikke bekræftes.'; return values; }
+      } else if (status !== '403' || ['billing_permission','other_permission'].includes(subscriptionResponse.reason?.billingDenial)) return values;
+      if (!Array.isArray(catalog)) return values;
       // The subscription and the meter endpoints have their own admissions.
       // Probe at most two read-only meters before attempting the remainder.
       const start = now.getTime() - 31 * 86400000;
       const probes = [1,3]; // uncached egress and project database size
-      const observed = await Promise.allSettled(probes.map(index => readMeter(specs[index],start,null,null,true)));
+      const meterToken = alternate ? analyticsToken : billingToken;
+      const observed = await Promise.allSettled(probes.map(index => readMeter(specs[index],start,null,fallbackPlan,true,meterToken)));
       observed.forEach((result,index) => {
         if (result.status === 'fulfilled' && result.value) values[probes[index]] = result.value;
       });
@@ -381,7 +395,7 @@ async function supabaseUsage(fetchImpl, env, now) {
       await Promise.allSettled(specs.slice(1).map(async (spec,index) => {
         const slot = index + 1;
         if (probes.includes(slot)) return;
-        const observed = await readMeter(spec,start,null,null,true);
+        const observed = await readMeter(spec,start,null,fallbackPlan,true,meterToken);
         if (observed) values[slot] = observed;
       }));
       return values;
@@ -415,6 +429,57 @@ export async function collectOperationsUsageStatus({ fetchImpl = globalThis.fetc
   ] };
 }
 
+// Store only comparable instantaneous storage readings, one per UTC date.
+// The bounded summary travels with the existing private daily document.
+const STORAGE_TREND_UNITS = {
+  'github-cache':'GB', 'github-pages':'MB', 'github-pages-artifacts':'MB',
+  'cf-d1-storage':'MB', 'cf-r2-storage':'GB', 'supabase-database':'GB', 'supabase-storage':'GB',
+};
+function storageTrendEntry(snapshot) {
+  const timestamp = Date.parse(snapshot?.measuredAt);
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== snapshot.measuredAt || !Array.isArray(snapshot.items) || snapshot.items.length > 50) return null;
+  const items = Object.entries(STORAGE_TREND_UNITS).flatMap(([id,unit]) => {
+    const matches = snapshot.items.filter(row => row?.id === id && row.unit === unit);
+    if (matches.length !== 1) return [];
+    const {value,status} = matches[0];
+    if (status === 'unavailable' && value === null || ['measured','estimate'].includes(status) && numeric(value)) return [{id,unit,value,status}];
+    return [];
+  });
+  return items.length ? {measuredAt:snapshot.measuredAt,items} : null;
+}
+export function summarizeStorageTrend(snapshot, prior, older = []) {
+  const today = Date.parse(snapshot.measuredAt);
+  const earliest = new Date(today).setUTCHours(0,0,0,0) - 6 * 86400000;
+  const byDay = new Map();
+  const previous = Array.isArray(prior?.storageTrend) ? prior.storageTrend.slice(0,7) : [];
+  for (const candidate of [...older.slice(0,16),...previous,prior,snapshot]) {
+    const entry = storageTrendEntry(candidate);
+    const time = Date.parse(entry?.measuredAt);
+    if (!entry || time < earliest || time > today) continue;
+    const day = entry.measuredAt.slice(0,10);
+    if (!byDay.has(day) || byDay.get(day).measuredAt <= entry.measuredAt) byDay.set(day,entry);
+  }
+  return [...byDay.values()].sort((a,b) => a.measuredAt.localeCompare(b.measuredAt));
+}
+function usageThreshold(row) {
+  if (!['measured','estimate'].includes(row?.status) || !numeric(row.value) || !numeric(row.limit) || row.limit <= 0) return null;
+  // The ten provisioned D1 databases are intentional. Still report an excess.
+  if (row.id === 'cf-d1-count' && row.value <= row.limit) return 0;
+  if (row.value > row.limit) return 3;
+  if (row.value === row.limit) return 2;
+  return row.value >= 0.8 * row.limit ? 1 : 0;
+}
+export function newUsageThresholds(snapshot, prior) {
+  const priorTime = Date.parse(prior?.measuredAt);
+  if (!Array.isArray(prior?.items) || prior.items.length > 50 || !Number.isFinite(priorTime) || priorTime >= Date.parse(snapshot.measuredAt)) return [];
+  return snapshot.items.flatMap(row => {
+    const matches = prior.items.filter(previous => previous?.id === row.id && previous.unit === row.unit && previous.limit === row.limit && previous.status === row.status);
+    if (matches.length !== 1) return [];
+    const before = usageThreshold(matches[0]), after = usageThreshold(row);
+    return before !== null && after !== null && after > before ? [{id:row.id,level:after}] : [];
+  });
+}
+
 export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, env = process.env, now = new Date() } = {}) {
   if (env.SUPABASE_URL?.replace(/\/$/,'') !== PROJECT_ORIGIN || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error('USAGE_STATUS_STORAGE_UNAVAILABLE');
   const headers = buildSupabaseAdminHeaders(env.SUPABASE_SERVICE_ROLE_KEY);
@@ -430,9 +495,22 @@ export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, 
     && ['github-pages','github-pages-artifacts'].every(id => prior.items.some(row => row?.id === id) === (prior.items.length === 24))
     && new Set(prior.items.map(row => row?.id)).size === prior.items.length
     && prior.items.every(row => typeof row?.id === 'string' && ['measured','estimate','unavailable'].includes(row.status))
-    && !(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.SUPABASE_BILLING_READ_TOKEN
+    && !(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && (env.SUPABASE_BILLING_READ_TOKEN || env.SUPABASE_USAGE_ANALYTICS_READ_TOKEN)
       && prior.items.some(row => row.id === 'supabase-plan' && row.status === 'unavailable'))) return 'ALREADY_MEASURED';
   const snapshot = await collectOperationsUsageStatus({ fetchImpl, env, now });
+  let older = [];
+  // Seed the summary from the already retained versions on the first daily
+  // measurement after deployment. A read failure must never prevent storage.
+  if (prior?.schemaVersion === 1 && !Array.isArray(prior.storageTrend)) {
+    try {
+      const since = new Date(new Date(now).setUTCHours(0,0,0,0) - 6 * 86400000).toISOString();
+      const query = new URLSearchParams({document_key:`eq.${KEY}`,select:'payload',created_at:`gte.${since}`,order:'created_at.desc',limit:'16'});
+      const versions = await json(fetchImpl, `${PROJECT_ORIGIN}/rest/v1/admin_document_versions?${query}`, {headers});
+      if (Array.isArray(versions) && versions.length <= 16) older = versions.map(row => row?.payload);
+    } catch { /* The current and subsequent daily readings remain available. */ }
+  }
+  snapshot.storageTrend = summarizeStorageTrend(snapshot,prior,older);
+  snapshot.newThresholds = newUsageThresholds(snapshot,prior);
   const response = await fetchImpl(`${endpoint}?on_conflict=document_key`, {
     method: 'POST', headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
     redirect: 'error', signal: AbortSignal.timeout(8000), body: JSON.stringify({ document_key: KEY, payload: snapshot, updated_by: null }),

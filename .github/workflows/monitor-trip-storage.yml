@@ -128,6 +128,7 @@ jobs:
           OPERATIONS_D1_TOTAL_BYTES: ${{ needs.monitor-trip-storage.outputs.d1_total_bytes }}
           OPERATIONS_D1_LARGEST_BYTES: ${{ needs.monitor-trip-storage.outputs.d1_largest_bytes }}
           SUPABASE_BILLING_READ_TOKEN: ${{ secrets.SUPABASE_BILLING_READ_TOKEN }}
+          SUPABASE_USAGE_ANALYTICS_READ_TOKEN: ${{ secrets.SUPABASE_USAGE_ANALYTICS_READ_TOKEN }}
           SUPABASE_BILLING_ORGANIZATION: ${{ vars.RAVRADAR_SUPABASE_BILLING_ORGANIZATION }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
