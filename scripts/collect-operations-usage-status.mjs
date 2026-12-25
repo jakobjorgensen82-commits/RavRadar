@@ -415,6 +415,57 @@ export async function collectOperationsUsageStatus({ fetchImpl = globalThis.fetc
   ] };
 }
 
+// Store only comparable instantaneous storage readings, one per UTC date.
+// The bounded summary travels with the existing private daily document.
+const STORAGE_TREND_UNITS = {
+  'github-cache':'GB', 'github-pages':'MB', 'github-pages-artifacts':'MB',
+  'cf-d1-storage':'MB', 'cf-r2-storage':'GB', 'supabase-database':'GB', 'supabase-storage':'GB',
+};
+function storageTrendEntry(snapshot) {
+  const timestamp = Date.parse(snapshot?.measuredAt);
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== snapshot.measuredAt || !Array.isArray(snapshot.items) || snapshot.items.length > 50) return null;
+  const items = Object.entries(STORAGE_TREND_UNITS).flatMap(([id,unit]) => {
+    const matches = snapshot.items.filter(row => row?.id === id && row.unit === unit);
+    if (matches.length !== 1) return [];
+    const {value,status} = matches[0];
+    if (status === 'unavailable' && value === null || ['measured','estimate'].includes(status) && numeric(value)) return [{id,unit,value,status}];
+    return [];
+  });
+  return items.length ? {measuredAt:snapshot.measuredAt,items} : null;
+}
+export function summarizeStorageTrend(snapshot, prior, older = []) {
+  const today = Date.parse(snapshot.measuredAt);
+  const earliest = new Date(today).setUTCHours(0,0,0,0) - 6 * 86400000;
+  const byDay = new Map();
+  const previous = Array.isArray(prior?.storageTrend) ? prior.storageTrend.slice(0,7) : [];
+  for (const candidate of [...older.slice(0,16),...previous,prior,snapshot]) {
+    const entry = storageTrendEntry(candidate);
+    const time = Date.parse(entry?.measuredAt);
+    if (!entry || time < earliest || time > today) continue;
+    const day = entry.measuredAt.slice(0,10);
+    if (!byDay.has(day) || byDay.get(day).measuredAt <= entry.measuredAt) byDay.set(day,entry);
+  }
+  return [...byDay.values()].sort((a,b) => a.measuredAt.localeCompare(b.measuredAt));
+}
+function usageThreshold(row) {
+  if (!['measured','estimate'].includes(row?.status) || !numeric(row.value) || !numeric(row.limit) || row.limit <= 0) return null;
+  // The ten provisioned D1 databases are intentional. Still report an excess.
+  if (row.id === 'cf-d1-count' && row.value <= row.limit) return 0;
+  if (row.value > row.limit) return 3;
+  if (row.value === row.limit) return 2;
+  return row.value >= 0.8 * row.limit ? 1 : 0;
+}
+export function newUsageThresholds(snapshot, prior) {
+  const priorTime = Date.parse(prior?.measuredAt);
+  if (!Array.isArray(prior?.items) || prior.items.length > 50 || !Number.isFinite(priorTime) || priorTime >= Date.parse(snapshot.measuredAt)) return [];
+  return snapshot.items.flatMap(row => {
+    const matches = prior.items.filter(previous => previous?.id === row.id && previous.unit === row.unit && previous.limit === row.limit && previous.status === row.status);
+    if (matches.length !== 1) return [];
+    const before = usageThreshold(matches[0]), after = usageThreshold(row);
+    return before !== null && after !== null && after > before ? [{id:row.id,level:after}] : [];
+  });
+}
+
 export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, env = process.env, now = new Date() } = {}) {
   if (env.SUPABASE_URL?.replace(/\/$/,'') !== PROJECT_ORIGIN || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error('USAGE_STATUS_STORAGE_UNAVAILABLE');
   const headers = buildSupabaseAdminHeaders(env.SUPABASE_SERVICE_ROLE_KEY);
@@ -433,6 +484,19 @@ export async function saveOperationsUsageStatus({ fetchImpl = globalThis.fetch, 
     && !(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.SUPABASE_BILLING_READ_TOKEN
       && prior.items.some(row => row.id === 'supabase-plan' && row.status === 'unavailable'))) return 'ALREADY_MEASURED';
   const snapshot = await collectOperationsUsageStatus({ fetchImpl, env, now });
+  let older = [];
+  // Seed the summary from the already retained versions on the first daily
+  // measurement after deployment. A read failure must never prevent storage.
+  if (prior?.schemaVersion === 1 && !Array.isArray(prior.storageTrend)) {
+    try {
+      const since = new Date(new Date(now).setUTCHours(0,0,0,0) - 6 * 86400000).toISOString();
+      const query = new URLSearchParams({document_key:`eq.${KEY}`,select:'payload',created_at:`gte.${since}`,order:'created_at.desc',limit:'16'});
+      const versions = await json(fetchImpl, `${PROJECT_ORIGIN}/rest/v1/admin_document_versions?${query}`, {headers});
+      if (Array.isArray(versions) && versions.length <= 16) older = versions.map(row => row?.payload);
+    } catch { /* The current and subsequent daily readings remain available. */ }
+  }
+  snapshot.storageTrend = summarizeStorageTrend(snapshot,prior,older);
+  snapshot.newThresholds = newUsageThresholds(snapshot,prior);
   const response = await fetchImpl(`${endpoint}?on_conflict=document_key`, {
     method: 'POST', headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
     redirect: 'error', signal: AbortSignal.timeout(8000), body: JSON.stringify({ document_key: KEY, payload: snapshot, updated_by: null }),

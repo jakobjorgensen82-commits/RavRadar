@@ -983,7 +983,7 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  const monitorJob='Audit D1 capacity without reading trips',monitorStep='Check D1 capacity and six-day recovery points';
  const dbJob='Check recent database backup confirmation',dbStep='Require a recent positive backup confirmation from GitHub';
  const jobRows=new Map([
-  [14,[]],[13,[job(runs[2],producer,[step('Update central weather cache','skipped')]),job(runs[2],terminal,[step(terminalStep)])]],
+  [14,[{...job(runs[1],producer,[step('Update DMI bulk model cache','failure')]),conclusion:'failure'}]],[13,[job(runs[2],producer,[step('Update central weather cache','skipped')]),job(runs[2],terminal,[step(terminalStep)])]],
   [12,[job(runs[3],producer,[step('Update central weather cache'),step('Update DMI bulk model cache')]),job(runs[3],terminal,[step(terminalStep)])]],
   [11,[job(monitorRuns[0],monitorJob,[step(monitorStep,'skipped')]),job(monitorRuns[0],dbJob,[step(dbStep,'skipped')])]],
   [10,[job(monitorRuns[1],monitorJob,[step(monitorStep)]),job(monitorRuns[1],dbJob,[step(dbStep)])]],
@@ -1005,7 +1005,12 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
   {id:'r2',label:'R2',value:null,limit:10,unit:'GB',status:'unavailable',detail:'Ingen måling',url:'https://evil.invalid/<unsafe>'},
   {id:'d1',label:'D1',value:10,limit:10,unit:'stk.',status:'measured',detail:'Målt',url:'https://dash.cloudflare.com/'},
   {id:'cache',label:'Cache',value:11,limit:10,unit:'GB',status:'measured',detail:'Målt',url:'https://github.com/settings/billing'},
- ]}};
+  {id:'github-cache',label:'GitHub – cachelager',value:8,limit:10,unit:'GB',status:'measured',detail:'Målt',url:'https://github.com/settings/billing'},
+  {id:'cf-d1-count',label:'Cloudflare D1 – databaser',value:10,limit:10,unit:'stk.',status:'measured',detail:'Målt',url:'https://dash.cloudflare.com/'},
+ ],storageTrend:[
+  {measuredAt:'2026-12-17T12:00:00.000Z',items:[{id:'github-cache',unit:'GB',value:7.1,status:'estimate'}]},
+  {measuredAt:'2026-12-18T12:00:00.000Z',items:[{id:'github-cache',unit:'GB',value:8,status:'measured'}]},
+ ],newThresholds:[{id:'github-cache',level:1}]}};
  const context={Date,URL,AbortController,AbortSignal,content,document:{querySelector:id=>nodes.get(id)},
   esc:value=>String(value??'').replace(/[<>&'"]/g,char=>({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[char])),
   state:{tab:'operations',publicLoadStatus:'ready',publicManifest:{datasetId:'test',productionReferenceAt:'2026-12-19T12:00:00Z',generatedAt:when}},
@@ -1018,6 +1023,7 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.equal(requests.length,0);assert.equal(documentReads.length,0);
  const actual=await api.readOperationsWeather(metadata);
  assert.equal(actual.active[0].id,15);assert.equal(actual.failure.id,14);
+ assert.deepEqual(Array.from(actual.failurePhases),['Hentning af DMI-data']);
  assert.equal(actual.weather.run.id,12);assert.equal(actual.delivery.run.id,13);
  assert.equal(actual.providerRun.run.id,12);
  const backups=await api.readOperationsBackups(metadata);
@@ -1026,6 +1032,12 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.match(output,/26 timer siden/);assert.match(output,/&lt;b&gt;Database&lt;\/b&gt;/);
  assert.match(output,/status-warning">Grænsen er nået<\/strong>/);assert.match(output,/status-bad">Grænsen er overskredet<\/strong>/);
  assert.doesNotMatch(output,/token=|evil\.invalid/);assert.match(api.operationsUsageHtml(null),/Ingen gyldig/);
+ assert.match(output,/Nye forbrugsvarsler ved sidste måling/);
+ assert.match(output,/GitHub – cachelager – 80 % eller mere/);
+ assert.match(output,/Alle planlagte databaser er i brug/);
+ assert.match(output,/Lagerudvikling – seneste syv døgn/);
+ assert.match(output,/7,1 \(skøn\)/);
+ assert.doesNotMatch(api.operationsUsageHtml({...usage,payload:{...usage.payload,storageTrend:[{measuredAt:'invalid',items:[]}]}},Date.parse('2026-12-19T14:00:00Z')),/Lagerudvikling/);
  assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),19),/16:19 UTC/);
  assert.match(api.nextOperationsStart(Date.parse('2026-12-19T12:20:00Z'),39),/12:39 UTC/);
  api.renderOperations();await new Promise(resolve=>setImmediate(resolve));
@@ -1035,6 +1047,7 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.equal(documentReads.length,1);assert.equal(documentReads[0],'operations-usage-status');
  assert(requests.length<=14);assert(requests.every(({url,options})=>url.startsWith('https://api.github.com/repos/')&&options.method==='GET'&&options.credentials==='omit'&&!Object.hasOwn(options.headers,'Authorization')));
  assert.match(nodes.get('#operationsWeather').innerHTML,/Kørsel #12/);
+ assert.match(nodes.get('#operationsWeather').innerHTML,/Registreret fejl eller afbrydelse under Hentning af DMI-data/);
  assert.match(nodes.get('#operationsBackups').innerHTML,/Kørsel #10/);
  assert.match(nodes.get('#operationsPublicReference').textContent,/Prognosens referencetid/);
  await nodes.get('#operationsRefresh').onclick();assert.equal(documentReads.length,2);

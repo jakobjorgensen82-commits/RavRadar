@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import {inspectRecentBackupConfirmation} from './monitor-database-backup-confirmation.mjs';
 import {dailyMeasurementDue} from './monitor-trip-storage-cadence.mjs';
-import {collectOperationsUsageStatus,saveOperationsUsageStatus} from './collect-operations-usage-status.mjs';
+import {collectOperationsUsageStatus,saveOperationsUsageStatus,summarizeStorageTrend,newUsageThresholds} from './collect-operations-usage-status.mjs';
 
 const now = Date.parse('2026-11-27T06:37:00Z');
 const past = hours => new Date(now - hours * 3_600_000).toISOString();
@@ -552,6 +552,8 @@ test('operations snapshot never writes other documents or deletes other history'
   assert.equal(calls[3].u.pathname,'/rest/v1/admin_document_versions');
   assert.equal(calls[3].u.searchParams.get('document_key'),'eq.operations-usage-status');
   assert.equal(calls[3].u.searchParams.get('created_at'),'lt.2026-12-11T08:40:00.000Z');
+  assert.equal(JSON.parse(calls[1].body).payload.storageTrend.length,1);
+  assert.deepEqual(JSON.parse(calls[1].body).payload.newThresholds,[]);
   assert.equal(await saveOperationsUsageStatus({fetchImpl:async()=>Response.json([{payload:JSON.parse(calls[1].body).payload}]),env,now:date}),'ALREADY_MEASURED');
   const legacy = JSON.parse(calls[1].body).payload;
   legacy.items = legacy.items.filter(row=>!row.id.startsWith('github-pages'));
@@ -572,4 +574,55 @@ test('operations snapshot never writes other documents or deletes other history'
   }}),'STORED');
   assert.equal(writes,1);
   assert.match(readback.items.find(row=>row.id==='supabase-plan').detail,/ikke er aktiveret/);
+});
+
+test('storage trend keeps only seven UTC dates, retains provenance and replaces a repeated date', () => {
+  const entry=(date,value,status='measured')=>({measuredAt:date,items:[{id:'github-cache',unit:'GB',value,status},{id:'cf-workers',unit:'kald',value:1,status:'measured'}]});
+  const snapshot=entry('2026-12-25T13:00:00.000Z',5.5);
+  const older=Array.from({length:10},(_,i)=>entry(`2026-12-${String(15+i).padStart(2,'0')}T10:00:00.000Z`,i));
+  const prior={...entry('2026-12-25T11:00:00.000Z',5),storageTrend:[entry('2026-12-24T11:00:00.000Z',null,'unavailable')]};
+  const result=summarizeStorageTrend(snapshot,prior,older);
+  assert.equal(result.length,7);
+  assert.equal(result[0].measuredAt,'2026-12-19T10:00:00.000Z');
+  assert.equal(result.at(-1).items[0].value,5.5);
+  assert.deepEqual(result.at(-2).items,[{id:'github-cache',unit:'GB',value:null,status:'unavailable'}]);
+  assert(result.every(day=>day.items.length===1));
+});
+
+test('first trend measurement seeds only the existing private usage history with a bounded read', async () => {
+  const date=new Date('2026-12-25T13:00:00Z');
+  const env={SUPABASE_URL:'https://afqhhdrkjfjtpadntdzo.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'sb_secret_synthetic'};
+  const previous={schemaVersion:1,measuredAt:'2026-12-24T10:00:00.000Z',items:[{id:'github-cache',unit:'GB',value:5,status:'measured'}]};
+  let saved=null,historyReads=0;
+  const fetchImpl=async(url,options)=>{
+    const request=new URL(url);
+    assert.equal(request.origin,env.SUPABASE_URL);
+    if(options.method==='POST') {saved=JSON.parse(options.body).payload;return new Response(null,{status:204});}
+    if(options.method==='DELETE')return new Response(null,{status:204});
+    if(request.pathname.endsWith('/admin_document_versions')){
+      historyReads++;
+      assert.equal(request.searchParams.get('document_key'),'eq.operations-usage-status');
+      assert.equal(request.searchParams.get('select'),'payload');
+      assert.equal(request.searchParams.get('limit'),'16');
+      assert.equal(request.searchParams.get('created_at'),'gte.2026-12-19T00:00:00.000Z');
+      return Response.json([{payload:{...previous,measuredAt:'2026-12-23T10:00:00.000Z'}}]);
+    }
+    return Response.json([{payload:saved??previous}]);
+  };
+  assert.equal(await saveOperationsUsageStatus({fetchImpl,env,now:date}),'STORED');
+  assert.equal(historyReads,1);
+  assert.equal(saved.storageTrend.length,3);
+  assert.equal(saved.storageTrend[0].measuredAt,'2026-12-23T10:00:00.000Z');
+  assert.equal(saved.storageTrend.at(-1).measuredAt,'2026-12-25T13:00:00.000Z');
+  assert.equal(await saveOperationsUsageStatus({fetchImpl,env,now:date}),'ALREADY_MEASURED');
+  assert.equal(historyReads,1);
+});
+
+test('threshold notices only identify fresh comparable crossings and omit the planned D1 count', () => {
+  const row=(id,value,limit=10,status='measured')=>({id,value,limit,unit:'GB',status});
+  const prior={measuredAt:'2026-12-24T10:00:00.000Z',items:[row('github-cache',7),row('cf-d1-count',9),row('same',8),row('unknown',null,10,'unavailable'),row('different',4,5)]};
+  const snapshot={measuredAt:'2026-12-25T10:00:00.000Z',items:[row('github-cache',8),row('cf-d1-count',10),row('same',9),row('unknown',9),row('different',9)]};
+  assert.deepEqual(newUsageThresholds(snapshot,prior),[{id:'github-cache',level:1}]);
+  assert.deepEqual(newUsageThresholds({...snapshot,items:[row('github-cache',11)]},prior),[{id:'github-cache',level:3}]);
+  assert.deepEqual(newUsageThresholds(snapshot,{...prior,measuredAt:snapshot.measuredAt}),[]);
 });
