@@ -111,8 +111,16 @@ footer p { margin: 4px 0; }
 .ranking-empty { color: var(--muted); }
 .learning-panel, .about-panel { margin: 0 14px 14px; padding: 18px; }
 .about-panel p { margin:7px 0 0; color: var(--muted); line-height: 1.55; }
-.learn-link { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-radius:12px; color:white; background:var(--brand-2); font-weight:800; line-height:1.35; text-decoration:none; }
-.learn-link:hover,.learn-link:focus-visible { background:var(--brand); }
+.learn-link { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:12px; align-items:center; color:var(--ink); text-decoration:none; }
+.learn-link-copy { display:none; min-width:0; overflow-wrap:anywhere; }
+html[lang="da"] .learn-link-copy[lang="da"],html[lang="de"] .learn-link-copy[lang="de"],html[lang="en"] .learn-link-copy[lang="en"] { display:block; }
+.learn-link h2 { margin:4px 0 7px; font-size:1.25rem; line-height:1.25; }
+.learn-link p { margin:0; color:var(--muted); font-size:.875rem; line-height:1.5; }
+.learn-link img { display:block; width:100%; height:132px; object-fit:cover; border-radius:10px; }
+.learn-link-action { display:inline-block; margin-top:10px; padding:10px 14px; border-radius:9px; color:white; background:var(--brand-2); font-weight:750; font-size:.85rem; line-height:1.35; }
+.learn-link:hover .learn-link-action,.learn-link:focus-visible .learn-link-action { background:var(--brand); }
+.learn-link:focus-visible { outline:2px solid var(--brand-2); outline-offset:4px; border-radius:10px; }
+@media (max-width:620px) { .learn-link { grid-template-columns:repeat(2,minmax(0,1fr)); }.learn-link img { height:115px; } }
 .weather-grid { grid-template-columns: repeat(3, 1fr); }
 .observation-form { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
 .observation-form h3 { margin: 0 0 4px; }.observation-form p { color: var(--muted); }

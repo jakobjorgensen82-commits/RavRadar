@@ -19,7 +19,16 @@ const account = read('js/ui/account-panel.js');
 const app = read('app.js');
 
 assert.match(index, /href="\.\/learn\.html"/, 'Forsiden skal linke tydeligt til læringsmodulet');
-assert.match(index, /Lær ravjagt fra havbund til fund/, 'Linket skal forklare, at modulet handler om ravjagt');
+const teaser = index.match(/<a class="learn-link" href="\.\/learn\.html">([\s\S]*?)<\/a>/)?.[1];
+assert.ok(teaser, 'Hele grundbogskortet skal linke til den eksisterende grundbog');
+assert.match(teaser, /<div class="learn-link-copy" lang="da">\s*<h2>Grundbog i ravjagt<\/h2>\s*<p>Lær at læse kysten, vinden, vandet og opskyllet\.<\/p>\s*<span class="learn-link-action">Lær ravjagt /);
+assert.match(teaser, /<img src="assets\/grundbog\/grundbog-987d66be6b7e16dd\.jpg" alt="" width="640" height="427" loading="lazy" decoding="async">/);
+const homeCss = read('style.css');
+for (const language of ['da', 'de', 'en']) {
+  assert.ok(teaser.includes(`class="learn-link-copy" lang="${language}"`));
+  assert.ok(homeCss.includes(`html[lang="${language}"] .learn-link-copy[lang="${language}"]`));
+}
+assert.ok(fs.statSync('assets/grundbog/grundbog-987d66be6b7e16dd.jpg').size < 80_000, 'Forsidens dovent indlæste grundbogsbillede skal være under 80 kB');
 assert.match(serviceWorker, /"\.\/learn-international\.html"/, 'En kort udgave skal være tilgængelig før første opslag i grundbogen');
 assert.doesNotMatch(serviceWorker, /"\.\/learn\.html"/, 'Den udvidede grundbog skal hentes ved besøg');
 assert.match(serviceWorker, /learn\.css/, 'Læringsmodulets typografi skal være en del af offlinepakken');
@@ -48,7 +57,7 @@ for (const file of guidePhotos) {
   const sha = createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16);
   assert.equal(file, 'assets/grundbog/grundbog-' + sha + '.jpg');
 }
-assert.doesNotMatch(index + serviceWorker, /assets\/grundbog\/|learn-guide\.css|learn-guide\.js/, 'Grundbogens billeder og funktioner hentes først, når den åbnes');
+assert.doesNotMatch(index.replace(teaser, '') + serviceWorker, /assets\/grundbog\/|learn-guide\.css|learn-guide\.js/, 'Kun det ene dovent indlæste grundbogsbillede må bruges på forsiden');
 
 for (const marker of [
   'Grundbog i ravjagt',
