@@ -95,12 +95,13 @@ test('the daily caller has read-only GitHub metadata access outside the weather 
   assert.match(usage, /permissions:\s+contents: read\s+actions: read/);
   assert.doesNotMatch(usage, /: write|deploy-pages|actions\/cache|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_AUDIT_API_TOKEN/);
   assert.match(usage, /SUPABASE_BILLING_READ_TOKEN/);
+  assert.match(usage, /SUPABASE_USAGE_ANALYTICS_READ_TOKEN: \$\{\{ secrets\.SUPABASE_USAGE_ANALYTICS_READ_TOKEN \}\}/);
   assert.match(usage, /SUPABASE_BILLING_ORGANIZATION/);
   const probe = usage.split('Verify the dedicated account hook read credential on manual request').at(1);
   assert.match(probe, /if: github.event_name == 'workflow_dispatch'/);
   assert.match(probe, /SUPABASE_ACCOUNT_HOOK_READ_TOKEN/);
   assert.match(probe, /readFixedAccountActivityHookProjection/);
-  assert.doesNotMatch(probe, /SUPABASE_SERVICE_ROLE_KEY|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_USAGE_READ_TOKEN/);
+  assert.doesNotMatch(probe, /SUPABASE_SERVICE_ROLE_KEY|SUPABASE_ACCESS_TOKEN|CLOUDFLARE_USAGE_READ_TOKEN|SUPABASE_USAGE_ANALYTICS_READ_TOKEN/);
   assert.match(usage, /CLOUDFLARE_USAGE_READ_TOKEN/);
 });
 
@@ -335,6 +336,61 @@ test('independent Supabase meter checks are bounded and avoid permission or rate
     assert.equal(probes,expectedProbes);
     assert(report.items.filter(row=>row.id.startsWith('supabase-')).every(row=>row.status==='unavailable'));
     if (expectedProbes) assert.match(report.items.find(row=>row.id==='supabase-plan').detail,/Særskilte måleropslag kunne heller ikke bekræftes/);
+  }
+});
+
+test('the separate analytics reader confirms the actual organization plan and meters without inventing a cycle', async () => {
+  const env={SUPABASE_BILLING_READ_TOKEN:'billing-test',SUPABASE_USAGE_ANALYTICS_READ_TOKEN:'analytics-test',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
+  const now=new Date('2026-12-25T08:40:00Z');
+  const catalog=['egress','database_size','storage_size'].map(id=>({id,attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:id.endsWith('size')?'last':'sum'}}));
+  for(const plan of ['free','pro']){
+    const calls=[];
+    const report=await collectOperationsUsageStatus({env,now,fetchImpl:async(url,options)=>{
+      const request=new URL(url);calls.push(request.pathname);
+      assert.equal(request.origin,'https://api.supabase.com');
+      assert.equal(options.method,undefined);
+      if(request.pathname.endsWith('/usage-meter-catalog'))return Response.json({data:catalog});
+      if(request.pathname.endsWith('/billing/subscription')){
+        assert.equal(options.headers.Authorization,'Bearer billing-test');
+        return Response.json({missing_permissions:['billing_read']},{status:403});
+      }
+      assert.equal(options.headers.Authorization,'Bearer analytics-test');
+      if(request.pathname==='/v1/organizations/synthetic-org')return Response.json({id:'synthetic-org',plan,name:'private organization label'});
+      const meter=request.pathname.split('/').at(-1);
+      assert.equal(request.searchParams.get('start_at'),'2026-11-24T08:40:00Z');
+      if(meter==='database_size')assert.equal(request.searchParams.get('project_refs'),'afqhhdrkjfjtpadntdzo');
+      return Response.json({data:{id:meter,attributes:{aggregation:meter==='egress'?'sum':'last',summary:meter==='egress'?{variants:[{variant:request.searchParams.get('variants'),quantity:250_000_000}]}:{quantity:120_000_000}}}});
+    }});
+    const rows=Object.fromEntries(report.items.map(row=>[row.id,row]));
+    assert.equal(rows['supabase-plan'].value,plan==='free'?'Free':'PRO – kontrollér abonnementet');
+    assert.equal(rows['supabase-plan'].status,'measured');
+    assert.equal(rows['supabase-egress-uncached'].value,.25);
+    assert.equal(rows['supabase-egress-uncached'].limit,null);
+    assert.equal(rows['supabase-database'].limit,plan==='free'?.5:null);
+    assert.match(rows['supabase-egress-uncached'].detail,/afregningsperioden kunne ikke bekræftes/);
+    assert.equal(calls.filter(route=>route.startsWith('/v1/organizations/')).length,1);
+    assert.doesNotMatch(JSON.stringify(report),/billing-test|analytics-test|private organization label|synthetic-org/);
+  }
+});
+
+test('the alternative key preserves the verified plan even if Alpha meters are denied and does not expand after invalid identity', async () => {
+  const env={SUPABASE_USAGE_ANALYTICS_READ_TOKEN:'analytics-test',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
+  const now=new Date('2026-12-25T08:40:00Z');
+  const catalog=['egress','database_size','storage_size'].map(id=>({id,attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:id.endsWith('size')?'last':'sum'}}));
+  for(const id of ['synthetic-org','wrong-org']){
+    const meters=[];
+    const report=await collectOperationsUsageStatus({env,now,fetchImpl:async(url,options)=>{
+      const request=new URL(url);
+      if(request.pathname.endsWith('/usage-meter-catalog'))return Response.json({data:catalog});
+      assert.equal(options.headers.Authorization,'Bearer analytics-test');
+      if(request.pathname==='/v1/organizations/synthetic-org')return Response.json({id,plan:'free'});
+      meters.push(request.pathname.split('/').at(-1));
+      return Response.json({message:'Not enabled'},{status:403});
+    }});
+    const plan=report.items.find(row=>row.id==='supabase-plan');
+    assert.equal(plan.status,id==='synthetic-org'?'measured':'unavailable');
+    assert.deepEqual(meters,id==='synthetic-org'?['egress','database_size']:[]);
+    assert(report.items.filter(row=>row.id.startsWith('supabase-')&&row.id!=='supabase-plan').every(row=>row.status==='unavailable'));
   }
 });
 
