@@ -10,6 +10,10 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 25. december — grundbogens linkboks på forsiden
+
+Ejeren godkendte alene grundbogens nye linkboks fra det private designforslag. Den får titel, kort forklaring, knappen Lær ravjagt og det eksisterende 640-pixel kystbillede på ca. 70 kB. Billedet indlæses dovent og asynkront, de øvrige grundbogsbilleder og funktioner hentes ved besøg, og der tilføjes ingen opstartsprogrammer eller leverandørkald. Teksten følger de tre sprog via den samme sprogangivelse som headeren. RavScore, kort, farver, øvrigt design, grundbogens indhold og vejrhentning er uændrede. Prøven af læringsmodulet må fortsat kun tillade det ene dovent indlæste billede. Kildekvalifikation og offentlig kontrol afventer.
+
 ## 25. december — særskilt læsning af Supabase-forbrug
 
 Supabases eksperimentelle abonnementsopslag returnerer HTTP 403 på den eksisterende afgrænsede læsenøgle. Den nye afgrænsede vej prøver højst to uafhængige målepunkter med den samme nøgle, når abonnementsopslaget er afvist uden et udtrykkeligt manglende tilladelseskrav, og det offentlige målerkatalog kan læses. Ved et bekræftet resultat læses de øvrige målere. Ved afvist adgang, 401, 429 eller manglende katalog udvides anmodningerne ikke. Hvis afregningsperioden ikke kan bekræftes, vises målingen for ca. de seneste 31 døgn med perioden tydeligt beskrevet. Løbende forbrug har ingen sammenlignelig kvotegrænse i denne visning, mens den senest rapporterede database- og fillagerstørrelse kan sammenholdes med den udtrykkeligt markerede Free-reference. Den faktiske plan bliver ved med at være ukendt, indtil leverandøren bekræfter den. Det eksisterende valgfrie forbrugsjob, dets rettigheder, skrivning af ét privat dokument og otte dages versionrotation bevares. Ingen ændring af vejr, deployment, scoremodel, kontodata, plan eller betalingsoplysninger.

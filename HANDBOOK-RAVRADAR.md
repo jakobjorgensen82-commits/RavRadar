@@ -24,7 +24,7 @@ Administrationen åbner direkte i sin egen browserfane. I en fremmed indlejret v
 
 ## Grundbog i ravjagt — udvidet dansk udgave
 
-Forsidens læringslink åbner grundbogen med emnesøgning, danske kystguider, ravpindelag, metoder til vand og strand, billedguide og udstyr. Illustrationerne hentes på grundbogens egen side. Deutsch og English åbner den eksisterende oversatte udgave.
+Forsidens læringslink åbner grundbogen med emnesøgning, danske kystguider, ravpindelag, metoder til vand og strand, billedguide og udstyr. Forsiden har en selvstændig linkboks lige over »Sådan læses RavScore« med titlen »Grundbog i ravjagt«, teksten »Lær at læse kysten, vinden, vandet og opskyllet.« og et eksisterende kystbillede på 70 kB, som hentes ved behov. De øvrige illustrationer hentes på grundbogens egen side. Deutsch og English åbner den eksisterende oversatte udgave.
 
 ## 89.363 — Navne på kystdele i zoneprognosen
 
