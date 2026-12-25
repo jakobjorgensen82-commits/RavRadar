@@ -10,6 +10,13 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 25. december — særskilt læsning af Supabase-forbrug
+
+Supabases eksperimentelle abonnementsopslag returnerer HTTP 403 på den eksisterende afgrænsede læsenøgle. Den nye afgrænsede vej prøver højst to uafhængige målepunkter med den samme nøgle, når abonnementsopslaget er afvist uden et udtrykkeligt manglende tilladelseskrav, og det offentlige målerkatalog kan læses. Ved et bekræftet resultat læses de øvrige målere. Ved afvist adgang, 401, 429 eller manglende katalog udvides anmodningerne ikke. Hvis afregningsperioden ikke kan bekræftes, vises målingen for ca. de seneste 31 døgn med perioden tydeligt beskrevet. Løbende forbrug har ingen sammenlignelig kvotegrænse i denne visning, mens den senest rapporterede database- og fillagerstørrelse kan sammenholdes med den udtrykkeligt markerede Free-reference. Den faktiske plan bliver ved med at være ukendt, indtil leverandøren bekræfter den. Det eksisterende valgfrie forbrugsjob, dets rettigheder, skrivning af ét privat dokument og otte dages versionrotation bevares. Ingen ændring af vejr, deployment, scoremodel, kontodata, plan eller betalingsoplysninger.
+
+De relevante 21 lokale prøver består; den nøjagtige hosted kodekvalifikation og det næste faktiske valgfri forbrugsjob afventes.
+
+
 ## 23. december — ejerens godkendte tekniske lagerrotation
 
 Gamle rate-limit-tællere fjernes efter syv dage på både opdateringstid og vinduestart. Dokumentversioner fra præcise syntetiske databaseprøver beholdes syv dage, deres auditposter 30 dage. Tidligere versioner af den aktuelle reentry-operationspeger beholdes 30 dage og mindst de to seneste tidligere versioner. Kvalificerede automatisk skrevne tekniske dokumenthændelser uden brugeraktor beholdes 90 dage. Kontohændelser, tilladelser, ejerredigerede dokumenter, faktiske turlogdata, aktive data, modeltilstand og backup-locatorhistorik bevares. Oprydningen følger verificeret almindelig dokumentvedligeholdelse under samme vejr-/turlagerlåse og har en fast tidsgrænse samt mindst 40 minutter til næste planlagte vejrstart for at beskytte den efterfølgende backup. Ejerens beslutning er godkendt, kandidat og faktisk levering følges i privat checkpoint.

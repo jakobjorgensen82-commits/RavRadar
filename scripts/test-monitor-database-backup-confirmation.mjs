@@ -273,6 +273,97 @@ test('operations usage records measured providers and isolates unavailable meter
   assert.doesNotMatch(JSON.stringify(deniedReport),/synthetic private error/);
 });
 
+test('a denied subscription does not hide independently readable usage meters or invent a billing period', async () => {
+  const env = {SUPABASE_BILLING_READ_TOKEN:'synthetic',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
+  const now = new Date('2026-12-25T08:40:00Z');
+  const catalog = [{id:'egress',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'sum'}},
+    {id:'database_size',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'last'}},
+    {id:'storage_size',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'last'}},
+    {id:'logs_ingested',attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:'sum'}}];
+  const calls = [];
+  const fetchImpl = async (url,options) => {
+    const u = new URL(url);
+    assert.equal(u.origin,'https://api.supabase.com');
+    assert.equal(options.method,undefined);
+    assert.equal(options.redirect,'error');
+    if (u.pathname.endsWith('/usage-meter-catalog')) return Response.json({data:catalog});
+    assert.equal(options.headers.Authorization,'Bearer synthetic');
+    if (u.pathname.endsWith('/billing/subscription')) return Response.json({message:'Not enabled'},{status:403});
+    const meter = u.pathname.split('/').at(-1);
+    calls.push(meter);
+    assert.equal(u.searchParams.get('start_at'),'2026-11-24T08:40:00Z');
+    assert.equal(u.searchParams.get('end_at'),'2026-12-25T08:40:00Z');
+    if (meter === 'egress') return Response.json({data:{id:'egress',attributes:{aggregation:'sum',summary:{variants:[{variant:'uncached',quantity:1_000_000_000}]}}}});
+    if (meter === 'database_size') {
+      assert.equal(u.searchParams.get('project_refs'),'afqhhdrkjfjtpadntdzo');
+      return Response.json({data:{id:meter,attributes:{aggregation:'last',summary:{quantity:120_000_000}}}});
+    }
+    if (meter === 'storage_size') return Response.json({data:{id:meter,attributes:{aggregation:'last',summary:{quantity:199_000_000}}}});
+    return Response.json({message:'Private provider error'},{status:403});
+  };
+  const report = await collectOperationsUsageStatus({env,now,fetchImpl});
+  const rows = Object.fromEntries(report.items.map(row => [row.id,row]));
+  assert.equal(rows['supabase-plan'].status,'unavailable');
+  assert.equal(rows['supabase-egress-uncached'].value,1);
+  assert.equal(rows['supabase-egress-uncached'].limit,null);
+  assert.match(rows['supabase-egress-uncached'].detail,/31 døgn.*afregningsperiode kunne ikke bekræftes/);
+  assert.equal(rows['supabase-database'].value,0.12);
+  assert.equal(rows['supabase-database'].limit,0.5);
+  assert.match(rows['supabase-database'].detail,/Senest rapporterede størrelse.*Free-planens reference/);
+  assert.equal(rows['supabase-storage'].value,0.199);
+  assert.equal(rows['supabase-egress-cached'].status,'unavailable');
+  assert.equal(rows['supabase-log-ingestion'].status,'unavailable');
+  assert.equal(report.items.length,24);
+  assert.equal(calls.length,5);
+  assert.doesNotMatch(JSON.stringify(report),/Private provider error|synthetic-org|Authorization/);
+});
+
+test('independent Supabase meter checks are bounded and avoid permission or rate-limit retries', async () => {
+  const env = {SUPABASE_BILLING_READ_TOKEN:'synthetic',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
+  const now = new Date('2026-12-25T08:40:00Z');
+  const catalog = ['egress','database_size','storage_size','logs_ingested'].map(id=>({id,attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:id.endsWith('size')?'last':'sum'}}));
+  for (const [status,body,expectedProbes] of [[403,{message:'Forbidden'},2],[403,{missing_permissions:['billing_read']},0],[429,{message:'Retry later'},0],[401,{message:'Unauthorized'},0]]) {
+    let probes = 0;
+    const report = await collectOperationsUsageStatus({env,now,fetchImpl:async(url)=>{
+      const u = new URL(url);
+      if (u.pathname.endsWith('/usage-meter-catalog')) return Response.json({data:catalog});
+      if (u.pathname.endsWith('/billing/subscription')) return Response.json(body,{status});
+      assert.match(u.pathname,/\/usage\/meters\/(egress|database_size)$/);
+      probes++;
+      return Response.json({message:'Forbidden'},{status:403});
+    }});
+    assert.equal(probes,expectedProbes);
+    assert(report.items.filter(row=>row.id.startsWith('supabase-')).every(row=>row.status==='unavailable'));
+    if (expectedProbes) assert.match(report.items.find(row=>row.id==='supabase-plan').detail,/Særskilte måleropslag kunne heller ikke bekræftes/);
+  }
+});
+
+test('one successful probe does not justify additional calls after the other probe hits a limit or missing permission', async () => {
+  const env = {SUPABASE_BILLING_READ_TOKEN:'synthetic',SUPABASE_BILLING_ORGANIZATION:'synthetic-org'};
+  const now = new Date('2026-12-25T08:40:00Z');
+  const catalog = ['egress','database_size','storage_size','logs_ingested'].map(id=>({id,attributes:{display_divisor:1_000_000_000,display_unit:'GB',display_aggregation:id.endsWith('size')?'last':'sum'}}));
+  for (const [status,body] of [[401,{message:'Unauthorized'}],[429,{message:'Retry later'}],[403,{missing_permissions:['billing_read']}],[403,{missing_permissions:['other']}]] ) {
+    const probes = [];
+    const report = await collectOperationsUsageStatus({env,now,fetchImpl:async(url)=>{
+      const u = new URL(url);
+      if (u.pathname.endsWith('/usage-meter-catalog')) return Response.json({data:catalog});
+      if (u.pathname.endsWith('/billing/subscription')) return Response.json({message:'Forbidden'},{status:403});
+      const meter = u.pathname.split('/').at(-1);
+      probes.push(meter);
+      if (meter === 'egress') return Response.json({data:{id:meter,attributes:{aggregation:'sum',summary:{variants:[{variant:'uncached',quantity:1_000_000_000}]}}}});
+      assert.equal(meter,'database_size');
+      return Response.json(body,{status});
+    }});
+    assert.deepEqual(probes.sort(),['database_size','egress']);
+    const rows = Object.fromEntries(report.items.map(row=>[row.id,row]));
+    assert.equal(rows['supabase-egress-uncached'].value,1);
+    assert.equal(rows['supabase-database'].status,'unavailable');
+    assert.equal(rows['supabase-storage'].status,'unavailable');
+    assert.match(rows['supabase-plan'].detail,/Yderligere måleropslag blev undladt/);
+    assert(rows['supabase-plan'].detail.length<=300);
+  }
+});
+
 const logHost = 'productionresultssa15.blob.core.windows.net';
 const footprint = '2026-11-27T03:37:00.2345678Z Pages artifact footprint: uncompressed_regular_file_bytes=768370000; regular_files=4032.';
 function pagesFixture() {

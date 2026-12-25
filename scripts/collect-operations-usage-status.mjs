@@ -28,7 +28,8 @@ async function json(fetchImpl, url, options = {}) {
   const response = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(8000) });
   if (!response.ok) {
     const error = new Error('USAGE_HTTP_' + response.status);
-    if (response.status === 403 && url.startsWith('https://api.supabase.com/v2/organizations/') && url.endsWith('/billing/subscription')) {
+    if (response.status === 403 && url.startsWith('https://api.supabase.com/v2/organizations/')
+      && (url.endsWith('/billing/subscription') || url.includes('/usage/meters/'))) {
       // Supabase's scoped-token error can name missing permissions. Preserve a
       // fixed category without storing provider error messages or credentials.
       try {
@@ -316,32 +317,12 @@ async function supabaseUsage(fetchImpl, env, now) {
       request(root + '/billing/subscription'),
       json(fetchImpl, 'https://api.supabase.com/v2/public/usage-meter-catalog', { headers: { Accept: 'application/json' } }),
     ]);
-    if (subscriptionResponse.status === 'rejected') {
-      const status = /^USAGE_HTTP_(401|403|429|5\d\d)$/.exec(subscriptionResponse.reason?.message ?? '')?.[1];
-      const denials = {
-        billing_permission: ' Supabase angiver, at læsetilladelsen til fakturering mangler.',
-        other_permission: ' Supabase angiver en yderligere manglende tilladelse.',
-        endpoint_unavailable: ' Supabase angiver, at adgangen til dette målepunkt ikke er aktiveret eller tilgængelig.',
-      };
-      const explanation = denials[subscriptionResponse.reason?.billingDenial] ?? '';
-      if (status) return values.map(row => ({ ...row, detail: `Supabases læseopslag kunne ikke gennemføres (HTTP ${status}).${explanation} Se abonnement og forbrug hos Supabase.` }));
-      return values;
-    }
-    const subscriptionData = subscriptionResponse.value?.data;
-    if (subscriptionData?.id !== organization || subscriptionData.type !== 'billing_subscription') return values;
-    const subscription = subscriptionData.attributes;
     const catalog = catalogResponse.status === 'fulfilled' ? catalogResponse.value?.data : null;
-    const cycle = subscription?.billing_cycle;
-    const start = Date.parse(cycle?.start), finish = Date.parse(cycle?.end);
-    const plan = subscription?.plan?.id;
-    if (!['free','pro','team','enterprise'].includes(plan)) return values;
-    values[0] = item(specs[0][0], specs[0][1], plan === 'free' ? 'Free' : `${plan.toUpperCase()} – kontrollér abonnementet`, null, '', 'measured', 'Faktisk abonnement aflæst hos Supabase.', SUPABASE);
-    if (!Array.isArray(catalog) || !Number.isFinite(start) || !Number.isFinite(finish) || start >= now.getTime() || finish <= now.getTime()) return values;
-    await Promise.allSettled(specs.slice(1).map(async (spec,index) => {
+    async function readMeter(spec, start, subscription, plan, fallback = false) {
       const [id,label,freeLimit,unit,meter,variant] = spec;
       const meterDefinition = catalog.find(row => row.id === meter)?.attributes;
       const divisor = meterDefinition?.display_divisor;
-      const rates = subscription.rates?.filter(rate => rate.meter === meter && (rate.variant ?? null) === variant && (!rate.effective_to || Date.parse(rate.effective_to) > now.getTime()));
+      const rates = subscription?.rates?.filter(rate => rate.meter === meter && (rate.variant ?? null) === variant && (!rate.effective_to || Date.parse(rate.effective_to) > now.getTime()));
       const rate = rates?.length === 1 ? rates[0] : null;
       if (!numeric(divisor) || divisor <= 0 || !['sum','max','last'].includes(meterDefinition.display_aggregation)) return;
       if (unit === 'GB' && meterDefinition.display_unit !== 'GB') return;
@@ -355,8 +336,68 @@ async function supabaseUsage(fetchImpl, env, now) {
       if (result?.id !== meter || result.attributes?.aggregation !== meterDefinition.display_aggregation) return;
       const value = variant ? summary?.variants?.find(entry => entry.variant === variant)?.quantity : summary?.quantity;
       if (!numeric(value)) return;
-      const limit = numeric(rate?.included?.quantity) ? rate.included.quantity / divisor : plan === 'free' ? freeLimit : null;
-      values[index + 1] = item(id,label,rounded(value/divisor),limit,unit,'measured','Leverandørens måling i den aktuelle afregningsperiode. Kan være forsinket.',SUPABASE);
+      // Size meters report the last observed size independently of the billing
+      // cycle. For other meters, a 31-day window cannot be compared to an
+      // unverified subscription period or used as a quota alarm.
+      const isLastSize = ['database_size','storage_size'].includes(meter) && meterDefinition.display_aggregation === 'last';
+      const limit = fallback ? (isLastSize ? freeLimit : null)
+        : numeric(rate?.included?.quantity) ? rate.included.quantity / divisor : plan === 'free' ? freeLimit : null;
+      const detail = fallback
+        ? `${isLastSize ? 'Senest rapporterede størrelse' : 'Måling'} inden for de seneste ca. 31 døgn (UTC fra ${new Date(start).toISOString().slice(0,10)}). Abonnement og afregningsperiode kunne ikke bekræftes automatisk.${isLastSize ? ' Grænsen viser Free-planens reference.' : ` Free-reference: ${freeLimit.toLocaleString('da-DK')} ${unit} pr. afregningsperiode.`}`
+        : 'Leverandørens måling i den aktuelle afregningsperiode. Kan være forsinket.';
+      return item(id,label,rounded(value/divisor),limit,unit,'measured',detail,SUPABASE);
+    }
+    if (subscriptionResponse.status === 'rejected') {
+      const status = /^USAGE_HTTP_(401|403|429|5\d\d)$/.exec(subscriptionResponse.reason?.message ?? '')?.[1];
+      const denials = {
+        billing_permission: ' Supabase angiver, at læsetilladelsen til fakturering mangler.',
+        other_permission: ' Supabase angiver en yderligere manglende tilladelse.',
+        endpoint_unavailable: ' Supabase angiver, at adgangen til dette målepunkt ikke er aktiveret eller tilgængelig.',
+      };
+      const explanation = denials[subscriptionResponse.reason?.billingDenial] ?? '';
+      if (status) values.forEach((row,index) => {
+        values[index] = { ...row, detail: `Supabases læseopslag kunne ikke gennemføres (HTTP ${status}).${explanation} Se abonnement og forbrug hos Supabase.` };
+      });
+      if (status !== '403' || !Array.isArray(catalog)
+        || ['billing_permission','other_permission'].includes(subscriptionResponse.reason?.billingDenial)) return values;
+      // The subscription and the meter endpoints have their own admissions.
+      // Probe at most two read-only meters before attempting the remainder.
+      const start = now.getTime() - 31 * 86400000;
+      const probes = [1,3]; // uncached egress and project database size
+      const observed = await Promise.allSettled(probes.map(index => readMeter(specs[index],start,null,null,true)));
+      observed.forEach((result,index) => {
+        if (result.status === 'fulfilled' && result.value) values[probes[index]] = result.value;
+      });
+      if (!observed.some(result => result.status === 'fulfilled' && result.value)) {
+        values[0].detail += ' Særskilte måleropslag kunne heller ikke bekræftes.';
+        return values;
+      }
+      if (observed.some(result => result.status === 'rejected'
+        && (/^USAGE_HTTP_(401|429)$/.test(result.reason?.message ?? '')
+          || ['billing_permission','other_permission'].includes(result.reason?.billingDenial)))) {
+        values[0].detail += ' Yderligere måleropslag blev undladt efter et særskilt adgangsafslag eller en kaldgrænse.';
+        return values;
+      }
+      await Promise.allSettled(specs.slice(1).map(async (spec,index) => {
+        const slot = index + 1;
+        if (probes.includes(slot)) return;
+        const observed = await readMeter(spec,start,null,null,true);
+        if (observed) values[slot] = observed;
+      }));
+      return values;
+    }
+    const subscriptionData = subscriptionResponse.value?.data;
+    if (subscriptionData?.id !== organization || subscriptionData.type !== 'billing_subscription') return values;
+    const subscription = subscriptionData.attributes;
+    const cycle = subscription?.billing_cycle;
+    const start = Date.parse(cycle?.start), finish = Date.parse(cycle?.end);
+    const plan = subscription?.plan?.id;
+    if (!['free','pro','team','enterprise'].includes(plan)) return values;
+    values[0] = item(specs[0][0], specs[0][1], plan === 'free' ? 'Free' : `${plan.toUpperCase()} – kontrollér abonnementet`, null, '', 'measured', 'Faktisk abonnement aflæst hos Supabase.', SUPABASE);
+    if (!Array.isArray(catalog) || !Number.isFinite(start) || !Number.isFinite(finish) || start >= now.getTime() || finish <= now.getTime()) return values;
+    await Promise.allSettled(specs.slice(1).map(async (spec,index) => {
+      const observed = await readMeter(spec,start,subscription,plan);
+      if (observed) values[index + 1] = observed;
     }));
   } catch { /* An optional billing API must not affect operations. */ }
   return values;
