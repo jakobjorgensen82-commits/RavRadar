@@ -187,9 +187,9 @@ for(const file of htmlFiles){
   }
   assert.match(home,/<meta\s+property="og:site_name"\s+content="RavRadar\.dk"\s*>/);
   assert.match(home,/<link\s+rel="canonical"\s+itemprop="url"\s+href="https:\/\/ravradar\.dk\/"\s*>/);
-  assert.match(home,/<title>RavRadar – dansk ravprognose<\/title>/,'Sidetitlen er ikke en del af navnerettelsen.');
-  assert.match(home,/<meta\s+name="description"\s+content="Ravkort og ravprognose for danske kyster\. Brug RavRadar til at planlægge ravjagt, og læs om rav, ravkese og ravlygte\. Ingen garanti for fund\."\s*>/,
-    'Den eksisterende beskrivelse og dens ærlige begrænsning skal bevares.');
+  assert.match(home,/<title>RavRadar – ravkort og ravprognose i Danmark<\/title>/,'Sidetitlen skal følge de ejerbaserede søgetekster.');
+  assert.match(home,/<meta\s+name="description"\s+content="Find gode tidspunkter og steder til ravjagt i Danmark\. Gratis ravkort og 5-døgns ravprognose med vind, strøm, bølger og vandstand\."\s*>/,
+    'Beskrivelsen skal følge de ejerbaserede søgetekster.');
 }
 
 const publicContext=publicAssistantContext({

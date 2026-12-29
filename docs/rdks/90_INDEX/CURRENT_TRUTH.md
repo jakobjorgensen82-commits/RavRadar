@@ -10,6 +10,13 @@ Ejerbeslutning 19. december: tidligere operationelt godkendte Open-Meteo-current
 
 <!-- RAVRADAR_ACTIVE_ENTRY_END -->
 
+## 29. december — godkendt SEO-metadata
+
+Ejeren har den 29. december godkendt nye søgetitler og metabeskrivelser for forsiden, grundbogen og Jordrav. Forsiden og Jordrav bruger de samme godkendte danske metadata ved den almindelige sprogindlæsning. De tyske og engelske metadata følger deres respektive sprog. Jordrav har fået en entydig canonical-adresse, det eksisterende ikon og en post i sitemap. De syv aktuelle offentlige sider er allerede indekseret ifølge Search Console, og de tre korrekte omdirigeringer, den alternative forsideadresse og de to dynamiske noindex-visninger af grundbogen kræver ingen rettelse. Den offentlige grundbogs tekst, kort, farver, vejrdata og beregning er uændrede. Google vælger selv uddrag og søgerang.
+
+De fem målrettede offentlige SEO-prøver består lokalt, inklusive den eksakte danske metadata og overensstemmelsen ved sprogindlæsning. Den kodede kandidat ændrer alene de tre søgebeskrivelser og titler, metadata for sprogene, Jordravs canonical og sitemap-post samt den almindelige app-cache-revision. Eksakt hosted kvalifikation, merge og offentlig levering afventer.
+
+
 ## 25. december — alternativ officiel Supabase-læseadgang
 
 Ved HTTP 403 på det eksperimentelle abonnementsopslag kan den godkendte særskilte nøgle SUPABASE_USAGE_ANALYTICS_READ_TOKEN fastslå plan via det dokumenterede organisationsopslag. Nøglen har alene læseadgang til Organization settings og Usage analytics i RavRadar-organisationen, og gemmes krypteret i GitHubs eksisterende valgfrie forbrugsjob. Den har ingen skriveadgang og bruges ikke til database, konti, backup eller vejr. Den uafhængige målervej prøver højst to målere med den alternative nøgle før eventuel udvidelse. Hvis afregningsperioden ikke er kendt, vises stadig kun 31-dages aflæsning uden månedskvote. Faktisk plan og mål er adskilt. Ved afvist organisationsidentitet udføres ingen måleropslag. Ejeren godkendte den afgrænsede adgang 25. december; den er oprettet uden udløb. De relevante 26 lokale monitorprøver består. Faktisk læseadgang afventer det normale valgfrie job.

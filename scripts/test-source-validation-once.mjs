@@ -243,6 +243,8 @@ for(const path of ['scripts/audit-pages-artifact-unreviewed.mjs','supabase/funct
   assert.throws(()=>sourceCommandsForChangedPaths([path]),/SOURCE_CHANGED_OWNER_REQUIRED/);
 assert.throws(()=>sourceCommandsForChangedPaths(['../arbitrary.mjs']));
 assert.throws(()=>sourceCommandsForChangedPaths(['unowned-source.mjs']),/SOURCE_CHANGED_OWNER_REQUIRED/);
+for(const file of ['sitemap.xml','jordrav.html','js/jordrav/messages.js','js/ui/site-search-copy.js','scripts/test-public-search-pages.mjs'])
+  assert.ok(sourceCommandsForChangedPaths([file]).includes('node scripts/test-public-search-pages.mjs'),file);
 assert.equal(isOnlyReleaseVersionChange('import x from "a?v=4.0.600"','import x from "a?v=4.0.601"','4.0.600','4.0.601'),true);
 for(const value of ['import y from "a?v=4.0.601"','import x from "a?v=4.0.601";extra',
   'import x from "a?v=4.0.601"\0','import x from "a?v=4.0.601"\uFFFD'])

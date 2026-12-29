@@ -1,3 +1,9 @@
+## 89.369 — Søgesynlighed for RavRadar, grundbogen og Jordrav
+
+Ejeren har den 29. december godkendt nye søgetitler og metabeskrivelser for forsiden, grundbogen og Jordrav. Forsiden og Jordrav bruger de samme godkendte danske metadata ved den almindelige sprogindlæsning. De tyske og engelske metadata følger deres respektive sprog. Jordrav har fået en entydig canonical-adresse, det eksisterende ikon og en post i sitemap. De syv aktuelle offentlige sider er allerede indekseret ifølge Search Console, og de tre korrekte omdirigeringer, den alternative forsideadresse og de to dynamiske noindex-visninger af grundbogen kræver ingen rettelse. Den offentlige grundbogs tekst, kort, farver, vejrdata og beregning er uændrede. Google vælger selv uddrag og søgerang.
+
+Kontrollér de aktuelle titler, beskrivelser og sitemap via de offentlige URL’er. Google Search Console viste pr. 25. december syv indekserede sider. Den private SEO-gennemgang indeholder sammenligningsgrundlaget. Brug samme 28-dages tidsperiode til næste sammenligning i Search Console. Indsend kun ønskede offentlige sitemap-adresser, og behold de korrekte ekskluderinger.
+
 ## 89.368 — Hukommelsesplads til vejrkontrollen
 
 Efter vejret er beregnet, kontrollerer RavRadar hele den nye prognose. Ved en fejl med teksten `JavaScript heap out of memory` har kontrolprocessen nået sin hukommelsesgrænse. Audittrinnet har samme hukommelsesramme på 8.192 MiB som den almindelige vejrbygning. Den nye prognose udgives først, når de krævede kontroller er gennemført. Den næste almindelige vejrhentning kan genbruge gyldigt gemte rådata og leverandørfremgang.
