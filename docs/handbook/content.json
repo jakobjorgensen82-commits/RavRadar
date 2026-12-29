@@ -2,8 +2,15 @@
   "schemaVersion": "2.0",
   "handbookVersion": "4.0.606",
   "title": "RavRadar Håndbog",
-  "updatedAt": "2026-12-21",
+  "updatedAt": "2026-12-29",
   "sections": [
+    {
+      "id": "approved-search-metadata-2026-12-29",
+      "chapter": "89.369",
+      "title": "Søgesynlighed for RavRadar, grundbogen og Jordrav",
+      "summary": "De tre godkendte søgetitler og beskrivelser samt Jordravs canonical og sitemap-post følger de offentlige sider.",
+      "body": "<p>Ejeren har den 29. december godkendt nye søgetitler og metabeskrivelser for forsiden, grundbogen og Jordrav. Forsiden og Jordrav bruger de samme godkendte danske metadata ved den almindelige sprogindlæsning. De tyske og engelske metadata følger deres respektive sprog. Jordrav har fået en entydig canonical-adresse, det eksisterende ikon og en post i sitemap. De syv aktuelle offentlige sider er allerede indekseret ifølge Search Console, og de tre korrekte omdirigeringer, den alternative forsideadresse og de to dynamiske noindex-visninger af grundbogen kræver ingen rettelse. Den offentlige grundbogs tekst, kort, farver, vejrdata og beregning er uændrede. Google vælger selv uddrag og søgerang.</p><p>Kontrollér de aktuelle titler, beskrivelser og sitemap via de offentlige URL’er. Google Search Console viste pr. 25. december syv indekserede sider. Den private SEO-gennemgang indeholder sammenligningsgrundlaget. Brug samme 28-dages tidsperiode til næste sammenligning i Search Console. Indsend kun ønskede offentlige sitemap-adresser, og behold de korrekte ekskluderinger.</p>"
+    },
     {
       "id": "runtime-audit-heap-606",
       "chapter": "89.368",

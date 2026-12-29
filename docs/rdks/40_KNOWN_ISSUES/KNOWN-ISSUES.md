@@ -1,3 +1,7 @@
+## 29. december — korrekt indeksering og godkendte metadata
+
+Search Console rapporterede seks ekskluderede adresser. De seks er bevidste: én alternativ forside, to dynamiske grundbogsvisninger og tre http/www-omdirigeringer. Alle syv relevante sider, herunder den danske grundbog og Jordrav, er indekseret. Ingen af eksklusionerne er en fejl. De tre af ejeren godkendte titel- og beskrivelsesforbedringer samt Jordravs sitemap-post og canonical er klargjort, og offentlig levering afventer.
+
 ## 25. december — alternativ officiel Supabase-læseadgang
 
 Ved HTTP 403 på det eksperimentelle abonnementsopslag kan den godkendte særskilte nøgle SUPABASE_USAGE_ANALYTICS_READ_TOKEN fastslå plan via det dokumenterede organisationsopslag. Nøglen har alene læseadgang til Organization settings og Usage analytics i RavRadar-organisationen, og gemmes krypteret i GitHubs eksisterende valgfrie forbrugsjob. Den har ingen skriveadgang og bruges ikke til database, konti, backup eller vejr. Den uafhængige målervej prøver højst to målere med den alternative nøgle før eventuel udvidelse. Hvis afregningsperioden ikke er kendt, vises stadig kun 31-dages aflæsning uden månedskvote. Faktisk plan og mål er adskilt. Ved afvist organisationsidentitet udføres ingen måleropslag. Ejeren godkendte den afgrænsede adgang 25. december; den er oprettet uden udløb. De relevante 26 lokale monitorprøver består. Faktisk læseadgang afventer det normale valgfrie job.

@@ -439,6 +439,8 @@ const PATH_AREAS=freeze({
   publicI18n:['js/i18n.js'],
   publicLearning:[
     'learn.html','learn-guide.css','learn-international.html',
+    'sitemap.xml','jordrav.html','js/jordrav/messages.js','js/ui/site-search-copy.js',
+    'scripts/test-public-search-pages.mjs',
     'js/ui/learn-guide.js','js/ui/learn-i18n.js',
     'scripts/test-public-learning-module-4.0.268.mjs',
     'scripts/test-public-i18n-assistant-4.0.290.mjs',
@@ -453,6 +455,7 @@ const PATH_AREAS=freeze({
   mapArrows:['js/map/current-arrow-land-mask.js','js/map/map-view.js','scripts/test-current-arrow-land-mask.mjs','scripts/test-map-arrow-zoom-density-4.0.228.mjs','scripts/test-map-zoom-refresh-4.0.88.mjs'],
   publicUI:[
     'app.js','bootstrap.js','index.html','service-worker.js',
+    'jordrav.html','js/jordrav/messages.js','js/ui/site-search-copy.js',
     'js/ui/forecast-share.js',
     'js/services/data-service.js','js/services/app-update-flow.js',
     'scripts/lib/assert-public-app-forecast-loading.mjs',
