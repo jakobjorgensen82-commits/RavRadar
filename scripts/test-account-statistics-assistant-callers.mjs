@@ -1223,7 +1223,7 @@ test('private-study006: privat eksport bevarer hele installationsarm og normale 
     const render=source.match(/^function render\(\)\{[^\n]+\}/m)?.[0];assert(render,'actual normal render');
     const learningStart=source.indexOf('function renderLearning(){'),learningEnd=source.indexOf('\n\nconst saveBadge=',learningStart);
     assert(learningStart>=0&&learningEnd>learningStart,'actual learning renderer');
-    const calls=[],host={insertAdjacentHTML(){}},firstAccess={profile:{id:'synthetic-first',is_active:true,role:'owner'},permissions:new Set(['full_admin'])};
+    const calls=[],host={insertAdjacentHTML(){},querySelector(){return null;}},firstAccess={profile:{id:'synthetic-first',is_active:true,role:'owner'},permissions:new Set(['full_admin'])};
     let learningCalls=0;
     const context={state:{tab:'learning',stationMap:null,access:firstAccess},content:host,
       document:{querySelector:selector=>selector==='#adminLearningModelRead'?host:null},
@@ -1248,7 +1248,9 @@ test('private-study006: privat eksport bevarer hele installationsarm og normale 
     if(render.includes('adminViewEpoch++'))assert(viewDeclarations,'actual clean-read view declarations');
     const blockedReadGuard=source.match(/^function rememberCleanBlockedAdminRead\([^]*?^\}/m)?.[0];
     assert(blockedReadGuard,'actual blocked-read tracker used by the learning renderer');
-    vm.runInContext(declarations+'\n'+(viewDeclarations||'')+'\n'+guards+'\n'+blockedReadGuard+'\n'+source.slice(learningStart,learningEnd)+';'+render+';render();',sandbox);
+    const moduleGuideGuard=source.match(/^function ensureModuleGuide\(\)\{[^\n]+\}/m)?.[0];
+    assert(moduleGuideGuard,'actual module guide guard used by the normal renderer');
+    vm.runInContext(declarations+'\n'+(viewDeclarations||'')+'\n'+guards+'\n'+blockedReadGuard+'\n'+moduleGuideGuard+'\n'+source.slice(learningStart,learningEnd)+';'+render+';render();',sandbox);
     assert.equal(calls.length,1,'one private-study mount on learning');assert.equal(calls[0].access,firstAccess);assert.equal(learningCalls,1);
     const tabs=[...render.matchAll(/(?:\{|,)(\w+):render\w+/g)].map(x=>x[1]);assert(tabs.includes('learning')&&tabs.includes('dashboard'));
     for(const tab of tabs.filter(name=>name!=='learning')){context.state.tab=tab;vm.runInContext('render();',sandbox);assert.equal(calls.length,1,'no private-study mount on '+tab);}

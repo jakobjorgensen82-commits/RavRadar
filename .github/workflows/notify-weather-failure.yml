@@ -42,7 +42,7 @@ jobs:
       github.repository == 'jakobjorgensen82-commits/RavRadar' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.path == '.github/workflows/watch-missed-weather-schedule.yml') ||
       (github.event.workflow_run.conclusion == 'failure' ||
       github.event.workflow_run.conclusion == 'timed_out' ||

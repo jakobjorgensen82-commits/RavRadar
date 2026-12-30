@@ -86,6 +86,7 @@ concurrency:
   group: >-
     ${{ (github.event_name != 'workflow_run' ||
       (github.event.workflow_run.workflow_id == 368678463 &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.conclusion == 'success' &&
       (contains(github.event.workflow_run.created_at, '-01T08:') ||
        contains(github.event.workflow_run.created_at, '-02T08:'))))

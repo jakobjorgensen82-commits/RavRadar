@@ -12,6 +12,8 @@ const entry = '.github/workflows/run-current-weather-once.yml';
 const scheduledWatchdogPath = '.github/workflows/watch-missed-weather-schedule.yml';
 const scheduledWatchdogWorkflowId = 368678463;
 const scheduledWatchdogTitle = 'Guard external RavRadar weather cadence';
+const nativeWatchdogTitle = 'Guard native RavRadar reserve';
+const nativeStartTime = /^\d{4}-\d{2}-\d{2}T(?:(?:00|04|08|12|16|20):5[789]|(?:01|05|09|13|17|21):(?:0\d|1[0-6])):[0-5]\dZ$/;
 const scheduledWatchdogOwnerId = 307218967;
 const externalStartTime = /^\d{4}-\d{2}-\d{2}T(?:00|04|08|12|16|20):(?:19|20):[0-5]\dZ$/;
 const scheduledInspectionJob = 'Inspect scheduled weather start';
@@ -25,10 +27,17 @@ const integer = value => Number.isSafeInteger(value) && value > 0;
 const fail = code => { throw Object.assign(new Error(code), { alertCode: code }); };
 
 function isScheduledWatchdogRun(run) {
+  const external = run.event === 'workflow_dispatch' && run.display_title === scheduledWatchdogTitle
+    && externalStartTime.test(run.created_at ?? '') && run.actor?.id === scheduledWatchdogOwnerId
+    && run.triggering_actor?.id === scheduledWatchdogOwnerId;
+  // GitHub assigns the actor of a real schedule to the account that configured
+  // the schedule/default branch. Trust the exact scheduled workflow and first attempt,
+  // not a mutable account identity; a manually dispatched run still requires the owner.
+  const native = run.event === 'schedule' && run.display_title === nativeWatchdogTitle
+    && nativeStartTime.test(run.created_at ?? '') && integer(run.actor?.id)
+    && run.triggering_actor?.id === run.actor.id;
   return run.path === scheduledWatchdogPath && run.workflow_id === scheduledWatchdogWorkflowId
-    && run.display_title === scheduledWatchdogTitle && run.run_attempt === 1
-    && run.actor?.id === scheduledWatchdogOwnerId && run.triggering_actor?.id === scheduledWatchdogOwnerId
-    && externalStartTime.test(run.created_at ?? '');
+    && run.run_attempt === 1 && (external || native);
 }
 
 export function weatherFailureIssue(run, { allowScheduledWatchdog = false } = {}) {
@@ -36,7 +45,8 @@ export function weatherFailureIssue(run, { allowScheduledWatchdog = false } = {}
   if (!integer(run?.id) || !integer(run.run_attempt)
     || run.repository?.full_name !== WEATHER_FAILURE_REPOSITORY || run.repository.id !== repositoryId
     || run.head_repository?.full_name !== WEATHER_FAILURE_REPOSITORY || run.head_repository.id !== repositoryId
-    || run.head_branch !== 'main' || (!watchdog && run.path !== entry) || run.event !== 'workflow_dispatch'
+    || run.head_branch !== 'main' || (!watchdog && run.path !== entry)
+    || (run.event !== 'workflow_dispatch' && !(watchdog && run.event === 'schedule'))
     || !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')) fail('RUN_SCOPE_REJECTED');
   // Never interpolate an API title, actor, branch, URL, exception or payload.
   const url = `https://github.com/${WEATHER_FAILURE_REPOSITORY}/actions/runs/${run.id}`;

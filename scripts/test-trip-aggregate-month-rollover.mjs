@@ -560,7 +560,7 @@ async function verifyPrivateOwnerReportDelivery(report){
       for(const [mode,shift]of[['beach',0],['waders',5]])for(let i=0;i<5;i++)
         for(const [outcome,column]of[['none',3],['small',4],['medium',5],['good',6]])
           assert.equal(rows[offset+shift+i].children[column].textContent,String(report.cells.find(c=>c.cell===metric+':'+i+':'+mode+':'+outcome).noisyCount));
-    assert.match(displayed.card.children[1].textContent,/Søgetid og grundighed er bevaret/);
+    assert.match(displayed.card.children[1].textContent,/Søgetid og grundighed er gemt, men der korrigeres ikke for forskelle i søgeindsats/);
   }else{
     assert.equal(rows[0].children[1].textContent,'0–under 4');assert.equal(rows[15].children[1].textContent,'Under −0,1');
     for(const [metric,offset] of [['windSpeedMs',0],['waveHeightM',5],['currentSpeedMs',10],['waterLevelTrendM3h',15]])

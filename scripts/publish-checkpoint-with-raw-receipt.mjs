@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
   PROTECTED_RAVSCORE_CHECKPOINT_DOCUMENT_KEY,
+  PROTECTED_RAVSCORE_CHECKPOINT_RPC_MAXIMUM_RESPONSE_BYTES,
   createProtectedRavScoreCheckpointDiagnosticRequester,
   createProtectedRavScoreCheckpointRequester,
   createProtectedRavScoreCheckpointRpcRequester,
@@ -12,6 +13,7 @@ import {
 } from './protected-ravscore-continuation-checkpoint.mjs';
 
 const GATEWAY_RECOVERY_DELAY_MS = 15_000;
+const DATABASE_RECOVERY_DELAY_MS = 45_000;
 const checkpointFilter = `?document_key=eq.${encodeURIComponent(PROTECTED_RAVSCORE_CHECKPOINT_DOCUMENT_KEY)}`;
 
 function exactCheckpointRow(rows) {
@@ -22,6 +24,40 @@ function exactCheckpointRow(rows) {
     throw new Error('Unexpected protected checkpoint readback');
   }
   return row;
+}
+
+// Inspect only the bounded error response. The original response remains for
+// the existing CAS requester's normal structured validation and retry policy.
+async function isCheckpointStatementTimeout(response) {
+  if (response.status !== 500) return false;
+  const reader = response.clone().body?.getReader();
+  if (!reader) return false;
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > PROTECTED_RAVSCORE_CHECKPOINT_RPC_MAXIMUM_RESPONSE_BYTES) return false;
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.code === '57014';
+  } catch {
+    return false;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+// The existing requesters expose transport failures and fixed HTTP error
+// prefixes. Only a genuinely unavailable read can get a second read-only
+// check. A denial, invalid successful response or conflicting row is terminal.
+function isTransientCheckpointReadFailure(error) {
+  if (error?.code === 'SUPABASE_RESPONSE_BODY_TRANSPORT') return true;
+  const message = error?.message ?? '';
+  return /^Protected RavScore checkpoint (?:read|version read) could not be reached$/.test(message)
+    || /^Protected RavScore checkpoint (?:read|version read) failed: HTTP (?:(?:502|503|504|520)(?: [A-Z0-9_]{1,16})?|500 (?:08[A-Z0-9]{3}|57014|57P0[123]))$/.test(message);
 }
 
 export function createCheckpointPublicationRpcRequester({
@@ -40,30 +76,53 @@ export function createCheckpointPublicationRpcRequester({
   const requestCheckpoint = createProtectedRavScoreCheckpointRequester(readOptions);
   return async (body, operation) => {
     let postAttempts = 0;
+    let originalSerializedBody;
+    let firstStatementTimeout = false;
+    let finalRetryAuthorized = false;
     const request = createProtectedRavScoreCheckpointRpcRequester({
-      ...connection, delayImpl, logger,
+      ...connection, logger,
+      delayImpl: ms => delayImpl(firstStatementTimeout && postAttempts === 1
+        ? DATABASE_RECOVERY_DELAY_MS : ms),
       fetchImpl: async (url, options) => {
+        if (postAttempts >= 3) throw new Error('Protected checkpoint final retry limit reached');
+        if (postAttempts === 0) originalSerializedBody = options.body;
+        if (options.body !== originalSerializedBody) {
+          throw new Error('Protected checkpoint retry changed its serialized request');
+        }
         postAttempts += 1;
         const response = await fetchImpl(url, options);
-        if (response.status !== 520) return response;
+        if (postAttempts === 1) firstStatementTimeout = await isCheckpointStatementTimeout(response);
+        const status = response.status;
+        if (![502, 503, 504, 520].includes(status)) return response;
         // The gateway can replace the reply with a page larger than the CAS
         // metadata limit. Discard that body and establish the write outcome.
         void response.body?.cancel().catch(() => {});
-        let retry = false;
-        try {
-          await delayImpl(GATEWAY_RECOVERY_DELAY_MS);
-          const sent = JSON.parse(options.body);
-          const version = exactCheckpointRow(await requestVersion(
-            `${checkpointFilter}&select=document_key,version&limit=2`,
-          ))?.version ?? 0;
-          retry = postAttempts === 1 && version === sent.p_expected_version;
-          if (version === sent.p_expected_version + 1) {
+        const sent = JSON.parse(options.body);
+        let observedAdvancedVersion = false;
+        let retryFirstPost = false;
+        // If a second gateway reply arrives during a database restart, allow
+        // one additional read-only check after the database has had time to
+        // recover. A conflict is terminal; only unavailability is rechecked.
+        for (const delay of postAttempts === 2
+          ? [GATEWAY_RECOVERY_DELAY_MS, DATABASE_RECOVERY_DELAY_MS] : [GATEWAY_RECOVERY_DELAY_MS]) {
+          try {
+            await delayImpl(delay);
+            const version = exactCheckpointRow(await requestVersion(
+              `${checkpointFilter}&select=document_key,version&limit=2`,
+            ))?.version ?? 0;
+            if (version === sent.p_expected_version && !observedAdvancedVersion) {
+              retryFirstPost = postAttempts === 1;
+              finalRetryAuthorized = postAttempts === 2 && firstStatementTimeout;
+              break;
+            }
+            if (version !== sent.p_expected_version + 1) break;
+            observedAdvancedVersion = true;
             const row = exactCheckpointRow(await requestCheckpoint(
               `${checkpointFilter}&select=document_key,payload,version&limit=2`,
             ));
             if (row?.version === version && isDeepStrictEqual(row.payload, sent.p_payload)) {
               const payload = row.payload;
-              logger('Protected checkpoint HTTP 520: exact readback confirmed the save');
+              logger(`Protected checkpoint HTTP ${status}: exact readback confirmed the save`);
               return Response.json({
                 schemaVersion: '1.0.0',
                 documentKey: row.document_key,
@@ -79,24 +138,35 @@ export function createCheckpointPublicationRpcRequester({
                 candidatePartCount: payload.candidateGRollbackCompanion.partCount,
               });
             }
+            break;
+          } catch (error) {
+            if (!isTransientCheckpointReadFailure(error)) break;
+            // An unreadable row must never authorize a POST.
           }
-        } catch {
-          // An unreadable or conflicting row must never trigger a POST retry.
         }
-        if (retry) {
-          logger('Protected checkpoint HTTP 520: verified predecessor allows one identical retry');
-          // Signal transport unavailability to the existing, shared two-attempt
-          // POST loop so it resends the original serialized request.
+        if (retryFirstPost) {
+          logger(`Protected checkpoint HTTP ${status}: verified predecessor allows one identical retry`);
+          // The shared two-attempt loop resends its original serialized body.
           throw new Error('Protected checkpoint gateway response unavailable');
         }
-        return new Response(null, { status: 520 });
+        return new Response(null, { status });
       },
     });
     try {
-      return await request(body, operation);
+      try {
+        return await request(body, operation);
+      } catch (error) {
+        if (!finalRetryAuthorized || postAttempts !== 2) throw error;
+        finalRetryAuthorized = false;
+        logger('Protected checkpoint outage: verified predecessor allows one final identical retry');
+        await delayImpl(1_000);
+        // The fetch boundary above caps this call at one physical POST even
+        // if the old requester would otherwise retry a transport error.
+        return await request(body, operation);
+      }
     } catch (error) {
-      if (error.safeDiagnostic === 'HTTP_520_UNKNOWN_UNCLASSIFIED') {
-        error.safeDiagnostic = 'HTTP_520_UNKNOWN_READBACK_UNRESOLVED';
+      if (/^HTTP_(502|503|504|520)_UNKNOWN_UNCLASSIFIED$/.test(error.safeDiagnostic ?? '')) {
+        error.safeDiagnostic = error.safeDiagnostic.replace('UNCLASSIFIED', 'READBACK_UNRESOLVED');
       }
       throw error;
     }

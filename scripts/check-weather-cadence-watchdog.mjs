@@ -13,6 +13,9 @@ const FOUR_HOURS_MS = 4 * 60 * 60_000;
 const SLOT_MINUTE_MS = 17 * 60_000;
 const EARLIEST_DISPATCH_MS = 60_000;
 const LATEST_DISPATCH_MS = 90 * 60_000;
+export const NATIVE_RESERVE_SCHEDULE = '57 0,4,8,12,16,20 * * *';
+const NATIVE_RESERVE_FIRST_MS = 40 * 60_000;
+const NATIVE_RESERVE_END_MS = 60 * 60_000;
 const ACTIVE = new Set(CADENCE_ACTIVE_STATES);
 const STATUSES = new Set([...ACTIVE, 'completed']);
 const REPOSITORY = 'jakobjorgensen82-commits/RavRadar';
@@ -352,6 +355,36 @@ export function assessWeatherCadenceWatchdog({
   return decision(true, 'external-four-hour-weather-slot-ready');
 }
 
+// The last reserve uses the same slot and overlap classifier, but has a
+// shorter admission window so the following ordinary start has time to run.
+export function assessNativeWeatherReserve(options) {
+  const nowMs = options.nowMs ?? Date.now();
+  const decision = assessWeatherCadenceWatchdog({ ...options, nowMs });
+  if (options.expectedSlotAt && options.expectedSlotAt !== decision.slotAt) {
+    return { ...decision, dispatch: false, reason: 'native-reserve-slot-changed' };
+  }
+  if (!decision.dispatch) return decision;
+  const slot = Date.parse(decision.slotAt);
+  if (nowMs < slot + NATIVE_RESERVE_FIRST_MS || nowMs >= slot + NATIVE_RESERVE_END_MS) {
+    return { ...decision, dispatch: false, reason: 'native-reserve-window-closed' };
+  }
+  return { ...decision, reason: 'native-reserve-missing-slot-ready', deadlineMs: slot + NATIVE_RESERVE_END_MS };
+}
+
+export function requireNativeReserveEvent(env, event) {
+  if (env.RAVRADAR_NATIVE_RESERVE !== 'true' || env.GITHUB_EVENT_NAME !== 'schedule'
+    || event?.schedule !== NATIVE_RESERVE_SCHEDULE || env.GITHUB_RUN_ATTEMPT !== '1'
+    || env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
+    || env.GITHUB_WORKFLOW_REF !== REPOSITORY + '/' + WATCHDOG_PATH + '@refs/heads/main'
+    || !RUN_ID.test(env.GITHUB_RUN_ID ?? '') || !MAIN_HEAD.test(env.GITHUB_SHA ?? '')
+    || env.RAVRADAR_EXTERNAL_WATCHDOG !== 'false' || env.RAVRADAR_WEATHER_OWNER_START_NOW === 'true'
+    || env.RAVRADAR_WEATHER_RECOVERY_RUN_ID || env.RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID
+    || env.RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID
+    || (env.RAVRADAR_NATIVE_RESERVE_RECHECK === 'true' && !/^\d{4}-\d{2}-\d{2}T\d{2}:17:00\.000Z$/.test(env.RAVRADAR_NATIVE_RESERVE_SLOT_AT ?? ''))) {
+    throw new Error('WEATHER_NATIVE_RESERVE_REJECTED');
+  }
+}
+
 function parseArgs(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
@@ -418,6 +451,9 @@ async function main() {
   const rawReaderId = env.RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID;
   const startNow = env.RAVRADAR_WEATHER_OWNER_START_NOW === 'true';
   const nowMs = Date.now();
+  const nativeReserve = env.GITHUB_EVENT_NAME === 'schedule';
+  if (nativeReserve) requireNativeReserveEvent(env, JSON.parse(await fs.readFile(env.GITHUB_EVENT_PATH, 'utf8')));
+  else if (env.RAVRADAR_NATIVE_RESERVE === 'true') throw new Error('WEATHER_NATIVE_RESERVE_REJECTED');
   let rawRetryResult;
   if (rawReaderId) {
     const { GITHUB_RUN_ID: requestId, GITHUB_SHA: headSha } = env;
@@ -499,10 +535,15 @@ async function main() {
       token: env.GH_TOKEN, recoveryRunId: sourceId });
     recoveryHandoff = { sourceId, recipientId, headSha, jobs };
   }
-  const result = rawRetryResult ?? assessWeatherCadenceWatchdog({ normalRuns, manualRuns,
-    nowMs: ownerOrder ? Date.now() : nowMs, recoveryHandoff, ownerOrder });
+  const result = nativeReserve ? assessNativeWeatherReserve({ normalRuns, manualRuns, nowMs,
+    expectedSlotAt: env.RAVRADAR_NATIVE_RESERVE_SLOT_AT })
+    : rawRetryResult ?? assessWeatherCadenceWatchdog({ normalRuns, manualRuns,
+      nowMs: ownerOrder ? Date.now() : nowMs, recoveryHandoff, ownerOrder });
   if (options.githubOutput) {
     await fs.appendFile(options.githubOutput, `dispatch=${result.dispatch}\nreason=${result.reason}\n`);
+    if (nativeReserve && result.dispatch) {
+      await fs.appendFile(options.githubOutput, `native_reserve_slot_at=${result.slotAt}\nnative_reserve_deadline_ms=${result.deadlineMs}\n`);
+    }
     if (rawRetryResult?.dispatch) {
       const expiresAt = Date.parse(rawRetryResult.slotAt) + LATEST_DISPATCH_MS;
       await fs.appendFile(options.githubOutput, `raw_retry_deadline_ms=${expiresAt}\n`);

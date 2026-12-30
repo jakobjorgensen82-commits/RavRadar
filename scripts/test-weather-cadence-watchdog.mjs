@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { assessWeatherCadenceWatchdog, inspectRawReaderRetry } from './check-weather-cadence-watchdog.mjs';
+import { assessWeatherCadenceWatchdog, assessNativeWeatherReserve, requireNativeReserveEvent, NATIVE_RESERVE_SCHEDULE, inspectRawReaderRetry } from './check-weather-cadence-watchdog.mjs';
 import { CADENCE_ACTIVE_STATES, PR_SOURCE_VALIDATION, readWeatherCadenceGithub }
   from './read-weather-cadence-github.mjs';
 import { notifyStalePublicForecast, notifyWeatherFailure, weatherFailureIssue, WEATHER_FAILURE_REPOSITORY,
@@ -166,8 +166,58 @@ test('Only the one bound terminal recovery watchdog can replace its producer in 
   assert.equal(evaluate({ runs: [owner, next] }).reason, 'weather-run-already-started-in-slot');
 });
 
+test('The independent native last reserve dispatches only after both external calls had time, and only inside the shorter exact slot',()=>{
+  const atSlot=overrides=>assessNativeWeatherReserve({...base,nowMs:at('2026-09-28T00:57:30Z'),...overrides});
+  assert.deepEqual(atSlot({}),{dispatch:true,reason:'native-reserve-missing-slot-ready',slotAt:'2026-09-28T00:17:00.000Z',deadlineMs:at('2026-09-28T01:17:00Z')});
+  for(const time of ['2026-09-28T00:56:59Z','2026-09-28T01:17:00Z','2026-09-28T04:30:00Z']){
+    const result=atSlot({nowMs:at(time)});assert.equal(result.dispatch,false);assert.equal(result.reason,'native-reserve-window-closed');
+  }
+  assert.equal(atSlot({nowMs:at('2026-09-28T04:57:00Z')}).dispatch,true);
+  assert.equal(atSlot({nowMs:at('2026-09-28T04:57:00Z'),expectedSlotAt:'2026-09-28T00:17:00.000Z'}).reason,'native-reserve-slot-changed');
+  for(const status of ['queued','in_progress','completed']){
+    for(const conclusion of ['success','failure']){
+      const result=atSlot({manualRuns:{workflow_runs:[old,run('2026-09-28T00:21:00Z','2026-09-28T00:40:00Z',status,'main',conclusion)]}});
+      assert.equal(result.dispatch,false);assert.equal(result.reason,status==='completed'?'weather-run-already-started-in-slot':'weather-run-active-or-queued');
+    }
+  }
+  assert.throws(()=>atSlot({manualRuns:{}}),/history is unavailable/);
+});
+
+const nativeEnvironment={GITHUB_REPOSITORY:'jakobjorgensen82-commits/RavRadar',GITHUB_REF:'refs/heads/main',
+  GITHUB_WORKFLOW_REF:'jakobjorgensen82-commits/RavRadar/.github/workflows/watch-missed-weather-schedule.yml@refs/heads/main',
+  GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'123456789',GITHUB_SHA:'a'.repeat(40),
+  RAVRADAR_NATIVE_RESERVE:'true',RAVRADAR_EXTERNAL_WATCHDOG:'false'};
+const nativeEvent={schedule:NATIVE_RESERVE_SCHEDULE};
+test('Native reserve identity rejects manual, wrong event or mixed owner/ordinary/recovery input',()=>{
+  assert.doesNotThrow(()=>requireNativeReserveEvent(nativeEnvironment,nativeEvent));
+  for(const patch of [{GITHUB_EVENT_NAME:'workflow_dispatch'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/another'},
+    {GITHUB_WORKFLOW_REF:'another'},{GITHUB_REPOSITORY:'other/repo'},{RAVRADAR_NATIVE_RESERVE:'false'},
+    {RAVRADAR_EXTERNAL_WATCHDOG:'true'},{RAVRADAR_WEATHER_OWNER_START_NOW:'true'},
+    {RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID:'1'},{RAVRADAR_WEATHER_RECOVERY_RUN_ID:'1'},{RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID:'1'},{RAVRADAR_NATIVE_RESERVE_RECHECK:'true'}]){
+    assert.throws(()=>requireNativeReserveEvent({...nativeEnvironment,...patch},nativeEvent),/WEATHER_NATIVE_RESERVE_REJECTED/);
+  }
+  assert.throws(()=>requireNativeReserveEvent(nativeEnvironment,{schedule:'19 0,4,8,12,16,20 * * *'}),/WEATHER_NATIVE_RESERVE_REJECTED/);
+});
+
+test('Actual native reserve CLI uses the ordinary history twice at inspect/recheck and emits a bounded dispatch deadline',async()=>{
+  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'ravradar-native-reserve-'));
+  const normal=path.join(directory,'normal.json'),manual=path.join(directory,'manual.json'),event=path.join(directory,'event.json'),hook=path.join(directory,'clock.mjs'),output=path.join(directory,'output.txt');
+  try{
+    await fs.writeFile(normal,JSON.stringify(base.normalRuns));await fs.writeFile(manual,JSON.stringify(base.manualRuns));await fs.writeFile(event,JSON.stringify(nativeEvent));
+    await fs.writeFile(hook,"Date.now=()=>Date.parse('2026-09-28T00:58:00Z');\n");
+    const call=patch=>spawnSync(process.execPath,['--import',pathToFileURL(hook).href,'scripts/check-weather-cadence-watchdog.mjs','--normal-runs',normal,'--manual-runs',manual,'--github-output',output],{encoding:'utf8',timeout:3000,env:{...process.env,...nativeEnvironment,GITHUB_EVENT_PATH:event,...patch}});
+    let result=call({});assert.equal(result.status,0,result.stderr);assert.match(await fs.readFile(output,'utf8'),/dispatch=true\nreason=native-reserve-missing-slot-ready\nnative_reserve_slot_at=2026-09-28T00:17:00.000Z\nnative_reserve_deadline_ms=\d+/);
+    await fs.writeFile(manual,JSON.stringify({workflow_runs:[old,run('2026-09-28T00:21:00Z','2026-09-28T00:45:00Z','in_progress')]}));
+    await fs.writeFile(output,'');result=call({});assert.equal(result.status,0,result.stderr);assert.match(await fs.readFile(output,'utf8'),/dispatch=false\nreason=weather-run-active-or-queued/);
+    await fs.writeFile(output,'');result=call({GITHUB_EVENT_NAME:'workflow_dispatch'});assert.equal(result.status,1);assert.match(result.stderr,/WEATHER_NATIVE_RESERVE_REJECTED/);assert.equal(await fs.readFile(output,'utf8'),'');
+  }finally{for(const file of [normal,manual,event,hook,output])await fs.unlink(file).catch(error=>{if(error.code!=='ENOENT')throw error;});await fs.rmdir(directory);}
+});
+
 const workflow = (await fs.readFile('.github/workflows/watch-missed-weather-schedule.yml', 'utf8')).replace(/\r\n/g, '\n');
-assert.doesNotMatch(workflow, /\bschedule:\s*\n/);
+assert.match(workflow, /\bschedule:\s*\n\s*- cron: '57 0,4,8,12,16,20 \* \* \*'/);
+assert.equal((workflow.match(/RAVRADAR_NATIVE_RESERVE:/g)||[]).length,2);
+assert.match(workflow,/NATIVE_RESERVE_EXACT_SOURCE_NOT_REUSABLE/);
+assert.match(workflow,/NATIVE_RESERVE_CADENCE_END_NEAR_NO_DISPATCH/);
 assert.match(workflow, /needs\.inspect\.outputs\.dispatch == 'true' && steps\.recheck\.outputs\.dispatch == 'true'/);
 assert.match(workflow, /inputs\.external_watchdog == true/);
 assert.match(workflow, /run-current-weather-once\.yml\/dispatches/);
@@ -187,6 +237,11 @@ assert.match(recoveryHandoffJob, /closure_deferred == 'true'[\s\S]*terminal-outc
 assert.match(recoveryHandoffJob, /Bind weather recovery recipient .*recipient_run_id/);
 assert.equal((recoveryHandoffJob.match(/gh api --method POST/g) || []).length, 1);
 assert.match(recoveryHandoffJob, /watch-missed-weather-schedule.yml\/dispatches[\s\S]*inputs\[recovery_source_run_id\]/);
+const accountSidecar=await fs.readFile('.github/workflows/process-due-account-erasures.yml','utf8');
+assert.match(accountSidecar,/concurrency:\r?\n  group: ravradar-weather-production-v2\r?\n  queue: max\r?\n  cancel-in-progress: false/);
+assert.match(accountSidecar,/workflow_run\.event == 'workflow_dispatch' && github\.event\.workflow_run\.run_attempt == 1/);
+const studySidecar=await fs.readFile('.github/workflows/private-trip-weather-study.yml','utf8');
+assert.match(studySidecar,/workflow_run\.event == 'workflow_dispatch' &&[\s\S]*?&& 'ravradar-weather-production-v2' \|\| format\('ravradar-private-study-idle/);
 console.log('External four-hour weather cadence: one run per slot and fail-closed guards passed.');
 
 const readCode = code => error => error?.cadenceReadCode === code;
@@ -738,7 +793,7 @@ if(file==='check-weather-cadence-watchdog.mjs')
   await fs.writeFile(gh, String.raw`#!/usr/bin/env node
 const fs=require('node:fs');
 fs.appendFileSync(process.env.RR_CADENCE_WRITES,JSON.stringify(process.argv.slice(2))+'\n');
-if(['unknown-post','raw-unknown-post'].includes(process.env.RR_CADENCE_CASE)){
+if(['unknown-post','raw-unknown-post','native-unknown-post'].includes(process.env.RR_CADENCE_CASE)){
   console.error('PRIVATE_FIXTURE_CANARY');process.exitCode=1;
 }
 `);
@@ -761,11 +816,15 @@ fi\n`;
       ['auth', 1, 0, 0, 1], ['unknown-post', 1, 2, 1, 5],
       ['raw-ready', 0, 2, 1, 5], ['raw-cutoff', 0, 2, 0, 5],
       ['raw-missing-deadline', 1, 2, 0, 5], ['raw-unknown-post', 1, 2, 1, 5],
+      ['native-ready', 0, 2, 1, 5], ['native-cutoff', 0, 2, 0, 5],
+      ['native-missing-deadline', 1, 2, 0, 5], ['native-unknown-post', 1, 2, 1, 5],
     ]) {
       for (const file of [calls, writes, output, summary]) await fs.writeFile(file, '');
-      const raw = scenario.startsWith('raw-');
+      const raw = scenario.startsWith('raw-'),native=scenario.startsWith('native-');
       const deadline = raw && scenario !== 'raw-missing-deadline'
         ? String(Date.now() + (scenario === 'raw-cutoff' ? 0 : 60_000)) : '';
+      const nativeDeadline = native && scenario !== 'native-missing-deadline'
+        ? String(Date.now() + (scenario === 'native-cutoff' ? 0 : 60_000)) : '';
       const result = spawnSync('bash', ['-c', script], { encoding: 'utf8', timeout: 10_000,
         env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(hook).href}`,
           PATH: dir + path.delimiter + path.dirname(process.execPath) + path.delimiter + process.env.PATH,
@@ -773,6 +832,7 @@ fi\n`;
           GH_TOKEN: 'OFFLINE_SYNTHETIC_TOKEN', RUNNER_TEMP: dir,
           GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
           RAW_RETRY_SOURCE: raw ? String(ownerRetryFailure.id) : '', RAW_RETRY_DEADLINE: deadline,
+          NATIVE_RESERVE: native?'true':'false',NATIVE_RESERVE_DEADLINE:nativeDeadline,
           RR_CADENCE_CASE: scenario, RR_CADENCE_CALLS: calls, RR_CADENCE_WRITES: writes } });
       assert.equal(result.error, undefined, scenario);
       assert.equal(result.signal, null, scenario);
@@ -791,6 +851,7 @@ fi\n`;
         '-f', 'ref=main', '-F', 'inputs[quick_confirmation]=false']);
       if (scenario.endsWith('unknown-post')) assert.match(result.stderr, /WEATHER_CADENCE_DISPATCH_OUTCOME_UNKNOWN_DO_NOT_RETRY/);
       if (scenario === 'raw-cutoff') assert.match(result.stdout, /RAW_READER_RETRY_CADENCE_END_NEAR_NO_DISPATCH/);
+      if (scenario === 'native-cutoff') assert.match(result.stdout, /NATIVE_RESERVE_CADENCE_END_NEAR_NO_DISPATCH/);
     }
   } finally {
     for (const file of owned) await fs.unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -1128,7 +1189,7 @@ test('A scheduled watchdog alert requires proof that this exact attempt skipped 
   });
   const schedule = await fs.readFile('.github/workflows/watch-missed-weather-schedule.yml', 'utf8');
   assert.match(schedule, /run-name: .*\|\| 'Guard external RavRadar weather cadence'/);
-  assert.match(schedule, /name: \$\{\{ inputs\.external_watchdog == true && inputs\.owner_start_now != true && inputs\.recovery_source_run_id == '' && inputs\.owner_retry_after_failed_run_id == '' && inputs\.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' \|\| 'inspect' \}\}/);
+  assert.match(schedule, /name: \$\{\{ github\.event_name == 'schedule' && 'Inspect scheduled weather start' \|\| inputs\.external_watchdog == true && inputs\.owner_start_now != true && inputs\.recovery_source_run_id == '' && inputs\.owner_retry_after_failed_run_id == '' && inputs\.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' \|\| 'inspect' \}\}/);
   const accepted = runAlert({}, jobs(inspect, skippedDispatch));
   assert.equal((await accepted.invoke()).status, 'CREATED');
   assert.deepEqual(writes(accepted)[0].body, {
@@ -1137,6 +1198,14 @@ test('A scheduled watchdog alert requires proof that this exact attempt skipped 
     assignees: [WEATHER_FAILURE_OWNER],
   });
   const skippedStep = { name: 'Dispatch one ordinary current-weather run', status: 'completed', conclusion: 'skipped' };
+  const nativeFields={event:'schedule',display_title:'Guard native RavRadar reserve',created_at:'2026-12-12T20:57:09Z'};
+  const native=runAlert(nativeFields,jobs(inspect,skippedDispatch));
+  assert.equal((await native.invoke()).status,'CREATED');assert.equal(writes(native).length,1);
+  const nativeActor=runAlert({...nativeFields,actor:{id:99},triggering_actor:{id:99}},jobs(inspect,skippedDispatch));
+  assert.equal((await nativeActor.invoke()).status,'CREATED');
+  for(const invalid of [{...nativeFields,actor:{id:99},triggering_actor:{id:98}},{...nativeFields,created_at:'2026-12-12T20:56:59Z'},{...nativeFields,created_at:'2026-12-12T21:17:00Z'},{...nativeFields,display_title:'Guard external RavRadar weather cadence'}]){
+    const blocked=runAlert(invalid,jobs(inspect,skippedDispatch));assert.equal((await blocked.invoke()).status,'SKIPPED');assert.equal(writes(blocked).length,0);
+  }
   const beforeDispatch = runAlert({}, jobs({ ...inspect, conclusion: 'success' },
     { ...skippedDispatch, conclusion: 'failure', steps: [skippedStep] }));
   assert.equal((await beforeDispatch.invoke()).status, 'CREATED');
@@ -1534,7 +1603,7 @@ test('Actual source-decision Bash accepts only reuse or explicit renewal',{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rr-source-decision-'));
   const output=path.join(dir,'output');
   try{
-    for(const [required,reason,status,expected,rawSource='']of[
+    for(const [required,reason,status,expected,rawSource='',native='false']of[
       ['false','verified-exact-main-source-content',0,'renew_source=false\n'],
       ['true','source-proof-renewal-required',0,'renew_source=true\n'],
       ['true','later-source-not-green',1,''],['true','later-source-unresolved',1,''],
@@ -1542,13 +1611,15 @@ test('Actual source-decision Bash accepts only reuse or explicit renewal',{
       ['true','main-source-proof-discovery-unavailable',1,''],['','source-proof-renewal-required',1,''],
       ['false','verified-exact-main-source-content',0,'renew_source=false\n',String(ownerRetryFailure.id)],
       ['true','source-proof-renewal-required',1,'',String(ownerRetryFailure.id)],
+      ['false','verified-exact-main-source-content',0,'renew_source=false\n','','true'],
+      ['true','source-proof-renewal-required',1,'','','true'],
     ]){
       await fs.writeFile(output,'');
       const actual=spawnSync('bash',['-c',block],{encoding:'utf8',timeout:3000,
-        env:{...process.env,REQUIRED:required,REASON:reason,RAW_RETRY_SOURCE:rawSource,GITHUB_OUTPUT:output}});
+        env:{...process.env,REQUIRED:required,REASON:reason,RAW_RETRY_SOURCE:rawSource,NATIVE_RESERVE:native,GITHUB_OUTPUT:output}});
       assert.equal(actual.error,undefined);assert.equal(actual.status,status);
       assert.equal(await fs.readFile(output,'utf8'),expected);
-      if(status)assert.match(actual.stderr,rawSource ? /WEATHER_RAW_READER_RETRY_SOURCE_NOT_REUSABLE/
+      if(status)assert.match(actual.stderr,native==='true'? /NATIVE_RESERVE_EXACT_SOURCE_NOT_REUSABLE/ : rawSource ? /WEATHER_RAW_READER_RETRY_SOURCE_NOT_REUSABLE/
         : /SOURCE_PROOF_UNKNOWN_OR_CONTRADICTORY_NO_DISPATCH/);
     }
   }finally{await fs.unlink(output);await fs.rmdir(dir);}

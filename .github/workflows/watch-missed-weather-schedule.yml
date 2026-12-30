@@ -1,7 +1,10 @@
 name: Guard external RavRadar weather cadence
-run-name: ${{ inputs.raw_reader_retry_source_run_id != '' && 'Retry weather after an exact pre-DMI RAW reader hold' || inputs.owner_start_now == true && 'Manual RavRadar weather start' || inputs.owner_retry_after_failed_run_id != '' && 'Owner weather request' || 'Guard external RavRadar weather cadence' }}
+run-name: ${{ github.event_name == 'schedule' && 'Guard native RavRadar reserve' || inputs.raw_reader_retry_source_run_id != '' && 'Retry weather after an exact pre-DMI RAW reader hold' || inputs.owner_start_now == true && 'Manual RavRadar weather start' || inputs.owner_retry_after_failed_run_id != '' && 'Owner weather request' || 'Guard external RavRadar weather cadence' }}
 
 on:
+  # Independent last reserve only: both ordinary external calls happen earlier.
+  schedule:
+    - cron: '57 0,4,8,12,16,20 * * *'
   workflow_dispatch:
     inputs:
       external_watchdog:
@@ -40,21 +43,22 @@ concurrency:
 
 jobs:
   inspect:
-    name: ${{ inputs.external_watchdog == true && inputs.owner_start_now != true && inputs.recovery_source_run_id == '' && inputs.owner_retry_after_failed_run_id == '' && inputs.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' || 'inspect' }}
+    name: ${{ github.event_name == 'schedule' && 'Inspect scheduled weather start' || inputs.external_watchdog == true && inputs.owner_start_now != true && inputs.recovery_source_run_id == '' && inputs.owner_retry_after_failed_run_id == '' && inputs.raw_reader_retry_source_run_id == '' && 'Inspect scheduled weather start' || 'inspect' }}
     # The producer ends after acknowledging dispatch. This reader waits in its
     # production queue so the producer is terminal before any recovery proof.
     concurrency:
-      group: ${{ inputs.recovery_source_run_id != '' && 'ravradar-weather-production-v2' || 'ravradar-weather-cadence-inspect' }}
+      group: ${{ github.event_name != 'schedule' && inputs.recovery_source_run_id != '' && 'ravradar-weather-production-v2' || 'ravradar-weather-cadence-inspect' }}
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.raw_reader_retry_source_run_id != '' && 95 || 5 }}
+    timeout-minutes: ${{ github.event_name != 'schedule' && inputs.raw_reader_retry_source_run_id != '' && 95 || 5 }}
     permissions:
       actions: write
       contents: read
       pull-requests: read
     outputs:
       dispatch: ${{ steps.first-check.outputs.dispatch }}
+      native_reserve_slot_at: ${{ steps.first-check.outputs.native_reserve_slot_at }}
       renew_source: ${{ steps.source-decision.outputs.renew_source }}
     steps:
       - uses: actions/checkout@v7
@@ -76,7 +80,8 @@ jobs:
           RAVRADAR_WEATHER_OWNER_START_NOW: ${{ inputs.owner_start_now }}
           RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID: ${{ inputs.raw_reader_retry_source_run_id }}
           RAVRADAR_WEATHER_RAW_READER_WAIT: "true"
-          RAVRADAR_EXTERNAL_WATCHDOG: ${{ inputs.external_watchdog }}
+          RAVRADAR_EXTERNAL_WATCHDOG: ${{ inputs.external_watchdog == true }}
+          RAVRADAR_NATIVE_RESERVE: ${{ github.event_name == 'schedule' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -90,7 +95,7 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
 
       - name: Require exact current main before source admission
-        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
+        if: (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,23 +109,27 @@ jobs:
 
       - name: Qualify existing exact-main source before any weather dispatch
         id: source-proof
-        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
+        if: (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         run: node scripts/weather-source-gate.mjs check
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Choose real validation only after positive proof absence or expiry
         id: source-decision
-        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
+        if: (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && steps.first-check.outputs.dispatch == 'true'
         shell: bash
         env:
           REQUIRED: ${{ steps.source-proof.outputs.required }}
           REASON: ${{ steps.source-proof.outputs.reason }}
+          NATIVE_RESERVE: ${{ github.event_name == 'schedule' }}
           RAW_RETRY_SOURCE: ${{ inputs.raw_reader_retry_source_run_id }}
         run: |
           set -euo pipefail
           if test "$REQUIRED" = false; then
             echo 'renew_source=false' >> "$GITHUB_OUTPUT"
+          elif test "${NATIVE_RESERVE:-false}" = true; then
+            echo 'NATIVE_RESERVE_EXACT_SOURCE_NOT_REUSABLE' >&2
+            exit 1
           elif test -n "$RAW_RETRY_SOURCE"; then
             echo 'WEATHER_RAW_READER_RETRY_SOURCE_NOT_REUSABLE' >&2
             exit 1
@@ -134,7 +143,7 @@ jobs:
   qualify-source:
     name: Qualify exact main source without production
     needs: inspect
-    if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && needs.inspect.outputs.renew_source == 'true'
+    if: (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && needs.inspect.outputs.renew_source == 'true'
     runs-on: ubuntu-24.04
     # Same whole-source ceiling as the existing source-only PR job. The 5min
     # controller does not wait inside a process for this separate job.
@@ -202,7 +211,7 @@ jobs:
 
   dispatch:
     needs: [inspect, qualify-source]
-    if: ${{ !cancelled() && (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.result == 'success' && needs.inspect.outputs.dispatch == 'true' && (needs.qualify-source.result == 'success' || (needs.qualify-source.result == 'skipped' && needs.inspect.outputs.renew_source == 'false')) }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.result == 'success' && needs.inspect.outputs.dispatch == 'true' && (needs.qualify-source.result == 'success' || (needs.qualify-source.result == 'skipped' && needs.inspect.outputs.renew_source == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -246,14 +255,17 @@ jobs:
       # qualifies this v2 proof with its own real, different GITHUB_RUN_ID.
       - name: Recheck immediately before a scheduled rescue
         id: recheck
-        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true'
+        if: (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RAVRADAR_WEATHER_RECOVERY_RUN_ID: ${{ inputs.recovery_source_run_id }}
           RAVRADAR_WEATHER_OWNER_FAILED_RUN_ID: ${{ inputs.owner_retry_after_failed_run_id }}
           RAVRADAR_WEATHER_OWNER_START_NOW: ${{ inputs.owner_start_now }}
           RAVRADAR_WEATHER_RAW_READER_RETRY_SOURCE_RUN_ID: ${{ inputs.raw_reader_retry_source_run_id }}
-          RAVRADAR_EXTERNAL_WATCHDOG: ${{ inputs.external_watchdog }}
+          RAVRADAR_EXTERNAL_WATCHDOG: ${{ inputs.external_watchdog == true }}
+          RAVRADAR_NATIVE_RESERVE: ${{ github.event_name == 'schedule' }}
+          RAVRADAR_NATIVE_RESERVE_RECHECK: ${{ github.event_name == 'schedule' }}
+          RAVRADAR_NATIVE_RESERVE_SLOT_AT: ${{ needs.inspect.outputs.native_reserve_slot_at }}
         shell: bash
         run: |
           set -euo pipefail
@@ -265,14 +277,23 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Dispatch one ordinary current-weather run
-        if: (inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && steps.recheck.outputs.dispatch == 'true'
+        if: (github.event_name == 'schedule' || inputs.external_watchdog == true || inputs.owner_start_now == true || inputs.recovery_source_run_id != '' || inputs.owner_retry_after_failed_run_id != '' || inputs.raw_reader_retry_source_run_id != '') && needs.inspect.outputs.dispatch == 'true' && steps.recheck.outputs.dispatch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RAW_RETRY_SOURCE: ${{ inputs.raw_reader_retry_source_run_id }}
           RAW_RETRY_DEADLINE: ${{ steps.recheck.outputs.raw_retry_deadline_ms }}
+          NATIVE_RESERVE: ${{ github.event_name == 'schedule' }}
+          NATIVE_RESERVE_DEADLINE: ${{ steps.recheck.outputs.native_reserve_deadline_ms }}
         shell: bash
         run: |
           set -euo pipefail
+          if test "${NATIVE_RESERVE:-false}" = true; then
+            [[ "$NATIVE_RESERVE_DEADLINE" =~ ^[1-9][0-9]{12}$ ]]
+            if (( $(date +%s) * 1000 + 21000 >= NATIVE_RESERVE_DEADLINE )); then
+              echo 'NATIVE_RESERVE_CADENCE_END_NEAR_NO_DISPATCH'
+              exit 0
+            fi
+          fi
           if test -n "$RAW_RETRY_SOURCE"; then
             [[ "$RAW_RETRY_DEADLINE" =~ ^[1-9][0-9]{12}$ ]]
             if (( $(date +%s) * 1000 + 21000 >= RAW_RETRY_DEADLINE )); then
