@@ -37,7 +37,7 @@ test('RAW publication receipt requires the matching validated checkpoint hour an
     /RAW_PUBLICATION_RECEIPT_UNAVAILABLE/);
 });
 
-test('ordinary checkpoint publication resolves an oversized HTTP 520 within its two-POST limit', async () => {
+test('ordinary checkpoint publication resolves an oversized HTTP 520 and a timeout followed by database recovery', async () => {
   const documentKey = 'ravscore-continuation-checkpoint';
   const serviceRoleKey = 'sb_secret_synthetic_gateway_recovery_test_key';
   const checkpointAt = at(2);
@@ -68,7 +68,8 @@ test('ordinary checkpoint publication resolves an oversized HTTP 520 within its 
   const fullRow = (content, version = 5) => () => Response.json([{
     document_key: documentKey, version, payload: content,
   }]);
-  async function run(steps, expectedDelays, expectedReceipt) {
+  async function run(steps, expectedDelays, expectedReceipt,
+    expectedDiagnostic = 'HTTP_520_UNKNOWN_READBACK_UNRESOLVED') {
     const calls = [];
     const delays = [];
     const logs = [];
@@ -92,7 +93,7 @@ test('ordinary checkpoint publication resolves an oversized HTTP 520 within its 
           assert.equal(searchParams.get('document_key'), `eq.${documentKey}`);
           assert.equal(searchParams.get('limit'), '2');
           assert.equal(options.body, undefined);
-          assert.equal(delays.at(-1), 15_000);
+          assert.ok([15_000, 45_000].includes(delays.at(-1)));
         }
         return response();
       },
@@ -104,9 +105,11 @@ test('ordinary checkpoint publication resolves an oversized HTTP 520 within its 
       assert.deepEqual(actual, expectedReceipt);
       assert.equal(rawCheckpointPublicationOutputs({ checkpointAt, centralVersion: 5 }, actual, checkpointAt),
         `raw_s_central_version=5\nraw_s_generation_sha256=${payload.generationSha256}\n`);
+    } else if (expectedDiagnostic === null || expectedDiagnostic instanceof RegExp) {
+      await assert.rejects(request(body), expectedDiagnostic ?? /could not be reached/);
     } else {
       await assert.rejects(request(body), {
-        safeDiagnostic: 'HTTP_520_UNKNOWN_READBACK_UNRESOLVED',
+        safeDiagnostic: expectedDiagnostic,
       });
     }
     assert.deepEqual(calls, steps.map(([operation]) => operation));
@@ -131,8 +134,49 @@ test('ordinary checkpoint publication resolves an oversized HTTP 520 within its 
   await run([['post', gateway], [V, () => new Response(hiddenText, { status: 503 })]], [15_000]);
   await run([['post', gateway], [V, version(4)], ['post', gateway], [V, version(4)]],
     [15_000, 1_000, 15_000]);
-  await run([['post', () => Response.json({ code: '57014' }, { status: 500 })],
-    ['post', gateway], [V, version(4)]], [1_000, 15_000]);
+  for (const status of [502, 503, 504]) {
+    const unavailable = () => new Response(hiddenText, { status });
+    await run([['post', unavailable], [V, version(4)], ['post', () => Response.json(saved)]],
+      [15_000, 1_000], saved);
+    await run([['post', unavailable], [V, version(6)]], [15_000], undefined,
+      `HTTP_${status}_UNKNOWN_READBACK_UNRESOLVED`);
+  }
+  await run([['post', () => Response.json({ code: '42501' }, { status: 403 })]], [],
+    undefined, 'HTTP_403_42501_UNCLASSIFIED');
+  const timeout = () => Response.json({ code: '57014' }, { status: 500 });
+  const restarting = () => Response.json({ code: '08006' }, { status: 500 });
+  // Replay the actual #613 sequence: statement timeout, a gateway failure,
+  // then unavailable database readback. A later exact predecessor permits
+  // just one final CAS with the same serialized body.
+  await run([['post', timeout], ['post', gateway], [V, restarting],
+    [V, version(4)], ['post', () => Response.json(saved)]],
+    [45_000, 15_000, 45_000, 1_000], saved);
+  await run([['post', timeout], ['post', gateway], [V, version(4)],
+    ['post', () => Response.json(saved)]], [45_000, 15_000, 1_000], saved);
+  await run([['post', timeout], ['post', gateway], [V, restarting],
+    [V, version(5)], [FULL, fullRow(payload)]], [45_000, 15_000, 45_000], receipt);
+  await run([['post', timeout], ['post', gateway], [V, restarting],
+    [V, restarting]], [45_000, 15_000, 45_000]);
+  // A denial or malformed successful read is not a transient DB outage and
+  // never authorizes a second read or another write.
+  for (const badRead of [
+    () => Response.json({code:'42501'}, {status:403}),
+    () => Response.json({code:'PGRST301'}, {status:401}),
+    () => new Response('invalid JSON', {status:200}),
+    () => new Response(hiddenText.padEnd(7_427), {status:200}),
+  ]) {
+    await run([['post', timeout], ['post', gateway], [V, badRead]], [45_000, 15_000]);
+  }
+  await run([['post', () => new Response(JSON.stringify({code:'57014',
+    message:hiddenText.padEnd(7_427)}), {status:500})]], [], undefined, /exceeds its response bound/);
+  await run([['post', timeout], ['post', gateway], [V, version(6)]], [45_000, 15_000]);
+  await run([['post', timeout], ['post', gateway], [V, version(5)],
+    [FULL, restarting], [V, version(4)]], [45_000, 15_000, 45_000]);
+  await run([['post', timeout], ['post', gateway], [V, version(4)],
+    ['post', gateway], [V, version(4)]], [45_000, 15_000, 1_000, 15_000]);
+  await run([['post', timeout], ['post', gateway], [V, version(4)],
+    ['post', () => { throw new Error('synthetic final transport loss'); }]],
+    [45_000, 15_000, 1_000, 1_000], undefined, null);
 });
 
 test('ordinary RAW capture union retains earlier bank-only DMI and refuses absent original coverage', async t => {
