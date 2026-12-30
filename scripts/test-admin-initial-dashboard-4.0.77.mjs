@@ -1019,7 +1019,7 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
   async readAdminDocumentNow(key){documentReads.push(key);return usage;},
   async loadDataManifest(){return {datasetId:'test-new',productionReferenceAt:'2026-12-19T13:00:00Z',generatedAt:when};},
  };
- const api=runInNewContext(admin.slice(from,to)+'\n({renderOperations,readOperationsWeather,readOperationsBackups,operationsUsageHtml,nextOperationsStart,dispose:()=>disposeAdminOperations?.()});',context);
+ const api=runInNewContext(admin.slice(from,to)+'\n({renderOperations,readOperationsWeather,readOperationsBackups,operationsBackupHtml,operationsUsageHtml,nextOperationsStart,dispose:()=>disposeAdminOperations?.()});',context);
  assert.equal(requests.length,0);assert.equal(documentReads.length,0);
  const actual=await api.readOperationsWeather(metadata);
  assert.equal(actual.active[0].id,15);assert.equal(actual.failure.id,14);
@@ -1028,6 +1028,39 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.equal(actual.providerRun.run.id,12);
  const backups=await api.readOperationsBackups(metadata);
  assert.equal(backups.d1.run.id,10);assert.equal(backups.database.run.id,10);
+ assert.equal(backups.d1.passed,true);assert.equal(backups.database.passed,true);
+ // At the end of the daily measurement cycle, eleven newer wrapper runs may
+ // have skipped the actual checks. A successful wrapper is not backup evidence.
+ const dailyRuns=Array.from({length:16},(_,i)=>run(21-i,monitor));
+ let failureId=null,hasDailyProof=true;
+ const backupRequests=[];
+ const dailyMetadata=route=>{
+  backupRequests.push(route);
+  if(route.startsWith('workflows/'+monitor+'/runs?')){
+   assert.equal(route,'workflows/'+monitor+'/runs?branch=main&per_page=16');
+   return {workflow_runs:dailyRuns};
+  }
+  const id=Number(/^runs\/(\d+)\/attempts\/1\/jobs\?/.exec(route)?.[1]);
+  const row=dailyRuns.find(item=>item.id===id);
+  assert.ok(row);
+  const checked=id===10&&hasDailyProof,failed=id===failureId;
+  const jobs=[{...job(row,monitorJob,[step(monitorStep,failed?'failure':checked?'success':'skipped')]),conclusion:failed?'failure':'success'},job(row,dbJob,[step(dbStep,checked?'success':'skipped')])];
+  return {total_count:jobs.length,jobs};
+ };
+ let daily=await api.readOperationsBackups(dailyMetadata);
+ assert.equal(daily.d1.run.id,10);assert.equal(daily.database.run.id,10);
+ assert.equal(backupRequests.length,13);
+ assert.match(api.operationsBackupHtml(daily),/Bestået\./);
+ failureId=15;backupRequests.length=0;
+ daily=await api.readOperationsBackups(dailyMetadata);
+ assert.equal(daily.d1.run.id,15);assert.equal(daily.d1.passed,false);
+ assert.equal(daily.database.run.id,10);assert.equal(daily.database.passed,true);
+ assert.match(api.operationsBackupHtml(daily),/Seneste udførte kontrol bestod ikke/);
+ failureId=null;hasDailyProof=false;backupRequests.length=0;
+ daily=await api.readOperationsBackups(dailyMetadata);
+ assert.equal(daily.d1,null);assert.equal(daily.database,null);assert.equal(backupRequests.length,17);
+ assert.match(api.operationsBackupHtml(daily),/Ukendt/);
+
  const output=api.operationsUsageHtml(usage,Date.parse('2026-12-19T14:00:00Z'));
  assert.match(output,/26 timer siden/);assert.match(output,/&lt;b&gt;Database&lt;\/b&gt;/);
  assert.match(output,/status-warning">Grænsen er nået<\/strong>/);assert.match(output,/status-bad">Grænsen er overskredet<\/strong>/);
