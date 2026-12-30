@@ -1029,16 +1029,17 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  const backups=await api.readOperationsBackups(metadata);
  assert.equal(backups.d1.run.id,10);assert.equal(backups.database.run.id,10);
  assert.equal(backups.d1.passed,true);assert.equal(backups.database.passed,true);
- // At the end of the daily measurement cycle, eleven newer wrapper runs may
- // have skipped the actual checks. A successful wrapper is not backup evidence.
- const dailyRuns=Array.from({length:16},(_,i)=>run(21-i,monitor));
- let failureId=null,hasDailyProof=true;
+ // At the end of the daily cycle, 17 newer wrappers can have skipped the
+ // actual measurements, including six triggered by the native reserve.
+ const dailyRuns=Array.from({length:22},(_,i)=>{const id=27-i;return {...run(id,monitor),created_at:new Date(Date.parse('2026-12-19T00:00:00Z')+id*60000).toISOString()};});
+ const nativeSkipped=new Set([26,23,20,17,14,11]);
+ let failureId=null,hasDailyProof=true,wholeSkipped=true;
  const backupRequests=[];
  const dailyMetadata=route=>{
   backupRequests.push(route);
   if(route.startsWith('workflows/'+monitor+'/runs?')){
-   assert.equal(route,'workflows/'+monitor+'/runs?branch=main&per_page=16');
-   return {workflow_runs:dailyRuns};
+   assert.equal(route,'workflows/'+monitor+'/runs?branch=main&per_page=22');
+   return {workflow_runs:dailyRuns.map(row=>wholeSkipped&&nativeSkipped.has(row.id)?{...row,conclusion:'skipped'}:row)};
   }
   const id=Number(/^runs\/(\d+)\/attempts\/1\/jobs\?/.exec(route)?.[1]);
   const row=dailyRuns.find(item=>item.id===id);
@@ -1051,6 +1052,10 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  assert.equal(daily.d1.run.id,10);assert.equal(daily.database.run.id,10);
  assert.equal(backupRequests.length,13);
  assert.match(api.operationsBackupHtml(daily),/Bestået\./);
+ wholeSkipped=false;backupRequests.length=0;
+ daily=await api.readOperationsBackups(dailyMetadata);
+ assert.equal(daily.d1.run.id,10);assert.equal(daily.database.run.id,10);assert.equal(backupRequests.length,19);
+ wholeSkipped=true;
  failureId=15;backupRequests.length=0;
  daily=await api.readOperationsBackups(dailyMetadata);
  assert.equal(daily.d1.run.id,15);assert.equal(daily.d1.passed,false);
@@ -1059,6 +1064,9 @@ console.log('OK: The normal protected staging read distinguishes no visible row,
  failureId=null;hasDailyProof=false;backupRequests.length=0;
  daily=await api.readOperationsBackups(dailyMetadata);
  assert.equal(daily.d1,null);assert.equal(daily.database,null);assert.equal(backupRequests.length,17);
+ wholeSkipped=false;backupRequests.length=0;
+ daily=await api.readOperationsBackups(dailyMetadata);
+ assert.equal(daily.d1,null);assert.equal(daily.database,null);assert.equal(backupRequests.length,23);
  assert.match(api.operationsBackupHtml(daily),/Ukendt/);
 
  const output=api.operationsUsageHtml(usage,Date.parse('2026-12-19T14:00:00Z'));
