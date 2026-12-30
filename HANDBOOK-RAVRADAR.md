@@ -1,3 +1,9 @@
+## 89.370 — Backupkontrollernes status i administrationen
+
+Åbn Administration → Drift og forbrug. Se tidspunktet for den seneste udførte kontrol. Hvis kontrollen fejlede, er gammel eller står som ukendt, skal du åbne kørselsloggen via linket.
+
+Ved gennemgangen 30. december viste Drift og forbrug Cloudflare D1 og Supabase-backup som ukendt, selvom den daglige måling #350 den 29. december var bestået. De tolv normale vagtkørsler pr. døgn kan betyde elleve senere kørsler, hvor selve målingen blev sprunget over. Administrationen læser nu op til 16 nylige målerkørsler og viser resultatet af den seneste faktisk udførte kontrol for hvert lager. En udført fejlet kontrol vises som fejlet. Ukendt vises, hvis et afsluttet resultat ikke kan bekræftes. Opslaget er offentlige GitHub-kørselsoplysninger, uden login eller skrivning, kun ved åbning af fanen eller manuelt opslag. Den daglige kontrol, backup, gendannelse, rotation og vejrhentning følger deres eksisterende forløb. Den målrettede lokale adminprøve dækker elleve oversprungne målinger, ny fejlet kontrol, ukendt og det afgrænsede antal opslag. Eksakt hosted kontrol og offentlig levering afventer.
+
 ## 89.369 — Søgesynlighed for RavRadar, grundbogen og Jordrav
 
 Ejeren har den 29. december godkendt nye søgetitler og metabeskrivelser for forsiden, grundbogen og Jordrav. Forsiden og Jordrav bruger de samme godkendte danske metadata ved den almindelige sprogindlæsning. De tyske og engelske metadata følger deres respektive sprog. Jordrav har fået en entydig canonical-adresse, det eksisterende ikon og en post i sitemap. De syv aktuelle offentlige sider er allerede indekseret ifølge Search Console, og de tre korrekte omdirigeringer, den alternative forsideadresse og de to dynamiske noindex-visninger af grundbogen kræver ingen rettelse. Den offentlige grundbogs tekst, kort, farver, vejrdata og beregning er uændrede. Google vælger selv uddrag og søgerang.

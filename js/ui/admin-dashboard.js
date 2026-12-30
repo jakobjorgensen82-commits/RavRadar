@@ -936,6 +936,8 @@ const OPERATIONS_REPO_ID=1306858343;
 const OPERATIONS_WEATHER_WORKFLOW='run-current-weather-once.yml';
 const OPERATIONS_WEATHER_START_WORKFLOW='watch-missed-weather-schedule.yml';
 const OPERATIONS_BACKUP_WORKFLOW='monitor-trip-storage.yml';
+// The daily checks have twelve normal wrapper runs per day. Allow four additional runs.
+const OPERATIONS_BACKUP_RUN_LIMIT=16;
 const OPERATIONS_GITHUB=`https://github.com/${OPERATIONS_REPO}/actions`;
 const OPERATIONS_PROVIDER_LINKS=[
  ['GitHub – lager og Actions','https://github.com/settings/billing'],
@@ -970,9 +972,9 @@ async function readOperationsGitHub(route,signal){
  if(!response.ok)throw new Error('GitHubs kørselsoplysninger kunne ikke læses.');
  return response.json();
 }
-async function readOperationsRuns(workflow,read){
- const result=await read(`workflows/${workflow}/runs?branch=main&per_page=8`);
- if(!Array.isArray(result?.workflow_runs)||result.workflow_runs.length>8)throw new Error('Kørselslisten er ukendt.');
+async function readOperationsRuns(workflow,read,limit=8){
+ const result=await read(`workflows/${workflow}/runs?branch=main&per_page=${limit}`);
+ if(!Array.isArray(result?.workflow_runs)||result.workflow_runs.length>limit)throw new Error('Kørselslisten er ukendt.');
  const seen=new Set();
  return result.workflow_runs.map(run=>{
   if(!Number.isSafeInteger(run.id)||run.id<1||seen.has(run.id)||!Number.isSafeInteger(run.run_number)||run.run_number<1
@@ -1047,17 +1049,25 @@ async function readOperationsWeather(read){
  }
  return {active,failure,failurePhases,weather,delivery,providerRun,listed:runs.length};
 }
+function operationsBackupOutcome(jobs,run,jobName,stepName){
+ const matches=jobs.filter(job=>job.name===jobName);
+ if(matches.length!==1||matches[0].status!=='completed'||!Array.isArray(matches[0].steps))return null;
+ const job=matches[0],steps=job.steps.filter(step=>step.name===stepName);
+ if(steps.length!==1||steps[0].status!=='completed'||!Number.isFinite(Date.parse(steps[0].completed_at)))return null;
+ const step=steps[0];
+ const passed=job.conclusion==='success'&&step.conclusion==='success';
+ if(!passed&&!['failure','cancelled','timed_out'].includes(step.conclusion))return null;
+ return {run,time:step.completed_at,passed};
+}
 async function readOperationsBackups(read){
- const runs=await readOperationsRuns(OPERATIONS_BACKUP_WORKFLOW,read);
+ const runs=await readOperationsRuns(OPERATIONS_BACKUP_WORKFLOW,read,OPERATIONS_BACKUP_RUN_LIMIT);
  let d1=null,database=null;
- for(const run of runs.filter(run=>run.status==='completed').slice(0,7)){
+ for(const run of runs.filter(run=>run.status==='completed')){
   const jobs=await readOperationsJobs(run,read);
-  const d1Check=completedOperationsStep(jobs,'Audit D1 capacity without reading trips',
-   'Check D1 capacity and six-day recovery points',{jobSucceeded:true});
-  const databaseCheck=completedOperationsStep(jobs,'Check recent database backup confirmation',
-   'Require a recent positive backup confirmation from GitHub',{jobSucceeded:true});
-  if(!d1&&d1Check)d1={run,time:d1Check.completed_at};
-  if(!database&&databaseCheck)database={run,time:databaseCheck.completed_at};
+  d1??=operationsBackupOutcome(jobs,run,'Audit D1 capacity without reading trips',
+   'Check D1 capacity and six-day recovery points');
+  database??=operationsBackupOutcome(jobs,run,'Check recent database backup confirmation',
+   'Require a recent positive backup confirmation from GitHub');
   if(d1&&database)break;
  }
  return {d1,database};
@@ -1082,10 +1092,10 @@ function operationsWeatherHtml(result){
  <h3>Seneste fejl eller afbrudte kørsel</h3>${failure?`<p>${operationsRunLink(failure)} · ${esc(operationsDate(failure.created_at))} · ${esc(({failure:'Fejl',timed_out:'Tidsgrænse',cancelled:'Annulleret',action_required:'Handling kræves',startup_failure:'Startfejl',stale:'Forældet'})[failure.conclusion])}</p><p>${failurePhases?.length?`Registreret fejl eller afbrydelse under ${esc(failurePhases.join(', '))}. Årsagen kan ses i kørselsloggen.`:'Kørselsstatus alene oplyser ikke, hvilket trin eller hvilken årsag der stoppede kørslen. Åbn kørslen for detaljer.'}</p>`:'<p>Ingen fejl eller afbrudte kørsler blandt de læste kørsler.</p>'}`;
 }
 function operationsBackupHtml(result,now=Date.now()){
- const checked=record=>record?`<p>${esc(operationsDate(record.time))} · ${operationsRunLink(record.run)}. ${Math.max(0,Math.floor((now-Date.parse(record.time))/3600000))} timer siden.${now-Date.parse(record.time)>=48*3600000?' Kontrollen er over to døgn gammel.':''}</p>`:'<p>Ukendt. Intet udført, bestået kontroltrin blev fundet i opslaget.</p>';
+ const checked=record=>record?`<p>${esc(operationsDate(record.time))} · ${operationsRunLink(record.run)}. ${record.passed?'Bestået.':'<strong class="status-bad">Seneste udførte kontrol bestod ikke.</strong>'} ${Math.max(0,Math.floor((now-Date.parse(record.time))/3600000))} timer siden.${now-Date.parse(record.time)>=48*3600000?' Kontrollen er over to døgn gammel.':''}</p>`:'<p>Ukendt. Intet afsluttet kontrolresultat blev fundet blandt op til 16 nylige kørsler.</p>';
  return `<h3>Cloudflare D1</h3>${checked(result?.d1)}<p class="hint">Kontrol af lager og gendannelsespunkter seks døgn tilbage.</p>
  <h3>Supabase-database</h3>${checked(result?.database)}<p class="hint">Kontrol af en nylig positiv backupkvittering. Datoen er tidspunktet for kontrollen.</p>
- <p class="hint">En gammel eller ukendt kontrol betyder, at du bør åbne den faktiske kørselslog.</p>`;
+ <p class="hint">Hvis kontrollen fejlede, er gammel eller står som ukendt, bør du åbne den faktiske kørselslog.</p>`;
 }
 function operationsUsageUrl(value){
  try{
