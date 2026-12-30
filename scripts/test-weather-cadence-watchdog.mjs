@@ -10,7 +10,7 @@ import { assessWeatherCadenceWatchdog, inspectRawReaderRetry } from './check-wea
 import { CADENCE_ACTIVE_STATES, PR_SOURCE_VALIDATION, readWeatherCadenceGithub }
   from './read-weather-cadence-github.mjs';
 import { notifyStalePublicForecast, notifyWeatherFailure, weatherFailureIssue, WEATHER_FAILURE_REPOSITORY,
-  WEATHER_FAILURE_OWNER, resolveRecoveredWeatherAlert } from './notify-weather-failure.mjs';
+  WEATHER_FAILURE_OWNER, resolveRecoveredWeatherAlert, monitorPublicDelivery } from './notify-weather-failure.mjs';
 
 const at = value => Date.parse(value);
 const run = (created, updated = created, status = 'completed', branch = 'main', conclusion = 'success') => ({
@@ -978,6 +978,105 @@ test('Freshness alarm rechecks the published weather clock and deduplicates acro
   }
 });
 
+const sampleData = { conditions: Buffer.from('public-conditions-fixture'), current: Buffer.from('public-map-current'), previous: Buffer.from('public-map-previous') };
+const sampleDigest = bytes => createHash('sha256').update(bytes).digest('hex');
+const sampleDescriptor = bytes => ({ path:'./forecast/' + sampleDigest(bytes) + '.json',sha256:sampleDigest(bytes),bytes:bytes.length });
+const sampleNow = at('2021-01-01T13:20:00Z');
+const sampleHour = '2021-01-01T13:00:00.000Z';
+const previousHour = '2021-01-01T12:00:00.000Z';
+const sampleManifest = {...staleManifest, productionReferenceAt:'2021-01-01T12:00:00.000Z',
+  generatedAt:'2021-01-01T12:55:00.000Z',datasetId:'rr-20210101125500-210',
+  conditionsPath:'./public-conditions.json',publicConditionsSha256:sampleDigest(sampleData.conditions),
+  publicConditionsBytes:sampleData.conditions.length,
+  detailDelivery:{mapHours:{[sampleHour]:sampleDescriptor(sampleData.current),[previousHour]:sampleDescriptor(sampleData.previous)}}};
+const newSampleManifest = {...sampleManifest, generatedAt:'2021-01-01T13:19:00.000Z',datasetId:'rr-20210101131900-210'};
+const sampleIssue = (hour=sampleHour) => ({
+  title:'RavRadars offentlige prognosefiler kunne ikke verificeres',
+  body:'Offentlig prognosereference ' + sampleManifest.productionReferenceAt + '.\nKontrolleret korttime ' + hour
+    + '.\n\nPrognoseoversigten eller korttimen kunne ikke læses med den forventede størrelse og kontrolsum ved flere adskilte opslag. Kontrollér den offentlige levering og GitHub Pages.\n\nhttps://ravradar.dk/data/live/manifest.json\n\n<!-- ravradar-public-delivery-unverified:' + sampleManifest.datasetId + ' -->',
+  assignees:[WEATHER_FAILURE_OWNER],
+});
+function sampleFixture({ manifests=[sampleManifest], defectRounds=[], defect='digest', badPreviousHour=false, api=alertApi({expectedIssue:sampleIssue()}) } = {}) {
+  const waits=[], fileReads=[]; let reads=0;
+  const readManifest=async()=>structuredClone(manifests[Math.min(reads++,manifests.length-1)]);
+  const readBytes=async(url, bytes)=>{
+    const round=Math.floor((reads-1)/2);
+    fileReads.push(url);
+    const parsed=new URL(url);
+    const item = parsed.pathname.endsWith('/public-conditions.json') ? sampleData.conditions :
+      parsed.pathname.endsWith(sampleDigest(sampleData.previous)+'.json') ? sampleData.previous :
+      parsed.pathname.endsWith(sampleDigest(sampleData.current)+'.json') ? sampleData.current : assert.fail('Unexpected sample URL');
+    assert.equal(parsed.origin,'https://ravradar.dk');assert.equal(item.length,bytes);
+    const manifest=manifests[Math.min(reads-1,manifests.length-1)];
+    assert.equal(parsed.search,'?'+new URLSearchParams({dataset:manifest.datasetId,sha:sampleDigest(item)}));
+    if(item===sampleData.previous&&badPreviousHour)return null;
+    if(item===sampleData.conditions&&defectRounds.includes(round)) {
+      if(defect==='transport')throw Error('PRIVATE_FIXTURE_CANARY');
+      if(defect==='empty')return Buffer.alloc(0);
+      if(defect==='missing')return null;
+      return Buffer.alloc(bytes,90);
+    }
+    return item;
+  };
+  const invoke=()=>monitorPublicDelivery({sourceHead:alertHead,get:api.get,post:api.post,
+    close:api.close??(()=>assert.fail('Unqualified closure')),readManifest,readBytes,nowMs:sampleNow,
+    wait:async ms=>waits.push(ms)});
+  return { invoke, api, waits, fileReads, get reads(){return reads;} };
+}
+
+test('Public delivery samples only the ordinary conditions and current map file; transient mismatch or generation switch does not open an alarm',async()=>{
+  const healthy=sampleFixture();
+  assert.equal((await healthy.invoke()).status,'PUBLIC_DELIVERY_SAMPLE_VERIFIED');
+  assert.equal(healthy.reads,2);assert.equal(healthy.fileReads.length,2);assert.equal(writes(healthy.api).length,0);
+  const transient=sampleFixture({defectRounds:[0]});
+  assert.equal((await transient.invoke()).status,'PUBLIC_DELIVERY_SAMPLE_VERIFIED');
+  assert.deepEqual(transient.waits,[90000]);assert.equal(writes(transient.api).length,0);
+  for(const manifests of [[sampleManifest,newSampleManifest],[sampleManifest,sampleManifest,newSampleManifest]]){
+    const switching=sampleFixture({manifests,defectRounds:[0]});
+    assert.equal((await switching.invoke()).reason,'PUBLIC_DELIVERY_GENERATION_CHANGED');
+    assert.equal(writes(switching.api).length,0);
+  }
+  const unsafe=structuredClone(sampleManifest);unsafe.detailDelivery.mapHours[sampleHour].path='https://evil.invalid/private';
+  const unsupported=sampleFixture({manifests:[unsafe]});
+  await assert.rejects(unsupported.invoke(),alertCode('PUBLIC_DELIVERY_SAMPLE_UNVERIFIED'));
+  assert.equal(unsupported.fileReads.length,0);assert.equal(writes(unsupported.api).length,0);
+});
+
+test('Persistent public delivery failures are confirmed against one unchanged generation before a single owner alarm',async()=>{
+  for(const defect of ['digest','empty','missing','transport']) {
+    const bad=sampleFixture({defectRounds:[0,1,2,3],defect});
+    assert.equal((await bad.invoke()).status,'CREATED');
+    assert.deepEqual(bad.waits,[90000,90000]);assert.equal(bad.reads,8);assert.equal(bad.fileReads.length,8);
+    assert.equal(writes(bad.api).length,1);assert.deepEqual(writes(bad.api)[0].body,sampleIssue());
+  }
+  const corrected=sampleFixture({defectRounds:[0,1,2]});
+  assert.equal((await corrected.invoke()).reason,'ALERT_EVIDENCE_CHANGED');assert.equal(writes(corrected.api).length,0);
+  const duplicate=sampleFixture({defectRounds:[0,1,2],api:alertApi({expectedIssue:sampleIssue(),rows:[{...sampleIssue(),number:7,user:{login:'github-actions[bot]'},assignees:[{login:WEATHER_FAILURE_OWNER}]}]})});
+  assert.equal((await duplicate.invoke()).status,'EXISTING');assert.equal(writes(duplicate.api).length,0);
+});
+
+test('A public delivery alarm closes only after the actual originally affected hour or a newer generation verifies',async()=>{
+  for (const scenario of ['same','newer','edited','still-broken','changed-before-close']) {
+    const edited=scenario==='edited';
+    const row={...sampleIssue(previousHour),number:7,state:'open',user:{login:'github-actions[bot]',id:41898282},
+      comments:0,locked:false,labels:[],milestone:null,created_at:'2021-01-01T13:01:00Z',updated_at:edited?'2021-01-01T13:02:00Z':'2021-01-01T13:01:00Z',
+      assignees:[{login:WEATHER_FAILURE_OWNER}]};
+    const normal=alertApi();let closed=0;
+    const api={...normal,get:async route=>{
+      if(route.startsWith(alertBase+'/issues?'))return [row];
+      if(route===alertBase+'/issues/7')return {...row};
+      return normal.get(route);
+    },close:async route=>{assert.equal(route,alertBase+'/issues/7');closed++;row.state='closed';row.state_reason='completed';}};
+    const manifests=scenario==='newer'?[newSampleManifest]:scenario==='changed-before-close'?[sampleManifest,sampleManifest,newSampleManifest]:[sampleManifest];
+    const recovered=sampleFixture({api,manifests,badPreviousHour:scenario==='still-broken'});const receipt=await recovered.invoke();
+    const shouldClose=['same','newer'].includes(scenario);
+    assert.equal(receipt.status,'PUBLIC_DELIVERY_SAMPLE_VERIFIED');
+    assert.equal(closed,shouldClose?1:0);assert.equal(receipt.recoveredIssue,shouldClose?7:undefined);
+    assert.equal(recovered.fileReads.some(url=>new URL(url).pathname.endsWith(sampleDigest(sampleData.previous)+'.json')),['same','still-broken'].includes(scenario));
+    assert.equal(writes(api).length,0);
+  }
+});
+
 test('Owner alert emits only the approved fixed link/status and assignment', () => {
   const canary = 'SYNTHETIC_PRIVATE_PAYLOAD_MUST_NOT_ESCAPE';
   const candidate = { ...alertRun, display_title: canary, name: canary,
@@ -1236,7 +1335,7 @@ const scenario = process.env.RR_ALERT_FIXTURE;
 const issue = scenario === 'external-stale' ? ${JSON.stringify(staleIssue)} : ${JSON.stringify(weatherFailureIssue(alertRun))};
 const stored = {...issue, number:7, user:{login:'github-actions[bot]'},
   assignees:[{login:${JSON.stringify(WEATHER_FAILURE_OWNER)}}]};
-let reads=0,writes=0,waits=0,calls=0,manifestReads=0,repositoryReads=0,refReads=0,readWaits=0;
+let reads=0,writes=0,waits=0,calls=0,manifestReads=0,publicFileReads=0,repositoryReads=0,refReads=0,readWaits=0;
 const timer=globalThis.setTimeout;
 globalThis.setTimeout=(callback,milliseconds,...args)=> {
   if([1000,2000].includes(milliseconds)){readWaits++;queueMicrotask(()=>callback(...args));return 0;}
@@ -1252,8 +1351,26 @@ globalThis.fetch=async (url,options={})=> {
     manifestReads++;
     if (scenario === 'native-fresh' && manifestReads === 1) return new Response(null, {status:503});
     const manifest = ${JSON.stringify(staleManifest)};
-    if (scenario.startsWith('native-')) manifest.productionReferenceAt = new Date().toISOString().slice(0,13) + ':00:00Z';
+    if (scenario.startsWith('native-')) {
+      const slot=new Date().toISOString().slice(0,13)+':00:00.000Z';
+      Object.assign(manifest,{productionReferenceAt:slot,generatedAt:slot,datasetId:'rr-'+slot.replace(/\\D/g,'').slice(0,14)+'-210',
+        conditionsPath:'./public-conditions.json',publicConditionsSha256:${JSON.stringify(sampleDigest(sampleData.conditions))},publicConditionsBytes:${sampleData.conditions.length},
+        detailDelivery:{mapHours:{[slot]:${JSON.stringify(sampleDescriptor(sampleData.current))}}}});
+    }
     return new Response(JSON.stringify(manifest), {status:200});
+  }
+  const parsedUrl=new URL(url);
+  if(parsedUrl.origin === 'https://ravradar.dk' && (parsedUrl.pathname === '/data/live/public-conditions.json' || parsedUrl.pathname === '/data/live/forecast/' + ${JSON.stringify(sampleDigest(sampleData.current))} + '.json')) {
+    assert.ok(['native-fresh','native-read-transient'].includes(scenario));
+    assert.equal(new Headers(options.headers).has('Authorization'),false);
+    assert.equal(options.credentials,'omit');
+    const slot=new Date().toISOString().slice(0,13)+':00:00.000Z';
+    const dataset='rr-'+slot.replace(/\\D/g,'').slice(0,14)+'-210';
+    const conditions=parsedUrl.pathname.endsWith('/public-conditions.json');
+    const sha=conditions?${JSON.stringify(sampleDigest(sampleData.conditions))}:${JSON.stringify(sampleDigest(sampleData.current))};
+    assert.equal(parsedUrl.search,'?'+new URLSearchParams({dataset,sha}));
+    publicFileReads++;
+    return new Response(conditions ? ${JSON.stringify(sampleData.conditions.toString())} : ${JSON.stringify(sampleData.current.toString())});
   }
   assert.equal(new URL(url).origin,'https://api.github.com');
   const route=new URL(url).pathname+new URL(url).search;
@@ -1292,7 +1409,7 @@ globalThis.fetch=async (url,options={})=> {
   else throw new Error('PRIVATE_FIXTURE_CANARY');
   return new Response(JSON.stringify(body),{status:200});
 };
-process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,reads,writes,waits,manifestReads,repositoryReads,refReads,readWaits})));
+process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,reads,writes,waits,manifestReads,publicFileReads,repositoryReads,refReads,readWaits})));
 `);
   try {
     for (const [scenario, fields, expectedStatus, expectedCode, expectedWrites] of [
@@ -1338,8 +1455,9 @@ process.on('exit',()=>console.log(JSON.stringify({offlineFixture:true,calls,read
       const fixture = result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
         .find(row=>row.offlineFixture);
       assert.equal(fixture.writes, expectedWrites, scenario);
-      assert.equal(fixture.manifestReads, ['native-fresh','external-stale'].includes(scenario) ? 2
-        : scenario === 'native-read-transient' ? 1 : 0, scenario);
+      assert.equal(fixture.manifestReads, scenario === 'native-fresh' ? 4 : scenario === 'external-stale' ? 2
+        : scenario === 'native-read-transient' ? 3 : 0, scenario);
+      assert.equal(fixture.publicFileReads, ['native-fresh','native-read-transient'].includes(scenario)?2:0,scenario);
       if(scenario==='native-read-transient') {
         assert.deepEqual([fixture.repositoryReads,fixture.refReads,fixture.readWaits],[3,2,3],scenario);
       } else if(scenario.endsWith('exhausted')) {

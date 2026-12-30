@@ -3,6 +3,10 @@
 **Status** Alarmen er i drift. Den ændrede rækkefølge er afprøvet lokalt og afventer kildekvalifikation.
 **Dato:** 2026-10-04
 
+## 30. december — lille offentlig filkontrol i den eksisterende ejeralarm
+
+Efter den ellers grønne vejrhentning #615 den 29. december viste GitHub Pages et kortvarigt gammelt manifest, en prognosefil med forkert kontrolsum og gamle kortfiladresser med HTTP 404. Tilstanden genoprettedes uden en ny udgivelse. Den eksisterende aldersalarm får en afgrænset skrivefri kontrol af den offentlige prognoseoversigt og én aktuel korttime. De to filer hentes via præcis de samme content-addressed URL’er med dataset og SHA-256 som brugerens browser. Byteantal og kontrolsum skal svare til det samme offentlige manifest. Manifestet læses igen, og generationsskifte afbryder kontrollen uden alarm. Ved uoverensstemmelse genprøves efter to adskilte pauser på 90 sekunder. En fortsat uoverensstemmelse bekræftes igen før højst én deduplikeret, tildelt ejer-issue pr. generation. Den faste offentlige issue indeholder alene reference, time, link og fast status, ingen filindhold, rådata eller personoplysninger. Ved senere faktisk bekræftet gendannelse kan en urørt issue lukkes automatisk, også for samme generation når dens berørte korttime faktisk læses korrekt. Den eksisterende fejl- og aldersalarm, cadence, vejrhentning, deploy og produktionslås er bevaret. Ingen nye nøgler, services eller produktionskørsler. Ved normalt opslag læses to små offentlige filer og to manifester; den aktuelle virkelige lokale skrivefri prøve læste 2.163.380 bytes af de to filer og bestod. Målprøver dækker vedvarende og forbigående udfald, ændret generation, afvist sti, ukendt create-resultat, deduplikering, faktisk gendannelse og uændret eksisterende alarmvej. Hosted eksakt kontrol og normal automatisk afprøvning afventer.
+
 ## 22. november — alarmen venter på den parallelle arkivrotation
 
 I almindelig kørsel #353 nåede terminalkontrollen sit fejlresultat kl. 16.29.14 UTC. Alarm #124 opgav kl. 16.30.45 at se kørslen afsluttet, mens den parallelle DMI-arkivrotation først sluttede kl. 16.37.15.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Owner link/status alerts only. Never read logs, artifacts or private weather.
+// Owner link/status alerts only. Read public forecast files and GitHub metadata; never private weather or logs.
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -150,6 +151,128 @@ function staleIssue(time) {
     assignees: [WEATHER_FAILURE_OWNER],
   };
   return { issue, marker };
+}
+
+const publicDeliveryHash = /^[a-f0-9]{64}$/;
+const publicDatasetId = /^rr-\d{14}-210$/;
+const publicDeliveryRetryDelayMs = 90_000;
+
+function publicDeliverySample(manifest, nowMs, hour = new Date(Math.floor(nowMs / 3600000) * 3600000).toISOString()) {
+  const referenceAt = new Date(publicReferenceTime(manifest, nowMs)).toISOString();
+  const generated = Date.parse(manifest.generatedAt);
+  if (!publicDatasetId.test(manifest.datasetId) || !Number.isFinite(generated) || generated > nowMs
+    || manifest.datasetId !== 'rr-' + new Date(generated).toISOString().replace(/\D/g, '').slice(0,14) + '-210'
+    || manifest.conditionsPath !== './public-conditions.json') fail('PUBLIC_DELIVERY_SAMPLE_UNVERIFIED');
+  const map = manifest.detailDelivery?.mapHours?.[hour];
+  if (!map || !publicDeliveryHash.test(map.sha256 ?? '') || map.path !== './forecast/' + map.sha256 + '.json') {
+    fail('PUBLIC_DELIVERY_SAMPLE_UNVERIFIED');
+  }
+  const files = [
+    { path: manifest.conditionsPath, sha256: manifest.publicConditionsSha256, bytes: manifest.publicConditionsBytes, limit: 8 * 1024 * 1024 },
+    { path: map.path, sha256: map.sha256, bytes: map.bytes, limit: 2 * 1024 * 1024 },
+  ];
+  if (files.some(file => !publicDeliveryHash.test(file.sha256 ?? '') || !integer(file.bytes) || file.bytes > file.limit)) {
+    fail('PUBLIC_DELIVERY_SAMPLE_UNVERIFIED');
+  }
+  return { datasetId: manifest.datasetId, referenceAt, hour, files };
+}
+
+async function checkPublicDeliverySample({ readManifest, readBytes, nowMs, hour, expectedDatasetId }) {
+  const manifest = await readManifest();
+  if (expectedDatasetId && manifest?.datasetId !== expectedDatasetId) return { status: 'CHANGED' };
+  const sample = publicDeliverySample(manifest, nowMs, hour);
+  const matches = await Promise.all(sample.files.map(async file => {
+    try {
+      // Use the ordinary browser's content-addressed URL, including its cache key.
+      const url = new URL(file.path, publicManifestUrl);
+      url.search = new URLSearchParams({ dataset: sample.datasetId, sha: file.sha256 }).toString();
+      const bytes = await readBytes(url.href, file.bytes);
+      return bytes instanceof Uint8Array && bytes.byteLength === file.bytes
+        && createHash('sha256').update(bytes).digest('hex') === file.sha256;
+    } catch { return false; }
+  }));
+  const latest = await readManifest();
+  if (latest?.datasetId !== sample.datasetId) return { status: 'CHANGED' };
+  const confirmed = publicDeliverySample(latest, nowMs, sample.hour);
+  const identity = JSON.stringify(sample);
+  if (JSON.stringify(confirmed) !== identity) return { status: 'CHANGED' };
+  return { status: matches.every(Boolean) ? 'VERIFIED' : 'UNVERIFIED', sample, identity };
+}
+
+function publicDeliveryIssue(datasetId, referenceAt, hour) {
+  const marker = '<!-- ravradar-public-delivery-unverified:' + datasetId + ' -->';
+  const issue = {
+    title: 'RavRadars offentlige prognosefiler kunne ikke verificeres',
+    body: 'Offentlig prognosereference ' + referenceAt + '.\nKontrolleret korttime ' + hour
+      + '.\n\nPrognoseoversigten eller korttimen kunne ikke læses med den forventede størrelse og kontrolsum ved flere adskilte opslag. Kontrollér den offentlige levering og GitHub Pages.\n\n'
+      + publicManifestUrl + '\n\n' + marker,
+    assignees: [WEATHER_FAILURE_OWNER],
+  };
+  return { issue, marker };
+}
+
+async function resolvePublicDeliveryAlert({ sourceHead, get, close, readManifest, readBytes, nowMs, observed }) {
+  const base = '/repos/' + WEATHER_FAILURE_REPOSITORY;
+  const rows = await get(base + '/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100');
+  if (!Array.isArray(rows) || rows.length > 100) fail('ISSUE_LIST_REJECTED');
+  for (const row of rows.filter(untouchedAlert)) {
+    const datasetId = row.body.match(/<!-- ravradar-public-delivery-unverified:(rr-\d{14}-210) -->$/)?.[1];
+    const referenceAt = row.body.match(/^Offentlig prognosereference (\S+)\./)?.[1];
+    const hour = row.body.match(/\nKontrolleret korttime (\S+)\./)?.[1];
+    if (!datasetId || !referenceAt || !hour || datasetId > observed.sample.datasetId
+      || referenceAt > observed.sample.referenceAt || Date.parse(hour) > nowMs
+      || !Number.isFinite(Date.parse(referenceAt)) || !Number.isFinite(Date.parse(hour))) continue;
+    const expected = publicDeliveryIssue(datasetId, referenceAt, hour).issue;
+    if (row.title !== expected.title || row.body !== expected.body) continue;
+    // Verify the exact affected hour if it is still in the same generation.
+    const rechecked = await checkPublicDeliverySample({ readManifest, readBytes, nowMs,
+      expectedDatasetId: observed.sample.datasetId,
+      hour: datasetId === observed.sample.datasetId ? hour : observed.sample.hour });
+    if (rechecked.status !== 'VERIFIED' || rechecked.sample.datasetId !== observed.sample.datasetId
+      || rechecked.sample.referenceAt !== observed.sample.referenceAt) return null;
+    await requireAlertSource(base, sourceHead, get);
+    const route = base + '/issues/' + row.number;
+    const current = await get(route);
+    if (!untouchedAlert(current) || current.number !== row.number || current.created_at !== row.created_at
+      || current.title !== row.title || current.body !== row.body) return null;
+    await close(route);
+    const saved = await get(route);
+    if (saved?.number !== row.number || saved.state !== 'closed' || saved.state_reason !== 'completed'
+      || saved.title !== row.title || saved.body !== row.body) fail('ALERT_CLOSE_UNCONFIRMED');
+    return row.number;
+  }
+  return null;
+}
+
+export async function monitorPublicDelivery({ sourceHead, get, post, close, readManifest, readBytes,
+  nowMs = Date.now(), wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) }) {
+  if (!/^[a-f0-9]{40}$/.test(sourceHead ?? '') || !Number.isFinite(nowMs)
+    || [get, post, close, readManifest, readBytes, wait].some(fn => typeof fn !== 'function')) fail('ARGUMENT_REJECTED');
+  const base = '/repos/' + WEATHER_FAILURE_REPOSITORY;
+  let observed = await checkPublicDeliverySample({ readManifest, readBytes, nowMs });
+  const identity = observed.identity;
+  const initialDatasetId = observed.sample?.datasetId;
+  const observe = () => checkPublicDeliverySample({ readManifest, readBytes, nowMs, expectedDatasetId: initialDatasetId });
+  for (let retry = 0; retry < 2 && observed.status === 'UNVERIFIED'; retry++) {
+    await wait(publicDeliveryRetryDelayMs);
+    observed = await observe();
+    if (observed.identity !== identity) return { status: 'SKIPPED', reason: 'PUBLIC_DELIVERY_GENERATION_CHANGED' };
+  }
+  if (observed.status === 'CHANGED') return { status: 'SKIPPED', reason: 'PUBLIC_DELIVERY_GENERATION_CHANGED' };
+  if (observed.status === 'VERIFIED') {
+    let recoveredIssue = null;
+    try { recoveredIssue = await resolvePublicDeliveryAlert({ sourceHead, get, close, readManifest, readBytes, nowMs, observed }); }
+    catch { console.log(JSON.stringify({ status: 'PUBLIC_DELIVERY_RECOVERY_UNCONFIRMED' })); }
+    return { status: 'PUBLIC_DELIVERY_SAMPLE_VERIFIED', ...(recoveredIssue ? { recoveredIssue } : {}) };
+  }
+  await requireAlertSource(base, sourceHead, get);
+  const { datasetId, referenceAt, hour } = observed.sample;
+  const { issue, marker } = publicDeliveryIssue(datasetId, referenceAt, hour);
+  return createOrVerifyOwnerIssue({ base, sourceHead, issue, marker, get, post,
+    async confirm() {
+      const confirmed = await observe();
+      return confirmed.status === 'UNVERIFIED' && confirmed.identity === identity;
+    } });
 }
 
 // Never touch edited, discussed or human-created tickets. Only a fixed bot
@@ -346,6 +469,20 @@ async function main() {
     const freshness = await notifyStalePublicForecast({ sourceHead, get, post, readManifest });
     console.log(JSON.stringify(freshness));
     if (freshness.reason === 'PUBLIC_FORECAST_FRESH') {
+      const { readExactMapResponse } = await import('./lib/public-map-hour-pages.mjs');
+      const readBytes = async (url, bytes) => {
+        const response = await fetch(url, { redirect: 'error', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(15_000),
+          headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' } });
+        if (response.status !== 200 || response.redirected) {
+          await response.body?.cancel().catch(() => {});
+          return null;
+        }
+        return readExactMapResponse(response, bytes);
+      };
+      const delivery = await monitorPublicDelivery({ sourceHead, get, post, readManifest, readBytes,
+        close: route => githubApi(route, { state: 'closed', state_reason: 'completed' }, 'PATCH') });
+      console.log(JSON.stringify(delivery));
+      if (delivery.status !== 'PUBLIC_DELIVERY_SAMPLE_VERIFIED') return;
       try {
         const recovered = await resolveRecoveredWeatherAlert({ sourceHead, get, readManifest,
           close: route => githubApi(route, { state: 'closed', state_reason: 'completed' }, 'PATCH') });
