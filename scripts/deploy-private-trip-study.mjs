@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {isPrivateStudyMonthlyExport} from './lib/private-trip-study-cadence.mjs';
+import {ravScoreModelBinding} from '../js/core/ravscore-model-contract.js';
 import {isDeepStrictEqual} from 'node:util';
 import {schemaTokens,tripObservationSchemaVariant} from './prepare-cloudflare-trip-storage.mjs';
 import {verifyExistingWorkerBindings,waitForWorkerHealth} from './verify-cloudflare-trip-gateway.mjs';
@@ -43,6 +44,7 @@ const VARS=Object.freeze({TRIP_AGGREGATE_ENABLED:'false'});
 const LEGACY_AGGREGATE_OFF_VERSION='c423bc7f-b868-4e6a-80dc-3e2e6f7a2174';
 const ENABLE_VARS=Object.freeze({TRIP_AGGREGATE_ENABLED:'true'});
 const ENABLE_CONFIRMATION='ENABLE_PRIVATE_UNISSUED_STUDY_ONLY';
+const REFRESH_CONFIRMATION='REFRESH_PRIVATE_UNISSUED_STUDY_ONLY';
 const FAILURE='PRIVATE_TRIP_STUDY_DELIVERY_FAILED';
 const STATS_TABLES=['trip_weather_aggregate_categorical_policy_anchor','trip_weather_aggregate_policy_anchor','trip_weather_aggregate_releases','trip_weather_aggregate_account_charges',
   'trip_weather_aggregate_job_control','trip_weather_aggregate_jobs','trip_weather_aggregate_job_seen','trip_weather_aggregate_job_winners'];
@@ -154,6 +156,10 @@ export async function deployPrivateTripStudy(){
   env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED??='false';
   env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION??='';
   const enableMode=env.TRIP_PRIVATE_STUDY_MODE==='enable';
+  const refreshMode=env.TRIP_PRIVATE_STUDY_MODE==='refresh';
+  const activationMode=enableMode||refreshMode;
+  const priorAggregationVars=refreshMode?ENABLE_VARS:VARS;
+  const modelBundleSha256=ravScoreModelBinding().modelBundleSha256;
   const witnessToggle=['witness-on','witness-off'].includes(env.TRIP_PRIVATE_STUDY_MODE);
   const witnessEnabled=env.TRIP_PRIVATE_STUDY_MODE==='witness-on';
   const witnessBaseUrl=env.SUPABASE_URL?.replace(/\/$/,'');
@@ -197,18 +203,18 @@ export async function deployPrivateTripStudy(){
       ||env.GITHUB_WORKFLOW!=='Private RavRadar trip weather study'||env.GITHUB_REF!=='refs/heads/main'
       ||env.GITHUB_RUN_ATTEMPT!=='1'||!/^\d+$/.test(env.GITHUB_RUN_ID||'')||!/^[a-f0-9]{40}$/.test(env.GITHUB_SHA||'')
       ||env.SUPABASE_PROJECT_ID!=='afqhhdrkjfjtpadntdzo'||env.TRIP_STORAGE_OPERATION!=='existing-private-study-upgrade'
-      ||env.TRIP_STORAGE_PRIVATE_STUDY!=='1'||(!witnessToggle&&!['plan','deliver','enable'].includes(env.TRIP_PRIVATE_STUDY_MODE))
+      ||env.TRIP_STORAGE_PRIVATE_STUDY!=='1'||(!witnessToggle&&!['plan','deliver','enable','refresh'].includes(env.TRIP_PRIVATE_STUDY_MODE))
       ||!['true','false'].includes(env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED)
       ||!['true','false'].includes(env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED)
       ||!['true','false'].includes(env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED)
       ||!['true','false'].includes(env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED)
-      ||(enableMode&&(env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION!==ENABLE_CONFIRMATION
+      ||(activationMode&&(env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION!==(refreshMode?REFRESH_CONFIRMATION:ENABLE_CONFIRMATION)
         ||[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
           env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED].some(value=>value!=='false')))
       ||(witnessToggle&&(env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION!==(witnessEnabled?'SET_PRIVATE_FORECAST_WITNESS_ON':'SET_PRIVATE_FORECAST_WITNESS_OFF')
         ||[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
           env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED].some(value=>value!=='false')))
-      ||(!enableMode&&!witnessToggle&&env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION!=='')
+      ||(!activationMode&&!witnessToggle&&env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION!=='')
       ||!['true','false'].includes(witnessRequested)
       ||(installWitness&&(env.TRIP_PRIVATE_STUDY_MODE!=='deliver'
         ||[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
@@ -298,17 +304,21 @@ export async function deployPrivateTripStudy(){
     if(witnessInstallationComplete&&(await readWitnessShards()).some(state=>state!=='forecast-witness'))throw fail('TRIP_WITNESS_SCHEMA_INCOMPLETE');
     schemaVerified=true;return result;
   };
-  const requireOpenWorker=async()=>{
+  const requireOpenWorker=async(expectedModelBundleSha256)=>{
     const gatewayUrl=normalizeCloudflareGatewayUrl(env.CLOUDFLARE_TRIP_GATEWAY_URL);
-    if(!(await waitForWorkerHealth({gatewayUrl,retryDelaysMs:[0]})).verified)throw fail('WORKER_RESTORE_HOLD_OR_UNKNOWN');
+    const health=await waitForWorkerHealth({gatewayUrl,expectedModelBundleSha256,
+      retryDelaysMs:expectedModelBundleSha256?[0,1000,2000,3000,5000]:[0]});
+    if(!health.verified)throw fail(expectedModelBundleSha256?'WORKER_MODEL_BINDING_READBACK':'WORKER_RESTORE_HOLD_OR_UNKNOWN');
+    return health.body;
   };
   const quiesce=async()=>{
     stage='QUIESCE';await requireOpenWorker();exactMain();deadline=Date.now()+20*60000;
     run('supabase',['secrets','set','--project-ref',env.SUPABASE_PROJECT_ID,'TRIP_STORAGE_MODE=maintenance:'+new Date(deadline).toISOString()]);
     edge('maintenance');run('sleep',['20']);
   };
-  const replace=async()=>{
-    stage='WORKER_REPLACE';if(!schemaVerified)throw fail(stage);await verifySchema();await attest(undefined,enableMode,VARS);
+  const replace=async expectedBeforeVersion=>{
+    stage='WORKER_REPLACE';if(!schemaVerified)throw fail(stage);await verifySchema();
+    await attest(expectedBeforeVersion,activationMode,priorAggregationVars);
     await requireOpenWorker();exactMain();lease(600);
     stage='WORKER_REPLACE';
     workerIntent=true;stopKnown=false;let deployed;
@@ -319,7 +329,9 @@ export async function deployPrivateTripStudy(){
     await attest(versions[0][1],true);return versions[0][1];
   };
   const restore=async version=>{
-    stage='RESTORE';await verifySchema();await attest(version,true);await requireOpenWorker();exactMain();lease(1);
+    stage='RESTORE';await verifySchema();await attest(version,true);
+    await requireOpenWorker(activationMode?modelBundleSha256:undefined);
+    exactMain();lease(1);
     stage='RESTORE';
     run('supabase',['secrets','set','--project-ref',env.SUPABASE_PROJECT_ID,'TRIP_STORAGE_MODE=d1']);edge('d1');await attest(version,true);
   };
@@ -420,25 +432,36 @@ export async function deployPrivateTripStudy(){
         storageMode:'d1',forecastWitnessEdgeState:target,featureVariableUpdated:!already,
         forecastWitnessShards:10,aggregateOffAttested:true,reportExported:false,publicStatisticsActivated:false};
     }
-    if(enableMode){
-      // Confirmation expresses operator intent only, never privacy/Free proof.
+    if(activationMode){
+      // Refresh requires an already enabled Worker. Both paths preserve the reviewed private policy.
       // No DDL, aggregate request, preparation, export or charge runs here.
       if(before.state!=='EXACT_004_005_006_007')throw fail('ENABLE_REQUIRES_EXACT_007');
       desiredSchemaState=before.state;
-      stage='PRE_ENABLE_WORKER_OFF';await attest(currentVersion,true);
+      stage=refreshMode?'PRE_REFRESH_WORKER_ON':'PRE_ENABLE_WORKER_OFF';
+      await attest(currentVersion,true,priorAggregationVars);
       stage='ENABLE_REQUIRES_EXACT_008';
       if((await readWitnessShards()).some(state=>state!=='forecast-witness'))throw fail(stage);
       witnessInstallationComplete=true;
+      if(refreshMode){
+        const health=await requireOpenWorker();
+        if(health?.model_bundle_sha256===modelBundleSha256){
+          await attest(currentVersion,true,ENABLE_VARS);
+          return{kind:'PRIVATE_TRIP_STUDY_WORKER_ALREADY_CURRENT',sourceSha:env.GITHUB_SHA,workerVersionId:currentVersion,
+            modelBundleSha256,storageMode:'d1',privateAggregationEnabled:true,ddlApplied:false,workerUpdated:false,
+            reportExported:false,publicStatisticsActivated:false};
+        }
+      }
       await quiesce();stage='PRE_ENABLE_REVALIDATION';lease(600);exactMain();
       if(!isDeepStrictEqual(readOwnedJson(PLAN),plan)||!isDeepStrictEqual(await inspect(),before))throw fail(stage);
-      await attest(currentVersion,true);
+      await attest(currentVersion,true,priorAggregationVars);
       expectedVars=ENABLE_VARS;
       config=assertConfiguration({...config,vars:{...ENABLE_VARS}},expectedVars);
       fs.writeFileSync(CONFIG,JSON.stringify(config)+'\n',{mode:0o600});
       await verifySchema();
-      // This separate enable path has no automatic Worker retry or export.
-      const version=await replace();await restore(version);
-      return{kind:'PRIVATE_TRIP_STUDY_EXISTING_WORKER_ATTESTED',sourceSha:env.GITHUB_SHA,workerVersionId:version,
+      // This separate activation/refresh path has no automatic Worker retry or export.
+      const version=await replace(currentVersion);await restore(version);
+      return{kind:refreshMode?'PRIVATE_TRIP_STUDY_WORKER_REFRESHED':'PRIVATE_TRIP_STUDY_EXISTING_WORKER_ATTESTED',sourceSha:env.GITHUB_SHA,workerVersionId:version,
+        ...(refreshMode?{previousWorkerVersionId:currentVersion,modelBundleSha256,workerUpdated:true}:{}),
         migrationSha256:MIGRATION_SHA,ddlApplied:false,controlShard:0,shards:10,
         jobsMigrationSha256:JOBS_MIGRATION_SHA,jobsDdlApplied:false,
         bindingMigrationSha256:BINDING_MIGRATION_SHA,bindingDdlApplied:false,originalJobBindingReady:true,

@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { buildAccountTripReport, toAccountObservationColumns } from '../js/services/account-trip-report-contract.js';
 import { applySchema } from './prepare-cloudflare-trip-storage.mjs';
 import { handleRequest } from '../cloudflare/trip-gateway/worker.js';
+import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
 import { WORKER_HEALTH_RETRY_DELAYS_MS, waitForWorkerHealth } from './verify-cloudflare-trip-gateway.mjs';
 import {
   boundedFetch,
@@ -1039,13 +1040,14 @@ assert.deepEqual(await health.json(), {
   ok: true,
   service: 'ravradar-trip-gateway',
   contract_version: '4.0.311',
+  model_bundle_sha256: ravScoreModelBinding().modelBundleSha256,
   storage_schema_version: 1,
   idempotency_registry_schema_version: 2,
   owner_erasure_tombstone_schema_version: 1,
   trip_export_version: 1,
   shards: 10,
 });
-assert.equal((await waitForWorkerHealth({ gatewayUrl, retryDelaysMs: [0],
+assert.equal((await waitForWorkerHealth({ gatewayUrl, retryDelaysMs: [0], expectedModelBundleSha256: ravScoreModelBinding().modelBundleSha256,
   fetchImpl: (input, init) => handleRequest(new Request(input, init), {}),
 })).verified, true, 'Actual Worker capability verifies without reading any owner or database');
 const unsigned = await handleRequest(new Request(`${gatewayUrl}/v1/trips/count`, {

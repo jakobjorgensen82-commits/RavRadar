@@ -2298,6 +2298,16 @@ upgradeTest('metadata585 actual normal OFF caller verifies all bindings between 
   assert(calls[0].url.includes('/deployments?'));assert(calls[1].url.endsWith('/versions/'+version));assert(calls[2].url.includes('/deployments?'));
   assert(calls.every(call=>call.init.method==='GET'&&call.init.redirect==='error'&&call.init.body===undefined));
 });
+upgradeTest('Worker model readback rejects old or missing identity and retries only bounded health reads',async()=>{
+  const health={ok:true,contract_version:'4.0.311',shards:10,storage_schema_version:1,idempotency_registry_schema_version:2,owner_erasure_tombstone_schema_version:1,trip_export_version:1};
+  const expectedModelBundleSha256='a'.repeat(64);let reads=0;
+  const options={gatewayUrl:'https://synthetic.invalid',retryDelaysMs:[0,0],expectedModelBundleSha256,
+    fetchImpl:async()=>new Response(JSON.stringify({...health,model_bundle_sha256:++reads===1?'b'.repeat(64):expectedModelBundleSha256}))};
+  assert.equal((await waitForWorkerHealth(options)).verified,true);assert.equal(reads,2);
+  assert.equal((await waitForWorkerHealth({...options,fetchImpl:async()=>Response.json(health)})).verified,false);
+  await assert.rejects(waitForWorkerHealth({...options,expectedModelBundleSha256:'invalid'}),/TRIP_STORAGE_WORKER_MODEL_EXPECTATION_INVALID/);
+});
+
 upgradeTest('owner-upgrade preflight compatibility is explicit and never final export success',async()=>{
   const health={ok:true,contract_version:'4.0.311',shards:10,storage_schema_version:1,idempotency_registry_schema_version:2,owner_erasure_tombstone_schema_version:1};
   const options={gatewayUrl:'https://synthetic.invalid',retryDelaysMs:[0],fetchImpl:async()=>new Response(JSON.stringify(health))};

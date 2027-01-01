@@ -13,6 +13,7 @@ import {pathToFileURL} from 'node:url';
 import {schemaTokens,tripObservationSchemaVariant} from './prepare-cloudflare-trip-storage.mjs';
 import {verifyExistingWorkerBindings,waitForWorkerHealth} from './verify-cloudflare-trip-gateway.mjs';
 import {normalizeCloudflareGatewayUrl} from '../supabase/functions/_shared/trip-storage.js';
+import {ravScoreModelBinding} from '../js/core/ravscore-model-contract.js';
 import {exactRelativeModuleSpecifiers} from './lib/static-module-closure.mjs';
 import {privateTripStudySchemaModel,classifyPrivateTripStudySchema,privateTripStudyMigrationSteps}
   from './deploy-private-trip-study.mjs';
@@ -182,7 +183,7 @@ test('private-study007: whole exact test-only inverse preserves historical contr
 function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='true',failure=null,workerOff=true,witnessEdge='v1-off',
   confirmation='',allow004='false',allow005='false',allow006='false',callerPrivacyBoolean='',
   eventName='workflow_dispatch',eventSchedule='',envOverrides={},witnessShards=0,
-  initialVersion='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',initialAggregateUnset=false}={}){
+  initialVersion='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',initialAggregateUnset=false,initialCurrentModel=false}={}){
   const dbs=Array.from({length:10},(_,i)=>database(i===0?state:'ABSENT')),
     files=new Map(),events=[],writes=[],reads=[],account='a'.repeat(32),head='b'.repeat(40),
     version=initialVersion,nextVersion='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -240,7 +241,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     events.push(options.expectedPlainTextBindings?'attest:'+(options.expectedPlainTextBindings.TRIP_AGGREGATE_ENABLED==='true'?'ON':'OFF'):'attest:bindings');
     assert.deepEqual(JSON.parse(JSON.stringify(options.expectedBindings)),config.d1_databases);
     if(options.expectedVersion)assert.equal(options.expectedVersion,active);
-    if(mode!=='enable'&&eventName!=='schedule'&&options.expectedPlainTextBindings)assert.equal(options.expectedPlainTextBindings.TRIP_AGGREGATE_ENABLED,'false');
+    if(!['enable','refresh'].includes(mode)&&eventName!=='schedule'&&options.expectedPlainTextBindings)assert.equal(options.expectedPlainTextBindings.TRIP_AGGREGATE_ENABLED,'false');
     // Real normal verifier, with only its existing metadata transport injected.
     // This must detect its own expected-value refusal and actual ON/OFF mismatch.
     return verifyExistingWorkerBindings({...options,fetchImpl:async(input,init)=>{
@@ -290,7 +291,7 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
     .replace(/^import[^\n]*\n/gm,'').replace(/^export /gm,'');
   const gatewayUrl='https://trip-study-fixture.example.workers.dev';
   let healthReads=0;
-  const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,tripObservationSchemaVariant,
+  const context={fs:filesystem,path,crypto,execFileSync:run,DatabaseSync,pathToFileURL,isDeepStrictEqual,schemaTokens,tripObservationSchemaVariant,ravScoreModelBinding,
     isPrivateStudyMonthlyExport:env=>isPrivateStudyMonthlyExport(env,Date.parse('2026-12-02T09:00:00Z')),
     exactRelativeModuleSpecifiers,verifyExistingWorkerBindings:attest,normalizeCloudflareGatewayUrl,
     PORTABLE_TRIP_R2_PROBE_BUCKET:'ravradar-turlog-restaurering-proeve',
@@ -329,13 +330,14 @@ function controllerFixture({state='EXACT_004_005_006',mode='deliver',allow007='t
       assert.equal(await verifyRecoveryLock(),true);
       return{kind:'TRIP_CURRENT_ROWS_REPLAY_VERIFIED',databases:10,observations:2,registryEntries:2,erasureMarkers:1};
     },
-    waitForWorkerHealth:options=>waitForWorkerHealth({...options,fetchImpl:async(input,init)=>{
+    waitForWorkerHealth:options=>waitForWorkerHealth({...options,retryDelaysMs:[0],fetchImpl:async(input,init)=>{
       assert.equal(input,gatewayUrl+'/health');
       assert.equal(init.body,undefined);
       healthReads+=1;
       events.push('worker:health');
       const held=failure==='worker-restore-held'||(failure==='worker-held-after-maintenance'&&healthReads>=2);
       return Response.json({ ok:true, contract_version:'4.0.311', shards:10, storage_schema_version:1,
+        ...((initialCurrentModel||active===nextVersion)&&failure!=='refresh-model-readback'?{model_bundle_sha256:ravScoreModelBinding().modelBundleSha256}:{}),
         idempotency_registry_schema_version:2, owner_erasure_tombstone_schema_version:1, trip_export_version:1,
         ...(held?{restore_hold:true}:{}) });
     }}),
@@ -621,6 +623,42 @@ test('private-study enable: unknown process or failed active-binding readback ne
   }
 });
 
+const refreshFixture=options=>enabledPrivateStudyFixture({mode:'refresh',confirmation:'REFRESH_PRIVATE_UNISSUED_STUDY_ONLY',workerOff:false,...options});
+test('private-study refresh: already ON, current executable and unchanged schema or no-op',async()=>{
+  for(const initialCurrentModel of [false,true]){
+    const fx=refreshFixture({initialCurrentModel});try{
+      const out=await fx.invoke();noFixtureGap(fx);
+      assert.equal(out.kind,initialCurrentModel?'PRIVATE_TRIP_STUDY_WORKER_ALREADY_CURRENT':'PRIVATE_TRIP_STUDY_WORKER_REFRESHED');
+      assert.equal(out.modelBundleSha256,ravScoreModelBinding().modelBundleSha256);
+      assert.equal(out.workerUpdated,!initialCurrentModel);
+      assert.equal(out.privateAggregationEnabled,true);assert.equal(out.publicStatisticsActivated,false);
+      assert.equal(out.reportExported,false);assert.equal(out.ddlApplied,false);assert.equal(fx.writes.length,0);
+      assert.equal(fx.events.filter(x=>x==='worker:deploy').length,initialCurrentModel?0:1);
+      assert.equal(fx.events.filter(x=>x==='supabase:secrets').length,initialCurrentModel?0:2);
+      if(!initialCurrentModel){
+        assert.equal(out.previousWorkerVersionId,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+        assert.equal(JSON.parse(fx.files.get('/tmp/ravradar-private-trip-study-wrangler.json')).vars.TRIP_AGGREGATE_ENABLED,'true');
+        assert(fx.events.slice(0,fx.events.indexOf('worker:deploy')).filter(x=>x==='attest:ON').length>=3);
+      }
+      assert.equal(classifyPrivateTripStudySchema(model,fx.dbs.map(metadata)).state,'EXACT_004_005_006_007');
+    }finally{fx.close();}
+  }
+});
+test('private-study refresh refuses OFF, schema/confirmation changes and stale post-deploy health',async()=>{
+  for(const [options,stage]of[[{workerOff:true},'PRE_REFRESH_WORKER_ON'],[{state:'EXACT_004_005_006'},'ENABLE_REQUIRES_EXACT_007'],
+    [{witnessShards:9},'ENABLE_REQUIRES_EXACT_008'],[{confirmation:''},'AUTHORITY'],[{allow007:'true'},'AUTHORITY']]){
+    const fx=refreshFixture(options);try{
+      await assert.rejects(fx.invoke(),error=>error.stage===stage);noFixtureGap(fx);
+      assert.equal(fx.writes.length,0);assert(!fx.events.includes('worker:deploy'));assert(!fx.events.includes('supabase:secrets'));
+    }finally{fx.close();}
+  }
+  const fx=refreshFixture({failure:'refresh-model-readback'});try{
+    await assert.rejects(fx.invoke(),error=>error.stage==='WORKER_MODEL_BINDING_READBACK');noFixtureGap(fx);
+    assert.equal(fx.events.filter(x=>x==='worker:deploy').length,1);
+    assert.equal(fx.events.filter(x=>x==='supabase:secrets').length,1);assert.equal(fx.writes.length,0);
+  }finally{fx.close();}
+});
+
 test('private-study enable: existing plan and deliver remain defaultOFF and a later ordinary deliver can close enabled routes',async()=>{
   for(const mode of ['plan','deliver']){
     const fx=enabledPrivateStudyFixture({mode,confirmation:'',workerOff:false});try{
@@ -641,15 +679,16 @@ test('private-study enable: raw workflow and controller are exact additive succe
   const workflow=reviewedFrozenReplayWorkflow(readHistoricalPrivateStudySources().workflow);
   const setupCondition=actualWorkflow.match(/      - uses: supabase\/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf\n(        if: [^\n]+)\n/)?.[1];
   assert.ok(setupCondition);
-  assert.match(actualWorkflow,/options: \[plan, deliver, export, enable, witness-on, witness-off\]/);
+  assert.match(actualWorkflow,/options: \[plan, deliver, export, enable, refresh, witness-on, witness-off\]/);
+  assert.ok(actualWorkflow.includes('refresh) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = REFRESH_PRIVATE_UNISSUED_STUDY_ONLY ;;'));
   for(const [operation,decision] of [['witness-on','ON'],['witness-off','OFF']]){
     assert.ok(actualWorkflow.includes(`${operation}) test "$PRIVATE_STUDY_ENABLE_CONFIRMATION" = SET_PRIVATE_FORECAST_WITNESS_${decision} ;;`));
   }
   const upgradeJob=actualWorkflow.slice(actualWorkflow.indexOf('  private-study-upgrade:'),actualWorkflow.indexOf('  private-study-export:'));
   assert.match(upgradeJob,/^    if: .*inputs\.operation == 'witness-on'.*inputs\.operation == 'witness-off'/m);
-  for(const operation of ['plan','deliver','enable','export','witness-on','witness-off']){
+  for(const operation of ['plan','deliver','enable','refresh','export','witness-on','witness-off']){
     const expression=setupCondition.trim().slice('if: '.length).split(' || ');
-    assert.equal(expression.some(term=>term==="inputs.operation == '"+operation+"'"),['deliver','enable','witness-on','witness-off'].includes(operation));
+    assert.equal(expression.some(term=>term==="inputs.operation == '"+operation+"'"),['deliver','enable','refresh','witness-on','witness-off'].includes(operation));
   }
   const setupDrift=actualWorkflow.replace(setupCondition,"        if: inputs.operation == 'plan'");
   assert.equal(reviewedFrozenReplayWorkflow(setupDrift),setupDrift);

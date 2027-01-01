@@ -9,7 +9,7 @@ import { advanceTripWeatherAggregateJob as advance }
   from '../cloudflare/trip-gateway/trip-aggregate-job.js';
 import { forecastWitnessJobBinding } from '../cloudflare/trip-gateway/trip-aggregate-job-binding.js';
 import { handleRequest } from '../cloudflare/trip-gateway/worker.js';
-import { canonicalJson, externalOwnerSubject, externalTripRecord, tripGatewaySignature }
+import { canonicalJson, externalOwnerSubject, externalTripRecord, tripGatewaySignature, normalizeCloudflareGatewayUrl }
   from '../supabase/functions/_shared/trip-storage.js';
 import { ravScoreModelBinding } from '../js/core/ravscore-model-contract.js';
 import {
@@ -1005,12 +1005,16 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
     TRIP_STORAGE_OPERATION:'private-study-export',GITHUB_TOKEN:secret,
     SUPABASE_ACCESS_TOKEN:secret,SUPABASE_SERVICE_ROLE_KEY:secret,
     TRIP_GATEWAY_SHARED_SECRET:secret,TRIP_PSEUDONYM_SECRET_V1:secret,CLOUDFLARE_API_TOKEN:secret,
-    CLOUDFLARE_TRIP_GATEWAY_URL:'https://synthetic.example',...options.env};
+    CLOUDFLARE_TRIP_GATEWAY_URL:'https://synthetic-fixture.workers.dev',...options.env};
   const stdout=[],stderr=[],output=[];
   let complete;
   const done = new Promise(resolve => {complete=resolve;});
   const context = {
-    moduleUrl:url.href,path,pathToFileURL,
+    moduleUrl:url.href,path,pathToFileURL,ravScoreModelBinding,normalizeCloudflareGatewayUrl,
+    waitForWorkerHealth:async({gatewayUrl,retryDelaysMs})=>{
+      assert.equal(gatewayUrl,env.CLOUDFLARE_TRIP_GATEWAY_URL);assert.deepEqual(Array.from(retryDelaysMs),[0]);
+      return options.workerHealth??{verified:true,body:{model_bundle_sha256:binding.modelBundleSha256}};
+    },
     isPrivateStudyMonthlyExport:(env, now=options.now??Date.parse('2026-12-02T09:00:00Z')) =>
       isPrivateStudyMonthlyExport(env,now),
     Date:class extends Date {
@@ -1076,6 +1080,18 @@ test('private-study operator reports fixed source timeout phase before aggregate
   assert.equal(result.failure.kind,'PRIVATE_STUDY_OPERATOR_FAILED');
   assert.equal(result.exitCode,1);assert.deepEqual(result.calls,{read:4,aggregate:0,publish:0});
   assert.equal(result.stderr.length,1);assert.equal(result.stdout.length,0);
+});
+
+test('private-study operator checks the executing Worker before any aggregate write',async()=>{
+  const health=await handleRequest(new Request('https://synthetic.invalid/health'),{});
+  assert.equal(health.status,200);assert.equal((await health.json()).model_bundle_sha256,binding.modelBundleSha256);
+  for(const [workerHealth,code]of[[{verified:false},'PRIVATE_STUDY_WORKER_HEALTH_UNVERIFIED'],
+    [{verified:true,body:{}},'PRIVATE_STUDY_WORKER_MODEL_STALE'],
+    [{verified:true,body:{model_bundle_sha256:'0'.repeat(64)}},'PRIVATE_STUDY_WORKER_MODEL_STALE']]){
+    const result=await invokePrivateStudyOperatorFixture({workerHealth});
+    assert.equal(result.failure.phase,'PRIVATE_ACTIVATION');assert.equal(result.failure.errorCode,code);
+    assert.equal(result.failure.writeOutcome,'NOT_STARTED');assert.equal(result.calls.aggregate,0);assert.equal(result.calls.publish,0);
+  }
 });
 
 test('private-study operator keeps aggregate and publication failures unknown without retry or raw errors',async()=>{
@@ -1316,6 +1332,8 @@ test('frozen replay verifies one stored report before private publication withou
     const publish=async(overrides={})=>{
       const context={moduleUrl:publisherUrl.href,path,pathToFileURL,isPrivateStudyMonthlyExport,process:{argv:['node',fileURLToPath(publisherUrl)],env:{...baseEnv,...overrides}},
         execFileSync:(command,args)=>command==='node'?'Source gate: required=false; reason=synthetic-proof\n':args[0]==='fetch'?'':'a'.repeat(40)+'\n',
+        ravScoreModelBinding,normalizeCloudflareGatewayUrl,
+        waitForWorkerHealth:async()=>({verified:true,body:{model_bundle_sha256:binding.modelBundleSha256}}),
         readTripWeatherAggregate:input=>readTripWeatherAggregate({...input,fetchImpl}),
         publishPrivateTripStudyAdmin:(value,input)=>publishPrivateTripStudyAdmin(value,{...input,fetchImpl})};
       return vm.runInNewContext(source+'\npublishOwnerPrivateTripStudy;',context)( );
@@ -1572,7 +1590,7 @@ test('private-study monthly workflow uses the external cadence and preserves the
   assert(dispatch, 'private study writes require an explicit manual operation');
   assert(dispatch[1].includes("inputs.r2_restore_capture_run == ''"));
   const allowed = [...dispatch[1].matchAll(/inputs\.operation == '([a-z-]+)'/g)].map(match=>match[1]);
-  assert.deepEqual(allowed.sort(), ['deliver', 'enable', 'plan', 'witness-off', 'witness-on']);
+  assert.deepEqual(allowed.sort(), ['deliver', 'enable', 'plan', 'refresh', 'witness-off', 'witness-on']);
   const exported = source.slice(source.indexOf('  private-study-export:'));
   assert(exported.includes("if: " + '$' + "{{ inputs.operation == 'export' || github.event_name != 'workflow_dispatch' }}"));
   assert.match(exported,/needs: validate-operation/);

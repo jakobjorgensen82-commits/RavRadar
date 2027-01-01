@@ -6,6 +6,9 @@ import {pathToFileURL} from 'node:url';
 import {readTripWeatherAggregate} from './lib/trip-weather-aggregate-client.mjs';
 import {publishPrivateTripStudyAdmin} from './lib/private-trip-study-admin-transport.mjs';
 import {isPrivateStudyMonthlyExport} from './lib/private-trip-study-cadence.mjs';
+import {waitForWorkerHealth} from './verify-cloudflare-trip-gateway.mjs';
+import {normalizeCloudflareGatewayUrl} from '../supabase/functions/_shared/trip-storage.js';
+import {ravScoreModelBinding} from '../js/core/ravscore-model-contract.js';
 
 // Fixed diagnostic vocabulary only. Never retain child output, headers, causes,
 // report rows, credentials or arbitrary provider error strings in this receipt.
@@ -14,6 +17,7 @@ const OPERATOR_PHASES = new Set(['AUTHORITY','MAIN_FETCH','MAIN_IDENTITY','SOURC
 const COMMAND_PHASES = new Set(['MAIN_FETCH','MAIN_IDENTITY','SOURCE_PROOF','PRIVATE_ACTIVATION']);
 const OPERATOR_ERROR_CODES = new Set([
   'PRIVATE_STUDY_OPERATOR_AUTHORITY','PRIVATE_STUDY_OPERATOR_SOURCE','PRIVATE_STUDY_ACTIVATION_UNVERIFIED',
+  'PRIVATE_STUDY_WORKER_HEALTH_UNVERIFIED','PRIVATE_STUDY_WORKER_MODEL_STALE',
   'PRIVATE_STUDY_EXPORT_MODE_INVALID','AGGREGATE_FROZEN_REPLAY_INVALID','AGGREGATE_FROZEN_IDENTITY_MISMATCH',
   'AGGREGATE_CONFIGURATION_INVALID','AGGREGATE_READ_TIMEOUT','AGGREGATE_READ_REJECTED',
   'AGGREGATE_RESPONSE_TOO_LARGE','AGGREGATE_RESPONSE_INVALID','AGGREGATE_ACCOUNT_INVENTORY_INCOMPLETE',
@@ -91,6 +95,10 @@ export async function publishOwnerPrivateTripStudy(){
     if(activation.state!=='EXACT_004_005_006_007'||activation.originalJobBindingReady!==true||activation.categoricalPolicyReady!==true)
       throw Error('PRIVATE_STUDY_ACTIVATION_UNVERIFIED');
   }
+  phase = 'PRIVATE_ACTIVATION';
+  const health=await waitForWorkerHealth({gatewayUrl:normalizeCloudflareGatewayUrl(env.CLOUDFLARE_TRIP_GATEWAY_URL),retryDelaysMs:[0]});
+  if(!health.verified)throw Error('PRIVATE_STUDY_WORKER_HEALTH_UNVERIFIED');
+  if(health.body?.model_bundle_sha256!==ravScoreModelBinding().modelBundleSha256)throw Error('PRIVATE_STUDY_WORKER_MODEL_STALE');
   const now=Date.now();
   if(scheduled&&!isPrivateStudyMonthlyExport(env,now))throw Error('PRIVATE_STUDY_ACTIVATION_UNVERIFIED');
   phase = 'AGGREGATE';

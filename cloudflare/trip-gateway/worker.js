@@ -13,6 +13,7 @@ import {
 } from '../../supabase/functions/_shared/trip-storage.js';
 
 import { handleTripWeatherAggregate, handleVerifyTripWeatherAggregate } from './trip-aggregate.js';
+import { ravScoreModelBinding } from '../../js/core/ravscore-model-contract.js';
 import { AGGREGATE_PATH, AGGREGATE_VERIFY_PATH } from '../../supabase/functions/_shared/trip-aggregate-contract.js';
 import { TRIP_FORECAST_WITNESS_PATH } from '../../supabase/functions/_shared/trip-forecast-witness-contract.js';
 
@@ -474,6 +475,7 @@ export async function handleRequest(request, env) {
       ok: true,
       service: 'ravradar-trip-gateway',
       contract_version: '4.0.311',
+      model_bundle_sha256: ravScoreModelBinding().modelBundleSha256,
       storage_schema_version: 1,
       idempotency_registry_schema_version: 2,
       owner_erasure_tombstone_schema_version: 1,
