@@ -2,8 +2,15 @@
   "schemaVersion": "2.0",
   "handbookVersion": "4.0.606",
   "title": "RavRadar Håndbog",
-  "updatedAt": "2026-12-30",
+  "updatedAt": "2027-01-01",
   "sections": [
+    {
+      "id": "private-monthly-study-signed-edge-check-2027-01-01",
+      "chapter": "89.374",
+      "title": "Ret automatisk adgangskontrol før den private månedsrapport",
+      "summary": "Hvis den automatiske månedsrapport sender en fejlmail, viser det sig i det private rapportjob. Vejrhentning og almindelig turlog kan stadig fungere. Ved fejl før rapportskrivningen må den eksisterende reserve kun forsøge igen efter det særlige bevis for, at intet blev gemt.",
+      "body": "<div class=\"reader-guide\"><p>Hvis den automatiske månedsrapport sender en fejlmail, viser det sig i det private rapportjob. Vejrhentning og almindelig turlog kan stadig fungere. Ved fejl før rapportskrivningen må den eksisterende reserve kun forsøge igen efter det særlige bevis for, at intet blev gemt.</p></div><p>Den 1. januar fejlede to automatiske månedsrapportforsøg (#299 og #300) før den første rapportskrivning. Den normale vejrhentning #633 blev offentliggjort. Den skrivefri månedsplan fjernede den eksisterende gatewaynøgle, selv om den efterfølgende signerede kontrol af turloggens login kræver den. Månedsplanen får derfor adgang til den eksisterende nøgle, som i planens børn kun sendes til den signerede Edge-prøve. Supabase-servicenøglen, databaseadgangskoden og pseudonymnøglen er stadig fjernet fra planens miljø. Aktiveringsplanens samlede tidsloft hæves fra 60 til 120 sekunder inden for det eksisterende femminutters jobloft. En separat skrivefri plan på main (#301, 53131639672) med normal nøgleadgang bestod på 36 sekunder med den forventede eksisterende statistikstruktur. Den bekræftede ingen schema- eller Worker-ændring. De nye lokale prøver bekræfter nøgleafgrænsning, den eksisterende retry-kontrakt og ingen rapportskrivning ved mislykket aktiveringskontrol. Automatisk virkning afventer kvalificeret kode og den normale rapportkørsel.</p>"
+    },
     {
       "id": "checkpoint-database-outage-recovery-2026-12-30",
       "chapter": "89.373",

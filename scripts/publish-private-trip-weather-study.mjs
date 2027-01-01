@@ -77,9 +77,10 @@ export async function publishOwnerPrivateTripStudy(){
       TRIP_STORAGE_PRIVATE_STUDY:'1',TRIP_PRIVATE_STUDY_MODE:'plan',TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION:'',
       TRIP_PRIVATE_STUDY_APPLY_ALLOWED:'false',TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED:'false',
       TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED:'false',TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED:'false'};
-    for(const key of ['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_DB_PASSWORD','TRIP_PSEUDONYM_SECRET_V1','TRIP_GATEWAY_SHARED_SECRET'])delete planEnv[key];
+    // The existing signed, write-free Edge probe requires the gateway secret.
+    for(const key of ['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_DB_PASSWORD','TRIP_PSEUDONYM_SECRET_V1'])delete planEnv[key];
     const activation=JSON.parse(execFileSync('node',['scripts/deploy-private-trip-study.mjs'],{
-      env:planEnv,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:60000,maxBuffer:65536}));
+      env:planEnv,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000,maxBuffer:65536}));
     if(activation?.kind!=='PRIVATE_TRIP_STUDY_CONTROL0_PLAN'||activation.operation!=='READ_ONLY_PLAN'
       ||activation.sourceSha!==env.GITHUB_SHA||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(activation.workerVersionId||'')
       ||activation.schemaApplied!==false||activation.workerUpdated!==false

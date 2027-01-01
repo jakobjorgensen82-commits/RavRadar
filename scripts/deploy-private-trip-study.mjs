@@ -180,6 +180,8 @@ export async function deployPrivateTripStudy(){
     &&env.TRIP_PRIVATE_STUDY_MODE==='plan'&&env.TRIP_PRIVATE_STUDY_ENABLE_CONFIRMATION===''
     &&[env.TRIP_PRIVATE_STUDY_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED,
       env.TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED,env.TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED].every(value=>value==='false');
+  const edgeSharedSecret=env.TRIP_GATEWAY_SHARED_SECRET;
+  if(scheduledPlan)delete env.TRIP_GATEWAY_SHARED_SECRET;
   let expectedVars=VARS;
   delete env.SUPABASE_SERVICE_ROLE_KEY;delete env.SUPABASE_DB_PASSWORD;delete env.TRIP_PSEUDONYM_SECRET_V1;
   delete env.EXPECTED_TRIP_WORKER_VERSION;
@@ -230,7 +232,8 @@ export async function deployPrivateTripStudy(){
     for(const ref of ['HEAD^{commit}','origin/main^{commit}'])if(run('git',['rev-parse',ref]).trim()!==env.GITHUB_SHA)throw fail('MAIN_CHANGED');
   };
   const lease=seconds=>{if(interrupted||deadline-Date.now()<seconds*1000||deadline-Date.now()>20*60000)throw fail('LEASE');};
-  const edge=mode=>run('node',['scripts/verify-trip-storage-edge.mjs'],{EXPECTED_TRIP_STORAGE_MODE:mode});
+  const edge=mode=>run('node',['scripts/verify-trip-storage-edge.mjs'],{EXPECTED_TRIP_STORAGE_MODE:mode,
+    ...(scheduledPlan ? {TRIP_GATEWAY_SHARED_SECRET:edgeSharedSecret} : {})});
   const oldFence=()=>{
     const row=JSON.parse(run('node',['scripts/prepare-cloudflare-trip-storage.mjs','--existing-owner-erasure-guard-plan']));
     if(row.kind!=='TRIP_OWNER_ERASURE_INSERT_FENCE_SCHEMA_PLAN'||row.sourceSha!==env.GITHUB_SHA
