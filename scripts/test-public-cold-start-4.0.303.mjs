@@ -123,6 +123,7 @@ const ownTripExportTag = '&own-trip-export=20261203';
 const accountAuthSubmitTag = '&account-auth-submit=20261203';
 const tripFeedbackTag = '&trip-feedback=20261204';
 const tripDraftTag = '&trip-draft=20261216';
+const tripMidpointTag = '&trip-midpoint=20270101';
 const suffix = index.match(/<script\b[^>]*\bsrc="bootstrap\.js(\?[^"]+)"/)?.[1];
 assert.ok(suffix, 'The public page must load a versioned bootstrap.');
 const startupCacheParams = new URLSearchParams(suffix);
@@ -134,6 +135,7 @@ assert.equal(startupCacheParams.get('own-trip-export'), '20261203');
 assert.equal(startupCacheParams.get('account-auth-submit'), '20261203');
 assert.equal(startupCacheParams.get('trip-feedback'), '20261204');
 assert.equal(startupCacheParams.get('trip-draft'), '20261216');
+assert.equal(startupCacheParams.get('trip-midpoint'), '20270101');
 const landingTag = '&landing=parallel-20261214';
 assert.equal(startupCacheParams.get('landing'), 'parallel-20261214');
 assert.equal(startupCacheParams.get('startup'), 'module-transport-20261214');
@@ -146,15 +148,15 @@ const oldAccountPanelSuffix = `?v=${releaseVersion}&ui=account-20261006`;
 const oldTripModuleSuffix = `?v=${releaseVersion}`;
 const previousAccountPanelSuffix = oldAccountPanelSuffix + tripTestTag + tripHourTag + tripOwnerTag + tripForecastTag;
 const previousAuthSubmitAccountSuffix = previousAccountPanelSuffix + statisticsConfirmationTag + ownTripExportTag;
-const accountPanelSuffix = previousAuthSubmitAccountSuffix + accountAuthSubmitTag + '&account-privacy=20261218';
+const accountPanelSuffix = previousAuthSubmitAccountSuffix + accountAuthSubmitTag + '&account-privacy=20261218' + tripMidpointTag;
 const tripModuleSuffix = oldTripModuleSuffix + tripTestTag + tripHourTag;
 const accountPanel = await fs.readFile(new URL('../js/ui/account-panel.js', import.meta.url), 'utf8');
 const tripRuntime = await fs.readFile(new URL('../js/services/trip-evidence-runtime.js', import.meta.url), 'utf8');
 const tripController = await fs.readFile(new URL('../js/services/trip-evidence-controller.js', import.meta.url), 'utf8');
 assert.ok(app.includes(`"./js/ui/account-panel.js${accountPanelSuffix}"`));
-assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag + tripFeedbackTag + tripDraftTag}'`));
-assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag + tripFeedbackTag + tripDraftTag}'`));
-assert.ok(tripController.includes(`'./trip-evidence-store.js${oldTripModuleSuffix + tripOwnerTag + tripDraftTag}'`));
+assert.ok(app.includes(`'./js/services/trip-evidence-runtime.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag + tripFeedbackTag + tripDraftTag + tripMidpointTag}'`));
+assert.ok(tripRuntime.includes(`'./trip-evidence-controller.js${tripModuleSuffix + tripOwnerTag + tripForecastTag + ownTripExportTag + tripFeedbackTag + tripDraftTag + tripMidpointTag}'`));
+assert.ok(tripController.includes(`'./trip-evidence-store.js${oldTripModuleSuffix + tripOwnerTag + tripDraftTag + tripMidpointTag}'`));
 assert.ok(accountPanel.includes(`"./trip-evidence-dialog.js${tripModuleSuffix}"`));
 for (const caller of [tripRuntime, tripController]) {
   assert.ok(caller.includes(`'../ui/trip-evidence-dialog.js${tripModuleSuffix}'`),
@@ -206,7 +208,7 @@ const authPath = '/js/services/auth-service.js';
 const canonicalAuth = new URL(authPath + '?v=' + releaseVersion + authTabsTag, origin).href;
 const accountPanelUrl = new URL(`./js/ui/account-panel.js${accountPanelSuffix}`, origin);
 const observationPath = '/js/services/observation-service.js';
-const canonicalObservation = new URL(observationPath + '?v=' + releaseVersion + tripOwnerTag + tripForecastTag + ownTripExportTag, origin).href;
+const canonicalObservation = new URL(observationPath + '?v=' + releaseVersion + tripOwnerTag + tripForecastTag + ownTripExportTag + tripMidpointTag, origin).href;
 function assetsDependingOn(paths, seeds) {
   const callers = new Set(seeds);
   let previousSize;
@@ -245,6 +247,8 @@ for (const htmlName of ['index.html', 'admin.html', 'handbook.html']) {
   const observationAssets = [...paths.keys()].filter(url => new URL(url).pathname === observationPath);
   assert.deepEqual(observationAssets, htmlName === 'handbook.html' ? [] : [canonicalObservation]);
   for (const caller of assetsDependingOn(paths, observationAssets)) {
+    assert.equal(new URL(caller).searchParams.get('trip-midpoint'), '20270101',
+      'The previous worker must not supply a pre-fix observation caller: ' + caller);
     assert.equal(new URL(caller).searchParams.get('trip-forecast'), '20261129',
       'An old cache entry cannot stand in for an observation caller in ' + htmlName + ': ' + caller);
     assert.equal(new URL(caller).searchParams.get('own-trip-export'), '20261203',

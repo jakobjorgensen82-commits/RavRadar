@@ -9,8 +9,8 @@ import {
   listPendingTripEvidence,
   markTripEvidenceStopped,
   readTripEvidenceStartConflict
-} from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129&trip-draft=20261216';
-import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204';
+} from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129&trip-draft=20261216&trip-midpoint=20270101';
+import { currentTripDraftIdentity, requireSameTripDraftIdentity, uploadPendingTripEvidence } from './trip-evidence-upload.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204&trip-midpoint=20270101';
 
 export function createTripEvidenceController({ storage = null, openDialog = openTripEvidenceDialog, persist = null } = {}) {
   if (typeof openDialog !== 'function') throw new Error('Turformularen mangler.');

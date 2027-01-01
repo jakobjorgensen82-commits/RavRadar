@@ -5,8 +5,7 @@ import {
   TRIP_EVIDENCE_SCHEMA_VERSION,
   assertObservationTripQualityBinding,
   assertTripEvidencePrivacy,
-  migrateLegacyUnattestedObservationColumns,
-  toObservationTripColumns
+  migrateLegacyUnattestedObservationColumns
 } from './trip-evidence-contract.js?v=4.0.606';
 import {
   observationOriginFields,
@@ -21,7 +20,7 @@ import {
   ravScoreModelBinding
 } from '../core/ravscore-model-contract.js?v=4.0.606';
 import { ACCOUNT_TRIP_REPORT_SOURCE, HISTORICAL_SNAPSHOT_UNAVAILABLE } from './account-trip-report-contract.js?v=4.0.606';
-import { markTripEvidenceSubmitted, tripEvidenceStorageKeys } from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129';
+import { markTripEvidenceSubmitted, tripEvidenceStorageKeys, tripEvidenceObservationColumns } from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129&trip-midpoint=20270101';
 const enabled=Boolean(PUBLIC_CONFIG.supabaseUrl&&PUBLIC_CONFIG.supabasePublishableKey);
 const LOCAL_KEY='ravradar-observations-v2';
 const OUTBOX_KEY='ravradar-observation-outbox-v1';
@@ -235,7 +234,7 @@ function matchingOwnPendingTripEvidence(row){
     const matching=pending.filter(item=>item.tripId===row.trip_id);
     if(!matching.length||matching.some(item=>!sameObservationValue(item,matching[0])))return null;
     if(Object.hasOwn(matching[0],'localDraftOwnerId')&&matching[0].localDraftOwnerId!==row.user_id)return null;
-    const columns=toObservationTripColumns(matching[0]);
+    const columns=tripEvidenceObservationColumns(matching[0]);
     if(Object.entries(columns).some(([key,item])=>!sameObservationValue(row[key],item)))return null;
     return matching[0];
   }catch{return null;}
@@ -247,7 +246,7 @@ export function reserveTripEvidenceUpload(pending){
   const identity=authIdentityEpoch(),reservations=[],originals=read(LOCAL_KEY);
   for(const evidence of pending){
     try{
-      const columns=toObservationTripColumns(evidence);
+      const columns=tripEvidenceObservationColumns(evidence);
       const original=Array.isArray(originals)&&originals.find(row=>row?.trip_id===columns.trip_id);
       const payload=original?.schema_version===TRIP_EVIDENCE_SCHEMA_VERSION
         &&Object.entries(columns).every(([key,item])=>sameObservationValue(original[key],item))

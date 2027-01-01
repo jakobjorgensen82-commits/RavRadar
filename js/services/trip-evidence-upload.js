@@ -1,8 +1,8 @@
-import { assertTripEvidencePrivacy, toObservationTripColumns } from './trip-evidence-contract.js?v=4.0.606';
-import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted, readPriorPendingTripEvidence } from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129';
+import { assertTripEvidencePrivacy } from './trip-evidence-contract.js?v=4.0.606';
+import { listPendingTripEvidence, loadActiveTripEvidence, markTripEvidenceSubmitted, readPriorPendingTripEvidence, tripEvidenceObservationColumns } from './trip-evidence-store.js?v=4.0.606&trip-owner=20261129&trip-midpoint=20270101';
 
 import { assertAuthIdentitySettled, authIdentityEpoch, currentSession, requireFreshSession } from './auth-service.js?v=4.0.606&auth-tabs=20261129';
-import { getLocalObservations, getTripsMissingOutbox, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { getLocalObservations, getTripsMissingOutbox, reserveTripEvidenceUpload, submitTripEvidenceObservation } from './observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-midpoint=20270101';
 
 function sameUploadedTripValue(left, right) {
   if (left === right) return true;
@@ -91,7 +91,7 @@ export async function uploadPendingTripEvidence({ persist, storage = null } = {}
     for (const evidence of pending) {
       const tripId = String(evidence?.tripId || 'unknown');
       try {
-        const payload = toObservationTripColumns(evidence);
+        const payload = tripEvidenceObservationColumns(evidence);
         assertTripEvidencePrivacy(payload);
         requireSameTripDraftIdentity(identity);
         const prior = priorRetries.has(evidence);
