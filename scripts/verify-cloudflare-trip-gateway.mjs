@@ -21,10 +21,11 @@ function sleep(milliseconds) {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
-function validHealth(response, body, preUpgrade, expectedRestoreHold) {
+function validHealth(response, body, preUpgrade, expectedRestoreHold, expectedModelBundleSha256) {
   return response?.ok === true
     && body?.ok === true
     && body?.contract_version === '4.0.311'
+    && (expectedModelBundleSha256===undefined||body?.model_bundle_sha256===expectedModelBundleSha256)
     && body?.shards === 10
     && body?.storage_schema_version === 1
     && body?.idempotency_registry_schema_version === 2
@@ -37,11 +38,15 @@ export async function waitForWorkerHealth({
   gatewayUrl,
   preUpgrade = false,
   expectedRestoreHold = false,
+  expectedModelBundleSha256,
   fetchImpl = fetch,
   retryDelaysMs = WORKER_HEALTH_RETRY_DELAYS_MS,
   fetchTimeoutMs = TRIP_STORAGE_NETWORK_TIMEOUT_MS,
 }) {
   if (typeof expectedRestoreHold !== 'boolean') throw new Error('TRIP_STORAGE_WORKER_HOLD_EXPECTATION_INVALID');
+  if(expectedModelBundleSha256!==undefined
+    &&(typeof expectedModelBundleSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedModelBundleSha256)))
+    throw new Error('TRIP_STORAGE_WORKER_MODEL_EXPECTATION_INVALID');
   let lastResponse = null;
   let lastBody = {};
   for (const delay of retryDelaysMs) {
@@ -51,7 +56,7 @@ export async function waitForWorkerHealth({
         headers: { accept: 'application/json' },
       }, { fetchImpl, timeoutMs: fetchTimeoutMs });
       lastBody = await lastResponse.json().catch(() => ({}));
-      if (validHealth(lastResponse, lastBody, preUpgrade, expectedRestoreHold)) {
+      if (validHealth(lastResponse, lastBody, preUpgrade, expectedRestoreHold, expectedModelBundleSha256)) {
         return { verified: true, response: lastResponse, body: lastBody };
       }
     } catch {
