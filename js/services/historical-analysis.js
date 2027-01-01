@@ -1,4 +1,4 @@
-import { getLocalObservations } from './observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { getLocalObservations } from './observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-midpoint=20270101';
 import { ravScoreModelBinding } from '../core/ravscore-model-contract.js?v=4.0.606';
 import { observationOrigin, isCalibrationEligibleForBinding } from './calibration-eligibility.js?v=4.0.606';
 export function historicalRows({date=null,zoneId=null,result=null}={}){return getLocalObservations().filter(row=>(!date||String(row.observed_at).slice(0,10)===date)&&(!zoneId||row.zone_id===zoneId)&&(!result||row.result===result)).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));}

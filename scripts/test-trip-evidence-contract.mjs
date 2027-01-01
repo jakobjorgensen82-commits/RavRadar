@@ -27,7 +27,8 @@ import {
   loadActiveTripEvidence,
   markTripEvidenceStopped,
   markTripEvidenceSubmitted,
-  tripEvidenceStorageKeys
+  tripEvidenceStorageKeys,
+  tripEvidenceObservationColumns
 } from '../js/services/trip-evidence-store.js';
 import { uploadPendingTripEvidence } from '../js/services/trip-evidence-upload.js';
 import { createTripEvidenceController } from '../js/services/trip-evidence-controller.js';
@@ -520,6 +521,29 @@ assert.equal(evidence.observedAt, '2026-08-21T03:35:00.000Z');
 assert.equal(evidence.grams, 12.5);
 assert.equal(evidence.calibrationEligible, true);
 assert.equal('route' in evidence, false);
+
+// A real timer can have an odd number of milliseconds. ISO dates have millisecond precision.
+const oddDurationInput = { ...input, endedAt: new Date(Date.parse(input.endedAt) + 1).toISOString() };
+const oddDurationEvidence = buildTripEvidence(oddDurationInput);
+assert.equal(oddDurationEvidence.observedAt, evidence.observedAt);
+assert.equal(oddDurationEvidence.calibrationEligible, true);
+assert.throws(() => toObservationTripColumns(oddDurationEvidence), /FORECAST_REFERENCE_INCONSISTENT/);
+const oddDurationColumns = tripEvidenceObservationColumns(oddDurationEvidence);
+assert.equal(oddDurationColumns.trip_started_at, oddDurationInput.startedAt);
+assert.equal(oddDurationColumns.trip_ended_at, input.endedAt);
+assert.equal(oddDurationColumns.observed_at, evidence.observedAt);
+assert.deepEqual(tripEvidenceObservationColumns(evidence), toObservationTripColumns(evidence));
+for (const duration of [1, 29999, 90001, 24 * 60 * 60_000 - 1]) {
+  const draft = buildTripEvidence({ ...input, endedAt: new Date(Date.parse(input.startedAt) + duration).toISOString() });
+  const columns = tripEvidenceObservationColumns(draft);
+  assert.equal(columns.search_minutes, draft.searchMinutes);
+  assert.equal(Math.abs(Date.parse(columns.trip_ended_at) - Date.parse(draft.tripEndedAt)), 1);
+}
+for (const offset of [-1, 1]) {
+  const changedMidpoint = new Date(Date.parse(oddDurationEvidence.observedAt) + offset).toISOString();
+  assert.throws(() => tripEvidenceObservationColumns({ ...oddDurationEvidence, observedAt: changedMidpoint }),
+    /FORECAST_REFERENCE_INCONSISTENT/);
+}
 
 const inputLockedCalibrationFeatures = createCalibrationFeatureSnapshot({
   ...calibrationFeatures,

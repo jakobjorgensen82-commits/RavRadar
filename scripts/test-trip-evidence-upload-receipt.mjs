@@ -164,6 +164,40 @@ test('actual503 service receipt stays queued; same-owner200 retry preserves exac
   } finally { h.finish(); }
 });
 
+for (const alreadyQueued of [false, true]) test(`odd live duration ${alreadyQueued ? 'from existing draft' : 'from normal timer'} retries exactly`, async () => {
+  const h = harness();
+  try {
+    const controller = h.controller();
+    const oddStop = { endedAt: '2026-08-23T07:00:00.001Z' };
+    if (alreadyQueued) {
+      store.beginTripEvidence({ ...start(firstTrip), observationOrigin: 'synthetic-test' }, h.storage, A);
+      store.finishTripEvidence({ ...answer, ...oddStop }, h.storage, A);
+      const before = h.storage.getItem(tripEvidenceStorageKeys.pending);
+      assert.equal((await controller.flush()).failed, 1);
+      assert.equal(h.storage.getItem(tripEvidenceStorageKeys.pending), before);
+    } else {
+      controller.start({ ...start(firstTrip), observationOrigin: 'synthetic-test' });
+      assert.equal((await controller.stop(oddStop)).status, 'queued');
+    }
+    const original = listPendingTripEvidence(h.storage)[0];
+    assert.equal(original.tripEndedAt, oddStop.endedAt);
+    assert.equal(h.state.submits.length, 1);
+    const sent = JSON.parse(h.state.submits[0]);
+    assert.equal(sent.trip_ended_at, stop.endedAt);
+    assert.equal(sent.observed_at, original.observedAt);
+    assert.equal(sent.search_minutes, original.searchMinutes);
+    assert.equal(sent.observation_origin, 'synthetic-test');
+    assert.equal(sent.user_id, A);
+    h.state.failSubmit = false;
+    assert.deepEqual(Array.from((await controller.flush()).confirmedTripIds), [firstTrip]);
+    assert.equal(h.state.submits.length, 2);
+    assert.equal(h.state.submits[0], h.state.submits[1]);
+    assert.equal(listPendingTripEvidence(h.storage).length, 0);
+    assert.equal(h.service.getObservationSyncStatus().pending, 0);
+    assert.equal((await controller.flush()).attempted, 0);
+  } finally { h.finish(); }
+});
+
 for (const originalOwner of [A, null]) test(`existing ${originalOwner ? 'owner' : 'anonymous'} row cannot be adopted by a new login`, async () => {
   const h = harness(originalOwner);
   try {

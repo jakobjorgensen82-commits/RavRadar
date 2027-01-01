@@ -4,8 +4,37 @@ import {
   completeTripEvidence,
   createTripStartRecord,
   migrateLegacyUnattestedTripEvidence,
-  migrateLegacyUnattestedTripStart
+  migrateLegacyUnattestedTripStart,
+  toObservationTripColumns
 } from './trip-evidence-contract.js?v=4.0.606';
+
+// ISO timestamps have millisecond resolution. Keep the exact original draft
+// in local storage and use the nearest representable interval for transport.
+// This also recovers pre-existing drafts that could never reach the server.
+export function tripEvidenceObservationColumns(evidence) {
+  if (evidence?.schemaVersion === TRIP_EVIDENCE_SCHEMA_VERSION) {
+    const start = Date.parse(evidence.tripStartedAt);
+    const end = Date.parse(evidence.tripEndedAt);
+    const duration = end - start;
+    if (Number.isSafeInteger(duration) && duration > 0 && duration < 24 * 60 * 60_000
+      && duration % 2 === 1
+      && evidence.tripStartedAt === new Date(start).toISOString()
+      && evidence.tripEndedAt === new Date(end).toISOString()
+      && evidence.observedAt === new Date(start + duration / 2).toISOString()
+      && evidence.searchMinutes === Math.max(1, Math.round(duration / 60_000))) {
+      // Normal browser dates are positive. Choose the adjacent even interval
+      // whose midpoint is already recorded; a 1 ms trip needs the next end.
+      const adjustedEnd = 2 * Date.parse(evidence.observedAt) - start;
+      const transportEnd = adjustedEnd > start ? adjustedEnd : start + 2;
+      return toObservationTripColumns({
+        ...evidence,
+        tripEndedAt: new Date(transportEnd).toISOString(),
+        observedAt: new Date(start + (transportEnd - start) / 2).toISOString()
+      });
+    }
+  }
+  return toObservationTripColumns(evidence);
+}
 
 // An already open older page still reads and writes the v2 keys.
 const ACTIVE_KEY = 'ravradar-trip-evidence-v3-active';

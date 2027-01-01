@@ -451,7 +451,8 @@ export async function checkPublicReaderBridge() {
       assert.equal(h.counts.reload, 0);
       assert.equal(h.timeouts.size, 1);
       const workerUrl = new URL(h.host.registrationRequest.url, h.host.location.href).href;
-      assert.match(workerUrl, /startup=module-transport-20261214$/);
+      assert.equal(new URL(workerUrl).searchParams.get('startup'), 'module-transport-20261214');
+      assert.equal(new URL(workerUrl).searchParams.get('trip-midpoint'), '20270101');
       h.workers.controller = { scriptURL: workerUrl };
       h.workers.emit('controllerchange');
       assert.equal(await recovering, true);
@@ -630,7 +631,8 @@ export async function checkPublicReaderBridge() {
       assert.equal(h.counts.register, 1);
       assert.equal(h.counts.reload, 0);
       const workerUrl = new URL(h.host.registrationRequest.url, h.host.location.href).href;
-      assert.match(workerUrl, /startup=module-transport-20261214$/);
+      assert.equal(new URL(workerUrl).searchParams.get('startup'), 'module-transport-20261214');
+      assert.equal(new URL(workerUrl).searchParams.get('trip-midpoint'), '20270101');
       h.workers.controller = { scriptURL: workerUrl };
       h.workers.emit('controllerchange');
       await running;

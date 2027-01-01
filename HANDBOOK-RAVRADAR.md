@@ -1,3 +1,9 @@
+## 89.375 — Gem også ravture med ulige varighed i millisekunder
+
+Hvis en afsluttet live-tur står som gemt på enheden, skal brugeren beholde turen i browseren, bevare dens konto og åbne RavRadar igen med internetforbindelse. Efter en gyldig serverkvittering vises kontoturen under Mine ture og fund.
+
+En offentlig testtur den 1. januar bekræftede, at en live-tur kan blive liggende i den lokale kø, selv om internetforbindelsen virker. En kontrol forventer et matematisk eksakt midtertidspunkt, men browserens datoer understøtter kun hele millisekunder. Ved ulige varighed er det oprindelige midtertidspunkt afrundet af browseren, og den gamle projektion afviser turen før afsendelse. Den fælles projektion ved afsendelse bruger nu den tilstødende repræsenterbare varighed og justerer sluttiden højst ét millisekund. Midtertidspunktet bevares, bortset fra den tekniske grænse på én millisekunds samlet varighed. Søgeminutter, fund, kontotilhørsforhold og prognosegrundlag bevares. Ugyldig eller ændret oprindelig tid afvises stadig. De oprindelige lokale kødata bevares indtil kvittering. Samme projektion anvendes af afsender, reservering og genlæsning af kvittering ved offlinegenoptagelse. Den eksisterende RavScore-modelbinding, servervalidering og databaseregler bevares. Nye browserfiladresser sikrer opdatering af allerede åbne sider. Målprøver for nye og tidligere gemte ture, afbrudt afsendelse, identisk gentagelse, afvisning af manipuleret midtertidspunkt og eksisterende modelbinding bestod lokalt. Offentlig levering og en virkelig serverkvittering afventer.
+
 ## 89.374 — Ret automatisk adgangskontrol før den private månedsrapport
 
 Hvis den automatiske månedsrapport sender en fejlmail, viser det sig i det private rapportjob. Vejrhentning og almindelig turlog kan stadig fungere. Ved fejl før rapportskrivningen må den eksisterende reserve kun forsøge igen efter det særlige bevis for, at intet blev gemt.

@@ -1,5 +1,5 @@
 import { observationOriginFields } from './calibration-eligibility.js?v=4.0.606';
-import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.606&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204&trip-draft=20261216';
+import { createTripEvidenceController } from './trip-evidence-controller.js?v=4.0.606&trip-test=20261125&trip-hour=20261129&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-feedback=20261204&trip-draft=20261216&trip-midpoint=20270101';
 import { createTripStartFromPublicState } from './trip-evidence-public-adapter.js?v=4.0.606';
 import { openTripEvidenceStartDialog } from '../ui/trip-evidence-dialog.js?v=4.0.606&trip-test=20261125&trip-hour=20261129';
 

@@ -1,4 +1,4 @@
-import { getLocalObservations } from './observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203';
+import { getLocalObservations } from './observation-service.js?v=4.0.606&trip-owner=20261129&trip-forecast=20261129&own-trip-export=20261203&trip-midpoint=20270101';
 import { ravScoreModelBinding } from '../core/ravscore-model-contract.js?v=4.0.606';
 import {
   observationOrigin,
