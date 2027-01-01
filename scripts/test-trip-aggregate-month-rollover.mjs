@@ -998,7 +998,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
   const path = await import('node:path');
   const {fileURLToPath,pathToFileURL} = await import('node:url');
   const {url,source}=readPrivateStudyOperatorFixtureSource();
-  const secret = 'PRIVATE_FIXTURE_SENSITIVE';
+  const secret = 'PRIVATE_FIXTURE_SENSITIVE_FOR_SIGNED_PROBE';
   const head = 'a'.repeat(40), calls = {read:0,aggregate:0,publish:0};
   const env = {GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW:'Private RavRadar trip weather study',
     GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:head,
@@ -1021,15 +1021,17 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
     appendFileSync:(file,value)=>{assert.equal(file,env.GITHUB_OUTPUT);output.push(value);},
     execFileSync:(command,args,config)=>{
       calls.read++;
-      assert.equal(config.timeout,60000);assert.equal(config.maxBuffer,65536);
+      assert.equal(config.maxBuffer,65536);
       if(command==='node'&&args[0]==='scripts/deploy-private-trip-study.mjs'){
+        assert.equal(config.timeout,120000);
         assert.equal(config.env.GITHUB_EVENT_NAME,env.GITHUB_EVENT_NAME);
         assert.equal(config.env.PRIVATE_STUDY_EVENT_SCHEDULE,env.PRIVATE_STUDY_EVENT_SCHEDULE);
         assert.equal(config.env.PRIVATE_STUDY_MONTHLY_PERIOD,env.PRIVATE_STUDY_MONTHLY_PERIOD);
         assert.equal(config.env.TRIP_PRIVATE_STUDY_MODE,'plan');assert.equal(config.env.CLOUDFLARE_API_TOKEN,secret);
         for(const key of ['TRIP_PRIVATE_STUDY_APPLY_ALLOWED','TRIP_PRIVATE_STUDY_JOBS_APPLY_ALLOWED',
           'TRIP_PRIVATE_STUDY_JOB_BINDING_APPLY_ALLOWED','TRIP_PRIVATE_STUDY_CATEGORICAL_APPLY_ALLOWED'])assert.equal(config.env[key],'false');
-        for(const key of ['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_DB_PASSWORD','TRIP_PSEUDONYM_SECRET_V1','TRIP_GATEWAY_SHARED_SECRET'])assert.equal(config.env[key],undefined);
+        for(const key of ['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_DB_PASSWORD','TRIP_PSEUDONYM_SECRET_V1'])assert.equal(config.env[key],undefined);
+        assert.equal(config.env.TRIP_GATEWAY_SHARED_SECRET,secret,'The actual signed login probe needs the existing gateway secret');
         if(options.activationError)throw options.activationError;
         const enabled=options.activation!=='off';
         return JSON.stringify(options.activation==='unknown'?{}:{kind:'PRIVATE_TRIP_STUDY_CONTROL0_PLAN',operation:'READ_ONLY_PLAN',sourceSha:head,
@@ -1037,6 +1039,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
           privateAggregationEnabled:enabled,aggregateOffAttested:!enabled,state:'EXACT_004_005_006_007',
           originalJobBindingReady:true,categoricalPolicyReady:true});
       }
+      assert.equal(config.timeout,60000);
       assert.equal(config.env.GITHUB_TOKEN,secret,'The normal source check receives the existing token');
       for(const key of ['SUPABASE_ACCESS_TOKEN','SUPABASE_SERVICE_ROLE_KEY','TRIP_GATEWAY_SHARED_SECRET',
         'TRIP_PSEUDONYM_SECRET_V1','CLOUDFLARE_API_TOKEN'])assert.equal(config.env[key],undefined);
@@ -1057,7 +1060,7 @@ async function invokePrivateStudyOperatorFixture(options = {}) {
     vm.runInNewContext(source,context,{filename:'actual-private-study-operator.mjs'});
     await Promise.race([done,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('OPERATOR_FIXTURE_DID_NOT_SETTLE')),2000);})]);
   } finally {clearTimeout(timer);}
-  assert(![...stdout,...stderr].some(line=>String(line).includes(secret)),'No raw secret or provider text may escape');
+  assert(![...stdout,...stderr].some(line=>String(line).includes('PRIVATE_FIXTURE_SENSITIVE')),'No raw secret or provider text may escape');
   const parse = line => {try{return JSON.parse(line);}catch{return {kind:line};}};
   return {calls,stdout,stderr,output,exitCode:context.process.exitCode,
     failure:stderr.length?parse(stderr[0]):null,receipt:stdout.length?parse(stdout[0]):null};
@@ -1557,7 +1560,7 @@ test('private-study monthly schedule uses the actual fixed publisher without act
 });
 
 test('private-study monthly workflow uses the external cadence and preserves the normal locks', () => {
-  const source = fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8');
+  const source = fs.readFileSync(new URL('../.github/workflows/private-trip-weather-study.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
   assert.doesNotMatch(source, /^  schedule:/m);
   assert(source.includes("github.event_name != 'workflow_dispatch' && 'export' || inputs.operation"));
   assert(source.includes("github.event_name != 'workflow_dispatch' && 'ordinary' || inputs.export_mode"));
@@ -1583,6 +1586,36 @@ test('private-study monthly workflow uses the external cadence and preserves the
   assert.doesNotMatch(exported,/allow_00[45678]|APPLY_ALLOWED|deploy-private-trip-study|upload-artifact/);
 });
 
+
+test('scheduled private-study plan forwards the gateway secret only to its signed Edge probe', async () => {
+  const vm=await import('node:vm');
+  const controller=fs.readFileSync(new URL('./deploy-private-trip-study.mjs',import.meta.url),'utf8');
+  const section=(start,end)=>{
+    const from=controller.indexOf(start),to=controller.indexOf(end,from);
+    assert(from>=0&&to>from);
+    return controller.slice(from,to);
+  };
+  const secret='PRIVATE_SIGNED_EDGE_FIXTURE_SECRET_ONLY';
+  const env={TRIP_GATEWAY_SHARED_SECRET:secret};
+  const calls=[];
+  vm.runInNewContext([
+    section('  const edgeSharedSecret=', '  let expectedVars='),
+    section('  const run=(command,args,extra={})=>{', '  const exactMain='),
+    section('  const edge=mode=>', '  const oldFence='),
+    "run('git',['rev-parse','HEAD']); edge('d1');",
+  ].join('\n'),{
+    env,scheduledPlan:true,execFileSync:(command,args,options)=>{
+      calls.push({command,script:args[0],secret:options.env.TRIP_GATEWAY_SHARED_SECRET,
+        storageMode:options.env.EXPECTED_TRIP_STORAGE_MODE});
+      return '';
+    },
+  });
+  assert.equal(env.TRIP_GATEWAY_SHARED_SECRET,undefined);
+  assert.deepEqual(calls,[
+    {command:'git',script:'rev-parse',secret:undefined,storageMode:undefined},
+    {command:'node',script:'scripts/verify-trip-storage-edge.mjs',secret,storageMode:'d1'},
+  ]);
+});
 
 test('private-study monthly OFF is a successful no-op before account or aggregate inputs',async()=>{
   const env=fallbackEnv;

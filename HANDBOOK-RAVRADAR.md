@@ -1,3 +1,9 @@
+## 89.374 — Ret automatisk adgangskontrol før den private månedsrapport
+
+Hvis den automatiske månedsrapport sender en fejlmail, viser det sig i det private rapportjob. Vejrhentning og almindelig turlog kan stadig fungere. Ved fejl før rapportskrivningen må den eksisterende reserve kun forsøge igen efter det særlige bevis for, at intet blev gemt.
+
+Den 1. januar fejlede to automatiske månedsrapportforsøg (#299 og #300) før den første rapportskrivning. Den normale vejrhentning #633 blev offentliggjort. Den skrivefri månedsplan fjernede den eksisterende gatewaynøgle, selv om den efterfølgende signerede kontrol af turloggens login kræver den. Månedsplanen får derfor adgang til den eksisterende nøgle, som i planens børn kun sendes til den signerede Edge-prøve. Supabase-servicenøglen, databaseadgangskoden og pseudonymnøglen er stadig fjernet fra planens miljø. Aktiveringsplanens samlede tidsloft hæves fra 60 til 120 sekunder inden for det eksisterende femminutters jobloft. En separat skrivefri plan på main (#301, 53131639672) med normal nøgleadgang bestod på 36 sekunder med den forventede eksisterende statistikstruktur. Den bekræftede ingen schema- eller Worker-ændring. De nye lokale prøver bekræfter nøgleafgrænsning, den eksisterende retry-kontrakt og ingen rapportskrivning ved mislykket aktiveringskontrol. Automatisk virkning afventer kvalificeret kode og den normale rapportkørsel.
+
 ## 89.373 — Hvis prognosen er færdig, men databasen kortvarigt er nede
 
 Hvis en vejrhentning er færdigberegnet, men databasen kortvarigt er utilgængelig, forsøger RavRadar at genoptage gemningen i samme kørsel. Den skal først kunne bekræfte den gemte tilstand. Dermed kan en færdig prognose ofte udgives uden endnu en vejrhentning. Hvis databasen fortsat er utilgængelig, får ejeren den almindelige fejlbesked.
