@@ -322,9 +322,15 @@ function forecastPanel(days, zone, mode, history, currentWeather, currentResult,
   </section>`;
 }
 
-function tidePanel(days) {
+function tidePanel(days, zone) {
+  const scope = ({
+    da: { label: 'Prognosepunkt for zonen', note: 'Tabellen følger zonens faste prognosepunkt hele dagen. Vandstanden ved den viste lokale kystdel kan være anderledes.' },
+    de: { label: 'Prognosepunkt der Zone', note: 'Die Tabelle folgt den ganzen Tag dem festen Prognosepunkt der Zone. Der Wasserstand am angezeigten Küstenabschnitt kann abweichen.' },
+    en: { label: 'Zone forecast point', note: 'The table uses the same zone forecast point throughout the day. The water level at the displayed local coastal section may differ.' },
+  })[getLanguage()];
+  const scopeMarkup = `<p class="muted" data-tide-zone-scope><b>${scope.label}: ${escapeHtml(zone.name)}</b><br>${scope.note}</p>`;
   if (!days.length) return `<section class="tide-section"><h3>${t('weather.hourlyWater')}</h3><p class="muted">${t('forecast.nextUpdate')}</p></section>`;
-  return `<section class="tide-section" data-tide-section><div class="section-title-row"><div><p class="eyebrow dark">${t('weather.nextFiveDays')}</p><h3>${t('weather.hourlyWater')}</h3></div></div>${dayTabs(days,0,"tide-day-tab")}<div data-tide-table></div><script type="application/json" class="tide-payload">${escapeScriptJson(JSON.stringify(days))}</script></section>`;
+  return `<section class="tide-section" data-tide-section><div class="section-title-row"><div><p class="eyebrow dark">${t('weather.nextFiveDays')}</p><h3>${t('weather.hourlyWater')}</h3></div></div>${scopeMarkup}${dayTabs(days,0,"tide-day-tab")}<div data-tide-table></div><script type="application/json" class="tide-payload">${escapeScriptJson(JSON.stringify(days))}</script></section>`;
 }
 
 export function bindZoneInfoInteractions(element, zone, mode, history, options = {}) {
@@ -415,7 +421,7 @@ export function showZoneInfo(element, zone, result, condition, mode, options = {
     ${result.available ? integratedExplanationPanel(result) : ""}
     ${result.available ? debugPanel(zone,result,condition) : ""}
     ${zonePanelMetrics(result, condition)}
-    ${forecastPanel(days,zone,mode,options.history||{},condition,result,options.bestByDate||{})}${tidePanel(days)}`;
+    ${forecastPanel(days,zone,mode,options.history||{},condition,result,options.bestByDate||{})}${tidePanel(days,zone)}`;
 }
 
 function capitalize(value="") { return value.charAt(0).toUpperCase()+value.slice(1); }

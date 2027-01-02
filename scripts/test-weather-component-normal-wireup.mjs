@@ -1152,11 +1152,11 @@ test('source age distinguishes unknown supplier issuance from verified weather a
   const groups = safeWeatherSourceAgeComparison({ weatherSourceAge: age, partSourceRows: rows });
   assert.deepEqual(groups.find(group => group.provider === 'open-meteo'), {
     component: 'current', provider: 'open-meteo', knownCount: 0, unknownComparableAgeCount: 1,
-    includesOldestKnown: false,
+    includesOldestKnown: false, oldestKnownAgeHours: null,
   });
   assert.deepEqual(groups.filter(group => group.includesOldestKnown), [{
     component: 'wave', provider: 'dmi', knownCount: 673, unknownComparableAgeCount: 0,
-    includesOldestKnown: true,
+    includesOldestKnown: true, oldestKnownAgeHours: 122,
   }]);
   assert.equal(groups.find(group => group.provider === 'other').unknownComparableAgeCount, 1);
   assert.doesNotMatch(JSON.stringify(groups), /synthetic-|never-copy|unknown-provider|2026-11-24/);

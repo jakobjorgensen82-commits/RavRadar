@@ -1,3 +1,9 @@
+## 89.377 — Præcis vandstand og verificeret offentlig vejrdækning i admin
+
+Vandstandstabellen angiver zonens faste prognosepunkt. Datakvalitet viser faktisk offentlig kystdelsdækning og kildealdre, når det tilsvarende auditbevis er gemt. Ukendte målinger vises særskilt fra manglende vejr.
+
+Den offentlige lokale kortvisning og det valgte dagsbedste kan vise en bestemt kystdels vandstand, mens den timevise tabel bruger zonens gennemgående prognoseserie. Det eksisterende zoneartifact indeholder ikke en komplet serie for hver fast kystdel, så tabellen mærkes geografisk på dansk, tysk og engelsk. Vejrdata og RavScore ændres ikke. Administrationen læser de aggregerede tællere fra den eksisterende afsluttende offentlige timeaudit efter match af manifestets hash, datasæt, reference, generation og detaljehash. Kildealder pr. komponent anvender den eksisterende verificerede source-age-gruppering og viser ældste kendte modelalder samt ukendte felter. Rapporter uden præcis binding vises som ukendte. De hidtidige zoneniveau- og DMI-diagnoser bevares med tydelig teknisk afgrænsning. Den nye måling skrives gennem det eksisterende beskyttede synkroniseringstrin uden ekstra leverandørkald. Lokal målprøve grøn, eksakt hosted og offentlig normal afprøvning afventer.
+
 ## 89.376 — Bevar forbindelsen til den private månedsrapport ved ny scoremodel
 
 Hvis den private månedsrapport viser PRIVATE_STUDY_WORKER_MODEL_STALE, er den eksisterende statistikfunktion i Cloudflare stadig på en ældre modelidentitet. Brug GitHub Actions, Private RavRadar trip weather study, vælg refresh og skriv REFRESH_PRIVATE_UNISSUED_STUDY_ONLY. Lad alle installationsfelter stå på false. Kontrollér en grøn opdateringskvittering og derefter en almindelig rapporteksport. Det kræver et ledigt driftsvindue.

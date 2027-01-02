@@ -564,6 +564,20 @@ console.log('Admin active RavScore runtime/export contract tests passed.');
  state=fixture();state.runtimeDetails.acquisition.persistentRateLimitedUntil='2099-01-01T00:00:00.000Z';assert.match(render(state),/DMI-ventetid aktiv/);
  state=fixture();state.runtimeDetails.componentCoverage.wind.providers={'<img src=x>':2};state.oceanDiagnostics.missingZones.z1.reason='<script>x</script>';
  html=render(state);assert.match(html,/&lt;img src=x&gt;: 2/);assert.match(html,/&lt;script&gt;x&lt;\/script&gt;/);assert.doesNotMatch(html,/<img src=x>|<script>x/);
+ state=fixture();state.publicLoadStatus='ready';state.conditions.datasetId='test';
+ Object.assign(state.publicManifest,{datasetId:'test',productionReferenceAt:generatedAt,publicConditionDetailsSha256:'test-details',zoneCount:210,coastalPartCount:673,ravScoreAvailability:{fullHistoryModeCount:420}});
+ const total=673*118;
+ const identity={datasetId:'test',productionReferenceAt:generatedAt,detailsSha256:'test-details'};
+ state.runtimeDetails.publicWeatherCoverage={...identity,zoneCount:210,partCount:673,expectedHours:118,counts:Object.fromEntries(['wind','wave','current','waterLevel','waterTemperature','allFive'].map(key=>[key,{expected:total,available:total,missing:0,unknown:0}]))};
+ state.runtimeDetails.publicWeatherAgeByComponent={...identity,components:Object.fromEntries(['wind','wave','current','waterLevel'].map(key=>[key,{knownCount:668,unknownComparableAgeCount:5,oldestKnownAgeHours:124}]))};
+ state.health.userData={completeZones:199,totalZones:210,healthy:false};html=render(state);
+ assert.match(html,/79414 \/ 79414 komplette kystdels-timer/);assert.match(html,/420\/420/);assert.match(html,/124 timer · 5 ukendte af 673/);assert.doesNotMatch(html,/Dækningen her er utilstrækkelig/);
+ state.runtimeDetails.publicWeatherCoverage.counts.allFive.available--;state.runtimeDetails.publicWeatherCoverage.counts.allFive.missing++;state.runtimeDetails.publicWeatherCoverage.counts.wind.available--;state.runtimeDetails.publicWeatherCoverage.counts.wind.missing++;html=render(state);
+ assert.match(html,/79413 \/ 79414 komplette kystdels-timer/);assert.match(html,/1 mangler · 0 ikke verificeret/);
+ state.runtimeDetails.publicWeatherCoverage.counts.wind.available++;state.runtimeDetails.publicWeatherCoverage.counts.wind.missing--;assert.doesNotMatch(render(state),/79413 \/ 79414/);
+ state.runtimeDetails.publicWeatherCoverage.counts.wind.available--;state.runtimeDetails.publicWeatherCoverage.counts.wind.missing++;
+ state.runtimeDetails.publicWeatherCoverage.detailsSha256='old';html=render(state);assert.match(html,/Kystdelenes timedækning afventer driftsrapport/);assert.doesNotMatch(html,/79413 \/ 79414/);
+ state.runtimeDetails.publicWeatherCoverage.detailsSha256='test-details';state.runtimeDetails.publicWeatherAgeByComponent.datasetId='old';html=render(state);assert.doesNotMatch(html,/124 timer · 5 ukendte/);
  console.log('Admin Datakvalitet: actual renderer preserves five-family/current-vs-cache scope, unknown versus missing/zero, dates and versions, exact ocean/cache producer keys and escaped immutable input; no HTTP.');
 }
 
