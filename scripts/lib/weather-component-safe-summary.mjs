@@ -161,6 +161,7 @@ export function safeWeatherSourceAgeComparison({ weatherSourceAge, partSourceRow
           knownCount,
           unknownComparableAgeCount: selected.size - knownCount,
           includesOldestKnown: oldest !== null && oldest === oldestKnownSourceReferenceAt,
+          oldestKnownAgeHours: oldest === null ? null : (Date.parse(productionReferenceAt) - Date.parse(oldest)) / 3600000,
         });
       }
     }

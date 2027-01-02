@@ -2,8 +2,15 @@
   "schemaVersion": "2.0",
   "handbookVersion": "4.0.606",
   "title": "RavRadar Håndbog",
-  "updatedAt": "2027-01-01",
+  "updatedAt": "2027-01-02",
   "sections": [
+    {
+      "id": "water-level-and-public-coverage-2027-01-02",
+      "chapter": "89.377",
+      "title": "Præcis vandstand og verificeret offentlig vejrdækning i admin",
+      "summary": "Vandstandstabellen angiver zonens faste prognosepunkt. Datakvalitet viser faktisk offentlig kystdelsdækning og kildealdre, når det tilsvarende auditbevis er gemt. Ukendte målinger vises særskilt fra manglende vejr.",
+      "body": "<div class=\"reader-guide\"><p>Vandstandstabellen angiver zonens faste prognosepunkt. Datakvalitet viser faktisk offentlig kystdelsdækning og kildealdre, når det tilsvarende auditbevis er gemt. Ukendte målinger vises særskilt fra manglende vejr.</p></div><p>Den offentlige lokale kortvisning og det valgte dagsbedste kan vise en bestemt kystdels vandstand, mens den timevise tabel bruger zonens gennemgående prognoseserie. Det eksisterende zoneartifact indeholder ikke en komplet serie for hver fast kystdel, så tabellen mærkes geografisk på dansk, tysk og engelsk. Vejrdata og RavScore ændres ikke. Administrationen læser de aggregerede tællere fra den eksisterende afsluttende offentlige timeaudit efter match af manifestets hash, datasæt, reference, generation og detaljehash. Kildealder pr. komponent anvender den eksisterende verificerede source-age-gruppering og viser ældste kendte modelalder samt ukendte felter. Rapporter uden præcis binding vises som ukendte. De hidtidige zoneniveau- og DMI-diagnoser bevares med tydelig teknisk afgrænsning. Den nye måling skrives gennem det eksisterende beskyttede synkroniseringstrin uden ekstra leverandørkald. Lokal målprøve grøn, eksakt hosted og offentlig normal afprøvning afventer.</p>"
+    },
     {
       "id": "private-trip-study-worker-model-2027-01-01",
       "chapter": "89.376",

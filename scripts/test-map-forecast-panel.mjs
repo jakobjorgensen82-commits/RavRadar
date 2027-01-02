@@ -69,6 +69,7 @@ test('selected-hour panel retains the same full forecast and water-level panels 
   for(const mode of ['waders','beach']){
     const current={innerHTML:''};showZoneInfo(current,zone,result,weather,mode,{forecast,bestByDate});
     assert.match(current.innerHTML,/data-forecast-section/);assert.match(current.innerHTML,/data-tide-section/);
+    assert.match(current.innerHTML,/data-tide-zone-scope><b>Prognosepunkt for zonen: Syntetisk område<\/b>/);
     const selected={innerHTML:''};showZoneInfo(selected,zone,result,weather,mode,{forecast,bestByDate,mapForecastTime:time});
     assert.match(selected.innerHTML,/>72</);assert.match(selected.innerHTML,/data-forecast-section/);
     assert.match(selected.innerHTML,/data-tide-section/);

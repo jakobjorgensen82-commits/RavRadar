@@ -279,6 +279,11 @@ export const CURRENT_CONTRACT_COMMANDS=freeze({
     PUBLIC_RUNTIME_AUDIT_SOURCE_TEST,
   ],
   zoneWeatherCoverage:['node --test scripts/test-zone-mode-weather-coverage.mjs'],
+  protectedAdminDiagnostics:[
+    'node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs',
+    'node scripts/test-protected-handbook-merge-4.0.270.mjs',
+    'node --test scripts/test-supabase-quota-controls.mjs',
+  ],
   runtimeAudit:[
     PUBLIC_RUNTIME_PACKAGE_SOURCE_TEST,
     "node scripts/test-ravscore-public-data-service-binding.mjs",
@@ -733,6 +738,11 @@ const PATH_AREAS=freeze({
     "scripts/update-weather.mjs",
     "scripts/lib/water-source-forecast-routing.mjs"
   ],
+  protectedAdminDiagnostics:[
+    'scripts/lib/runtime-diagnostics-envelope.mjs',
+    'scripts/sync-protected-admin-assets.mjs',
+    'scripts/test-runtime-diagnostics-envelope-4.0.234.mjs',
+  ],
   zoneWeatherCoverage:[
     'scripts/lib/zone-mode-weather-coverage.mjs',
     'scripts/audit-implementation-plan-4.0.25.mjs',
@@ -920,7 +930,11 @@ const SOURCE_EXECUTION_TARGETS=freeze({
   'scripts/test-r2-private-runtime-storage.mjs':[PRIVATE_R2_RUNTIME_SOURCE_TEST],
   ...OPERATIONAL_EVIDENCE_SOURCE_TARGETS,
   'scripts/lib/merge-protected-handbook.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
-  'scripts/sync-protected-admin-assets.mjs':PROTECTED_HANDBOOK_SOURCE_TESTS,
+  'scripts/sync-protected-admin-assets.mjs':[
+    ...PROTECTED_HANDBOOK_SOURCE_TESTS, 'node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs',
+  ],
+  'scripts/lib/runtime-diagnostics-envelope.mjs':['node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs'],
+  'scripts/test-runtime-diagnostics-envelope-4.0.234.mjs':['node scripts/test-runtime-diagnostics-envelope-4.0.234.mjs'],
   'scripts/release-gate.mjs':['node --test scripts/test-release-gate-error-aggregation.mjs'],
   'scripts/verify-ravscore-operational-pages-deployment.mjs':[PAGES_PUBLIC_VERIFICATION_COMMAND,SHARE_PROJECTION_SOURCE_TEST],
   [WEATHER_BUILD]:[...COMMANDS.pages,...COMMANDS.pagesArtifact,RAW_CACHE_ROTATION_SOURCE_COMMAND],

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import {createSupabaseAdminRequester} from './lib/supabase-admin-rest.mjs';
-import {buildRuntimeDiagnosticsEnvelope} from './lib/runtime-diagnostics-envelope.mjs';
+import {attachPublicWeatherDiagnostics,buildRuntimeDiagnosticsEnvelope} from './lib/runtime-diagnostics-envelope.mjs';
 import {syncProtectedHandbook,stableJsonDigest} from './lib/merge-protected-handbook.mjs';
 import {assertIntegratedRavScoreSelection} from './lib/ravscore-profile-transition.mjs';
 import {readProtectedAdminRavScoreSelection} from './lib/protected-admin-ravscore-selection.mjs';
@@ -93,6 +93,14 @@ for(const [document_key,file] of Object.entries(assets)){
   continue;
  }
  if(document_key==='runtime-diagnostics'){
+  const optionalJson=async file=>{try{return JSON.parse(await fs.readFile(file,'utf8'));}catch{return null;}};
+  const auditPath='.geometry-v2-work/ravscore-integrated-public-runtime-audit.json';
+  const [manifestText,audit,coverage,trace]=await Promise.all([
+   fs.readFile('data/live/manifest.json','utf8').catch(()=>null),optionalJson(auditPath),
+   optionalJson(auditPath+'.coastal-part-weather-coverage.json'),
+   optionalJson('data/diagnostics/ravscore-current-input-stage-trace.json'),
+  ]);
+  payload=attachPublicWeatherDiagnostics(payload,{manifestText,audit,coverage,trace});
   const packed=buildRuntimeDiagnosticsEnvelope(payload);
   payload=packed.payload;
   console.log(`Beskyttet runtime-diagnostik pakket tabsfrit: ${packed.originalBytes} -> ${packed.storedBytes} byte`);

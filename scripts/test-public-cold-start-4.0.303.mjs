@@ -186,8 +186,10 @@ const workerAssets = worker.replaceAll('${APP_VERSION}', releaseVersion)
   .replaceAll('${COMPACT_MAP}', workerMapTag).replaceAll('${PUBLIC_JSON_TRANSPORT}', workerTransportTag);
 const previousZonePanel = `./js/ui/info-panel.js?v=${releaseVersion}&ui=zone-panels-20261027&map=${workerMapTag}`;
 const previousWaterLevelZonePanel = previousZonePanel + waterLevelCardTag;
-const zonePanel = previousWaterLevelZonePanel + top20ZoneDayTag + '&linked-days=20261220';
+const zonePanel = previousWaterLevelZonePanel + top20ZoneDayTag + '&linked-days=20261220&water-zone-scope=20270102';
 assert.equal(startupCacheParams.get('linked-days'), '20261220');
+assert.equal(startupCacheParams.get('water-zone-scope'), '20270102');
+assert.equal(new URLSearchParams(adminEntrypointSuffix).get('public-coverage'), '20270102');
 assert.ok(app.includes(`"${zonePanel}"`));
 assert.ok(workerAssets.includes(zonePanel));
 assert.ok(workerAssets.includes(`./js/ui/account-panel.js${accountPanelSuffix}`));
